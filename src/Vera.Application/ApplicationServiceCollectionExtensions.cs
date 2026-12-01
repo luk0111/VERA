@@ -30,8 +30,9 @@ public static class ApplicationServiceCollectionExtensions
     /// (on Windows, the screen reads <c>VeraInput</c> in config) and <see cref="FindElementService"/> (transient for the default profile, plus a
     /// <see cref="Func{T, TResult}"/> that creates one for any profile name), which saves its screenshots under <c>runs/find</c>,
     /// and <see cref="StepRunner"/> (the same way as Find: the model finds each element), which saves its screenshots under <c>runs/steps</c>.
+    /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs use, also registered for the console app.
     /// </summary>
-    /// <exception cref="VeraConfigurationException">The <c>Llm</c> section or a profile is missing or invalid.</exception>
+    /// <exception cref="VeraConfigurationException">The <c>Llm</c> section or a profile is missing or invalid, or the <c>Files</c> or <c>Safety</c> section is invalid.</exception>
     public static IServiceCollection AddVeraApplication(this IServiceCollection services, IConfiguration config)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -67,6 +68,8 @@ public static class ApplicationServiceCollectionExtensions
         CheckFilesSection(config);
         services.AddVeraFiles(config);
         string[] apiKeyNames = [.. profiles.Select(p => p.ApiKeyName).Where(n => !string.IsNullOrWhiteSpace(n))];
+        var rules = RiskRules.FromConfig(config);
+        services.AddSingleton(rules);
         services.AddTransient<ChatSession>();
         services.AddSingleton<Func<string, ChatSession>>(sp => name => new ChatSession(
             sp.GetRequiredKeyedService<IChatClient>(name),
@@ -92,11 +95,11 @@ public static class ApplicationServiceCollectionExtensions
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
-            trail: sp.GetRequiredService<SecretTrail>()));
+            trail: sp.GetRequiredService<SecretTrail>(), rules: rules));
         services.AddSingleton<Func<string, StepRunner>>(sp => name => new StepRunner(
             sp.GetRequiredService<Func<IAppAdapter>>(), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
-            trail: sp.GetRequiredService<SecretTrail>()));
+            trail: sp.GetRequiredService<SecretTrail>(), rules: rules));
         services.AddSingleton(new StepFileStore("steps"));
         return services;
     }
