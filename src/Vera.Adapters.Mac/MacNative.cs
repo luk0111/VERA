@@ -167,6 +167,9 @@ internal static partial class MacNative
     public static partial long CGEventGetIntegerValueField(IntPtr cgEvent, uint field);
 
     [LibraryImport(CoreGraphicsLibrary)]
+    public static partial double CGEventGetDoubleValueField(IntPtr cgEvent, uint field);
+
+    [LibraryImport(CoreGraphicsLibrary)]
     public static partial ulong CGEventGetFlags(IntPtr cgEvent);
 
     [LibraryImport(CoreGraphicsLibrary)]

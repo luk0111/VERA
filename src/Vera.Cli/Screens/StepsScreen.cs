@@ -621,6 +621,12 @@ internal static class StepsScreen
         RecordedClick c => new ClickStep(Describe(c.Role, c.Name)),
         RecordedType t => new TypeStep(t.Text, Describe(t.Role, t.Name)),
         RecordedPress p => new PressStep(p.Keys),
+        RecordedScroll s => new ScrollStep(
+            Enum.Parse<ScrollDirection>(s.Direction, ignoreCase: true),
+            s.Notches,
+            s.Name.Length == 0 ? "the window" : Describe(s.Role, s.Name)),
+        RecordedDrag d => new DragStep(Describe(d.Role, d.Name), Describe(d.ToRole, d.ToName)),
+        RecordedHover h => new HoverStep(Describe(h.Role, h.Name)),
         _ => throw new ArgumentOutOfRangeException(nameof(action), action, "Not a step."),
     };
 

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 
 namespace Vera.Adapters.Desktop.Tests;
@@ -173,7 +174,213 @@ public sealed class StepRecorderTests
         ]);
     }
 
+    [Fact]
+    public async Task Dragging_one_element_onto_another_is_a_drag()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("TabItem", "Cats"), [(80, 10)] = new FakeElement("TabItem", "Dogs") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(80, 10));
+
+        actions.ShouldBe([new RecordedDrag("TabItem", "Cats", "TabItem", "Dogs")]);
+    }
+
+    [Fact]
+    public async Task A_small_slip_while_clicking_is_still_a_click()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Button", "Go") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(13, 12));
+
+        actions.ShouldBe([new RecordedClick("Button", "Go")]);
+    }
+
+    [Fact]
+    public async Task Dragging_within_the_same_element_is_a_click()
+    {
+        var list = new FakeElement("ListItem", "Cats");
+        var app = new FakeApp { [(10, 10)] = list, [(40, 10)] = list };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(40, 10));
+
+        actions.ShouldBe([new RecordedClick("ListItem", "Cats")]);
+    }
+
+    [Fact]
+    public async Task Selecting_text_in_a_field_with_the_mouse_is_a_click_on_the_field()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Edit", "Search", "cats"), [(80, 10)] = new FakeElement("Button", "Go") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(80, 10));
+
+        actions.ShouldBe([new RecordedClick("Edit", "Search")]);
+    }
+
+    [Fact]
+    public async Task A_drag_that_ends_on_nothing_is_skipped()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "Cats") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(80, 80));
+
+        actions.ShouldHaveSingleItem().ShouldBeOfType<RecordedSkip>().Reason.ShouldContain("drag");
+    }
+
+    [Fact]
+    public async Task Wheel_turns_in_one_place_are_one_scroll()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "Cats") };
+
+        var actions = await RecordAsync(app, Wheel(10, 10, 1), Wheel(11, 10, 1), Wheel(10, 12, 1), Key("esc"));
+
+        actions.ShouldBe([new RecordedScroll("ListItem", "Cats", "down", 3), new RecordedPress("esc")]);
+    }
+
+    [Fact]
+    public async Task A_new_direction_or_place_starts_a_new_scroll()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "Cats"), [(60, 60)] = new FakeElement("Document", "Page") };
+
+        var actions = await RecordAsync(app, Wheel(10, 10, 1), Wheel(10, 10, 1), Wheel(10, 10, -1), Wheel(60, 60, 0, right: 1));
+
+        actions.ShouldBe([
+            new RecordedScroll("ListItem", "Cats", "down", 2),
+            new RecordedScroll("ListItem", "Cats", "up", 1),
+            new RecordedScroll("Document", "Page", "right", 1),
+        ]);
+    }
+
+    [Fact]
+    public async Task Scrolling_over_nothing_nameable_scrolls_the_window()
+    {
+        var actions = await RecordAsync(new FakeApp(), Wheel(10, 10, -1));
+
+        actions.ShouldBe([new RecordedScroll("", "", "up", 1)]);
+    }
+
+    [Fact]
+    public async Task Touchpad_parts_of_a_notch_add_up_and_count_at_least_one()
+    {
+        var parts = Enumerable.Repeat<HookInput>(Wheel(10, 10, 0.25), 8).ToArray();
+
+        (await RecordAsync(new FakeApp(), parts)).ShouldBe([new RecordedScroll("", "", "down", 2)]);
+        (await RecordAsync(new FakeApp(), Wheel(10, 10, 0.1))).ShouldBe([new RecordedScroll("", "", "down", 1)]);
+    }
+
+    [Fact]
+    public async Task A_long_scroll_is_split_at_fifty_notches()
+    {
+        var turns = Enumerable.Repeat<HookInput>(Wheel(10, 10, 1), 60).ToArray();
+
+        var actions = await RecordAsync(new FakeApp(), turns);
+
+        actions.ShouldBe([new RecordedScroll("", "", "down", 50), new RecordedScroll("", "", "down", 10)]);
+    }
+
+    [Fact]
+    public async Task Typing_is_written_before_a_scroll_and_the_field_keeps_going()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Edit", "Search", "", "cats", "cats and dogs") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(10, 10), Wheel(90, 90, 1), Key("enter"));
+
+        actions.ShouldBe([
+            new RecordedClick("Edit", "Search"),
+            new RecordedType("Edit", "Search", "cats"),
+            new RecordedScroll("", "", "down", 1),
+            new RecordedType("Edit", "Search", "cats and dogs"),
+            new RecordedPress("enter"),
+        ]);
+    }
+
+    [Fact]
+    public async Task Resting_on_a_submenu_item_is_a_hover()
+    {
+        var app = new FakeApp
+        {
+            [(10, 10)] = new FakeElement("MenuItem", "Recent") { HasSubmenu = true },
+            [(90, 10)] = new FakeElement("MenuItem", "notes.txt"),
+        };
+
+        var actions = await RecordAsync(app, new MoveInput(10, 10, 0), new MoveInput(50, 10, 600), new ClickInput(90, 10), new ReleaseInput(90, 10));
+
+        actions.ShouldBe([new RecordedHover("MenuItem", "Recent"), new RecordedClick("MenuItem", "notes.txt")]);
+    }
+
+    [Fact]
+    public async Task Passing_over_a_submenu_item_or_resting_on_a_plain_one_is_no_hover()
+    {
+        var app = new FakeApp
+        {
+            [(10, 10)] = new FakeElement("MenuItem", "Recent") { HasSubmenu = true },
+            [(50, 10)] = new FakeElement("MenuItem", "Save"),
+        };
+
+        var actions = await RecordAsync(app, new MoveInput(10, 10, 0), new MoveInput(50, 10, 100), new MoveInput(60, 10, 900), Key("esc"));
+
+        actions.ShouldBe([new RecordedPress("esc")]);
+    }
+
+    [Fact]
+    public async Task Resting_then_clicking_the_same_item_is_only_the_click()
+    {
+        var recent = new FakeElement("MenuItem", "Recent") { HasSubmenu = true };
+        var app = new FakeApp { [(10, 10)] = recent, [(11, 10)] = recent };
+
+        var actions = await RecordAsync(app, new MoveInput(10, 10, 0), new MoveInput(11, 10, 700), new ClickInput(11, 10), new ReleaseInput(11, 10));
+
+        actions.ShouldBe([new RecordedClick("MenuItem", "Recent")]);
+    }
+
+    [Fact]
+    public async Task Resting_on_the_same_item_again_is_written_once_and_a_hover_with_nothing_after_is_dropped()
+    {
+        var recent = new FakeElement("MenuItem", "Recent") { HasSubmenu = true };
+        var app = new FakeApp { [(10, 10)] = recent, [(12, 10)] = recent, [(90, 10)] = new FakeElement("Button", "Go") };
+
+        var once = await RecordAsync(app, new MoveInput(10, 10, 0), new MoveInput(12, 10, 600), new MoveInput(13, 10, 1300), new ClickInput(90, 10));
+        var none = await RecordAsync(app, new MoveInput(10, 10, 0), new MoveInput(12, 10, 600));
+
+        once.ShouldBe([new RecordedHover("MenuItem", "Recent"), new RecordedClick("Button", "Go")]);
+        none.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_click_clears_the_rest_so_no_hover_follows_it()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("MenuItem", "Recent") { HasSubmenu = true } };
+
+        var actions = await RecordAsync(app, new MoveInput(10, 10, 0), new ClickInput(10, 10), new ReleaseInput(10, 10), new MoveInput(30, 10, 900), Key("esc"));
+
+        actions.ShouldBe([new RecordedClick("MenuItem", "Recent"), new RecordedPress("esc")]);
+    }
+
+    [Theory]
+    [InlineData(false, "File")]
+    [InlineData(true, "Close")]
+    public async Task A_click_is_matched_to_what_was_under_the_still_pointer_if_that_read_ended_before_the_press(bool readEndedAfter, string expected)
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("MenuItem", "File") };
+        var channel = Channel.CreateUnbounded<HookInput>();
+        var recording = CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+
+        await channel.Writer.WriteAsync(new MoveInput(10, 10, 0), Ct);
+        await app.LookedAtAsync(10, 10);
+        await Task.Delay(50, Ct);
+
+        // The app opens a menu as the button goes down, so by the time VERA reads the click, something else covers the item.
+        // A read that was still going on at the press may already show that, so it isn't used.
+        var pressed = readEndedAfter ? 1 : Environment.TickCount64;
+        app[(10, 10)] = new FakeElement("Button", "Close");
+        await channel.Writer.WriteAsync(new ClickInput(10, 10, pressed), Ct);
+        await channel.Writer.WriteAsync(new ReleaseInput(10, 10, pressed), Ct);
+        channel.Writer.Complete();
+
+        (await recording).ShouldBe([new RecordedClick(expected == "File" ? "MenuItem" : "Button", expected)]);
+    }
+
     private static KeyInput Key(string key) => new(key, Ctrl: false, Shift: false, Alt: false);
+
+    private static WheelInput Wheel(int x, int y, double down, double right = 0) => new(x, y, down, right);
 
     private static async Task<List<RecordedAction>> RecordAsync(FakeApp app, params HookInput[] inputs)
     {
@@ -184,8 +391,13 @@ public sealed class StepRecorderTests
         }
 
         channel.Writer.Complete();
+        return await CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+    }
+
+    private static async Task<List<RecordedAction>> CollectAsync(IAsyncEnumerable<RecordedAction> recording)
+    {
         var actions = new List<RecordedAction>();
-        await foreach (var action in StepRecording.RecordAsync(channel.Reader, app, Ct))
+        await foreach (var action in recording)
         {
             actions.Add(action);
         }
@@ -204,6 +416,8 @@ public sealed class StepRecorderTests
 
         public bool IsTextArea { get; init; }
 
+        public bool HasSubmenu { get; init; }
+
         public int TextReads { get; private set; }
 
         public string? ReadText() => texts.Length == 0 ? null : texts[Math.Min(TextReads++, texts.Length - 1)];
@@ -211,9 +425,26 @@ public sealed class StepRecorderTests
 
     private sealed class FakeApp : Dictionary<(int X, int Y), FakeElement>, IRecordedElements<FakeElement>
     {
+        private readonly ConcurrentQueue<(int X, int Y)> _reads = new();
+
         public FakeElement? Focused { get; init; }
 
-        public FakeElement? At(int x, int y) => TryGetValue((x, y), out var e) ? e : null;
+        public FakeElement? At(int x, int y)
+        {
+            _reads.Enqueue((x, y));
+            return TryGetValue((x, y), out var e) ? e : null;
+        }
+
+        /// <summary>Waits until the recorder has read the point (it does so on its own once the pointer is still).</summary>
+        public async Task LookedAtAsync(int x, int y)
+        {
+            for (var i = 0; i < 500 && !_reads.Contains((x, y)); i++)
+            {
+                await Task.Delay(10, Ct);
+            }
+
+            _reads.ShouldContain((x, y));
+        }
 
         public FakeElement? FocusedTextField() => Focused;
 
@@ -226,5 +457,7 @@ public sealed class StepRecorderTests
         public bool IsTextArea(FakeElement element) => element.IsTextArea;
 
         public string? Text(FakeElement element) => element.ReadText();
+
+        public bool HasSubmenu(FakeElement element) => element.HasSubmenu;
     }
 }
