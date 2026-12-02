@@ -81,7 +81,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
                         return new StepProposal(text, [], $"\"{line}\" presses something that isn't a key. For a button or link write click, e.g. click {press.Keys}.");
                     }
 
-                    if (step switch { ClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
+                    if (step switch { ClickStep c => c.Target, DoubleClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
                     {
                         return new StepProposal(text, [], $"\"{line}\" would {never}. VERA never does that in steps the AI proposes; write the step yourself if you mean it.");
                     }
@@ -179,6 +179,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     {
         PressStep p => RiskyKeys().IsMatch(p.Keys) || (rules ?? RiskRules.Default).IsRiskyKey(p.Keys),
         ClickStep c => (rules ?? RiskRules.Default).IsRisky(c.Target),
+        DoubleClickStep c => (rules ?? RiskRules.Default).IsRisky(c.Target),
         DragStep => true,
         TypeStep t => SecretPlaceholder.FindNames(t.Text).Count > 0,
         _ => false,

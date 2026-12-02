@@ -12,6 +12,12 @@ public interface IAppAdapter : IAsyncDisposable
     /// <summary>Clicks the element with this id from the latest <see cref="GetScreenStateAsync"/>.</summary>
     Task ClickAsync(int elementId, CancellationToken ct);
 
+    /// <summary>Right-clicks the element, e.g. to open its context menu.</summary>
+    Task RightClickAsync(int elementId, CancellationToken ct);
+
+    /// <summary>Double-clicks the element, e.g. to open a file or select a word.</summary>
+    Task DoubleClickAsync(int elementId, CancellationToken ct);
+
     /// <summary>Types <paramref name="text"/> into the element. The text is already resolved: it contains no secret placeholders.</summary>
     Task TypeAsync(int elementId, string text, CancellationToken ct);
 
