@@ -23,6 +23,7 @@ public static class MacStepRecorder
     private const uint ListenOnly = 1;
     private const uint LeftMouseDown = 1;
     private const uint LeftMouseUp = 2;
+    private const uint RightMouseDown = 3;
     private const uint MouseMoved = 5;
     private const uint LeftMouseDragged = 6;
     private const uint KeyDown = 10;
@@ -238,7 +239,7 @@ public static class MacStepRecorder
             var source = IntPtr.Zero;
             try
             {
-                const ulong mask = (1UL << (int)LeftMouseDown) | (1UL << (int)LeftMouseUp) | (1UL << (int)MouseMoved)
+                const ulong mask = (1UL << (int)LeftMouseDown) | (1UL << (int)LeftMouseUp) | (1UL << (int)RightMouseDown) | (1UL << (int)MouseMoved)
                     | (1UL << (int)LeftMouseDragged) | (1UL << (int)ScrollWheel) | (1UL << (int)KeyDown);
                 _port = MacNative.CGEventTapCreate(SessionEventTap, HeadInsertEventTap, ListenOnly, mask, &OnEvent, GCHandle.ToIntPtr(self));
                 if (_port == IntPtr.Zero)
@@ -314,7 +315,7 @@ public static class MacStepRecorder
                 return;
             }
 
-            if (type is LeftMouseDown or LeftMouseUp or MouseMoved or LeftMouseDragged or ScrollWheel)
+            if (type is LeftMouseDown or LeftMouseUp or RightMouseDown or MouseMoved or LeftMouseDragged or ScrollWheel)
             {
                 var at = MacNative.CGEventGetLocation(cgEvent);
                 var (x, y, now) = ((int)Math.Round(at.First), (int)Math.Round(at.Second), Environment.TickCount64);
@@ -324,6 +325,7 @@ public static class MacStepRecorder
                 {
                     LeftMouseDown => new ClickInput(x, y, now),
                     LeftMouseUp => new ReleaseInput(x, y, now),
+                    RightMouseDown => new RightClickInput(x, y, now),
                     ScrollWheel => new WheelInput(
                         x,
                         y,

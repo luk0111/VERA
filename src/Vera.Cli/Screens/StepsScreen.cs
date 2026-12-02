@@ -619,6 +619,8 @@ internal static class StepsScreen
     private static StepCommand ToStep(RecordedAction action) => action switch
     {
         RecordedClick c => new ClickStep(Describe(c.Role, c.Name)),
+        RecordedRightClick r => new RightClickStep(Describe(r.Role, r.Name)),
+        RecordedDoubleClick d => new DoubleClickStep(Describe(d.Role, d.Name)),
         RecordedType t => new TypeStep(t.Text, Describe(t.Role, t.Name)),
         RecordedPress p => new PressStep(p.Keys),
         RecordedScroll s => new ScrollStep(

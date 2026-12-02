@@ -26,6 +26,12 @@ public sealed record RecordedDrag(string Role, string Name, string ToRole, strin
 /// <summary>The pointer resting on a menu item that opens a submenu, without clicking it.</summary>
 public sealed record RecordedHover(string Role, string Name) : RecordedAction;
 
+/// <summary>A right click on an element, which usually opens its context menu.</summary>
+public sealed record RecordedRightClick(string Role, string Name) : RecordedAction;
+
+/// <summary>Two quick left clicks on the same element.</summary>
+public sealed record RecordedDoubleClick(string Role, string Name) : RecordedAction;
+
 /// <summary>Something the tester did that VERA can't write as a step yet, with the reason to show them.</summary>
 public sealed record RecordedSkip(string Reason) : RecordedAction;
 
@@ -39,6 +45,9 @@ internal sealed record ClickInput(int X, int Y, long Time = 0) : HookInput;
 
 /// <summary>The left button coming up.</summary>
 internal sealed record ReleaseInput(int X, int Y, long Time = 0) : HookInput;
+
+/// <summary>The right button going down.</summary>
+internal sealed record RightClickInput(int X, int Y, long Time = 0) : HookInput;
 
 /// <summary>A wheel turn, in notches (a touchpad gives parts of one). Positive <paramref name="Down"/> scrolls down, positive <paramref name="Right"/> right.</summary>
 internal sealed record WheelInput(int X, int Y, double Down, double Right, long Time = 0) : HookInput;
@@ -96,6 +105,9 @@ internal static partial class StepRecording
     /// <summary>How long the pointer must rest on a menu item for a hover.</summary>
     internal const long RestMilliseconds = 500;
 
+    /// <summary>How soon, after the first press, a second press on the same spot makes a double click.</summary>
+    internal const long DoubleClickMilliseconds = 500;
+
     /// <summary>The most notches one scroll step takes.</summary>
     internal const int MaxNotches = 50;
 
@@ -129,12 +141,17 @@ internal static partial class StepRecording
 
             // Caught up with the tester. Once the pointer is still, look at what is under it, and again now and then while nothing happens:
             // many apps react as the button goes down (a menu opens over the window), before VERA could read what was clicked.
+            // A click held back in case a second one follows is written then too, once that can no longer happen.
             var more = input.WaitToReadAsync(ct).AsTask();
             var wait = StillTime;
             while (await Task.WhenAny(more, Task.Delay(wait, ct)).ConfigureAwait(false) != more)
             {
                 ct.ThrowIfCancellationRequested();
-                recorder.Look();
+                foreach (var action in recorder.Idle())
+                {
+                    yield return action;
+                }
+
                 wait = LookAgain;
             }
 
@@ -197,6 +214,10 @@ internal static partial class StepRecording
         private TElement? _pressed;
         private int _pressX;
         private int _pressY;
+        private long _pressTime;
+
+        // A click done but not written yet: a second press soon after, on the same spot, makes it a double click. Its time is the first press.
+        private (TElement Element, int X, int Y, long Time)? _held;
 
         private Scroll? _scroll;
 
@@ -218,6 +239,7 @@ internal static partial class StepRecording
             _pointer = next switch
             {
                 ClickInput e => (e.X, e.Y),
+                RightClickInput e => (e.X, e.Y),
                 ReleaseInput e => (e.X, e.Y),
                 WheelInput e => (e.X, e.Y),
                 MoveInput e => (e.X, e.Y),
@@ -231,6 +253,9 @@ internal static partial class StepRecording
                     break;
                 case ClickInput down:
                     OnDown(down);
+                    break;
+                case RightClickInput right:
+                    OnRightDown(right);
                     break;
                 case ReleaseInput up:
                     OnUp(up);
@@ -246,14 +271,22 @@ internal static partial class StepRecording
             return _done;
         }
 
-        /// <summary>Reads what is under the pointer now, while the tester isn't doing anything.</summary>
-        public void Look()
+        /// <summary>While the tester isn't doing anything: writes a held click once no second click can follow, and reads what is under the pointer now.</summary>
+        public List<RecordedAction> Idle()
         {
+            _done.Clear();
+            if (_held is { } held && Environment.TickCount64 - held.Time > DoubleClickMilliseconds)
+            {
+                WriteHeld();
+            }
+
             if (_pointer is { } p)
             {
                 var element = elements.At(p.X, p.Y);
                 _seen = (p.X, p.Y, element, Environment.TickCount64);
             }
+
+            return _done;
         }
 
         public List<RecordedAction> End()
@@ -298,10 +331,20 @@ internal static partial class StepRecording
 
         private void OnDown(ClickInput down)
         {
+            var pressed = Under(down.X, down.Y, down.Time);
+            if (_held is { } held && down.Time != 0 && down.Time - held.Time <= DoubleClickMilliseconds
+                && !Far(held.X, held.Y, down.X, down.Y) && pressed is not null && Named(pressed) == Named(held.Element))
+            {
+                // The second press of a double click: its release has nothing more to write.
+                _held = null;
+                Clicked(held.Element, twice: true);
+                (_buttonDown, _pressed) = (true, null);
+                _lastMove = null;
+                return;
+            }
+
             ClickPressed();
             WriteScroll();
-
-            var pressed = Under(down.X, down.Y, down.Time);
             if (_hover is not null && pressed is not null && _hover == Named(pressed))
             {
                 // Clicking the item opens its submenu anyway.
@@ -311,8 +354,26 @@ internal static partial class StepRecording
             WriteTyping();
             WriteHover();
             _field = null;
-            (_buttonDown, _pressed, _pressX, _pressY) = (true, pressed, down.X, down.Y);
+            (_buttonDown, _pressed, _pressX, _pressY, _pressTime) = (true, pressed, down.X, down.Y, down.Time);
             _lastMove = null;
+        }
+
+        private void OnRightDown(RightClickInput right)
+        {
+            ClickPressed();
+            WriteScroll();
+            var element = Under(right.X, right.Y, right.Time);
+            WriteTyping();
+            WriteHover();
+            _field = null;
+            _lastMove = null;
+            if (element is null)
+            {
+                return;
+            }
+
+            var (role, name) = Named(element);
+            Write(string.IsNullOrWhiteSpace(name) ? new RecordedSkip($"Skipped a right click on a {role} with no name.") : new RecordedRightClick(role, name));
         }
 
         private void OnUp(ReleaseInput up)
@@ -332,7 +393,7 @@ internal static partial class StepRecording
             // Dragging inside a text field selects text: that's still a click on the field.
             if (!Far(_pressX, _pressY, up.X, up.Y) || TextRoles.Contains(elements.Role(pressed)))
             {
-                Clicked(pressed);
+                Hold(pressed);
                 return;
             }
 
@@ -346,7 +407,7 @@ internal static partial class StepRecording
             var (toRole, toName) = Named(target);
             if ((toRole, toName) == (role, name))
             {
-                Clicked(pressed);
+                Hold(pressed);
             }
             else if (string.IsNullOrWhiteSpace(name))
             {
@@ -370,6 +431,7 @@ internal static partial class StepRecording
                 return;
             }
 
+            WriteHeld();
             _lastMove = null;
             var (direction, notches) = Math.Abs(wheel.Down) >= Math.Abs(wheel.Right)
                 ? (wheel.Down > 0 ? "down" : "up", Math.Abs(wheel.Down))
@@ -422,23 +484,24 @@ internal static partial class StepRecording
                 return;
             }
 
+            WriteHeld();
             WriteScroll();
             WriteTyping();
             WriteHover();
             _hover = item;
         }
 
-        // The existing click rules: a nameless element is skipped, a password field is never read, a text field is followed for typing.
-        private void Clicked(TElement element)
+        // The click rules, for one click or two: a nameless element is skipped, a password field is never read, a text field is followed for typing.
+        private void Clicked(TElement element, bool twice = false)
         {
             var (role, name) = Named(element);
             if (string.IsNullOrWhiteSpace(name))
             {
-                Write(new RecordedSkip($"Skipped a click on a {role} with no name."));
+                Write(new RecordedSkip($"Skipped a {(twice ? "double click" : "click")} on a {role} with no name."));
                 return;
             }
 
-            Write(new RecordedClick(role, name));
+            Write(twice ? new RecordedDoubleClick(role, name) : new RecordedClick(role, name));
 
             // A password field's text is never read (#30).
             if (elements.IsPassword(element))
@@ -451,8 +514,32 @@ internal static partial class StepRecording
             }
         }
 
+        // A click whose press time is known waits for a second one; without a time it can't be a double click.
+        private void Hold(TElement element)
+        {
+            if (_pressTime == 0)
+            {
+                Clicked(element);
+            }
+            else
+            {
+                _held = (element, _pressX, _pressY, _pressTime);
+            }
+        }
+
+        private void WriteHeld()
+        {
+            if (_held is { } held)
+            {
+                _held = null;
+                Clicked(held.Element);
+            }
+        }
+
+        // A held click first, then a button still down (its release missed), as clicks.
         private void ClickPressed()
         {
+            WriteHeld();
             if (_buttonDown)
             {
                 _buttonDown = false;
