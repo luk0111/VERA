@@ -619,6 +619,8 @@ internal static class StepsScreen
     private static StepCommand ToStep(RecordedAction action) => action switch
     {
         RecordedClick c => new ClickStep(Describe(c.Role, c.Name)),
+        RecordedRightClick r => new RightClickStep(Describe(r.Role, r.Name)),
+        RecordedDoubleClick d => new DoubleClickStep(Describe(d.Role, d.Name)),
         RecordedType t => new TypeStep(t.Text, Describe(t.Role, t.Name)),
         RecordedPress p => new PressStep(p.Keys),
         RecordedScroll s => new ScrollStep(
@@ -864,6 +866,8 @@ internal static class StepsScreen
             .AddColumns("Step", "Example");
         table.AddRow("[teal]find <what>[/]", Markup.Escape("find the search button (shows it, then you choose what to do)"));
         table.AddRow("click <what>", Markup.Escape("click the search button"));
+        table.AddRow("right click <what>", Markup.Escape("right click the file name"));
+        table.AddRow("double click <what>", Markup.Escape("double click the file name"));
         table.AddRow("type \"<text>\" into <what>", Markup.Escape("type \"cats\" into the search box"));
         table.AddRow("press <keys>", Markup.Escape("press enter, press ctrl+s"));
         table.AddRow("scroll <up|down|left|right> <notches> in <what>", Markup.Escape("scroll down 3 in the results list"));

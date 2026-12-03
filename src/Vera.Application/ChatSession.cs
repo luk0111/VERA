@@ -50,6 +50,8 @@ public sealed partial class ChatSession
         A message that is itself an order, like: type "cats" into the search field and press enter, is such a request: propose the steps. Never answer with JSON, code or an action: you don't act in the app, VERA does.
         Only these forms are steps:
         click <what>
+        right click <what>
+        double click <what>
         type "<text>" into <what>
         press <keys>
         scroll <up|down|left|right> <number> in <what>

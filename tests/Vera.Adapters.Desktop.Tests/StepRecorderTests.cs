@@ -361,7 +361,7 @@ public sealed class StepRecorderTests
     {
         var app = new FakeApp { [(10, 10)] = new FakeElement("MenuItem", "File") };
         var channel = Channel.CreateUnbounded<HookInput>();
-        var recording = CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+        var recording = CollectAsync(StepRecording.RecordAsync(channel.Reader, app, ct: Ct));
 
         await channel.Writer.WriteAsync(new MoveInput(10, 10, 0), Ct);
         await app.LookedAtAsync(10, 10);
@@ -378,11 +378,122 @@ public sealed class StepRecorderTests
         (await recording).ShouldBe([new RecordedClick(expected == "File" ? "MenuItem" : "Button", expected)]);
     }
 
+    [Fact]
+    public async Task A_right_click_is_written_before_the_menu_item_clicked_after_it()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Document", "Text editor"), [(50, 10)] = new FakeElement("MenuItem", "Select all") };
+
+        var actions = await RecordAsync(app, new RightClickInput(10, 10, 1000), new ClickInput(50, 10, 2000), new ReleaseInput(50, 10, 2050));
+
+        actions.ShouldBe([new RecordedRightClick("Document", "Text editor"), new RecordedClick("MenuItem", "Select all")]);
+    }
+
+    [Fact]
+    public async Task A_right_click_on_something_with_no_name_is_skipped()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Pane", "") };
+
+        var actions = await RecordAsync(app, new RightClickInput(10, 10));
+
+        actions.ShouldBe([new RecordedSkip("Skipped a right click on a Pane with no name.")]);
+    }
+
+    [Fact]
+    public async Task Two_quick_clicks_on_the_same_spot_are_one_double_click()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "notes.txt"), [(12, 11)] = new FakeElement("ListItem", "notes.txt") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1080), new ClickInput(12, 11, 1250), new ReleaseInput(12, 11, 1320));
+
+        actions.ShouldBe([new RecordedDoubleClick("ListItem", "notes.txt")]);
+    }
+
+    [Theory]
+    [InlineData(10, 1600)] // too slow
+    [InlineData(30, 1200)] // too far apart
+    public async Task Two_clicks_too_slow_or_too_far_apart_stay_two_clicks(int secondX, long secondTime)
+    {
+        var item = new FakeElement("ListItem", "notes.txt");
+        var app = new FakeApp { [(10, 10)] = item, [(30, 10)] = item };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1050), new ClickInput(secondX, 10, secondTime), new ReleaseInput(secondX, 10, secondTime + 50));
+
+        actions.ShouldBe([new RecordedClick("ListItem", "notes.txt"), new RecordedClick("ListItem", "notes.txt")]);
+    }
+
+    [Fact]
+    public async Task Two_quick_clicks_on_different_elements_or_with_unknown_times_stay_two_clicks()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Button", "A"), [(12, 10)] = new FakeElement("Button", "B") };
+
+        var apart = await RecordAsync(app, new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1050), new ClickInput(12, 10, 1100), new ReleaseInput(12, 10, 1150));
+        var unknown = await RecordAsync(app, new ClickInput(10, 10), new ReleaseInput(10, 10), new ClickInput(10, 10), new ReleaseInput(10, 10));
+
+        apart.ShouldBe([new RecordedClick("Button", "A"), new RecordedClick("Button", "B")]);
+        unknown.ShouldBe([new RecordedClick("Button", "A"), new RecordedClick("Button", "A")]);
+    }
+
+    [Fact]
+    public async Task A_slower_double_click_speed_set_on_the_system_is_followed()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "notes.txt") };
+        HookInput[] slowPair = [new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1100), new ClickInput(10, 10, 1700), new ReleaseInput(10, 10, 1800)];
+
+        (await RecordAsync(app, slowPair)).ShouldBe([new RecordedClick("ListItem", "notes.txt"), new RecordedClick("ListItem", "notes.txt")]);
+        (await RecordAsync(app, 900, slowPair)).ShouldBe([new RecordedDoubleClick("ListItem", "notes.txt")]);
+    }
+
+    [Fact]
+    public async Task A_click_held_for_a_second_one_still_comes_before_what_follows_it()
+    {
+        var search = new FakeElement("Edit", "Search", "cats", "cats dogs");
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Button", "Go"), [(50, 10)] = search };
+
+        var actions = await RecordAsync(
+            app,
+            new ClickInput(10, 10, 1000),
+            new ReleaseInput(10, 10, 1050),
+            Key("f5"),
+            new ClickInput(50, 10, 2000),
+            new ReleaseInput(50, 10, 2050),
+            new ClickInput(50, 10, 2200),
+            new ReleaseInput(50, 10, 2250),
+            Key("enter"));
+
+        actions.ShouldBe([
+            new RecordedClick("Button", "Go"),
+            new RecordedPress("f5"),
+            new RecordedDoubleClick("Edit", "Search"),
+            new RecordedType("Edit", "Search", "cats dogs"),
+            new RecordedPress("enter"),
+        ]);
+    }
+
+    [Fact]
+    public async Task A_held_click_is_written_while_nothing_happens_once_no_second_click_can_follow()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Button", "Go") };
+        var channel = Channel.CreateUnbounded<HookInput>();
+        await using var recording = StepRecording.RecordAsync(channel.Reader, app, ct: Ct).GetAsyncEnumerator(Ct);
+
+        var now = Environment.TickCount64;
+        await channel.Writer.WriteAsync(new ClickInput(10, 10, now), Ct);
+        await channel.Writer.WriteAsync(new ReleaseInput(10, 10, now + 50), Ct);
+
+        (await recording.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct)).ShouldBeTrue();
+        recording.Current.ShouldBe(new RecordedClick("Button", "Go"));
+        channel.Writer.Complete();
+        (await recording.MoveNextAsync()).ShouldBeFalse();
+    }
+
     private static KeyInput Key(string key) => new(key, Ctrl: false, Shift: false, Alt: false);
 
     private static WheelInput Wheel(int x, int y, double down, double right = 0) => new(x, y, down, right);
 
-    private static async Task<List<RecordedAction>> RecordAsync(FakeApp app, params HookInput[] inputs)
+    private static Task<List<RecordedAction>> RecordAsync(FakeApp app, params HookInput[] inputs) =>
+        RecordAsync(app, StepRecording.DoubleClickMilliseconds, inputs);
+
+    private static async Task<List<RecordedAction>> RecordAsync(FakeApp app, long doubleClick, params HookInput[] inputs)
     {
         var channel = Channel.CreateUnbounded<HookInput>();
         foreach (var input in inputs)
@@ -391,7 +502,7 @@ public sealed class StepRecorderTests
         }
 
         channel.Writer.Complete();
-        return await CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+        return await CollectAsync(StepRecording.RecordAsync(channel.Reader, app, doubleClick, Ct));
     }
 
     private static async Task<List<RecordedAction>> CollectAsync(IAsyncEnumerable<RecordedAction> recording)

@@ -23,6 +23,7 @@ public static class StepRecorder
     private const nuint WmMouseMove = 0x0200;
     private const nuint WmLButtonDown = 0x0201;
     private const nuint WmLButtonUp = 0x0202;
+    private const nuint WmRButtonDown = 0x0204;
     private const nuint WmMouseWheel = 0x020A;
     private const nuint WmMouseHWheel = 0x020E;
     private const int WheelNotch = 120;
@@ -45,7 +46,7 @@ public static class StepRecorder
         using var automation = new UIA3Automation();
 
         // The channel ends when the hooks stop, after the events already noted.
-        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), CancellationToken.None).ConfigureAwait(false))
+        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), PInvoke.GetDoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
         {
             yield return action;
         }
@@ -256,6 +257,7 @@ public static class StepRecorder
                     {
                         WmLButtonDown => new ClickInput(x, y, now),
                         WmLButtonUp => new ReleaseInput(x, y, now),
+                        WmRButtonDown => new RightClickInput(x, y, now),
                         WmMouseMove => new MoveInput(x, y, now),
                         WmMouseWheel => new WheelInput(x, y, Down: -turn, Right: 0, now),
                         WmMouseHWheel => new WheelInput(x, y, Down: 0, Right: turn, now),

@@ -88,13 +88,23 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
     /// <summary>Clicks the centre of the element's visible part, after bringing the window to the front.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The id is not an element of the latest reading.</exception>
     /// <exception cref="InvalidOperationException">No reading yet, or the window is gone, minimized or moved, or the screen can't be controlled.</exception>
-    public async Task ClickAsync(int elementId, CancellationToken ct)
+    public Task ClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Left, 1, ct);
+
+    /// <summary>Like <see cref="ClickAsync(int, CancellationToken)"/>, with the right button.</summary>
+    /// <inheritdoc cref="ClickAsync(int, CancellationToken)" path="/exception"/>
+    public Task RightClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Right, 1, ct);
+
+    /// <summary>Like <see cref="ClickAsync(int, CancellationToken)"/>, twice.</summary>
+    /// <inheritdoc cref="ClickAsync(int, CancellationToken)" path="/exception"/>
+    public Task DoubleClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Left, 2, ct);
+
+    private async Task ClickAsync(int elementId, MouseButton button, int clicks, CancellationToken ct)
     {
         var (state, window) = LatestReading();
         var point = PointOf(state, window, elementId);
 
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
-        await ActAsync(() => screen.ClickAsync(point.X, point.Y, ct: ct)).ConfigureAwait(false);
+        await ActAsync(() => screen.ClickAsync(point.X, point.Y, button, clicks, ct)).ConfigureAwait(false);
     }
 
     /// <summary>Scrolls the wheel over the centre of the element's visible part, after bringing the window to the front.</summary>
