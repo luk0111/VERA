@@ -26,11 +26,17 @@ public sealed class FoundStepTests
     [Theory]
     [InlineData("", false)]
     [InlineData("Delete", true)]
-    [InlineData("First line\nSecond line", false)]
     public void When_the_name_does_not_point_at_one_element_the_testers_words_are_used(string name, bool sameNameElsewhere)
     {
         FoundStep.Click(Found("Button", name, sameNameElsewhere), "the delete button of the second file").ShouldNotBeNull().ToString()
             .ShouldBe("click the delete button of the second file");
+    }
+
+    [Fact]
+    public void A_name_on_two_lines_is_written_with_backslash_n_so_the_step_stays_one_line()
+    {
+        FoundStep.Click(Found("Button", "First line\nSecond line"), "the button").ShouldNotBeNull().ToString()
+            .ShouldBe("click button \"First line\\nSecond line\"");
     }
 
     [Fact]

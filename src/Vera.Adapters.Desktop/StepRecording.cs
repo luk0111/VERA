@@ -172,7 +172,7 @@ internal static partial class StepRecording
         key is "a" or "c" or "v" or "x" or "z" or "y" or "left" or "right" or "up" or "down" or "home" or "end" or "backspace" or "delete";
 
     // The field's text, as a step if it changed since VERA last looked.
-    private static RecordedAction? Typed<TElement>(IRecordedElements<TElement> elements, TElement? field, ref string? lastText)
+    private static RecordedType? Typed<TElement>(IRecordedElements<TElement> elements, TElement? field, ref string? lastText)
         where TElement : class
     {
         if (field is null || elements.Text(field) is not { } text || text == lastText)
@@ -181,9 +181,9 @@ internal static partial class StepRecording
         }
 
         lastText = text;
+
+        // Lines end in \n whatever the app uses (Windows' text areas give \r): typing \n presses Enter.
         var (role, name) = (elements.Role(field), OneLine(elements.Name(field)));
-        return text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal)
-            ? new RecordedSkip($"Skipped typing into {role} \"{name}\": text with several lines can't be a step yet.")
-            : new RecordedType(role, name, text);
+        return new RecordedType(role, name, text.ReplaceLineEndings("\n"));
     }
 }
