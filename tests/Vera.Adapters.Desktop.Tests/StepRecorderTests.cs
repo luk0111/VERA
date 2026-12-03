@@ -143,15 +143,16 @@ public sealed class StepRecorderTests
         actions.ShouldHaveSingleItem().ShouldBeOfType<RecordedSkip>().Reason.ShouldContain("no name");
     }
 
-    [Fact]
-    public async Task Text_with_several_lines_is_skipped()
+    [Theory]
+    [InlineData("a\rb\rc")] // Windows' rich text areas, such as Notepad's page
+    [InlineData("a\r\nb\nc")]
+    public async Task Text_with_several_lines_is_written_with_n_line_breaks(string typed)
     {
-        var app = new FakeApp { [(10, 10)] = new FakeElement("Document", "Text editor", "", "a\r\nb") { IsTextArea = true } };
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Document", "Text editor", "", typed) { IsTextArea = true } };
 
         var actions = await RecordAsync(app, new ClickInput(10, 10), Key("esc"));
 
-        actions.Select(a => a.GetType()).ShouldBe([typeof(RecordedClick), typeof(RecordedSkip), typeof(RecordedPress)]);
-        ((RecordedSkip)actions[1]).Reason.ShouldContain("several lines");
+        actions.ShouldBe([new RecordedClick("Document", "Text editor"), new RecordedType("Document", "Text editor", "a\nb\nc"), new RecordedPress("esc")]);
     }
 
     [Fact]

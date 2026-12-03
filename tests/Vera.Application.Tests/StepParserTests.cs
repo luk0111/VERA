@@ -192,6 +192,8 @@ public sealed class StepParserTests
     [Theory]
     [InlineData("click the search button")]
     [InlineData("type \"say \\\"hi\\\"\" into the note")]
+    [InlineData("type \"Dear Ana,\\nThanks!\" into the message")]
+    [InlineData("type \"C:\\\\new\" into the file name box")]
     [InlineData("press ctrl+s")]
     [InlineData("expect the results list")]
     [InlineData("expect the next link contains \"2\"")]
@@ -202,6 +204,17 @@ public sealed class StepParserTests
     [InlineData("hover over the help icon")]
     public void A_step_is_shown_back_as_it_can_be_written(string line) =>
         StepParser.Parse(StepParser.Parse(line)!.ToString()).ShouldBe(StepParser.Parse(line));
+
+    [Fact]
+    public void Backslash_n_in_quotes_is_a_new_line_and_a_doubled_backslash_is_one()
+    {
+        StepParser.Parse("type \"Dear Ana,\\nThanks!\" into the message").ShouldBe(new TypeStep("Dear Ana,\nThanks!", "the message"));
+        StepParser.Parse("type \"C:\\\\new\" into the file name box").ShouldBe(new TypeStep("C:\\new", "the file name box"));
+    }
+
+    [Fact]
+    public void Any_line_break_in_typed_text_is_written_as_backslash_n_so_the_step_stays_one_line() =>
+        new TypeStep("a\rb\r\nc\\new", "the page").ToString().ShouldBe("type \"a\\nb\\nc\\\\new\" into the page");
 
     [Theory]
     [InlineData("open the search box", "Unknown command \"open\". A step starts with click, type, press, scroll, drag, hover or expect.")]

@@ -5,7 +5,7 @@ namespace Vera.Application;
 
 /// <summary>
 /// Reads one line of a chain into a <see cref="StepCommand"/>. The first word is the command (any case); elements are described in plain words,
-/// and text to type or check goes in double quotes, with <c>\"</c> for a quote and <c>\\</c> for a backslash inside. Commands:
+/// and text to type or check goes in double quotes, with <c>\"</c> for a quote, <c>\\</c> for a backslash and <c>\n</c> for a new line inside. Commands:
 /// <c>click the search button</c>, <c>type "cats" into the search box</c>, <c>press enter</c>,
 /// <c>scroll down 3 in the results list</c>, <c>scroll down until the orange cat</c>, <c>drag the report file to the Documents folder</c>, <c>hover over the help icon</c>,
 /// <c>expect the results list</c>, <c>expect no results list</c>, <c>expect the search box contains "cats"</c>, <c>expect title contains "cats"</c>.
@@ -259,9 +259,11 @@ public static partial class StepParser
         var i = start + 1;
         for (; i < text.Length && text[i] != '"'; i++)
         {
-            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '"' or '\\')
+            if (text[i] == '\\' && i + 1 < text.Length && text[i + 1] is '"' or '\\' or 'n')
             {
                 i++;
+                value.Append(text[i] == 'n' ? '\n' : text[i]);
+                continue;
             }
 
             value.Append(text[i]);
