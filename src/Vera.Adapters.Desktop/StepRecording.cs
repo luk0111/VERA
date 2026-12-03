@@ -105,7 +105,7 @@ internal static partial class StepRecording
     /// <summary>How long the pointer must rest on a menu item for a hover.</summary>
     internal const long RestMilliseconds = 500;
 
-    /// <summary>How soon, after the first press, a second press on the same spot makes a double click.</summary>
+    /// <summary>How soon, after the first press, a second press on the same spot makes a double click, unless the system says otherwise (its default on Windows and macOS).</summary>
     internal const long DoubleClickMilliseconds = 500;
 
     /// <summary>The most notches one scroll step takes.</summary>
@@ -120,13 +120,15 @@ internal static partial class StepRecording
     private static readonly HashSet<string> TextRoles = new(StringComparer.Ordinal) { "Edit", "Document", "ComboBox" };
 
     /// <summary>Reads the hook's events until the channel ends, then still gives what was left open, such as the text of the field the tester was typing in.</summary>
+    /// <param name="doubleClick">The double-click speed set on the system, in milliseconds.</param>
     public static async IAsyncEnumerable<RecordedAction> RecordAsync<TElement>(
         ChannelReader<HookInput> input,
         IRecordedElements<TElement> elements,
+        long doubleClick = DoubleClickMilliseconds,
         [EnumeratorCancellation] CancellationToken ct = default)
         where TElement : class
     {
-        var recorder = new Recorder<TElement>(elements);
+        var recorder = new Recorder<TElement>(elements, doubleClick);
         while (true)
         {
             if (input.TryRead(out var next))
@@ -200,7 +202,7 @@ internal static partial class StepRecording
     /// What is still open between events: the field being typed in, a pressed button, wheel turns being added up, a hover not written yet.
     /// Each event gives the actions it completes, in the order the tester did them.
     /// </summary>
-    private sealed class Recorder<TElement>(IRecordedElements<TElement> elements)
+    private sealed class Recorder<TElement>(IRecordedElements<TElement> elements, long doubleClick)
         where TElement : class
     {
         private readonly List<RecordedAction> _done = [];
@@ -216,7 +218,7 @@ internal static partial class StepRecording
         private int _pressY;
         private long _pressTime;
 
-        // A click done but not written yet: a second press soon after, on the same spot, makes it a double click. Its time is the first press.
+        // A click done but not written yet: a second press soon after (the system's double-click speed), on the same spot, makes it a double click. Its time is the first press.
         private (TElement Element, int X, int Y, long Time)? _held;
 
         private Scroll? _scroll;
@@ -275,7 +277,7 @@ internal static partial class StepRecording
         public List<RecordedAction> Idle()
         {
             _done.Clear();
-            if (_held is { } held && Environment.TickCount64 - held.Time > DoubleClickMilliseconds)
+            if (_held is { } held && Environment.TickCount64 - held.Time > doubleClick)
             {
                 WriteHeld();
             }
@@ -332,7 +334,7 @@ internal static partial class StepRecording
         private void OnDown(ClickInput down)
         {
             var pressed = Under(down.X, down.Y, down.Time);
-            if (_held is { } held && down.Time != 0 && down.Time - held.Time <= DoubleClickMilliseconds
+            if (_held is { } held && down.Time != 0 && down.Time - held.Time <= doubleClick
                 && !Far(held.X, held.Y, down.X, down.Y) && pressed is not null && Named(pressed) == Named(held.Element))
             {
                 // The second press of a double click: its release has nothing more to write.

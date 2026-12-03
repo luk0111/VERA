@@ -17,6 +17,7 @@ internal static partial class MacNative
     private const string ApplicationServicesLibrary = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string CoreGraphicsLibrary = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     private const int NumberSInt64 = 4;
+    private const int NumberDouble = 13;
 
     private static readonly ConcurrentDictionary<string, IntPtr> Keys = new(StringComparer.Ordinal);
 
@@ -59,6 +60,25 @@ internal static partial class MacNative
 
     public static long? ReadNumber(IntPtr value) =>
         value != IntPtr.Zero && CFGetTypeID(value) == CFNumberGetTypeID() && CFNumberGetValue(value, NumberSInt64, out var number) ? number : null;
+
+    /// <summary>A number from the tester's global settings (<c>defaults read -g</c>), or null when it isn't set.</summary>
+    public static double? ReadGlobalDouble(string key)
+    {
+        var library = NativeLibrary.Load(CoreFoundationLibrary);
+        var anyApplication = Marshal.ReadIntPtr(NativeLibrary.GetExport(library, "kCFPreferencesAnyApplication"));
+        var value = CFPreferencesCopyAppValue(Key(key), anyApplication);
+        try
+        {
+            return value != IntPtr.Zero && CFGetTypeID(value) == CFNumberGetTypeID() && CFNumberGetDouble(value, NumberDouble, out var number) ? number : null;
+        }
+        finally
+        {
+            if (value != IntPtr.Zero)
+            {
+                CFRelease(value);
+            }
+        }
+    }
 
     public static bool? ReadBool(IntPtr value) =>
         value != IntPtr.Zero && CFGetTypeID(value) == CFBooleanGetTypeID() ? CFBooleanGetValue(value) : null;
@@ -242,6 +262,13 @@ internal static partial class MacNative
     [LibraryImport(CoreFoundationLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static partial bool CFNumberGetValue(IntPtr number, int type, out long value);
+
+    [LibraryImport(CoreFoundationLibrary, EntryPoint = "CFNumberGetValue")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool CFNumberGetDouble(IntPtr number, int type, out double value);
+
+    [LibraryImport(CoreFoundationLibrary)]
+    private static partial IntPtr CFPreferencesCopyAppValue(IntPtr key, IntPtr applicationId);
 
     [LibraryImport(CoreFoundationLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]

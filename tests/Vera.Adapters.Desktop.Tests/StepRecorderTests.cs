@@ -361,7 +361,7 @@ public sealed class StepRecorderTests
     {
         var app = new FakeApp { [(10, 10)] = new FakeElement("MenuItem", "File") };
         var channel = Channel.CreateUnbounded<HookInput>();
-        var recording = CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+        var recording = CollectAsync(StepRecording.RecordAsync(channel.Reader, app, ct: Ct));
 
         await channel.Writer.WriteAsync(new MoveInput(10, 10, 0), Ct);
         await app.LookedAtAsync(10, 10);
@@ -434,6 +434,16 @@ public sealed class StepRecorderTests
     }
 
     [Fact]
+    public async Task A_slower_double_click_speed_set_on_the_system_is_followed()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "notes.txt") };
+        HookInput[] slowPair = [new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1100), new ClickInput(10, 10, 1700), new ReleaseInput(10, 10, 1800)];
+
+        (await RecordAsync(app, slowPair)).ShouldBe([new RecordedClick("ListItem", "notes.txt"), new RecordedClick("ListItem", "notes.txt")]);
+        (await RecordAsync(app, 900, slowPair)).ShouldBe([new RecordedDoubleClick("ListItem", "notes.txt")]);
+    }
+
+    [Fact]
     public async Task A_click_held_for_a_second_one_still_comes_before_what_follows_it()
     {
         var search = new FakeElement("Edit", "Search", "cats", "cats dogs");
@@ -464,7 +474,7 @@ public sealed class StepRecorderTests
     {
         var app = new FakeApp { [(10, 10)] = new FakeElement("Button", "Go") };
         var channel = Channel.CreateUnbounded<HookInput>();
-        await using var recording = StepRecording.RecordAsync(channel.Reader, app, Ct).GetAsyncEnumerator(Ct);
+        await using var recording = StepRecording.RecordAsync(channel.Reader, app, ct: Ct).GetAsyncEnumerator(Ct);
 
         var now = Environment.TickCount64;
         await channel.Writer.WriteAsync(new ClickInput(10, 10, now), Ct);
@@ -480,7 +490,10 @@ public sealed class StepRecorderTests
 
     private static WheelInput Wheel(int x, int y, double down, double right = 0) => new(x, y, down, right);
 
-    private static async Task<List<RecordedAction>> RecordAsync(FakeApp app, params HookInput[] inputs)
+    private static Task<List<RecordedAction>> RecordAsync(FakeApp app, params HookInput[] inputs) =>
+        RecordAsync(app, StepRecording.DoubleClickMilliseconds, inputs);
+
+    private static async Task<List<RecordedAction>> RecordAsync(FakeApp app, long doubleClick, params HookInput[] inputs)
     {
         var channel = Channel.CreateUnbounded<HookInput>();
         foreach (var input in inputs)
@@ -489,7 +502,7 @@ public sealed class StepRecorderTests
         }
 
         channel.Writer.Complete();
-        return await CollectAsync(StepRecording.RecordAsync(channel.Reader, app, Ct));
+        return await CollectAsync(StepRecording.RecordAsync(channel.Reader, app, doubleClick, Ct));
     }
 
     private static async Task<List<RecordedAction>> CollectAsync(IAsyncEnumerable<RecordedAction> recording)

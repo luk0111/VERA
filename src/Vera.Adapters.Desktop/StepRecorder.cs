@@ -46,7 +46,7 @@ public static class StepRecorder
         using var automation = new UIA3Automation();
 
         // The channel ends when the hooks stop, after the events already noted.
-        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), CancellationToken.None).ConfigureAwait(false))
+        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), PInvoke.GetDoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
         {
             yield return action;
         }
