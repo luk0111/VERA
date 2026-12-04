@@ -582,10 +582,10 @@ internal static partial class StepRecording
             }
 
             _fieldText = text;
+
+            // Lines end in \n whatever the app uses (Windows' text areas give \r): typing \n presses Enter.
             var (role, name) = Named(_field);
-            Write(text.Contains('\n', StringComparison.Ordinal) || text.Contains('\r', StringComparison.Ordinal)
-                ? new RecordedSkip($"Skipped typing into {role} \"{name}\": text with several lines can't be a step yet.")
-                : new RecordedType(role, name, text));
+            Write(new RecordedType(role, name, text.ReplaceLineEndings("\n")));
         }
 
         private void Write(RecordedAction action)

@@ -7,8 +7,11 @@ namespace Vera.Application;
 /// </summary>
 public abstract record StepCommand
 {
-    /// <summary>Quotes text the way a step writes it: <c>"</c> and <c>\</c> inside get a backslash.</summary>
-    internal static string Quote(string text) => "\"" + text.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+    /// <summary>Quotes text the way a step writes it: <c>"</c> and <c>\</c> inside get a backslash, and a line break (any kind) is <c>\n</c>, so the step stays one line.</summary>
+    internal static string Quote(string text) => "\"" + text
+        .Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("\"", "\\\"", StringComparison.Ordinal)
+        .ReplaceLineEndings("\\n") + "\"";
 }
 
 /// <summary>Click the element the description means, e.g. <c>the search button</c>.</summary>
