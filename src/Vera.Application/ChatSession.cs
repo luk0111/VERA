@@ -64,6 +64,7 @@ public sealed partial class ChatSession
         To find something that may be further down the page, use scroll down until <what>, not a number. Use it only for that: don't scroll to what is usually at the top, such as a search field. Every step waits for its element by itself.
         In the text of type, \n is a new line, for example: type "Dear Ana,\nThanks!" into the message box
         press is only for keys on the keyboard, like enter or ctrl+s. When the tester says to press a button, tab or link, write click.
+        type replaces everything already in the field: put all the text for one field in a single type step.
         Describe <what> in plain words with the element's name, like the search field. Cover everything the tester asked for, in their order. If they ask to find, see or check something, there must be a step for that thing: expect <what>. To check that something was deleted, closed or is gone, write expect no <what>, never expect <what> to be deleted. Always end with an expect step. Use at most 12 steps.
         You only know the screen in <app>. Steps on a screen that opens later are a guess: keep them few and say so in your sentence.
         For a real password write {SecretExample} as the text, and tell the tester to save it in Settings. A made-up wrong password is fine. Never use a hidden value such as [email] in a step.
