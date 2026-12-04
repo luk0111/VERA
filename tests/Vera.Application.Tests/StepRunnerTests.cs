@@ -360,6 +360,46 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Right_and_double_click_steps_use_their_own_click()
+    {
+        var result = await RunAsync("right click the search button", "double click the search button");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await _adapter.Received(1).RightClickAsync(2, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).DoubleClickAsync(2, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        result.Steps.Select(s => s.Message).ShouldBe(["right-clicked button \"Search\" (element 2)", "double-clicked button \"Search\" (element 2)"]);
+    }
+
+    [Fact]
+    public async Task A_risky_double_click_is_asked_first_but_a_right_click_only_opens_a_menu()
+    {
+        var asked = new List<string>();
+
+        var result = await RunAsync(["right click the delete button", "double click the delete button"], what => { asked.Add(what); return Task.FromResult(false); });
+
+        asked.ShouldBe(["double click button \"Delete account\""]);
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        await _adapter.Received(1).RightClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().DoubleClickAsync(default, Ct);
+    }
+
+    [Fact]
+    public async Task After_asking_a_menu_opened_by_a_right_click_is_opened_again_the_same_way()
+    {
+        var menuOpen = false;
+        MenuOpens(() => menuOpen, open => menuOpen = open);
+        _adapter.RightClickAsync(5, Arg.Any<CancellationToken>()).Returns(_ => { menuOpen = true; return Task.CompletedTask; });
+
+        var result = await RunAsync(["right click the more button", "click delete note"], _ => { menuOpen = false; return Task.FromResult(true); });
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        await _adapter.Received(2).RightClickAsync(5, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(5, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(6, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task A_secret_is_typed_but_never_shown()
     {
         _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");

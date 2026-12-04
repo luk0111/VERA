@@ -101,6 +101,8 @@ internal sealed class StepStatusLine : IDisposable
         (StepPhase.Waiting, ExpectGoneStep) => "Waiting for it to go…",
         (StepPhase.Waiting, _) => "Waiting for the app…",
         (_, ClickStep) => "Clicking…",
+        (_, RightClickStep) => "Right-clicking…",
+        (_, DoubleClickStep) => "Double-clicking…",
         (_, TypeStep) => "Typing…",
         (_, PressStep press) => $"Pressing {press.Keys}…",
         (_, ScrollStep or ScrollUntilStep) => "Scrolling…",
@@ -112,6 +114,8 @@ internal sealed class StepStatusLine : IDisposable
     private static string Target(StepCommand step) => step switch
     {
         ClickStep s => s.Target,
+        RightClickStep s => s.Target,
+        DoubleClickStep s => s.Target,
         TypeStep s => s.Target,
         ScrollStep s => s.Target,
         ScrollUntilStep s => s.Target,

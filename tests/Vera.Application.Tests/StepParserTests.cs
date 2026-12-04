@@ -176,6 +176,14 @@ public sealed class StepParserTests
         StepParser.Parse(line).ShouldBe(new DragStep(source, destination));
 
     [Theory]
+    [InlineData("right click the file name", true, "the file name")]
+    [InlineData("Right-Click on the file name", true, "the file name")]
+    [InlineData("double click \"report.txt\"", false, "report.txt")]
+    [InlineData("double-click the word", false, "the word")]
+    public void Right_and_double_clicks_take_the_element_after_click(string line, bool right, string target) =>
+        StepParser.Parse(line).ShouldBe(right ? new RightClickStep(target) : new DoubleClickStep(target));
+
+    [Theory]
     [InlineData("hover over the help icon", "the help icon")]
     [InlineData("Hover Over \"Recent\"", "Recent")]
     public void A_hover_step_needs_over(string line, string target) =>
@@ -202,6 +210,8 @@ public sealed class StepParserTests
     [InlineData("drag the Go to button to the toolbar")]
     [InlineData("drag the file to \"the Go to button\"")]
     [InlineData("hover over the help icon")]
+    [InlineData("right click the file name")]
+    [InlineData("double click \"report.txt\"")]
     public void A_step_is_shown_back_as_it_can_be_written(string line) =>
         StepParser.Parse(StepParser.Parse(line)!.ToString()).ShouldBe(StepParser.Parse(line));
 
@@ -217,8 +227,11 @@ public sealed class StepParserTests
         new TypeStep("a\rb\r\nc\\new", "the page").ToString().ShouldBe("type \"a\\nb\\nc\\\\new\" into the page");
 
     [Theory]
-    [InlineData("open the search box", "Unknown command \"open\". A step starts with click, type, press, scroll, drag, hover or expect.")]
-    [InlineData("\"Search\"", "A step starts with click, type, press, scroll, drag, hover or expect.")]
+    [InlineData("open the search box", "Unknown command \"open\". A step starts with click, right click, double click, type, press, scroll, drag, hover or expect.")]
+    [InlineData("\"Search\"", "A step starts with click, right click, double click, type, press, scroll, drag, hover or expect.")]
+    [InlineData("right the file name", "Write right click and the element, e.g. right click the file name.")]
+    [InlineData("double click", "Say what to double click, e.g. double click the file name.")]
+    [InlineData("right-click \"\"", "Say what to right click, e.g. right click the file name.")]
     [InlineData("scroll down in the list", "Write scroll, a direction (up, down, left or right), how many notches, then \"in\" and the element, e.g. scroll down 3 in the results list.")]
     [InlineData("scroll 3 in the list", "Write scroll, a direction (up, down, left or right), how many notches, then \"in\" and the element, e.g. scroll down 3 in the results list.")]
     [InlineData("scroll down 3", "Write scroll, a direction (up, down, left or right), how many notches, then \"in\" and the element, e.g. scroll down 3 in the results list.")]
