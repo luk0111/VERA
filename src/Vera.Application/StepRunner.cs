@@ -99,10 +99,10 @@ public sealed class StepRunner(
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
                     ct.ThrowIfCancellationRequested();
 
-                    // What may have opened a menu: the last click or hover. Looking changes nothing; anything else does.
+                    // What may have opened a menu: the last click, right click or hover. Looking changes nothing; anything else does.
                     opener = steps[i] switch
                     {
-                        ClickStep or HoverStep => run,
+                        ClickStep or RightClickStep or HoverStep => run,
                         ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep => opener,
                         _ => null,
                     };
@@ -302,6 +302,29 @@ public sealed class StepRunner(
                     return (StepOutcome.Done,
                         $"dragged {ElementFinder.Describe(dragged)} (element {dragged.Id}) to {ElementFinder.Describe(drop)} (element {drop.Id})");
 
+                // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
+                case RightClickStep rightClick:
+                    var clicked = await FoundAsync(rightClick.Target).ConfigureAwait(false);
+                    Tell(StepPhase.Acting);
+                    await adapter.RightClickAsync(clicked.Id, ct).ConfigureAwait(false);
+                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    return (StepOutcome.Done, $"right-clicked {ElementFinder.Describe(clicked)} (element {clicked.Id})");
+
+                // A double click acts like a click, so it's checked the same way.
+                case DoubleClickStep twice:
+                    var target = await UsableAsync(twice.Target).ConfigureAwait(false);
+                    NeverDo(target);
+                    if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
+                    {
+                        await AskAsync($"double click {ElementFinder.Describe(target)}", $"double-clicking {ElementFinder.Describe(target)}").ConfigureAwait(false);
+                        target = await AfterAskingAsync(target).ConfigureAwait(false);
+                    }
+
+                    Tell(StepPhase.Acting);
+                    await adapter.DoubleClickAsync(target.Id, ct).ConfigureAwait(false);
+                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
+
                 case HoverStep hover:
                     var hovered = await FoundAsync(hover.Target).ConfigureAwait(false);
                     Tell(StepPhase.Acting);
@@ -399,6 +422,10 @@ public sealed class StepRunner(
                 if (opener.Step is HoverStep)
                 {
                     await adapter.HoverAsync(again.Id, ct).ConfigureAwait(false);
+                }
+                else if (opener.Step is RightClickStep)
+                {
+                    await adapter.RightClickAsync(again.Id, ct).ConfigureAwait(false);
                 }
                 else
                 {

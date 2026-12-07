@@ -6,7 +6,7 @@ namespace Vera.Application;
 /// <summary>
 /// Reads one line of a chain into a <see cref="StepCommand"/>. The first word is the command (any case); elements are described in plain words,
 /// and text to type or check goes in double quotes, with <c>\"</c> for a quote, <c>\\</c> for a backslash and <c>\n</c> for a new line inside. Commands:
-/// <c>click the search button</c>, <c>type "cats" into the search box</c>, <c>press enter</c>,
+/// <c>click the search button</c>, <c>right click the file name</c>, <c>double click the file name</c>, <c>type "cats" into the search box</c>, <c>press enter</c>,
 /// <c>scroll down 3 in the results list</c>, <c>scroll down until the orange cat</c>, <c>drag the report file to the Documents folder</c>, <c>hover over the help icon</c>,
 /// <c>expect the results list</c>, <c>expect no results list</c>, <c>expect the search box contains "cats"</c>, <c>expect title contains "cats"</c>.
 /// </summary>
@@ -21,7 +21,7 @@ public static partial class StepParser
     private const string UntilExample = "scroll down until the orange cat";
     private const string DragExample = "drag the report file to the Documents folder";
     private const string HoverExample = "hover over the help icon";
-    private const string Commands = "A step starts with click, type, press, scroll, drag, hover or expect.";
+    private const string Commands = "A step starts with click, right click, double click, type, press, scroll, drag, hover or expect.";
 
     /// <summary>The step on the line, or null for a blank line or a comment (starting with <c>#</c>).</summary>
     /// <exception cref="FormatException">The line is not a step. The message says what's wrong, with an example.</exception>
@@ -46,6 +46,11 @@ public static partial class StepParser
             "drag" => ReadDrag(rest),
             "hover" => ReadHover(rest),
             "expect" => ReadExpect(rest),
+            "right" or "double" => ReadClick(command.ToLowerInvariant(), ClickWord().Match(rest) is { Success: true } click
+                ? rest[click.Length..]
+                : throw new FormatException($"Write {command.ToLowerInvariant()} click and the element, e.g. {ClickExample(command.ToLowerInvariant())}.")),
+            "right-click" => ReadClick("right", rest),
+            "double-click" => ReadClick("double", rest),
             _ when command.StartsWith('"') => throw new FormatException(Commands),
             _ => throw new FormatException($"Unknown command \"{command}\". {Commands}"),
         };
@@ -110,6 +115,15 @@ public static partial class StepParser
 
         return inside;
     }
+
+    // right click <element>, double click <element> (also with a hyphen).
+    private static StepCommand ReadClick(string kind, string rest)
+    {
+        var target = Describe(OnThe().Replace(rest.Trim(), "")) ?? throw new FormatException($"Say what to {kind} click, e.g. {ClickExample(kind)}.");
+        return kind == "right" ? new RightClickStep(target) : new DoubleClickStep(target);
+    }
+
+    private static string ClickExample(string kind) => kind == "right" ? "right click the file name" : "double click the file name";
 
     private static HoverStep ReadHover(string rest)
     {
@@ -304,6 +318,9 @@ public static partial class StepParser
 
     [GeneratedRegex(@"^over(\s+|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OverWord();
+
+    [GeneratedRegex(@"^click(\s+|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ClickWord();
 
     // "<target> contains "<text>"" with the quoted text at the very end of the line.
     [GeneratedRegex(@"^(?<target>.*?)\s*\bcontains\s+(?<text>""(?:[^""\\]|\\.)*"")\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline)]

@@ -8,7 +8,7 @@ namespace Vera.Adapters.Mac;
 
 /// <summary>
 /// Watches the tester's mouse and keyboard in one Mac app and tells what they did, so VERA can write it as steps (#48).
-/// An event tap that only listens notes each left click and key; the Accessibility API then reads the element under the mouse.
+/// An event tap that only listens notes the left button, the wheel, pointer moves and keys; the Accessibility API then reads the element under the mouse.
 /// The rules are the same as on Windows (<see cref="StepRecording"/>). Command is written as <c>ctrl</c> and Option as <c>alt</c>,
 /// so a recorded step runs on both; the Control key isn't recorded. VERA's own clicks and typing are ignored.
 /// </summary>
@@ -22,11 +22,21 @@ public static class MacStepRecorder
     private const uint HeadInsertEventTap = 0;
     private const uint ListenOnly = 1;
     private const uint LeftMouseDown = 1;
+    private const uint LeftMouseUp = 2;
+    private const uint RightMouseDown = 3;
+    private const ulong ControlFlag = 0x40000;
+    private const uint MouseMoved = 5;
+    private const uint LeftMouseDragged = 6;
     private const uint KeyDown = 10;
+    private const uint ScrollWheel = 22;
     private const uint TapDisabledByTimeout = 0xFFFFFFFE;
     private const uint TapDisabledByUserInput = 0xFFFFFFFF;
     private const uint KeycodeField = 9;
     private const uint SourceProcessField = 41;
+
+    // kCGScrollWheelEventFixedPtDeltaAxis1 and 2: lines turned, with parts of a line, vertical and horizontal.
+    private const uint ScrollVerticalField = 93;
+    private const uint ScrollHorizontalField = 94;
 
     /// <summary>Messaging timeout for Accessibility reads, so an app that hangs can't stall the recording.</summary>
     private const float ReadTimeoutSeconds = 0.25f;
@@ -52,11 +62,17 @@ public static class MacStepRecorder
         using var elements = new AxElements(processId);
 
         // The channel ends when the tap stops, after the events already noted.
-        await foreach (var action in StepRecording.RecordAsync(events.Reader, elements, CancellationToken.None).ConfigureAwait(false))
+        await foreach (var action in StepRecording.RecordAsync(events.Reader, elements, DoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
         {
             yield return action;
         }
     }
+
+    // The double-click speed from System Settings > Mouse (or Trackpad), in seconds; macOS uses its default while the tester never changed it.
+    private static long DoubleClickTime() =>
+        MacNative.ReadGlobalDouble("com.apple.mouse.doubleClickThreshold") is > 0 and var seconds
+            ? (long)Math.Round(seconds * 1000)
+            : StepRecording.DoubleClickMilliseconds;
 
     /// <summary>VERA's name for a Mac key code (US positions), or null for one it has none for (modifiers included).</summary>
     internal static string? KeyName(ushort keyCode) => KeyNames.GetValueOrDefault(keyCode);
@@ -160,6 +176,30 @@ public static class MacStepRecorder
 
         public string? Text(AxElement element) => MacAdapter.ReadString(element.Ref, "AXValue");
 
+        // A menu item with a submenu holds that menu as its child.
+        public bool HasSubmenu(AxElement element)
+        {
+            if (MacAdapter.ReadString(element.Ref, "AXRole") != "AXMenuItem")
+            {
+                return false;
+            }
+
+            var children = MacAdapter.Copy(element.Ref, "AXChildren");
+            if (children == IntPtr.Zero)
+            {
+                return false;
+            }
+
+            try
+            {
+                return MacNative.IsArray(children) && MacNative.CFArrayGetCount(children) > 0;
+            }
+            finally
+            {
+                MacNative.CFRelease(children);
+            }
+        }
+
         public void Dispose()
         {
             MacNative.CFRelease(_systemWide);
@@ -206,7 +246,8 @@ public static class MacStepRecorder
             var source = IntPtr.Zero;
             try
             {
-                const ulong mask = (1UL << (int)LeftMouseDown) | (1UL << (int)KeyDown);
+                const ulong mask = (1UL << (int)LeftMouseDown) | (1UL << (int)LeftMouseUp) | (1UL << (int)RightMouseDown) | (1UL << (int)MouseMoved)
+                    | (1UL << (int)LeftMouseDragged) | (1UL << (int)ScrollWheel) | (1UL << (int)KeyDown);
                 _port = MacNative.CGEventTapCreate(SessionEventTap, HeadInsertEventTap, ListenOnly, mask, &OnEvent, GCHandle.ToIntPtr(self));
                 if (_port == IntPtr.Zero)
                 {
@@ -281,10 +322,28 @@ public static class MacStepRecorder
                 return;
             }
 
-            if (type == LeftMouseDown)
+            if (type is LeftMouseDown or LeftMouseUp or RightMouseDown or MouseMoved or LeftMouseDragged or ScrollWheel)
             {
                 var at = MacNative.CGEventGetLocation(cgEvent);
-                _events.TryWrite(new ClickInput((int)Math.Round(at.First), (int)Math.Round(at.Second)));
+                var (x, y, now) = ((int)Math.Round(at.First), (int)Math.Round(at.Second), Environment.TickCount64);
+
+                // Wheel turns in lines, with parts of one from a trackpad. macOS counts up and left as positive, the other way round from VERA.
+                HookInput input = type switch
+                {
+                    // Control-click opens the context menu on a Mac, like a right click.
+                    LeftMouseDown when (MacNative.CGEventGetFlags(cgEvent) & ControlFlag) != 0 => new RightClickInput(x, y, now),
+                    LeftMouseDown => new ClickInput(x, y, now),
+                    LeftMouseUp => new ReleaseInput(x, y, now),
+                    RightMouseDown => new RightClickInput(x, y, now),
+                    ScrollWheel => new WheelInput(
+                        x,
+                        y,
+                        Down: -MacNative.CGEventGetDoubleValueField(cgEvent, ScrollVerticalField),
+                        Right: -MacNative.CGEventGetDoubleValueField(cgEvent, ScrollHorizontalField),
+                        now),
+                    _ => new MoveInput(x, y, now),
+                };
+                _events.TryWrite(input);
             }
             else if (type == KeyDown && FrontProcessId() == _processId)
             {

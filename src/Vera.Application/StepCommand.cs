@@ -20,6 +20,18 @@ public sealed record ClickStep(string Target) : StepCommand
     public override string ToString() => $"click {Target}";
 }
 
+/// <summary>Right-click the element, e.g. to open its context menu.</summary>
+public sealed record RightClickStep(string Target) : StepCommand
+{
+    public override string ToString() => $"right click {Target}";
+}
+
+/// <summary>Double-click the element, e.g. to open a file or select a word.</summary>
+public sealed record DoubleClickStep(string Target) : StepCommand
+{
+    public override string ToString() => $"double click {Target}";
+}
+
 /// <summary>Replace the element's text with <see cref="Text"/>, which may hold <c>{{secret:name}}</c> placeholders.</summary>
 public sealed record TypeStep(string Text, string Target) : StepCommand
 {

@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
 using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 
 using Windows.Win32;
@@ -13,13 +14,19 @@ namespace Vera.Adapters.Desktop;
 
 /// <summary>
 /// Watches the tester's mouse and keyboard in one Windows app and tells what they did, so VERA can write it as steps (#48).
-/// Windows hooks only note each left click and key; UI Automation then reads the element under the mouse. The rules are in <see cref="StepRecording"/>.
+/// Windows hooks only note the left button, the wheel, pointer moves and keys; UI Automation then reads the element under the mouse. The rules are in <see cref="StepRecording"/>.
 /// Input sent by a program (such as VERA running steps) is ignored.
 /// </summary>
 public static class StepRecorder
 {
     private const uint WmQuit = 0x0012;
+    private const nuint WmMouseMove = 0x0200;
     private const nuint WmLButtonDown = 0x0201;
+    private const nuint WmLButtonUp = 0x0202;
+    private const nuint WmRButtonDown = 0x0204;
+    private const nuint WmMouseWheel = 0x020A;
+    private const nuint WmMouseHWheel = 0x020E;
+    private const int WheelNotch = 120;
     private const nuint WmKeyDown = 0x0100;
     private const nuint WmSysKeyDown = 0x0104;
     private const uint MouseInjected = 0x01;
@@ -39,7 +46,7 @@ public static class StepRecorder
         using var automation = new UIA3Automation();
 
         // The channel ends when the hooks stop, after the events already noted.
-        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), CancellationToken.None).ConfigureAwait(false))
+        await foreach (var action in StepRecording.RecordAsync(events.Reader, new UiaElements(automation, processId), PInvoke.GetDoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
         {
             yield return action;
         }
@@ -84,12 +91,42 @@ public static class StepRecorder
 
                 if (ElementNumbering.IsActionable(Role(e)))
                 {
-                    return e;
+                    return Overlaid(e, walker.GetParent(e), x, y) ?? e;
                 }
             }
 
             return null;
         });
+
+        // An element bigger than the part of the app that holds it is a layer laid over the window (e.g. one that closes an open menu
+        // on the next click), not what the tester sees there: the smallest element they could act on under it, inside that part.
+        private AutomationElement? Overlaid(AutomationElement element, AutomationElement? holder, int x, int y)
+        {
+            var size = Area(element);
+            if (holder is null || size <= Area(holder))
+            {
+                return null;
+            }
+
+            AutomationElement? best = null;
+            foreach (var e in holder.FindAllDescendants())
+            {
+                var r = e.Properties.BoundingRectangle.ValueOrDefault;
+                if (r.Contains(x, y) && (long)r.Width * r.Height < size && !e.Equals(element)
+                    && e.Properties.ProcessId.ValueOrDefault == processId && ElementNumbering.IsActionable(Role(e)))
+                {
+                    (best, size) = (e, (long)r.Width * r.Height);
+                }
+            }
+
+            return best;
+        }
+
+        private static long Area(AutomationElement e)
+        {
+            var r = e.Properties.BoundingRectangle.ValueOrDefault;
+            return (long)r.Width * r.Height;
+        }
 
         public AutomationElement? FocusedTextField() => Read(() =>
         {
@@ -113,6 +150,12 @@ public static class StepRecorder
         public string? Text(AutomationElement element) => Read(() =>
             element.Patterns.Value.PatternOrDefault?.Value.ValueOrDefault
             ?? element.Patterns.Text.PatternOrDefault?.DocumentRange.GetText(-1));
+
+        // A menu item that can expand has a submenu; a plain one is a leaf.
+        public bool HasSubmenu(AutomationElement element) => Read(() =>
+            (bool?)(Role(element) == "MenuItem"
+                && element.Patterns.ExpandCollapse.PatternOrDefault is { } expand
+                && expand.ExpandCollapseState.ValueOrDefault != ExpandCollapseState.LeafNode)) ?? false;
 
         // An element can go away at any moment; it then reads as nothing.
         private static T? Read<T>(Func<T?> read)
@@ -201,12 +244,29 @@ public static class StepRecorder
 
         private unsafe LRESULT OnMouse(int code, WPARAM wParam, LPARAM lParam)
         {
-            if (code >= 0 && wParam.Value == WmLButtonDown)
+            if (code >= 0)
             {
                 var info = (MSLLHOOKSTRUCT*)lParam.Value;
                 if ((info->flags & MouseInjected) == 0)
                 {
-                    _events.TryWrite(new ClickInput(info->pt.X, info->pt.Y));
+                    var (x, y, now) = (info->pt.X, info->pt.Y, Environment.TickCount64);
+
+                    // The wheel's turn is the signed high word, in 120ths of a notch: positive is up, or right for the side wheel.
+                    var turn = (short)(info->mouseData >> 16) / (double)WheelNotch;
+                    HookInput? input = wParam.Value switch
+                    {
+                        WmLButtonDown => new ClickInput(x, y, now),
+                        WmLButtonUp => new ReleaseInput(x, y, now),
+                        WmRButtonDown => new RightClickInput(x, y, now),
+                        WmMouseMove => new MoveInput(x, y, now),
+                        WmMouseWheel => new WheelInput(x, y, Down: -turn, Right: 0, now),
+                        WmMouseHWheel => new WheelInput(x, y, Down: 0, Right: turn, now),
+                        _ => null,
+                    };
+                    if (input is not null)
+                    {
+                        _events.TryWrite(input);
+                    }
                 }
             }
 

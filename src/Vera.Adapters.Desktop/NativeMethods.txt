@@ -25,6 +25,7 @@ PeekMessage
 PostThreadMessage
 MSLLHOOKSTRUCT
 KBDLLHOOKSTRUCT
+GetDoubleClickTime
 
 // Telling an app's windows apart (#44)
 EnumWindows
