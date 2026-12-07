@@ -52,13 +52,37 @@ public sealed class StepRecorderTests
     }
 
     [Theory]
-    [InlineData("a")]
+    [InlineData("c")]
+    [InlineData("x")]
     [InlineData("v")]
     [InlineData("left")]
     public void Editing_combos_in_a_field_are_not_steps(string key)
     {
         StepRecording.KeyName(key, ctrl: true, shift: false, alt: false, Focus.Field).ShouldBeNull();
         StepRecording.KeyName(key, ctrl: true, shift: false, alt: false, Focus.TextArea).ShouldBeNull();
+    }
+
+    [Fact]
+    public void Select_all_in_a_field_is_a_step()
+    {
+        StepRecording.KeyName("a", ctrl: true, shift: false, alt: false, Focus.Field).ShouldBe("ctrl+a");
+        StepRecording.KeyName("a", ctrl: true, shift: false, alt: false, Focus.TextArea).ShouldBe("ctrl+a");
+    }
+
+    [Fact]
+    public async Task Typing_over_a_select_all_is_still_written_for_the_same_field()
+    {
+        var page = new FakeElement("Document", "Text editor", "old", "old", "new") { IsTextArea = true };
+        var app = new FakeApp { [(10, 10)] = page };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10), new KeyInput("a", Ctrl: true, Shift: false, Alt: false), Key("f5"));
+
+        actions.ShouldBe([
+            new RecordedClick("Document", "Text editor"),
+            new RecordedPress("ctrl+a"),
+            new RecordedType("Document", "Text editor", "new"),
+            new RecordedPress("f5"),
+        ]);
     }
 
     [Fact]

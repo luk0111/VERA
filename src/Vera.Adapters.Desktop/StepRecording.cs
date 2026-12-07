@@ -171,7 +171,7 @@ internal static partial class StepRecording
 
     /// <summary>
     /// The key as a <c>press</c> step writes it, or null when it isn't one: plain typing (the field's text covers it)
-    /// and editing keys inside a text field. Enter, Tab, Esc, F1–F12 and Ctrl/Alt combos count.
+    /// and editing keys inside a text field. Enter, Tab, Esc, F1–F12 and Ctrl/Alt combos count, select all (Ctrl+A) too.
     /// </summary>
     /// <param name="key">VERA's name for the key, e.g. <c>s</c> or <c>enter</c>.</param>
     internal static string? KeyName(string key, bool ctrl, bool shift, bool alt, Focus focus)
@@ -192,9 +192,10 @@ internal static partial class StepRecording
 
     private static bool IsFunctionKey(string key) => key.Length is 2 or 3 && key[0] == 'f' && char.IsAsciiDigit(key[1]);
 
-    // Ctrl with these only edits the text being typed (select all, copy, paste, undo, move by word), which the field's text already shows.
+    // Ctrl with these only edits the text being typed (copy, paste, undo, move by word), which the field's text already shows.
+    // Select all is not one of them: what comes next may act on the selection (bold, a menu item, paste somewhere else).
     private static bool IsEditingKey(string key) =>
-        key is "a" or "c" or "v" or "x" or "z" or "y" or "left" or "right" or "up" or "down" or "home" or "end" or "backspace" or "delete";
+        key is "c" or "v" or "x" or "z" or "y" or "left" or "right" or "up" or "down" or "home" or "end" or "backspace" or "delete";
 
     private static bool Far(int x1, int y1, int x2, int y2) => Math.Abs(x2 - x1) >= DragDistance || Math.Abs(y2 - y1) >= DragDistance;
 
@@ -327,7 +328,12 @@ internal static partial class StepRecording
             WriteTyping();
 
             // The key may move the focus (Tab) or close the field (Esc); the next typing finds the field again.
-            _field = null;
+            // Select all leaves the focus where it is: typing over the selection goes on in the same field.
+            if (keys != "ctrl+a")
+            {
+                _field = null;
+            }
+
             Write(new RecordedPress(keys));
         }
 
