@@ -173,42 +173,47 @@ internal static class ChatScreen
             }
 
             acted = false;
-            var reply = await StreamReplyAsync(settings, app, session, message);
-            AnsiConsole.WriteLine();
-            if (reply is null)
+            if (await AskForStepsAsync(settings, app, session, message) is { } proposal)
             {
-                continue;
+                acted = await OfferStepsAsync(settings, app, session, appReader, find, runner, store, draft, proposal);
             }
-
-            var proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
-            if (proposal.Problem is { } problem)
-            {
-                // JSON in the conversation makes the next JSON more likely.
-                if (StepProposal.IsActionJson(reply))
-                {
-                    session.ForgetLastReply();
-                }
-
-                // Once: without hearing why, the model writes the same steps again.
-                AnsiConsole.MarkupLine($"[grey]VERA's steps can't be used: {Markup.Escape(problem)} Asking VERA to correct them…[/]");
-                reply = await StreamReplyAsync(settings, app, session, ChatSession.StepsRefusedNote(problem));
-                AnsiConsole.WriteLine();
-                if (reply is null)
-                {
-                    continue;
-                }
-
-                proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
-            }
-
-            acted = await OfferStepsAsync(settings, app, session, find, runner, store, draft, proposal);
         }
+    }
+
+    // Sends a message and reads the steps in the reply; null when the reply was stopped or failed.
+    private static async Task<StepProposal?> AskForStepsAsync(AppSettings settings, RunningApp app, ChatSession session, string message)
+    {
+        var reply = await StreamReplyAsync(settings, app, session, message);
+        AnsiConsole.WriteLine();
+        if (reply is null)
+        {
+            return null;
+        }
+
+        var proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
+        if (proposal.Problem is not { } problem)
+        {
+            return proposal;
+        }
+
+        // JSON in the conversation makes the next JSON more likely.
+        if (StepProposal.IsActionJson(reply))
+        {
+            session.ForgetLastReply();
+        }
+
+        // Once: without hearing why, the model writes the same steps again.
+        AnsiConsole.MarkupLine($"[grey]VERA's steps can't be used: {Markup.Escape(problem)} Asking VERA to correct them…[/]");
+        reply = await StreamReplyAsync(settings, app, session, ChatSession.StepsRefusedNote(problem));
+        AnsiConsole.WriteLine();
+        return reply is null ? null : StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
     }
 
     // Shows the steps the model proposed; only the tester can run them. True when VERA acted in the app.
     // The proposal becomes the steps /steps opens, unless the tester has steps of their own there.
     private static async Task<bool> OfferStepsAsync(
-        AppSettings settings, RunningApp app, ChatSession session, FindElementService find, StepRunner runner, StepFileStore store, Draft draft, StepProposal proposal)
+        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, StepFileStore store, Draft draft,
+        StepProposal proposal)
     {
         if (proposal.Problem is { } problem)
         {
@@ -237,7 +242,12 @@ internal static class ChatScreen
                 $"[yellow]Look at step {string.Join(", ", look)} before you run: it may send, change or delete something, or type a saved secret. The AI wrote these steps.[/]");
         }
 
-        if (!proposal.ChecksSomething)
+        if (proposal.More)
+        {
+            AnsiConsole.MarkupLine(
+                "[grey]After these steps VERA reads the app again and writes the next ones. They run without asking you again; risky clicks still ask, and Esc stops.[/]");
+        }
+        else if (!proposal.ChecksSomething)
         {
             AnsiConsole.MarkupLine("[yellow]No step checks a result, so \"Passed\" would only mean the steps could be done.[/] [grey]Choose Edit to add one, e.g. expect the results list.[/]");
         }
@@ -262,7 +272,22 @@ internal static class ChatScreen
             {
                 case Proposed.Run:
                     acted = true;
-                    if (await StepsScreen.RunAsync(settings, app, runner, steps, proposed: true) is { } result)
+                    if (proposal.More)
+                    {
+                        // From here on the steps of every batch are the steps: run again, edit and save use them all.
+                        proposal = await RunInBatchesAsync(settings, app, session, appReader, runner, proposal);
+                        if (proposal.Steps.Count > steps.Count)
+                        {
+                            steps = proposal.Steps;
+                            var replaced = draft.Steps == chain;
+                            chain = StepChain.Proposed(steps);
+                            if (replaced || !draft.Steps.Unsaved)
+                            {
+                                draft.Steps = chain;
+                            }
+                        }
+                    }
+                    else if (await StepsScreen.RunAsync(settings, app, runner, steps, proposed: true) is { } result)
                     {
                         session.AddRun(steps, result);
                     }
@@ -293,6 +318,87 @@ internal static class ChatScreen
                     return acted;
             }
         }
+    }
+
+    // Runs steps that end with "look again" (#105): after each batch VERA reads the app and asks the model for the next one, until a batch without it,
+    // a step not done, or ChatSession.MaxBatches. The tester approved once, so the batches run without asking; the app stays in front between them,
+    // so a menu a batch opened stays open. Returns every batch's steps as one proposal; More is still set when the last one wanted another look.
+    private static async Task<StepProposal> RunInBatchesAsync(
+        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, StepRunner runner, StepProposal first)
+    {
+        var all = new List<StepCommand>();
+        var folders = new List<string>();
+        var done = 0;
+        var verdict = Verdict.Inconclusive;
+        var stoppedByTester = false;
+        var batch = first;
+        var more = first.More;
+
+        // The tester just chose Run, so VERA's window is in front: risky questions are asked there, and it comes back at the end.
+        var vera = runner.FrontNow();
+        try
+        {
+            for (var round = 1; ; round++)
+            {
+                if (round > 1)
+                {
+                    AnsiConsole.MarkupLine("[grey]VERA looked at the app again. Next steps:[/]");
+                    StepsScreen.ShowSteps(batch.Steps);
+                    AnsiConsole.WriteLine();
+                }
+
+                // It couldn't start, e.g. the app was closed: the error is shown, and the task didn't pass.
+                if (await StepsScreen.RunAsync(settings, app, runner, batch.Steps, proposed: true, askIn: vera, inBatches: true) is not { } result)
+                {
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                all.AddRange(batch.Steps);
+                more = batch.More;
+                session.AddRun(batch.Steps, result);
+                folders.Add(result.Folder);
+                done += result.Steps.Count(s => s.Outcome == StepOutcome.Done);
+                verdict = result.Verdict;
+                stoppedByTester = result.StoppedByTester;
+                if (result.Verdict != Verdict.Passed || !batch.More)
+                {
+                    break;
+                }
+
+                if (round == ChatSession.MaxBatches)
+                {
+                    AnsiConsole.MarkupLine($"[yellow]VERA stopped after {ChatSession.MaxBatches} rounds of steps.[/]");
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                await ReadAppAsync(app, session, appReader);
+                var next = await AskForStepsAsync(settings, app, session, ChatSession.NextBatchRequest);
+                if (next is null || next.Problem is not null || next.Steps.Count == 0)
+                {
+                    AnsiConsole.MarkupLine(next?.Problem is { } problem
+                        ? $"[yellow]VERA's next steps can't be used: {Markup.Escape(problem)}[/]"
+                        : "[yellow]VERA wrote no next steps.[/]");
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                batch = next;
+            }
+        }
+        finally
+        {
+            await runner.BringBackAsync(vera);
+        }
+
+        if (folders.Count == 0)
+        {
+            return first;
+        }
+
+        StepsScreen.ShowVerdict(verdict, stoppedByTester, done, all.Count, folders);
+        return first with { Steps = all, More = more };
     }
 
     private static void ShowSessionAgain(AppSettings settings, RunningApp app, ChatSession session)
