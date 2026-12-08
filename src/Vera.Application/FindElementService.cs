@@ -12,7 +12,7 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Brings VERA's window back after the app was brought to the front; null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of every reading; a new, empty one when null.</param>
-public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
+public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -24,7 +24,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
         // Back to VERA right after the reading: asking the model can take a while, and the tester watches VERA meanwhile.
         var screen = await FocusReturn.AroundAsync(front, async () =>
         {
-            var adapter = newAdapter();
+            var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);
@@ -93,7 +93,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
 
     private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
-        var adapter = newAdapter();
+        var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
         {
             await adapter.StartAsync(target, ct).ConfigureAwait(false);

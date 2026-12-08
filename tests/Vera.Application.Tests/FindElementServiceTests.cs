@@ -43,7 +43,7 @@ public sealed class FindElementServiceTests : IDisposable
         front.BringBackAsync(window, Arg.Any<CancellationToken>()).Returns(_ => { order.Add("front"); return true; });
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(_ => { order.Add("model"); return new AgentAction(AgentActionType.Click, 7, null, ""); });
-        var service = new FindElementService(() => _adapter, _llm, _output, front);
+        var service = new FindElementService(_ => _adapter, _llm, _output, front);
 
         var found = await service.FindAsync(1234, "App", "Log in button", Ct);
         await service.ClickAsync(1234, "App", found.Element!, Ct);
@@ -59,7 +59,7 @@ public sealed class FindElementServiceTests : IDisposable
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, LogIn with { Name = "Log in as s3cret" }));
         ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, "It says Log in"));
 
-        var result = await new FindElementService(() => _adapter, _llm, _output, trail: trail).FindAsync(1234, "App", "Log in button", Ct);
+        var result = await new FindElementService(_ => _adapter, _llm, _output, trail: trail).FindAsync(1234, "App", "Log in button", Ct);
 
         result.Element.ShouldNotBeNull().Name.ShouldBe("Log in as ***");
         await _llm.Received(1).DecideNextActionAsync(
@@ -263,7 +263,7 @@ public sealed class FindElementServiceTests : IDisposable
         }
     }
 
-    private FindElementService NewService() => new(() => _adapter, _llm, _output);
+    private FindElementService NewService() => new(_ => _adapter, _llm, _output);
 
     private void ModelAnswers(AgentAction action) =>
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>()).Returns(action);

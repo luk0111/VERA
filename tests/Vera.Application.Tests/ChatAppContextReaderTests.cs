@@ -61,7 +61,7 @@ public sealed class ChatAppContextReaderTests
             _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Task.FromException<ScreenState>(new InvalidOperationException("gone")));
         }
 
-        await new ChatAppContextReader(() => _adapter, _runningApps, front).ReadAsync(1234, "Notepad", "Picker title", Ct);
+        await new ChatAppContextReader(_ => _adapter, _runningApps, front).ReadAsync(1234, "Notepad", "Picker title", Ct);
 
         await front.Received(1).BringBackAsync(window, CancellationToken.None);
     }
@@ -197,5 +197,5 @@ public sealed class ChatAppContextReaderTests
     private void ScreenShows(string title, params UiElement[] elements) =>
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(title, elements, ReadOnlyMemory<byte>.Empty, []));
 
-    private ChatAppContextReader NewReader() => new(() => _adapter, _runningApps);
+    private ChatAppContextReader NewReader() => new(_ => _adapter, _runningApps);
 }

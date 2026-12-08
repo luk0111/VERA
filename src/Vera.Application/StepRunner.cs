@@ -22,7 +22,7 @@ namespace Vera.Application;
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
 public sealed class StepRunner(
-    Func<IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
+    Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null)
 {
     /// <summary>The pause after each action in the app.</summary>
@@ -73,7 +73,7 @@ public sealed class StepRunner(
         var asksIn = front?.Current();
         Run? opener = null;
 
-        var adapter = newAdapter();
+        var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
         {
             try
