@@ -7,5 +7,5 @@ Personal notes go in `CLAUDE.local.md` in the repo root. Git ignores it, and Cla
 | Area | File |
 |---|---|
 | What VERA is, folders, layers | [overview.md](.claude/shared/overview.md) |
-| Build, test, branches, code rules | [workflow.md](.claude/shared/workflow.md) |
+| Build, test, branches, code rules, issues | [workflow.md](.claude/shared/workflow.md) |
 | Input layer rules | [input.md](.claude/shared/input.md) |
