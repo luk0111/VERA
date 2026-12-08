@@ -69,7 +69,7 @@
             </ItemsControl>
           </Panel>
           <!-- Where the slider cuts -->
-          <Border x:Name="SplitLine" Width="4" Background="#2F81F7" HorizontalAlignment="Left" IsHitTestVisible="False" />
+          <Border x:Name="SplitLine" Width="4" Background="#FCA311" HorizontalAlignment="Left" IsHitTestVisible="False" />
         </Grid>
       </Viewbox>
     </Border>

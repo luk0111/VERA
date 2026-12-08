@@ -60,6 +60,29 @@
       <Setter Property="Margin" Value="0,0,0,8" />
       <Setter Property="CornerRadius" Value="8" />
     </Style>
+    <!-- Selection in the palette: Prussian Blue with an orange line on the left -->
+    <Style Selector="ListBox.frames > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderThickness" Value="3,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1A1F2B" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#14213D" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1B2B4F" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#14213D" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
   </UserControl.Styles>
 
   <Grid ColumnDefinitions="300,1,*" RowDefinitions="*,Auto">

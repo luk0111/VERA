@@ -14,7 +14,7 @@
   <Application.Styles>
     <FluentTheme>
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#2F81F7" RegionColor="#0D1117"
+        <ColorPaletteResources x:Key="Dark" Accent="#FCA311" RegionColor="#0D1117"
                                BaseHigh="#E6EDF3" BaseMediumHigh="#C9D1D9" BaseMedium="#8B949E"
                                ChromeMediumLow="#161B22" ChromeLow="#0D1117" ChromeMedium="#21262D" ChromeHigh="#30363D"
                                AltHigh="#0D1117" />
