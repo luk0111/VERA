@@ -1,0 +1,15 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Vera.Vision.Viewer.ViewModels"
+        xmlns:views="using:Vera.Vision.Viewer.Views"
+        x:Class="Vera.Vision.Lab.MainWindow"
+        x:DataType="vm:FrameBrowserViewModel"
+        Title="VERA Vision Lab" Width="1280" Height="800">
+  <DockPanel>
+    <DockPanel DockPanel.Dock="Top" Margin="8">
+      <Button DockPanel.Dock="Right" Content="Open folder…" Click="OnOpenFolder" Margin="8,0,0,0" />
+      <TextBox Text="{Binding Folder, Mode=OneWay}" IsReadOnly="True" />
+    </DockPanel>
+    <views:FrameBrowserView />
+  </DockPanel>
+</Window>

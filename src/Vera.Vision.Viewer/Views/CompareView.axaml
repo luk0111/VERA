@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Vision.Viewer.ViewModels"
+             xmlns:c="using:Vera.Vision.Viewer.Converters"
+             x:Class="Vera.Vision.Viewer.Views.CompareView"
+             x:DataType="vm:FrameViewModel">
+  <UserControl.Resources>
+    <c:PathToBitmapConverter x:Key="Bitmap" />
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Border.box">
+      <Setter Property="BorderBrush" Value="#FF00AA" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="Border.box.chosen">
+      <Setter Property="BorderBrush" Value="#39FF14" />
+      <Setter Property="BorderThickness" Value="4" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <Slider DockPanel.Dock="Bottom" Minimum="0" Maximum="1" Value="{Binding CompareSplit}" />
+    <TextBlock DockPanel.Dock="Bottom" Opacity="0.7"
+               Text="Left of the slider: with the boundaries (green = the model's choice). Right: the processed image as it is." />
+
+    <Viewbox Stretch="Uniform">
+      <Grid x:Name="Surface">
+        <Image Stretch="None" Source="{Binding ProcessedImagePath, Converter={StaticResource Bitmap}}" />
+        <Panel x:Name="Overlay">
+          <Image Stretch="None" Source="{Binding ProcessedImagePath, Converter={StaticResource Bitmap}}" />
+          <ItemsControl ItemsSource="{Binding Boundaries}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <Canvas />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.Styles>
+              <Style Selector="ItemsControl > ContentPresenter" x:DataType="vm:BoundaryViewModel">
+                <Setter Property="Canvas.Left" Value="{Binding X}" />
+                <Setter Property="Canvas.Top" Value="{Binding Y}" />
+              </Style>
+            </ItemsControl.Styles>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:BoundaryViewModel">
+                <Border Classes="box" Classes.chosen="{Binding IsChosen}"
+                        Width="{Binding Width}" Height="{Binding Height}"
+                        Background="Transparent" ToolTip.Tip="{Binding Label}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Panel>
+      </Grid>
+    </Viewbox>
+  </DockPanel>
+</UserControl>
