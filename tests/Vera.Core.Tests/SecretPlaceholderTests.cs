@@ -88,5 +88,9 @@ public sealed class SecretPlaceholderTests
             Task.FromResult(secrets.Where(s => s.Name == name).Select(s => (string?)s.Value).FirstOrDefault());
 
         public Task SetAsync(string name, string value, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task DeleteAsync(string name, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([.. secrets.Select(s => s.Name)]);
     }
 }

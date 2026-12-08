@@ -40,12 +40,13 @@ var settings = new AppSettings
     SelectedModel = models.FirstOrDefault(m => m.ProfileName == savedProfile) ?? models[0],
 };
 var secrets = services.GetRequiredService<ISecretStore>();
+var keys = services.GetRequiredService<IApiKeyStore>();
 var newChat = services.GetRequiredService<Func<string, ChatSession>>();
 var newFind = services.GetRequiredService<Func<string, FindElementService>>();
 var newSteps = services.GetRequiredService<Func<string, StepRunner>>();
 var runningApps = services.GetRequiredService<IRunningAppSource>();
 var stepFiles = services.GetRequiredService<StepFileStore>();
-await SettingsScreen.RefreshApiKeyStateAsync(settings, secrets);
+await SettingsScreen.RefreshApiKeyStateAsync(settings, keys);
 await Ui.CheckModelAsync(settings, newChat(settings.SelectedModel.ProfileName));
 
 while (true)
@@ -84,7 +85,7 @@ while (true)
                 () => newFind(settings.SelectedModel!.ProfileName), () => newSteps(settings.SelectedModel!.ProfileName), stepFiles);
             break;
         case MainMenuOption.Settings:
-            await SettingsScreen.ShowAsync(settings, secrets, newChat);
+            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);
             break;
         case MainMenuOption.Exit:
             AnsiConsole.MarkupLine("[grey]Booted off.[/]");

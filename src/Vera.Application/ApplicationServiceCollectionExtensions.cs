@@ -45,7 +45,9 @@ public static class ApplicationServiceCollectionExtensions
 #if WINDOWS
         services.AddVeraSecrets();
 #else
-        services.AddSingleton<ISecretStore, EnvironmentSecretStore>();
+        services.AddSingleton<EnvironmentSecretStore>();
+        services.AddSingleton<ISecretStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
+        services.AddSingleton<IApiKeyStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
 #endif
 
         foreach (var profile in profiles)

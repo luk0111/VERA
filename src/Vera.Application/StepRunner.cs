@@ -688,7 +688,12 @@ public sealed class StepRunner(
             return value;
         }
 
+        // A run only reads secrets.
         public Task SetAsync(string name, string value, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task DeleteAsync(string name, CancellationToken ct) => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => store.ListAsync(ct);
     }
 
     private RiskRules Rules => rules ?? RiskRules.Default;
