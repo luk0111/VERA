@@ -45,7 +45,23 @@ public sealed class ChatLlmClientTests
     {
         var action = await new ChatLlmClient(new RecordingChatClient(ClickOne)).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
 
-        action.ShouldBe(new AgentAction(AgentActionType.Click, 1, null, "It is the OK button"));
+        action.ShouldBe(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "It is the OK button"));
+    }
+
+    [Fact]
+    public async Task A_point_on_a_shrunk_image_becomes_a_point_on_the_screen()
+    {
+        // A window 2560 wide at (300, 200) is sent 1280 wide, half its size.
+        var wide = new ScreenState(
+            "App",
+            [new UiElement(0, "Window", "App", new ScreenRect(300, 200, 2560, 100), true, "window"), new UiElement(1, "Button", "OK", new ScreenRect(310, 210, 80, 30), true, "ok")],
+            SetOfMarksTests.WhitePng(2560, 100),
+            []);
+
+        var action = await new ChatLlmClient(new RecordingChatClient("""{"action":"click","target":{"x":100,"y":20},"reason":"r"}"""))
+            .DecideNextActionAsync(Task, wide, [], Ct);
+
+        action.Target.ShouldBe(ActionTarget.At(new ScreenPoint(500, 240)));
     }
 
     [Fact]
@@ -55,7 +71,7 @@ public sealed class ChatLlmClientTests
 
         var action = await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
 
-        action.TargetId.ShouldBe(1);
+        action.Target.ShouldBe(ActionTarget.Element(1));
         chat.Calls.Count.ShouldBe(2);
     }
 
@@ -95,7 +111,7 @@ public sealed class ChatLlmClientTests
 
         var action = await new ChatLlmClient(chat, maxElements: 250).DecideNextActionAsync(Task, ManyButtons(6), [], Ct);
 
-        action.TargetId.ShouldBe(5);
+        action.Target.ShouldBe(ActionTarget.Element(5));
     }
 
     private static ScreenState ManyButtons(int count) => new(

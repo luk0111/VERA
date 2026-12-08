@@ -49,7 +49,7 @@ internal static partial class ElementFinder
         var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
 
         // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
-        if (action.Type is not (AgentActionType.Click or AgentActionType.Type or AgentActionType.Fail))
+        if (action.Type is not (AgentActionType.Click or AgentActionType.Type or AgentActionType.Fail or AgentActionType.GiveUp))
         {
             task = task with
             {
@@ -60,7 +60,8 @@ internal static partial class ElementFinder
         }
 
         var found = action.Type is AgentActionType.Click or AgentActionType.Type
-            ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == action.TargetId)
+            && action.Target is ElementTarget { Id: var id }
+            ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == id)
             : null;
         return (found, action.Reason);
     }

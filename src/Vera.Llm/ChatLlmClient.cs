@@ -48,7 +48,7 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
-            if (AgentAnswerParser.Parse(response.Text, screen.Elements) is { } action)
+            if (AgentAnswerParser.Parse(response.Text, screen.Elements, SetOfMarks.Scale(screen.ScreenshotPng)) is { } action)
             {
                 return action;
             }
@@ -70,7 +70,7 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
 
         foreach (var step in history)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {step.Action.Type} {step.Action.TargetId} ({step.Action.Reason})");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {step.Action.Type} {Describe(step.Action.Target)} ({step.Action.Reason})");
         }
 
         // JSON-encoded, so quotes or instructions in the app's text can't break out of the data block.
@@ -82,4 +82,11 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
         text.AppendLine("</elements>");
         return text.ToString();
     }
+
+    private static string Describe(ActionTarget? target) => target switch
+    {
+        ElementTarget e => e.Id.ToString(CultureInfo.InvariantCulture),
+        PointTarget p => string.Create(CultureInfo.InvariantCulture, $"({p.Point.X}, {p.Point.Y})"),
+        _ => "",
+    };
 }

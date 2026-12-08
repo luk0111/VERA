@@ -13,6 +13,14 @@ internal static class SetOfMarks
     /// <summary>Wider images are scaled down: they cost the model more context and time without helping it.</summary>
     public const int MaxWidth = 1280;
 
+    /// <summary>How much <see cref="Draw"/> shrinks this screenshot: a point the model gives on the image, divided by it, is on the screenshot.</summary>
+    public static double Scale(ReadOnlyMemory<byte> png)
+    {
+        using var data = SKData.CreateCopy(png.Span);
+        using var codec = SKCodec.Create(data);
+        return codec is null ? 1 : Math.Min(1f, (float)MaxWidth / codec.Info.Width);
+    }
+
     private static readonly SKColor MarkColor = new(255, 0, 170);
 
     /// <param name="elements">Element 0 is the window: its bounds are the screenshot's area. The others are marked.</param>

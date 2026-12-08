@@ -129,7 +129,7 @@ public sealed class StepRunnerIntegrationTests : IDisposable
                 : null;
             return Task.FromResult(element is null
                 ? new AgentAction(AgentActionType.Fail, null, null, "It isn't on this screen.")
-                : new AgentAction(AgentActionType.Click, element.Id, null, $"It's \"{element.Name}\"."));
+                : new AgentAction(AgentActionType.Click, ActionTarget.Element(element.Id), null, $"It's \"{element.Name}\"."));
         }
     }
 }

@@ -67,7 +67,7 @@ public sealed class StepRunnerTests : IDisposable
     {
         // The model answers "type" for the button, but the step says click.
         _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the search button"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
-            .Returns(new AgentAction(AgentActionType.Type, 2, "something", "It's the button"));
+            .Returns(new AgentAction(AgentActionType.Type, ActionTarget.Element(2), "something", "It's the button"));
 
         await RunAsync("click the search button");
 
@@ -1047,10 +1047,10 @@ public sealed class StepRunnerTests : IDisposable
     private void ModelPointsWhenShown(string description, UiElement element) =>
         _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(call => call.ArgAt<ScreenState>(1).Elements.Contains(element)
-                ? new AgentAction(AgentActionType.Click, element.Id, null, "Found it")
+                ? new AgentAction(AgentActionType.Click, ActionTarget.Element(element.Id), null, "Found it")
                 : new AgentAction(AgentActionType.Fail, null, null, "Gone"));
 
-    private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, id, null, "Found it"));
+    private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
 
     private void ModelAnswers(string description, AgentAction action) =>
         _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
@@ -1096,7 +1096,7 @@ public sealed class StepRunnerTests : IDisposable
             llm.DecideNextActionAsync(
                     Arg.Is<TestTask>(t => t.Description == "Click the orange cat"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
                 .Returns(call => call.ArgAt<ScreenState>(1).Elements.FirstOrDefault(e => e.Name == "Orange cat") is { } cat
-                    ? new AgentAction(AgentActionType.Click, cat.Id, null, "Found it")
+                    ? new AgentAction(AgentActionType.Click, ActionTarget.Element(cat.Id), null, "Found it")
                     : new AgentAction(AgentActionType.Fail, null, null, "No cat"));
         }
 
