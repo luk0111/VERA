@@ -10,6 +10,7 @@ dotnet run --project src/Vera.Cli
 dotnet test --solution Vera.slnx
 dotnet test --solution Vera.slnx -- --filter-not-trait "Category=Integration"
 dotnet run --project tools/Vera.Input.Harness
+dotnet run --project tools/Vera.Vision.Lab
 ```
 
 The fourth command is the set CI runs: it skips tests marked `[Trait("Category", "Integration")]`, which need a real desktop, app or model. Locally it ends with "Zero tests ran" (exit code 8) because `Vera.Agent.Tests` is still empty. CI ignores that exit code.

@@ -10,7 +10,7 @@ Stack: C# on .NET 10, Spectre.Console, SQLite. The model can be local, in-house 
 |---|---|
 | `src/` | The product, one project per layer |
 | `tests/` | Test projects, one per layer |
-| `tools/` | Manual tools for the input layer (harness and EchoApp) |
+| `tools/` | Manual tools: the input layer's harness and EchoApp, and `Vera.Vision.Lab`, a window that shows the frames (Avalonia, Windows and macOS) |
 
 ## Layers
 
@@ -21,6 +21,7 @@ Stack: C# on .NET 10, Spectre.Console, SQLite. The model can be local, in-house 
 | `Vera.Adapters.Desktop` | Reads a running window's elements with UI Automation (FlaUI), numbers them, and takes its screenshot through `Vera.Input`. Clicks, types into and presses keys in the window through `Vera.Input`. When a process has several windows (a browser), it uses the one with the picked title |
 | `Vera.Adapters.Mac` | The macOS version of the desktop adapter: lists the apps in the Dock (also hidden, minimized, on another desktop or with no window open, `MacDockApps`), reads a window's elements with the Accessibility API, takes screenshots with `screencapture`, and clicks and types with CoreGraphics events (`MacScreen`). When an app has several windows, it stays with the one the picker showed (`MacPickedWindows`), whatever its title becomes, except for a window the app opens later, e.g. a dialog. It shares numbering with `Vera.Adapters.Desktop`. See [workflow.md](workflow.md#macos) |
 | `Vera.Vision` | The image chain (#104): steps like `Resize`, `Grayscale`, `Contrast`, `Sharpen`, chosen in `Vision:Steps`, run on every screenshot before the model sees it. Keeps a `PixelMap` so marks and clicks land on the right pixel. Saves what was sent as frames in `runs/vision/` (`FolderFrameSink`) and reads them back (`FrameStore`). See `src/Vera.Vision/README.md` |
+| `Vera.Vision.Viewer` | Avalonia views and view models that show frames: the image after each step, and a slider that compares the processed image with the boundaries on it. Knows only the frame format, so `tools/Vera.Vision.Lab` today and the future desktop app can both host it |
 | `Vera.Llm` | Connects to the model (Ollama, or Gemini's free tier) through `Microsoft.Extensions.AI`. Runs the image chain, then draws element numbers on the result (Set-of-Marks, `ModelImage`), saves a frame and asks the model for one action |
 | `Vera.Files` | Reads text files and the text layer of PDFs from disk (`IFileReader`, PdfPig): refuses secret files, cuts long text, reads PDF pages. Knows nothing about models or the chat |
 | `Vera.Secrets` | Stores secrets such as API keys in Windows Credential Manager |

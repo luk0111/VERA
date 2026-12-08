@@ -53,7 +53,7 @@ The code lives in `src/`, split into layers. Each layer gets its own test projec
 - `Application`: the chat, Find, steps and recorder.
 - `Cli`: the console app.
 
-`Agent`, `Replay`, `Storage`, `Adapters.Web`, `Adapters.Remote` and `RemoteAgent` are still empty. `tools/` holds manual tools for testing the input layer.
+`Agent`, `Replay`, `Storage`, `Adapters.Web`, `Adapters.Remote` and `RemoteAgent` are still empty. `tools/` holds manual tools for testing the input layer, and `Vision.Lab`, a window that shows the frames: the picture after each image step, and the boxes the model saw.
 
 ## Getting started
 

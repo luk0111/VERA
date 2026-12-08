@@ -55,3 +55,18 @@ A frame is a folder with a PNG after each step (`00-original.png`, `01-resize.pn
 ```
 
 `rect` is in pixels of the sent image. `answer` is null for a preview and until the model answers. `frame.json` is written last, so a reader never sees half a frame. It is the only link between VERA and any viewer: add fields freely, but a breaking change needs a new `schema`.
+
+## Looking at frames
+
+Start VERA and the Lab from the same folder (the repo root), so both use `runs/vision`:
+
+```powershell
+dotnet run --project tools/Vera.Vision.Lab
+dotnet run --project tools/Vera.Vision.Lab -- C:\other\frames
+```
+
+New frames show up within a second, newest first. **Stages** shows the image after each step. **Compare** shows the processed image with the boundaries on the left of the slider (the model's choice in green) and without them on the right.
+
+The views live in `src/Vera.Vision.Viewer` and know only the frame format, so another app can host `FrameBrowserView` as it is.
+
+Avalonia 12.2 is built on SkiaSharp 3.119 and VERA uses 4.153; the Lab keeps only the newer one. If Avalonia complains about SkiaSharp after an update, that is the first place to look.
