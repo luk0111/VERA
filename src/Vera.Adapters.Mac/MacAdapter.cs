@@ -14,7 +14,7 @@ namespace Vera.Adapters.Mac;
 /// <param name="picked">The window the tester picked, when the app has several; null uses the app's main window.</param>
 public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) : IAppAdapter
 {
-    private const string WindowGone = "The app is closed or has no window.";
+    private const string WindowGone = "The app is closed or has no window open. Open one in the app, then try again.";
     private const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     private const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
     private const string AccessibilityMissing =
@@ -29,6 +29,9 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
 
     /// <summary>How long macOS gets to redraw a window it just brought to the front.</summary>
     private static readonly TimeSpan RedrawTime = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>How long a window gets to come back from the Dock.</summary>
+    private static readonly TimeSpan RestoreTime = TimeSpan.FromMilliseconds(600);
 
     /// <summary>
     /// Safari builds a page's elements only once something asks for them, so the first read finds the page empty.
@@ -211,9 +214,15 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
 
         try
         {
+            // The app may have been in the background: VERA brings it up anyway, so a minimized window comes back from the Dock too.
             if (ReadBool(window, "AXMinimized") == true)
             {
-                throw new InvalidOperationException(WindowMinimized);
+                _ = MacNative.AXUIElementSetAttributeValue(window, MacNative.Key("AXMinimized"), MacNative.CfFalse());
+                await Task.Delay(RestoreTime, ct).ConfigureAwait(false);
+                if (ReadBool(window, "AXMinimized") == true)
+                {
+                    throw new InvalidOperationException(WindowMinimized);
+                }
             }
 
             // A screenshot copies what is on screen, so a window in front of the app would be sent to the model instead.
