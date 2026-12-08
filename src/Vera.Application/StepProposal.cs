@@ -14,10 +14,14 @@ namespace Vera.Application;
 /// <param name="Text">The reply without the steps, as the tester sees it.</param>
 /// <param name="Steps">Empty when the reply proposes none, or when they can't be used.</param>
 /// <param name="Problem">Why the proposed steps can't be used; null when they can, or when there are none.</param>
-public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null)
+/// <param name="More">The list ends with <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105).</param>
+public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null, bool More = false)
 {
     /// <summary>More than this is a plan the tester can't check at a glance.</summary>
     public const int MaxSteps = 20;
+
+    /// <summary>The last line of a list after which the model needs to see the app again.</summary>
+    public const string LookAgain = "look again";
 
     private const string Open = "<steps>";
 
@@ -47,11 +51,24 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         }
 
         var steps = new List<StepCommand>();
+        var more = false;
         foreach (var raw in blocks[0].Groups["lines"].Value.Split('\n'))
         {
             var line = ListMark().Replace(raw.Trim(), "");
             if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal))
             {
+                continue;
+            }
+
+            // Steps after it would be written without seeing the app, which is what look again is for.
+            if (more)
+            {
+                return new StepProposal(text, [], $"\"{LookAgain}\" must be the last line.");
+            }
+
+            if (string.Equals(line.TrimEnd('.'), LookAgain, StringComparison.OrdinalIgnoreCase))
+            {
+                more = true;
                 continue;
             }
 
@@ -104,7 +121,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         {
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps),
+            _ => new StepProposal(text, steps, More: more),
         };
     }
 
