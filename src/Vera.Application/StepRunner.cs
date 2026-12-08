@@ -185,7 +185,7 @@ public sealed class StepRunner(
                     : "";
                 (outcome, message) = (StepOutcome.NotDone, e.Message + hint);
             }
-            catch (Exception e) when (e is InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
+            catch (Exception e) when (e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
                 or InputRejectedException or ScreenUnavailableException)
             {
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
@@ -211,7 +211,7 @@ public sealed class StepRunner(
                     }
 
                     Tell(StepPhase.Acting);
-                    await adapter.ClickAsync(button.Id, ct).ConfigureAwait(false);
+                    await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"clicked {ElementFinder.Describe(button)} (element {button.Id})");
 
@@ -241,7 +241,7 @@ public sealed class StepRunner(
                     }
 
                     Tell(StepPhase.Acting);
-                    await adapter.TypeAsync(field.Id, text, ct).ConfigureAwait(false);
+                    await adapter.TypeAsync(ActionTarget.Element(field.Id), text, ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"typed into {ElementFinder.Describe(field)} (element {field.Id})");
 
@@ -267,7 +267,7 @@ public sealed class StepRunner(
                         _ => (0, scroll.Notches),
                     };
                     Tell(StepPhase.Acting);
-                    await adapter.ScrollAsync(area.Id, down, right, ct).ConfigureAwait(false);
+                    await adapter.ScrollAsync(ActionTarget.Element(area.Id), down, right, ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done,
                         $"scrolled {scroll.Direction.ToString().ToLowerInvariant()} {scroll.Notches} in {(wholeWindow ? "the window" : $"{ElementFinder.Describe(area)} (element {area.Id})")}");
@@ -297,7 +297,7 @@ public sealed class StepRunner(
                     }
 
                     Tell(StepPhase.Acting);
-                    await adapter.DragAsync(dragged.Id, drop.Id, ct).ConfigureAwait(false);
+                    await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done,
                         $"dragged {ElementFinder.Describe(dragged)} (element {dragged.Id}) to {ElementFinder.Describe(drop)} (element {drop.Id})");
@@ -306,7 +306,7 @@ public sealed class StepRunner(
                 case RightClickStep rightClick:
                     var clicked = await FoundAsync(rightClick.Target).ConfigureAwait(false);
                     Tell(StepPhase.Acting);
-                    await adapter.RightClickAsync(clicked.Id, ct).ConfigureAwait(false);
+                    await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"right-clicked {ElementFinder.Describe(clicked)} (element {clicked.Id})");
 
@@ -321,14 +321,14 @@ public sealed class StepRunner(
                     }
 
                     Tell(StepPhase.Acting);
-                    await adapter.DoubleClickAsync(target.Id, ct).ConfigureAwait(false);
+                    await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
                     await runner.PauseAsync(ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
 
                 case HoverStep hover:
                     var hovered = await FoundAsync(hover.Target).ConfigureAwait(false);
                     Tell(StepPhase.Acting);
-                    await adapter.HoverAsync(hovered.Id, ct).ConfigureAwait(false);
+                    await adapter.HoverAsync(ActionTarget.Element(hovered.Id), ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"hovered over {ElementFinder.Describe(hovered)} (element {hovered.Id})");
 
                 case ExpectShownStep shown:
@@ -421,15 +421,15 @@ public sealed class StepRunner(
             {
                 if (opener.Step is HoverStep)
                 {
-                    await adapter.HoverAsync(again.Id, ct).ConfigureAwait(false);
+                    await adapter.HoverAsync(ActionTarget.Element(again.Id), ct).ConfigureAwait(false);
                 }
                 else if (opener.Step is RightClickStep)
                 {
-                    await adapter.RightClickAsync(again.Id, ct).ConfigureAwait(false);
+                    await adapter.ClickAsync(ActionTarget.Element(again.Id), ClickKind.Right, ct).ConfigureAwait(false);
                 }
                 else
                 {
-                    await adapter.ClickAsync(again.Id, ct).ConfigureAwait(false);
+                    await adapter.ClickAsync(ActionTarget.Element(again.Id), ClickKind.Left, ct).ConfigureAwait(false);
                 }
 
                 await runner.PauseAsync(ct).ConfigureAwait(false);
@@ -545,7 +545,7 @@ public sealed class StepRunner(
         private async Task ScrollWindowAsync(int notches, bool vertical)
         {
             Tell(StepPhase.Acting);
-            await adapter.ScrollAsync(0, vertical ? notches : 0, vertical ? 0 : notches, ct).ConfigureAwait(false);
+            await adapter.ScrollAsync(ActionTarget.Element(0), vertical ? notches : 0, vertical ? 0 : notches, ct).ConfigureAwait(false);
             await runner.PauseAsync(ct).ConfigureAwait(false);
             _screen = await ReadAsync().ConfigureAwait(false);
         }

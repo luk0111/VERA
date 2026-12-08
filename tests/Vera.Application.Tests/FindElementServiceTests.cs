@@ -176,7 +176,7 @@ public sealed class FindElementServiceTests : IDisposable
 
         clicked.Id.ShouldBe(3);
         await _adapter.Received(1).StartAsync(Arg.Is<AppTarget>(t => t.ProcessId == 1234), Arg.Any<CancellationToken>());
-        await _adapter.Received(1).ClickAsync(3, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(3), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -188,7 +188,7 @@ public sealed class FindElementServiceTests : IDisposable
 
         await NewService().ClickAsync(1234, "App", LogIn, Ct);
 
-        await _adapter.Received(1).ClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -200,7 +200,7 @@ public sealed class FindElementServiceTests : IDisposable
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", LogIn, Ct));
 
         error.Message.ShouldBe("\"Log in\" is no longer on the screen.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -214,7 +214,7 @@ public sealed class FindElementServiceTests : IDisposable
     [Fact]
     public async Task A_click_the_app_refuses_passes_its_message_on()
     {
-        _adapter.ClickAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+        _adapter.ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("The app's window is minimized. Restore it and try again.")));
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", LogIn, Ct));
@@ -232,8 +232,8 @@ public sealed class FindElementServiceTests : IDisposable
         var typed = await NewService().TypeAsync(1234, "App", Email, "ana@example.com", Ct);
 
         typed.Id.ShouldBe(5);
-        await _adapter.Received(1).TypeAsync(5, "ana@example.com", Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(5), "ana@example.com", Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class FindElementServiceTests : IDisposable
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().TypeAsync(1234, "App", Email, "x", Ct));
 
         error.Message.ShouldBe("\"Email\" is no longer on the screen.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]

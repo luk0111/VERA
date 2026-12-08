@@ -71,8 +71,8 @@ public sealed class StepRunnerTests : IDisposable
 
         await RunAsync("click the search button");
 
-        await _adapter.Received(1).ClickAsync(2, Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -100,9 +100,9 @@ public sealed class StepRunnerTests : IDisposable
         {
             _adapter.StartAsync(Arg.Is<AppTarget>(t => t.ProcessId == 1234), Arg.Any<CancellationToken>());
             _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>());
-            _adapter.TypeAsync(1, "cats", Arg.Any<CancellationToken>());
+            _adapter.TypeAsync(ActionTarget.Element(1), "cats", Arg.Any<CancellationToken>());
             _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>());
-            _adapter.ClickAsync(2, Arg.Any<CancellationToken>());
+            _adapter.ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
             _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>());
             _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>());
         });
@@ -118,7 +118,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(line);
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).ScrollAsync(3, down, right, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ScrollAsync(ActionTarget.Element(3), down, right, Arg.Any<CancellationToken>());
         result.Steps[0].Message.ShouldStartWith("scrolled ");
         result.Steps[0].Message.ShouldEndWith("in link \"Results for cats\" (element 3)");
     }
@@ -134,7 +134,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(line);
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).ScrollAsync(0, 6, 0, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ScrollAsync(ActionTarget.Element(0), 6, 0, Arg.Any<CancellationToken>());
         result.Steps[0].Message.ShouldBe("scrolled down 6 in the window");
     }
 
@@ -165,7 +165,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
         result.Steps[0].Message.ShouldStartWith("found link \"Orange cat\" ");
         page.Scrolls.ShouldBeLessThanOrEqualTo(StepRunner.MaxScrolls);
-        await _adapter.ReceivedWithAnyArgs(1).HoverAsync(default, Ct);
+        await _adapter.ReceivedWithAnyArgs(1).HoverAsync(default!, Ct);
     }
 
     [Fact]
@@ -189,7 +189,7 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Verdict.ShouldBe(Verdict.Passed);
         await ModelWasAsked(1);
-        await _adapter.DidNotReceiveWithAnyArgs().ScrollAsync(default, default, default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ScrollAsync(default!, default, default, Ct);
     }
 
     [Theory]
@@ -203,7 +203,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("type \"cats\" into the search box");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).TypeAsync(1, "cats", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "cats", Arg.Any<CancellationToken>());
         await ModelWasAsked(2);
     }
 
@@ -308,7 +308,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("scroll up until the orange cat");
 
         result.Steps[0].Message.ShouldBe("I can't find \"the orange cat\", and the window doesn't scroll up. The model's last answer: There is no such element.");
-        await _adapter.Received(1).ScrollAsync(0, -StepRunner.FirstNotches, 0, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ScrollAsync(ActionTarget.Element(0), -StepRunner.FirstNotches, 0, Arg.Any<CancellationToken>());
         await ModelWasAsked(1);
     }
 
@@ -318,7 +318,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("drag the results to the search box");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).DragAsync(3, 1, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).DragAsync(ActionTarget.Element(3), ActionTarget.Element(1), Arg.Any<CancellationToken>());
         result.Steps[0].Message.ShouldBe("dragged link \"Results for cats\" (element 3) to field \"Search\" (element 1)");
     }
 
@@ -330,7 +330,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("drag the results to the results link");
 
         result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
-        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default, default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -346,7 +346,7 @@ public sealed class StepRunnerTests : IDisposable
 
         asked.ShouldBe("drop onto button \"Delete account\"");
         result.Steps[0].Message.ShouldBe("Stopped: dropping onto button \"Delete account\" wasn't approved.");
-        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default, default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -355,7 +355,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("hover over the search button");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).HoverAsync(2, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).HoverAsync(ActionTarget.Element(2), Arg.Any<CancellationToken>());
         result.Steps[0].Message.ShouldBe("hovered over button \"Search\" (element 2)");
     }
 
@@ -365,9 +365,9 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("right click the search button", "double click the search button");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).RightClickAsync(2, Arg.Any<CancellationToken>());
-        await _adapter.Received(1).DoubleClickAsync(2, Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Right, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.DoubleClick, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), ClickKind.Left, Arg.Any<CancellationToken>());
         result.Steps.Select(s => s.Message).ShouldBe(["right-clicked button \"Search\" (element 2)", "double-clicked button \"Search\" (element 2)"]);
     }
 
@@ -380,8 +380,8 @@ public sealed class StepRunnerTests : IDisposable
 
         asked.ShouldBe(["double click button \"Delete account\""]);
         result.Verdict.ShouldBe(Verdict.Inconclusive);
-        await _adapter.Received(1).RightClickAsync(4, Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().DoubleClickAsync(default, Ct);
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(4), ClickKind.Right, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Is<ClickKind>(k => k != ClickKind.Right), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -389,14 +389,14 @@ public sealed class StepRunnerTests : IDisposable
     {
         var menuOpen = false;
         MenuOpens(() => menuOpen, open => menuOpen = open);
-        _adapter.RightClickAsync(5, Arg.Any<CancellationToken>()).Returns(_ => { menuOpen = true; return Task.CompletedTask; });
+        _adapter.ClickAsync(ActionTarget.Element(5), ClickKind.Right, Arg.Any<CancellationToken>()).Returns(_ => { menuOpen = true; return Task.CompletedTask; });
 
         var result = await RunAsync(["right click the more button", "click delete note"], _ => { menuOpen = false; return Task.FromResult(true); });
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
-        await _adapter.Received(2).RightClickAsync(5, Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceive().ClickAsync(5, Arg.Any<CancellationToken>());
-        await _adapter.Received(1).ClickAsync(6, Arg.Any<CancellationToken>());
+        await _adapter.Received(2).ClickAsync(ActionTarget.Element(5), ClickKind.Right, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(6), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -406,7 +406,7 @@ public sealed class StepRunnerTests : IDisposable
 
         var result = await RunAsync("type \"{{secret:pw}}\" into the search box");
 
-        await _adapter.Received(1).TypeAsync(1, "s3cret", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "s3cret", Arg.Any<CancellationToken>());
         result.Steps[0].Step.ToString().ShouldBe("type \"{{secret:pw}}\" into the search box");
         result.Steps[0].Message.ShouldNotContain("s3cret");
     }
@@ -455,7 +455,7 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[0].Message.ShouldBe("\"gemini\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
         await _secrets.DidNotReceiveWithAnyArgs().GetAsync(default!, Ct);
     }
 
@@ -467,7 +467,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps.Count.ShouldBe(1);
         result.Steps[0].Message.ShouldBe("Secret \"pw\" isn't saved. Save it in Settings.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -479,7 +479,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps.Count.ShouldBe(1);
         result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
         result.Steps[0].Message.ShouldBe("I can't find \"the log in button\" on this screen. There is no such element.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -533,7 +533,7 @@ public sealed class StepRunnerTests : IDisposable
         result.StoppedByTester.ShouldBeTrue();
         result.StoppedBy.ShouldBeNull();
         result.Steps.Select(s => s.Step.ToString()).ShouldBe(["press enter"]);
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
         await _adapter.DidNotReceive().PressKeyAsync("tab", Arg.Any<CancellationToken>());
     }
 
@@ -582,7 +582,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("click the search button");
 
         result.Steps[0].Message.ShouldBe("button \"Search\" is disabled.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -594,7 +594,7 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[0].Message.ShouldBe("button \"Search\" can't take text. Describe the field or text area to type into.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -607,7 +607,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync("type \"cats\" into notepad");
 
         result.Steps[0].Message.ShouldBe("typed into text area \"Text editor\" (element 5)");
-        await _adapter.Received(1).TypeAsync(5, "cats", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(5), "cats", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -685,7 +685,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunWaitingAsync("click the search button");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).ClickAsync(2, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
         await ModelWasAsked(1);
     }
 
@@ -731,7 +731,7 @@ public sealed class StepRunnerTests : IDisposable
         asked.ShouldBe("click button \"Delete account\"");
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[0].Message.ShouldBe("Stopped: clicking button \"Delete account\" wasn't approved.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Theory]
@@ -763,8 +763,8 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(["click the more button", "click delete note"], _ => { menuOpen = false; return Task.FromResult(true); });
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
-        await _adapter.Received(2).ClickAsync(5, Arg.Any<CancellationToken>());
-        await _adapter.Received(1).ClickAsync(6, Arg.Any<CancellationToken>());
+        await _adapter.Received(2).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(6), ClickKind.Left, Arg.Any<CancellationToken>());
         await ModelWasAsked(2);
     }
 
@@ -777,8 +777,8 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(["click the more button", "expect delete note", "click delete note"], _ => Task.FromResult(true));
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
-        await _adapter.Received(1).ClickAsync(5, Arg.Any<CancellationToken>());
-        await _adapter.Received(1).ClickAsync(6, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(6), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -791,7 +791,7 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[^1].Message.ShouldBe("menu \"Delete Note\" isn't there any more after the question, so VERA did nothing.");
-        await _adapter.DidNotReceive().ClickAsync(6, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(ActionTarget.Element(6), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -803,8 +803,8 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(["click the search button", "click the delete button"], _ => { asked = true; return Task.FromResult(true); });
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
-        await _adapter.Received(1).ClickAsync(2, Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceive().ClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceive().ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -816,7 +816,7 @@ public sealed class StepRunnerTests : IDisposable
 
         await RunAsync(["click the delete button"], _ => { asked = true; return Task.FromResult(true); });
 
-        await _adapter.Received(1).ClickAsync(1, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -842,7 +842,7 @@ public sealed class StepRunnerTests : IDisposable
         var front = Substitute.For<IFrontWindow>();
         front.Current().Returns(window);
         using var stop = new CancellationTokenSource();
-        _adapter.ClickAsync(Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(_ => { stop.Cancel(); return Task.CompletedTask; });
+        _adapter.ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>()).Returns(_ => { stop.Cancel(); return Task.CompletedTask; });
         var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
 
         var result = await runner.RunAsync(1234, "Shop", Steps("click the search button", "press enter"), null, null, null, stop.Token);
@@ -859,7 +859,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[0].Message.ShouldBe(
             "Stopped: VERA doesn't act on button \"Delete account\" (\"delete account\") in steps the AI proposed. Write the step yourself to run it.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -868,7 +868,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await NewRunner().RunAsync(1234, "Shop", Steps("click the delete button"), null, null, null, Ct, proposedByVera: true);
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -877,7 +877,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(["click the delete button"], _ => Task.FromResult(true));
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await _adapter.Received(1).ClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -889,19 +889,32 @@ public sealed class StepRunnerTests : IDisposable
         await RunAsync("click the delete button");
 
         asks.ShouldBe(0);
-        await _adapter.Received(1).ClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task An_error_from_the_app_is_the_steps_message()
     {
-        _adapter.ClickAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+        _adapter.ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("The window moved since VERA last looked at it. Read it again.")));
 
         var result = await RunAsync("click the search button");
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Steps[0].Message.ShouldBe("The window moved since VERA last looked at it. Read it again.");
+    }
+
+    [Fact]
+    public async Task An_action_that_fails_is_a_step_not_done_and_not_a_stopped_run()
+    {
+        _adapter.ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException(new ActionFailedException("Element 2 is not on the latest screen.")));
+
+        var result = await RunAsync("click the search button");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.StoppedBy.ShouldBeNull();
+        result.Steps[0].Message.ShouldBe("Element 2 is not on the latest screen.");
     }
 
     [Fact]
@@ -1026,7 +1039,7 @@ public sealed class StepRunnerTests : IDisposable
         var more = new UiElement(5, "SplitButton", "More", new ScreenRect(400, 110, 20, 20), true, "more");
         var item = new UiElement(6, "MenuItem", "Delete Note", new ScreenRect(400, 200, 80, 20), true, "deleteNote");
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => isOpen() ? Screen("Notes", Window, more, item) : Screen("Notes", Window, more));
-        _adapter.ClickAsync(5, Arg.Any<CancellationToken>()).Returns(_ => { open(true); return Task.CompletedTask; });
+        _adapter.ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>()).Returns(_ => { open(true); return Task.CompletedTask; });
         ModelPoints("the more button", 5);
         ModelPoints("the delete note", 6);
     }
@@ -1059,7 +1072,7 @@ public sealed class StepRunnerTests : IDisposable
 
         public Page(int pageHeight, int pixelsPerNotch, int? catAt, IAppAdapter adapter, ILlmClient llm)
         {
-            adapter.ScrollAsync(Arg.Is(0), Arg.Any<int>(), Arg.Is(0), Arg.Any<CancellationToken>()).Returns(call =>
+            adapter.ScrollAsync(Arg.Is<ActionTarget>(ActionTarget.Element(0)), Arg.Any<int>(), Arg.Is(0), Arg.Any<CancellationToken>()).Returns(call =>
             {
                 Notches.Add(call.ArgAt<int>(1));
                 _offset = Math.Clamp(_offset + (call.ArgAt<int>(1) * pixelsPerNotch), 0, pageHeight - Window.Bounds.Height);

@@ -46,7 +46,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
     /// <exception cref="InvalidOperationException">The app is closed, the element is no longer on the screen, or it can't be clicked (the message says why).</exception>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
     public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0) =>
-        ActOnAsync(Target(processId, windowTitle, window), found, (adapter, id) => adapter.ClickAsync(id, ct), ct);
+        ActOnAsync(Target(processId, windowTitle, window), found, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
 
     /// <summary>
     /// Replaces the text of a field that <see cref="FindAsync"/> returned, finding it again as <see cref="ClickAsync"/> does.
@@ -60,7 +60,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
         ArgumentNullException.ThrowIfNull(text);
         return ActOnAsync(Target(processId, windowTitle, window), found, async (adapter, id) =>
         {
-            await adapter.TypeAsync(id, text, ct).ConfigureAwait(false);
+            await adapter.TypeAsync(ActionTarget.Element(id), text, ct).ConfigureAwait(false);
 
             // The tester's own text, never a secret (Find doesn't fill them in): the field can be read again.
             Trail.Forget(processId, found);
