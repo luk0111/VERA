@@ -92,6 +92,13 @@ internal static partial class MacNative
         return Marshal.ReadIntPtr(NativeLibrary.GetExport(library, "kCFBooleanTrue"));
     }
 
+    /// <summary>The shared CFBoolean for false. It is not owned by the caller.</summary>
+    public static IntPtr CfFalse()
+    {
+        var library = NativeLibrary.Load(CoreFoundationLibrary);
+        return Marshal.ReadIntPtr(NativeLibrary.GetExport(library, "kCFBooleanFalse"));
+    }
+
     /// <summary>Checks Accessibility access and, when it is missing, shows the macOS prompt that leads to System Settings.</summary>
     public static bool AccessibilityAllowedOrPrompt()
     {
