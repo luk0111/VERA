@@ -20,18 +20,20 @@
       <Setter Property="LetterSpacing" Value="1" />
     </Style>
     <Style Selector="Border.card">
-      <Setter Property="Background" Value="#14808080" />
+      <Setter Property="Background" Value="#99161B22" />
+      <Setter Property="BorderBrush" Value="#30363D" />
+      <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="12" />
     </Style>
     <Style Selector="Border.pill">
       <Setter Property="CornerRadius" Value="10" />
       <Setter Property="Padding" Value="8,2" />
-      <Setter Property="Background" Value="#7C3AED" />
+      <Setter Property="Background" Value="#8957E5" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="Border.pill.model">
-      <Setter Property="Background" Value="#2563EB" />
+      <Setter Property="Background" Value="#1F6FEB" />
     </Style>
     <Style Selector="Border.pill > TextBlock">
       <Setter Property="Foreground" Value="White" />
@@ -68,7 +70,7 @@
                 <TextBlock Text="{Binding Time}" FontWeight="SemiBold" />
                 <TextBlock Classes="dim" Text="{Binding WindowTitle}" TextTrimming="CharacterEllipsis" />
               </StackPanel>
-              <TextBlock Grid.Column="2" Text="✓" Foreground="#22C55E" FontWeight="Bold" VerticalAlignment="Center"
+              <TextBlock Grid.Column="2" Text="✓" Foreground="#3FB950" FontWeight="Bold" VerticalAlignment="Center"
                          IsVisible="{Binding HasAnswer}" ToolTip.Tip="The model answered" />
             </Grid>
           </DataTemplate>
@@ -76,7 +78,7 @@
       </ListBox>
     </DockPanel>
 
-    <Border Grid.Column="1" Background="#26808080" />
+    <Border Grid.Column="1" Background="#30363D" />
 
     <Panel Grid.Column="2">
       <!-- No frames yet -->
@@ -94,7 +96,7 @@
             <TextBlock Grid.Row="1" Classes="dim" Margin="0,2,0,0" Text="{Binding Selected.ChainText, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16" Margin="0,8,0,0">
               <TextBlock Classes="dim" Text="{Binding Selected.BoundariesText, FallbackValue=''}" />
-              <TextBlock FontSize="12" Foreground="#22C55E" IsVisible="{Binding Selected.HasAnswer, FallbackValue=False}"
+              <TextBlock FontSize="12" Foreground="#3FB950" IsVisible="{Binding Selected.HasAnswer, FallbackValue=False}"
                          Text="{Binding Selected.AnswerText, StringFormat='Model: {0}', FallbackValue=''}" TextTrimming="CharacterEllipsis" />
               <TextBlock Classes="dim" IsVisible="{Binding !Selected.IsModel, FallbackValue=False}" Text="Preview: not sent to the model" />
             </StackPanel>
@@ -114,7 +116,7 @@
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:StageViewModel">
                       <StackPanel Spacing="6">
-                        <Border CornerRadius="4" ClipToBounds="True" Background="#14808080" Height="90">
+                        <Border CornerRadius="4" ClipToBounds="True" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" Height="90">
                           <Image Stretch="Uniform" Source="{Binding ImagePath, Converter={StaticResource Bitmap}}" />
                         </Border>
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
@@ -140,7 +142,7 @@
       </DockPanel>
     </Panel>
 
-    <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#14808080" Padding="18,6">
+    <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#090D13" BorderBrush="#30363D" BorderThickness="0,1,0,0" Padding="18,6">
       <TextBlock Classes="dim" Text="{Binding Status}" />
     </Border>
   </Grid>

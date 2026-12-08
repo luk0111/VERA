@@ -13,7 +13,7 @@
       <Setter Property="BorderThickness" Value="2" />
     </Style>
     <Style Selector="Border.box.chosen">
-      <Setter Property="BorderBrush" Value="#22C55E" />
+      <Setter Property="BorderBrush" Value="#3FB950" />
       <Setter Property="BorderThickness" Value="4" />
     </Style>
     <Style Selector="TextBlock.dim">
@@ -35,13 +35,13 @@
         <TextBlock Classes="dim" Text="Boundary" />
       </StackPanel>
       <StackPanel Orientation="Horizontal" Spacing="6">
-        <Border Width="12" Height="12" BorderBrush="#22C55E" BorderThickness="3" />
+        <Border Width="12" Height="12" BorderBrush="#3FB950" BorderThickness="3" />
         <TextBlock Classes="dim" Text="The model's choice" />
       </StackPanel>
       <TextBlock Classes="dim" Text="Hover a box to see its element." />
     </StackPanel>
 
-    <Border Background="#14808080" CornerRadius="8" Padding="8">
+    <Border Background="#99161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="8">
       <Viewbox Stretch="Uniform">
         <Grid x:Name="Surface">
           <Image Stretch="None" Source="{Binding ProcessedImagePath, Converter={StaticResource Bitmap}}" />
@@ -69,7 +69,7 @@
             </ItemsControl>
           </Panel>
           <!-- Where the slider cuts -->
-          <Border x:Name="SplitLine" Width="4" Background="#3B82F6" HorizontalAlignment="Left" IsHitTestVisible="False" />
+          <Border x:Name="SplitLine" Width="4" Background="#2F81F7" HorizontalAlignment="Left" IsHitTestVisible="False" />
         </Grid>
       </Viewbox>
     </Border>
