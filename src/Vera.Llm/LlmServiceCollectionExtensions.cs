@@ -2,13 +2,15 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
+using Vera.Vision;
+using Vera.Vision.Frames;
 
 namespace Vera.Llm;
 
 public static class LlmServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the profile, its <see cref="IChatClient"/>, the <see cref="ILlmClient"/> on top of it and its <see cref="IConnectionChecker"/>, keyed by <see cref="LlmProfile.Name"/>.
+    /// Registers the profile, its <see cref="IChatClient"/>, the <see cref="ILlmClient"/> on top of it (with the <see cref="ImagePipeline"/> and <see cref="IFrameSink"/> from the container, if any) and its <see cref="IConnectionChecker"/>, keyed by <see cref="LlmProfile.Name"/>.
     /// With <paramref name="asDefault"/>, also registers them without a key.
     /// Supported providers: <c>Ollama</c> and <c>Gemini</c>. <c>Gemini</c> needs an <see cref="ISecretStore"/> in the container.
     /// </summary>
@@ -46,7 +48,8 @@ public static class LlmServiceCollectionExtensions
         }
 
         services.AddKeyedSingleton(key, profile);
-        services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements));
+        services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
+            sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>()));
 
         if (asDefault)
         {
