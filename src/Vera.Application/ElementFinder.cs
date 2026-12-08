@@ -34,6 +34,7 @@ internal static partial class ElementFinder
     internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
 
     /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
+    /// <exception cref="ModelGaveUpException">The model said the task can't be done here, e.g. the page never loaded.</exception>
     /// <exception cref="UnreadableAnswerException">The model answered twice without a valid action.</exception>
     public static async Task<(UiElement? Element, string Reason)> FindAsync(ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act)
     {
@@ -57,6 +58,12 @@ internal static partial class ElementFinder
                 ExpectedResult = $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked one more time{warning}",
             };
             action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
+        }
+
+        // Giving up isn't "not there": a check must not fail, nor "is gone" pass, on it.
+        if (action.Type == AgentActionType.GiveUp)
+        {
+            throw new ModelGaveUpException(action.Reason);
         }
 
         var found = action.Type is AgentActionType.Click or AgentActionType.Type
@@ -116,3 +123,6 @@ internal static partial class ElementFinder
         return $"{role} {StepCommand.Quote(element.Name)}";
     }
 }
+
+/// <summary>The model gave up instead of answering, e.g. because the page never loaded. A step it happens in is not done: Inconclusive, never Failed or Passed.</summary>
+internal sealed class ModelGaveUpException(string reason) : Exception($"The AI gave up: {reason}");

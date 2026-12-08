@@ -32,7 +32,18 @@ public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, 
             }
         }).ConfigureAwait(false);
 
-        var (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+        UiElement? element;
+        string reason;
+        try
+        {
+            (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+        }
+        catch (ModelGaveUpException e)
+        {
+            // In Find it is the same as not finding it; the message says why.
+            (element, reason) = (null, e.Message);
+        }
+
         var image = element is null ? screen.ScreenshotPng : ElementHighlight.DrawBox(screen.ScreenshotPng, screen.Elements[0].Bounds, element.Bounds);
         var sameNameElsewhere = element is not null && screen.Elements.Count(e => e.Id >= 1 && e.Role == element.Role && e.Name == element.Name) > 1;
         return new FindResult(element is not null, element, reason, await SaveAsync(image, ct).ConfigureAwait(false), sameNameElsewhere);

@@ -67,6 +67,17 @@ public sealed class FindElementServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_give_up_answer_is_not_found_and_says_why()
+    {
+        ModelAnswers(new AgentAction(AgentActionType.GiveUp, null, null, "The page is blank"));
+
+        var result = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+
+        result.Found.ShouldBeFalse();
+        result.Reason.ShouldBe("The AI gave up: The page is blank");
+    }
+
+    [Fact]
     public async Task A_fail_answer_is_not_found_with_the_models_reason()
     {
         ModelAnswers(new AgentAction(AgentActionType.Fail, null, null, "No such button"));

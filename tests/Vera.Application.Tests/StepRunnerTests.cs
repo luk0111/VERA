@@ -904,6 +904,21 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Message.ShouldBe("The window moved since VERA last looked at it. Read it again.");
     }
 
+    [Theory]
+    [InlineData("expect the results")]
+    [InlineData("expect no results")]
+    [InlineData("click the results")]
+    [InlineData("scroll down until the results")]
+    public async Task When_the_model_gives_up_the_step_is_inconclusive_not_failed_or_passed(string line)
+    {
+        ModelAnswers("the results", new AgentAction(AgentActionType.GiveUp, null, null, "The page never finished loading"));
+
+        var result = await RunAsync(line);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps[0].Message.ShouldBe("The AI gave up: The page never finished loading");
+    }
+
     [Fact]
     public async Task An_action_that_fails_is_a_step_not_done_and_not_a_stopped_run()
     {

@@ -185,7 +185,7 @@ public sealed class StepRunner(
                     : "";
                 (outcome, message) = (StepOutcome.NotDone, e.Message + hint);
             }
-            catch (Exception e) when (e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
+            catch (Exception e) when (e is ModelGaveUpException or ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
                 or InputRejectedException or ScreenUnavailableException)
             {
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
