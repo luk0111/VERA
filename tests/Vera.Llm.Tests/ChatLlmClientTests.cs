@@ -65,6 +65,16 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task Judging_comes_with_the_agent()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        (await Should.ThrowAsync<NotImplementedException>(() => new ChatLlmClient(chat).JudgeAsync(Task, Screen("OK"), [], Ct)))
+            .Message.ShouldBe("The judge comes with the agent.");
+        chat.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task One_bad_answer_is_retried()
     {
         var chat = new RecordingChatClient("nonsense", ClickOne);

@@ -121,6 +121,9 @@ public sealed class StepRunnerIntegrationTests : IDisposable
             ["the select button"] = ("Button", "Select"),
         };
 
+        public Task<Judgement> JudgeAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct) =>
+            throw new NotSupportedException("Steps don't ask for a verdict.");
+
         public Task<AgentAction> DecideNextActionAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct)
         {
             var what = task.Description["Click ".Length..];

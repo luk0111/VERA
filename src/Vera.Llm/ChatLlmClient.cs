@@ -57,6 +57,10 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
         throw new UnreadableAnswerException();
     }
 
+    /// <summary>The prompt for judging is written with the agent, which is the first to need it.</summary>
+    public Task<Judgement> JudgeAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct) =>
+        throw new NotImplementedException("The judge comes with the agent.");
+
     private static string Describe(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history)
     {
         var text = new StringBuilder();
