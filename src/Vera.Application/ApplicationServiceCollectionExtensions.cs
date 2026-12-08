@@ -93,6 +93,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<SecretTrail>();
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
+        services.AddTransient(sp => new VisionPreviewService(
+            sp.GetRequiredService<Func<IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
+            sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
         services.AddSingleton<Func<string, FindElementService>>(sp => name => new FindElementService(
