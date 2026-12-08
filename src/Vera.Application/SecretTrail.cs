@@ -46,7 +46,7 @@ public sealed class SecretTrail
     }
 
     private void RemoveField(int processId, UiElement field) =>
-        _fields.RemoveAll(f => f.ProcessId == processId && f.Field.Role == field.Role && f.Field.Name == field.Name && f.Field.Locator == field.Locator);
+        _fields.RemoveAll(f => f.ProcessId == processId && f.Field.Role == field.Role && f.Field.Name == field.Name && Locators.WithoutCount(f.Field.Locator) == Locators.WithoutCount(field.Locator));
 
     /// <summary>
     /// The reading with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/> in names, values and the title.

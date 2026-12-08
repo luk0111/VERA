@@ -73,12 +73,12 @@ internal static partial class ElementFinder
     private static partial Regex WholeWindow();
 
     /// <summary>
-    /// The element found in an earlier reading, in a new one: same role, name and locator, the nearest to its old place. No model call.
+    /// The element found in an earlier reading, in a new one: same role, name and locator (without its count, see <see cref="Locators"/>), the nearest to its old place. No model call.
     /// Null when it's gone.
     /// </summary>
     public static UiElement? Same(IReadOnlyList<UiElement> elements, UiElement found) =>
         elements
-            .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && e.Locator == found.Locator)
+            .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e.Locator) == Locators.WithoutCount(found.Locator))
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
 
     /// <summary>What the model would see in a reading, without the text inside fields: when it's the same, the model would answer the same.</summary>

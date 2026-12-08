@@ -61,10 +61,13 @@ internal static class ElementNumbering
         }
 
         var elements = new List<UiElement> { new(0, "Window", windowTitle, window, IsEnabled: true, Locator: "window") };
+        // Two "OK" buttons would share a locator; the second gets #2, so replay can tell them apart.
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var c in kept)
         {
             var locator = string.IsNullOrEmpty(c.AutomationId) ? $"{c.Role}:{c.Name}" : c.AutomationId;
-            elements.Add(new UiElement(elements.Count, c.Role, c.Name, c.Bounds, c.IsEnabled, locator, c.Value));
+            seen[locator] = seen.GetValueOrDefault(locator) + 1;
+            elements.Add(new UiElement(elements.Count, c.Role, c.Name, c.Bounds, c.IsEnabled, Locators.Counted(locator, seen[locator]), c.Value));
         }
 
         return elements;
