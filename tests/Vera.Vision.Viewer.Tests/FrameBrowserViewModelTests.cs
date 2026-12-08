@@ -100,6 +100,18 @@ public sealed class FrameBrowserViewModelTests : IDisposable
     }
 
     [Fact]
+    public void A_frame_sums_itself_up_for_the_header()
+    {
+        Write("first");
+
+        var shown = new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull();
+
+        shown.ChainText.ShouldBe("original → Grayscale → marks");
+        shown.BoundariesText.ShouldBe("2 boundaries · from the UI tree");
+        shown.IsModel.ShouldBeTrue();
+    }
+
+    [Fact]
     public void A_missing_folder_gives_no_frames_and_no_error()
     {
         var browser = new FrameBrowserViewModel(Path.Combine(_folder, "nope"));
@@ -142,6 +154,11 @@ public sealed class FrameBrowserViewModelTests : IDisposable
 
         browser.Mode.ShouldBe(ViewMode.Compare);
         browser.IsStages.ShouldBeFalse();
+        browser.ModeIndex.ShouldBe(1);
+
+        browser.ModeIndex = 0;
+
+        browser.IsStages.ShouldBeTrue();
     }
 
     private string Write(string title)

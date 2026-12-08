@@ -40,6 +40,8 @@ public sealed class FrameBrowserViewModel : ObservableObject
                 Frames.Clear();
                 Selected = null;
                 Refresh();
+                Raise(nameof(Status));
+                Raise(nameof(IsEmpty));
             }
         }
     }
@@ -61,8 +63,16 @@ public sealed class FrameBrowserViewModel : ObservableObject
             {
                 Raise(nameof(IsStages));
                 Raise(nameof(IsCompare));
+                Raise(nameof(ModeIndex));
             }
         }
+    }
+
+    /// <summary>The selected tab: 0 Stages, 1 Compare.</summary>
+    public int ModeIndex
+    {
+        get => (int)Mode;
+        set => Mode = value == 1 ? ViewMode.Compare : ViewMode.Stages;
     }
 
     public bool IsStages
@@ -88,6 +98,9 @@ public sealed class FrameBrowserViewModel : ObservableObject
             }
         }
     }
+
+    /// <summary>True when the folder has no frames yet: the view shows how to make one.</summary>
+    public bool IsEmpty => Frames.Count == 0;
 
     /// <summary>"3 frames in C:\...\runs\vision", or why there are none.</summary>
     public string Status => Frames.Count == 0
@@ -123,5 +136,6 @@ public sealed class FrameBrowserViewModel : ObservableObject
             ? Frames.FirstOrDefault()
             : Frames.FirstOrDefault(f => f.Folder == selectedFolder) ?? Frames.FirstOrDefault();
         Raise(nameof(Status));
+        Raise(nameof(IsEmpty));
     }
 }

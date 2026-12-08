@@ -8,60 +8,143 @@
   <UserControl.Resources>
     <c:PathToBitmapConverter x:Key="Bitmap" />
   </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.dim">
+      <Setter Property="Opacity" Value="0.65" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Opacity" Value="0.6" />
+      <Setter Property="LetterSpacing" Value="1" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#14808080" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12" />
+    </Style>
+    <Style Selector="Border.pill">
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="8,2" />
+      <Setter Property="Background" Value="#7C3AED" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.pill.model">
+      <Setter Property="Background" Value="#2563EB" />
+    </Style>
+    <Style Selector="Border.pill > TextBlock">
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem">
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Margin" Value="6,2" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBox.stages > ListBoxItem">
+      <Setter Property="Padding" Value="6" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+  </UserControl.Styles>
 
-  <Grid ColumnDefinitions="280,4,*" RowDefinitions="*,Auto">
+  <Grid ColumnDefinitions="300,1,*" RowDefinitions="*,Auto">
     <!-- Frames, newest first -->
-    <ListBox ItemsSource="{Binding Frames}" SelectedItem="{Binding Selected}">
-      <ListBox.ItemTemplate>
-        <DataTemplate x:DataType="vm:FrameViewModel">
-          <StackPanel Spacing="2">
-            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-            <TextBlock Text="{Binding WindowTitle}" FontSize="11" Opacity="0.7" TextTrimming="CharacterEllipsis" />
-          </StackPanel>
-        </DataTemplate>
-      </ListBox.ItemTemplate>
-    </ListBox>
-
-    <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
-
-    <DockPanel Grid.Column="2" Margin="8">
-      <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-        <RadioButton GroupName="Mode" Content="Stages" IsChecked="{Binding IsStages}" />
-        <RadioButton GroupName="Mode" Content="Compare" IsChecked="{Binding IsCompare}" />
-        <TextBlock VerticalAlignment="Center" Text="{Binding Selected.AnswerText, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Top" Margin="18,16,18,8" Spacing="2">
+        <TextBlock Classes="section" Text="FRAMES" />
+        <TextBlock Classes="dim" Text="Newest first. Updates while VERA runs." />
       </StackPanel>
-
-      <Panel>
-        <!-- Stages: the image after each step -->
-        <Panel IsVisible="{Binding IsStages}">
-        <DockPanel DataContext="{Binding Selected}" x:DataType="vm:FrameViewModel">
-          <ListBox DockPanel.Dock="Top" ItemsSource="{Binding Stages}" SelectedItem="{Binding SelectedStage}" MaxHeight="130">
-            <ListBox.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" />
-              </ItemsPanelTemplate>
-            </ListBox.ItemsPanel>
-            <ListBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:StageViewModel">
-                <StackPanel Width="140" Spacing="2">
-                  <Image Height="80" Stretch="Uniform" Source="{Binding ImagePath, Converter={StaticResource Bitmap}}" />
-                  <TextBlock Text="{Binding Name}" HorizontalAlignment="Center" />
-                </StackPanel>
-              </DataTemplate>
-            </ListBox.ItemTemplate>
-          </ListBox>
-          <TextBlock DockPanel.Dock="Bottom" Margin="0,6,0,0" Text="{Binding SelectedStage.Description, FallbackValue=''}" />
-          <Image Stretch="Uniform" Source="{Binding SelectedStage.ImagePath, Converter={StaticResource Bitmap}, FallbackValue={x:Null}}" />
-        </DockPanel>
-        </Panel>
-
-        <!-- Compare: the processed image, with and without boundaries -->
-        <Panel IsVisible="{Binding IsCompare}">
-          <views:CompareView DataContext="{Binding Selected}" />
-        </Panel>
-      </Panel>
+      <ListBox Classes="frames" ItemsSource="{Binding Frames}" SelectedItem="{Binding Selected}" Background="Transparent">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:FrameViewModel">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="pill" Classes.model="{Binding IsModel}" Margin="0,0,10,0">
+                <TextBlock Text="{Binding Source}" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="1">
+                <TextBlock Text="{Binding Time}" FontWeight="SemiBold" />
+                <TextBlock Classes="dim" Text="{Binding WindowTitle}" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <TextBlock Grid.Column="2" Text="✓" Foreground="#22C55E" FontWeight="Bold" VerticalAlignment="Center"
+                         IsVisible="{Binding HasAnswer}" ToolTip.Tip="The model answered" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
     </DockPanel>
 
-    <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="8,4" Opacity="0.7" Text="{Binding Status}" />
+    <Border Grid.Column="1" Background="#26808080" />
+
+    <Panel Grid.Column="2">
+      <!-- No frames yet -->
+      <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="420">
+        <TextBlock Text="No frames yet" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <TextBlock Classes="dim" TextWrapping="Wrap" TextAlignment="Center"
+                   Text="In VERA, type /preview in the chat, or run a Find or a step. Each image sent to the model shows up here within a second." />
+      </StackPanel>
+
+      <!-- The selected frame -->
+      <DockPanel IsVisible="{Binding !IsEmpty}" Margin="20,16,20,12">
+        <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Text="{Binding Selected.WindowTitle, FallbackValue=''}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="1" Classes="dim" Margin="0,2,0,0" Text="{Binding Selected.ChainText, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16" Margin="0,8,0,0">
+              <TextBlock Classes="dim" Text="{Binding Selected.BoundariesText, FallbackValue=''}" />
+              <TextBlock FontSize="12" Foreground="#22C55E" IsVisible="{Binding Selected.HasAnswer, FallbackValue=False}"
+                         Text="{Binding Selected.AnswerText, StringFormat='Model: {0}', FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Classes="dim" IsVisible="{Binding !Selected.IsModel, FallbackValue=False}" Text="Preview: not sent to the model" />
+            </StackPanel>
+            <TabStrip Grid.Column="1" Grid.RowSpan="3" VerticalAlignment="Center" SelectedIndex="{Binding ModeIndex}">
+              <TabStripItem Content="Stages" />
+              <TabStripItem Content="Compare" />
+            </TabStrip>
+          </Grid>
+        </Border>
+
+        <Panel>
+          <!-- Stages: the image after each step -->
+          <Panel IsVisible="{Binding IsStages}">
+            <DockPanel DataContext="{Binding Selected}" x:DataType="vm:FrameViewModel">
+              <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
+                <ListBox Classes="stages" ItemsSource="{Binding Stages}" SelectedItem="{Binding SelectedStage}" Background="Transparent">
+                  <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ListBox.ItemsPanel>
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StageViewModel">
+                      <StackPanel Width="150" Spacing="6">
+                        <Border CornerRadius="4" ClipToBounds="True" Background="#14808080" Height="84">
+                          <Image Stretch="Uniform" Source="{Binding ImagePath, Converter={StaticResource Bitmap}}" />
+                        </Border>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </ScrollViewer>
+              <TextBlock DockPanel.Dock="Bottom" Classes="dim" Margin="0,8,0,0" Text="{Binding SelectedStage.Description, FallbackValue=''}" />
+              <Border Classes="card" Padding="8">
+                <Image Stretch="Uniform" Source="{Binding SelectedStage.ImagePath, Converter={StaticResource Bitmap}, FallbackValue={x:Null}}" />
+              </Border>
+            </DockPanel>
+          </Panel>
+
+          <!-- Compare: the processed image, with and without boundaries -->
+          <Panel IsVisible="{Binding IsCompare}">
+            <views:CompareView DataContext="{Binding Selected}" />
+          </Panel>
+        </Panel>
+      </DockPanel>
+    </Panel>
+
+    <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#14808080" Padding="18,6">
+      <TextBlock Classes="dim" Text="{Binding Status}" />
+    </Border>
   </Grid>
 </UserControl>

@@ -58,5 +58,6 @@ public partial class CompareView : UserControl
         var size = Surface.Bounds.Size;
         var split = _frame?.CompareSplit ?? 0.5;
         Overlay.Clip = new RectangleGeometry(new Rect(0, 0, size.Width * split, size.Height));
+        SplitLine.Margin = new Thickness(Math.Max(0, (size.Width * split) - (SplitLine.Width / 2)), 0, 0, 0);
     }
 }

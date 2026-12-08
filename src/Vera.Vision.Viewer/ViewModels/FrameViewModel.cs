@@ -47,6 +47,20 @@ public sealed class FrameViewModel : ObservableObject
 
     public string Source { get; }
 
+    /// <summary>True for a model call, false for a <c>/preview</c>; the list shows them in different colours.</summary>
+    public bool IsModel => Source == FrameSources.Model;
+
+    /// <summary>e.g. <c>15:01:21</c>.</summary>
+    public string Time => CreatedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+
+    /// <summary>The steps in order, e.g. <c>original → Grayscale → Resize → marks</c>.</summary>
+    public string ChainText => string.Join(" → ", Stages.Select(s => s.Name));
+
+    /// <summary>e.g. <c>23 boundaries · from the UI tree</c>.</summary>
+    public string BoundariesText => string.Create(
+        CultureInfo.InvariantCulture,
+        $"{Boundaries.Count} {(Boundaries.Count == 1 ? "boundary" : "boundaries")} · {(BoundariesOrigin == BoundaryOrigins.Model ? "found by the model" : "from the UI tree")}");
+
     public string WindowTitle { get; }
 
     public bool HasAnswer { get; }

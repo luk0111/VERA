@@ -4,12 +4,20 @@
         xmlns:views="using:Vera.Vision.Viewer.Views"
         x:Class="Vera.Vision.Lab.MainWindow"
         x:DataType="vm:FrameBrowserViewModel"
-        Title="VERA Vision Lab" Width="1280" Height="800">
+        Title="VERA Vision Lab" Width="1400" Height="860" MinWidth="900" MinHeight="560"
+        WindowStartupLocation="CenterScreen">
   <DockPanel>
-    <DockPanel DockPanel.Dock="Top" Margin="8">
-      <Button DockPanel.Dock="Right" Content="Open folder…" Click="OnOpenFolder" Margin="8,0,0,0" />
-      <TextBox Text="{Binding Folder, Mode=OneWay}" IsReadOnly="True" />
-    </DockPanel>
+    <Border DockPanel.Dock="Top" Background="#14808080" Padding="18,10">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <TextBlock Text="VERA" FontWeight="Bold" FontSize="16" Foreground="#39FF14" />
+          <TextBlock Text="Vision Lab" FontSize="16" />
+        </StackPanel>
+        <TextBlock Grid.Column="1" Margin="24,0" VerticalAlignment="Center" Opacity="0.65" FontSize="12"
+                   Text="{Binding Folder}" TextTrimming="PathSegmentEllipsis" ToolTip.Tip="{Binding Folder}" />
+        <Button Grid.Column="2" Content="Open folder…" Click="OnOpenFolder" />
+      </Grid>
+    </Border>
     <views:FrameBrowserView />
   </DockPanel>
 </Window>
