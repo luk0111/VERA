@@ -48,3 +48,9 @@ Rebuild after creating or changing it, because it is copied to the build output.
 - Reading a window and acting in it need two permissions, in System Settings > Privacy & Security: Accessibility, and Screen & System Audio Recording. Turn them on for the app VERA is started from (Terminal or Rider), then restart that app. Without Accessibility, macOS drops clicks and typing silently, so VERA checks it before every action.
 - Key combos are written as on Windows: `ctrl` and `cmd` both press Command, `alt` is Option. So `ctrl+tab` becomes Cmd+Tab (switch apps) on a Mac. `win` and `insert` are refused there.
 - `dotnet test` reports errors for `Vera.Input.Tests` and `Vera.Adapters.Desktop.Tests`, which can only start on Windows. The tests in the other projects still run.
+
+## Issues
+
+- Write every issue with `.github/ISSUE_TEMPLATE/task.md`: title `[Area] Short imperative summary`, then Description (with Platform and Layer), Acceptance criteria as Given/When/Then checkboxes, and Out of scope.
+- Don't invent requirements. Mark any criterion you guessed with "(guessed, please confirm)".
+- Never add Claude attribution to issues, PRs or commits: no Co-Authored-By lines, session links or "Generated with Claude" footers.
