@@ -33,6 +33,19 @@ public sealed class CoreContractTests
     }
 
     [Fact]
+    public void A_step_and_a_run_can_keep_what_VERA_saw_for_reports()
+    {
+        var screen = new ScreenState("App", [], ReadOnlyMemory<byte>.Empty, []);
+        var action = new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "It says OK");
+        var evidence = new Evidence(EvidenceKind.TextShown, "Saved");
+
+        new AgentStep(1, screen, action, TimeSpan.Zero).Note.ShouldBeNull();
+        new AgentStep(1, screen, action, TimeSpan.Zero, Note: "button \"OK\" (element 1)").Note.ShouldBe("button \"OK\" (element 1)");
+        new AgentRunResult(new TestTask("t", "e", new AppTarget("App", AppPlatform.Desktop, "")), Verdict.Passed, "r", []).Evidence.ShouldBeEmpty();
+        new AgentRunResult(new TestTask("t", "e", new AppTarget("App", AppPlatform.Desktop, "")), Verdict.Passed, "r", [], [evidence]).Evidence.ShouldBe([evidence]);
+    }
+
+    [Fact]
     public void Texts_read_off_the_screen_keep_their_boxes()
     {
         var text = new ScreenText("Wrong password", new ScreenRect(10, 20, 120, 16), 0.9);
