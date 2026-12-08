@@ -44,8 +44,8 @@
       <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="ListBox.stages > ListBoxItem">
-      <Setter Property="Padding" Value="6" />
-      <Setter Property="Margin" Value="0,0,8,0" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="Margin" Value="0,0,0,8" />
       <Setter Property="CornerRadius" Value="8" />
     </Style>
   </UserControl.Styles>
@@ -106,33 +106,30 @@
         </Border>
 
         <Panel>
-          <!-- Stages: the image after each step -->
+          <!-- Stages: a column of steps, the selected one large next to it -->
           <Panel IsVisible="{Binding IsStages}">
-            <DockPanel DataContext="{Binding Selected}" x:DataType="vm:FrameViewModel">
-              <ScrollViewer DockPanel.Dock="Top" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,12">
+            <Grid DataContext="{Binding Selected}" x:DataType="vm:FrameViewModel" ColumnDefinitions="180,*">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,12,0">
                 <ListBox Classes="stages" ItemsSource="{Binding Stages}" SelectedItem="{Binding SelectedStage}" Background="Transparent">
-                  <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                      <StackPanel Orientation="Horizontal" />
-                    </ItemsPanelTemplate>
-                  </ListBox.ItemsPanel>
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:StageViewModel">
-                      <StackPanel Width="150" Spacing="6">
-                        <Border CornerRadius="4" ClipToBounds="True" Background="#14808080" Height="84">
+                      <StackPanel Spacing="6">
+                        <Border CornerRadius="4" ClipToBounds="True" Background="#14808080" Height="90">
                           <Image Stretch="Uniform" Source="{Binding ImagePath, Converter={StaticResource Bitmap}}" />
                         </Border>
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                       </StackPanel>
                     </DataTemplate>
                   </ListBox.ItemTemplate>
                 </ListBox>
               </ScrollViewer>
-              <TextBlock DockPanel.Dock="Bottom" Classes="dim" Margin="0,8,0,0" Text="{Binding SelectedStage.Description, FallbackValue=''}" />
-              <Border Classes="card" Padding="8">
-                <Image Stretch="Uniform" Source="{Binding SelectedStage.ImagePath, Converter={StaticResource Bitmap}, FallbackValue={x:Null}}" />
-              </Border>
-            </DockPanel>
+              <DockPanel Grid.Column="1">
+                <TextBlock DockPanel.Dock="Bottom" Classes="dim" Margin="0,8,0,0" Text="{Binding SelectedStage.Description, FallbackValue=''}" />
+                <Border Classes="card" Padding="8">
+                  <Image Stretch="Uniform" Source="{Binding SelectedStage.ImagePath, Converter={StaticResource Bitmap}, FallbackValue={x:Null}}" />
+                </Border>
+              </DockPanel>
+            </Grid>
           </Panel>
 
           <!-- Compare: the processed image, with and without boundaries -->

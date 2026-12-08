@@ -7,13 +7,15 @@
         Title="VERA Vision Lab" Width="1400" Height="860" MinWidth="900" MinHeight="560"
         WindowStartupLocation="CenterScreen">
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="#14808080" Padding="18,10">
+    <!-- Always dark, so the white title reads in light and dark themes -->
+    <Border DockPanel.Dock="Top" Background="#111318" Padding="18,10">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <TextBlock Text="VERA" FontWeight="Bold" FontSize="16" Foreground="#39FF14" />
-          <TextBlock Text="Vision Lab" FontSize="16" />
+          <TextBlock Text="VERA" FontWeight="Bold" FontSize="16" Foreground="White" LetterSpacing="2" />
+          <Border Width="1" Height="16" Background="#40FFFFFF" VerticalAlignment="Center" />
+          <TextBlock Text="Vision Lab" FontSize="16" Foreground="#D0FFFFFF" />
         </StackPanel>
-        <TextBlock Grid.Column="1" Margin="24,0" VerticalAlignment="Center" Opacity="0.65" FontSize="12"
+        <TextBlock Grid.Column="1" Margin="24,0" VerticalAlignment="Center" Foreground="#99FFFFFF" FontSize="12"
                    Text="{Binding Folder}" TextTrimming="PathSegmentEllipsis" ToolTip.Tip="{Binding Folder}" />
         <Button Grid.Column="2" Content="Open folder…" Click="OnOpenFolder" />
       </Grid>
