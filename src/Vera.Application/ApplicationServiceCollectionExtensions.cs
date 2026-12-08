@@ -14,6 +14,8 @@ using Vera.Adapters.Mac;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Vision;
+using Vera.Vision.Frames;
 
 namespace Vera.Application;
 
@@ -65,6 +67,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IReadOnlyList<ConfiguredModel>>(profiles
             .Select(p => new ConfiguredModel(p.Name, p.Provider, p.DisplayName, p.Model, !string.IsNullOrWhiteSpace(p.ApiKeyName), p.ApiKeyName))
             .ToList());
+        // Every model call sends the screenshot through these steps and saves what it sent (#104).
+        services.AddSingleton(VisionSettings.ReadPipeline(config));
+        services.AddSingleton(VisionSettings.ReadFrames(config, TimeProvider.System));
         CheckFilesSection(config);
         services.AddVeraFiles(config);
         string[] apiKeyNames = [.. profiles.Select(p => p.ApiKeyName).Where(n => !string.IsNullOrWhiteSpace(n))];
