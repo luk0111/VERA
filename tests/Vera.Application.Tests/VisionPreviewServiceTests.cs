@@ -1,6 +1,7 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Input;
 using Vera.Vision;
 using Vera.Vision.Frames;
 
@@ -54,6 +55,30 @@ public sealed class VisionPreviewServiceTests
         var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
 
         result.ShouldBe(new PreviewResult(null, "The app is gone."));
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    [Fact]
+    public async Task A_screen_that_cant_be_seen_gives_a_problem_and_no_frame()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>())
+            .Returns<ScreenState>(_ => throw new ScreenUnavailableException(ScreenUnavailableReason.BlackFrame, "No screen recording permission."));
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult(null, "No screen recording permission."));
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    [Fact]
+    public async Task A_screenshot_that_isnt_an_image_gives_a_problem_and_no_frame()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop", [Window, Password, Save], new byte[] { 1, 2, 3 }, []));
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.FrameFolder.ShouldBeNull();
+        result.Problem.ShouldStartWith("The screenshot couldn't be read");
         _frames.DidNotReceiveWithAnyArgs().Write(default!);
     }
 

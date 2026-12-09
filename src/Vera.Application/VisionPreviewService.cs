@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Input;
 using Vera.Llm;
 using Vera.Vision;
 using Vera.Vision.Frames;
@@ -41,7 +42,7 @@ public sealed class VisionPreviewService(
                 screen = _trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
             }
         }
-        catch (InvalidOperationException e)
+        catch (Exception e) when (e is InvalidOperationException or ScreenUnavailableException)
         {
             return new PreviewResult(null, e.Message);
         }
@@ -53,7 +54,16 @@ public sealed class VisionPreviewService(
 
         // The same share and the same builder as a model call (ChatLlmClient), so the preview is what the model would get.
         screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
-        var image = ModelImage.Build(screen, pipeline);
+        ModelImageResult image;
+        try
+        {
+            image = ModelImage.Build(screen, pipeline);
+        }
+        catch (ArgumentException e)
+        {
+            return new PreviewResult(null, $"The screenshot couldn't be read: {e.Message}");
+        }
+
         try
         {
             var folder = frames.Write(ModelImage.ToDraft(image, FrameSources.Preview, screen.WindowTitle));
