@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Vera.Vision.Frames;
 
@@ -7,9 +8,10 @@ namespace Vera.Vision.Frames;
 /// Writes each frame to its own folder under <c>folder</c>: one PNG per stage and <c>frame.json</c>, written last and whole,
 /// so a viewer never reads half a frame. Keeps only the newest <c>keep</c> frames.
 /// </summary>
-public sealed class FolderFrameSink : IFrameSink
+public sealed partial class FolderFrameSink : IFrameSink
 {
     private const string MarksStage = "marks";
+    private static readonly TimeSpan OrphanAge = TimeSpan.FromMinutes(1);
 
     private readonly string _folder;
     private readonly int _keep;
@@ -34,30 +36,40 @@ public sealed class FolderFrameSink : IFrameSink
             var now = _time.GetUtcNow();
             var frameFolder = NewFolder(now);
 
-            var stages = new List<FrameDocument.StageEntry>();
-            var index = 0;
-            foreach (var stage in draft.Stages)
+            try
             {
-                stages.Add(WritePng(frameFolder, index++, stage.Name, stage.Png, stage.Parameters));
+                var stages = new List<FrameDocument.StageEntry>();
+                var index = 0;
+                foreach (var stage in draft.Stages)
+                {
+                    stages.Add(WritePng(frameFolder, index++, stage.Name, stage.Png, stage.Parameters));
+                }
+
+                var sent = WritePng(frameFolder, index, MarksStage, draft.SentPng, null);
+                stages.Add(sent);
+
+                var document = new FrameDocument(
+                    FrameDocument.CurrentSchema,
+                    now,
+                    draft.Source,
+                    draft.WindowTitle,
+                    stages,
+                    sent.File,
+                    new FrameDocument.MapEntry(draft.Map.ScaleX, draft.Map.ScaleY, draft.Map.OffsetX, draft.Map.OffsetY),
+                    new FrameDocument.BoundariesEntry(
+                        draft.BoundariesOrigin,
+                        [.. draft.Boundaries.Select(b => new FrameDocument.BoundaryEntry(b.Id, b.Role, b.Name, [b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height]))]),
+                    null);
+                WriteDocument(frameFolder, document);
+            }
+            catch
+            {
+                // Half a frame (e.g. a full disk) has no frame.json; remove it so it isn't left behind.
+                TryDelete(frameFolder);
+                throw;
             }
 
-            var sent = WritePng(frameFolder, index, MarksStage, draft.SentPng, null);
-            stages.Add(sent);
-
-            var document = new FrameDocument(
-                FrameDocument.CurrentSchema,
-                now,
-                draft.Source,
-                draft.WindowTitle,
-                stages,
-                sent.File,
-                new FrameDocument.MapEntry(draft.Map.ScaleX, draft.Map.ScaleY, draft.Map.OffsetX, draft.Map.OffsetY),
-                new FrameDocument.BoundariesEntry(
-                    draft.BoundariesOrigin,
-                    [.. draft.Boundaries.Select(b => new FrameDocument.BoundaryEntry(b.Id, b.Role, b.Name, [b.Rect.X, b.Rect.Y, b.Rect.Width, b.Rect.Height]))]),
-                null);
-            WriteDocument(frameFolder, document);
-            Prune();
+            Prune(frameFolder);
             return frameFolder;
         }
     }
@@ -115,25 +127,43 @@ public sealed class FolderFrameSink : IFrameSink
     }
 
     // Only folders that are frames are ever deleted, so a wrong Folder setting can't empty another folder.
-    private void Prune()
+    private void Prune(string newest)
     {
-        var frames = Directory.GetDirectories(_folder)
+        var folders = Directory.GetDirectories(_folder);
+        var frames = folders
             .Where(d => File.Exists(Path.Combine(d, FrameDocument.FileName)))
             .OrderByDescending(Path.GetFileName, StringComparer.Ordinal)
             .Skip(_keep);
-        foreach (var old in frames)
+
+        // A frame-named folder without frame.json, left by a write that failed earlier. Give it a minute,
+        // in case another VERA is still writing it. Disk times only, compared with the frame just written.
+        var cutoff = Directory.GetLastWriteTimeUtc(newest) - OrphanAge;
+        var orphans = folders.Where(d =>
+            FrameName().IsMatch(Path.GetFileName(d))
+            && !File.Exists(Path.Combine(d, FrameDocument.FileName))
+            && Directory.GetLastWriteTimeUtc(d) < cutoff);
+
+        foreach (var old in frames.Concat(orphans))
         {
-            try
-            {
-                Directory.Delete(old, recursive: true);
-            }
-            catch (IOException)
-            {
-                // A viewer may have a file open; it goes next time.
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            TryDelete(old);
         }
     }
+
+    private static void TryDelete(string frameFolder)
+    {
+        try
+        {
+            Directory.Delete(frameFolder, recursive: true);
+        }
+        catch (IOException)
+        {
+            // A viewer may have a file open; it goes next time.
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
+    [GeneratedRegex(@"^\d{8}-\d{6}-\d{3}-\d+$")]
+    private static partial Regex FrameName();
 }

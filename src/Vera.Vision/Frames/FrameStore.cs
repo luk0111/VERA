@@ -35,7 +35,8 @@ public static class FrameStore
             }
 
             var d = JsonSerializer.Deserialize<FrameDocument>(File.ReadAllText(path), FrameDocument.Json);
-            if (d is null || d.Schema != FrameDocument.CurrentSchema || d.Stages is null || d.Map is null || d.Boundaries?.Items is null || d.Sent is null)
+            if (d is null || d.Schema != FrameDocument.CurrentSchema || d.Stages is null || d.Map is null || d.Boundaries?.Items is null || d.Sent is null
+                || d.Stages.Any(s => s?.Name is null || s.File is null))
             {
                 return null;
             }
@@ -49,7 +50,7 @@ public static class FrameStore
                 d.Sent,
                 new PixelTransform(d.Map.ScaleX, d.Map.ScaleY, d.Map.OffsetX, d.Map.OffsetY),
                 d.Boundaries.Origin ?? BoundaryOrigins.UiTree,
-                [.. d.Boundaries.Items.Where(b => b.Rect is { Length: 4 }).Select(b => new FrameBoundary(b.Id, b.Role ?? "", b.Name ?? "", new ScreenRect(b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3])))],
+                [.. d.Boundaries.Items.Where(b => b?.Rect is { Length: 4 }).Select(b => new FrameBoundary(b.Id, b.Role ?? "", b.Name ?? "", new ScreenRect(b.Rect[0], b.Rect[1], b.Rect[2], b.Rect[3])))],
                 d.Answer is null ? null : new FrameAnswer(d.Answer.Action ?? "", d.Answer.Target, d.Answer.Reason ?? ""));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)

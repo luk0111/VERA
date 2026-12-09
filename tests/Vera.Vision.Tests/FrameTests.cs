@@ -103,6 +103,21 @@ public sealed class FrameTests : IDisposable
         FrameStore.List(_folder).ShouldHaveSingleItem().Folder.ShouldBe(good);
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{ "name": "original", "file": null }""")]
+    public void A_frame_with_a_broken_stage_is_skipped(string stage)
+    {
+        var frame = Sink().Write(Draft()).ShouldNotBeNull();
+        var path = Path.Combine(frame, "frame.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+        json["stages"]![0] = System.Text.Json.Nodes.JsonNode.Parse(stage);
+        File.WriteAllText(path, json.ToJsonString());
+
+        FrameStore.Read(frame).ShouldBeNull();
+        FrameStore.List(_folder).ShouldBeEmpty();
+    }
+
     [Fact]
     public void Frames_are_listed_newest_first()
     {
@@ -112,6 +127,32 @@ public sealed class FrameTests : IDisposable
         var second = sink.Write(Draft() with { WindowTitle = "second" });
 
         FrameStore.List(_folder).Select(f => f.Folder).ShouldBe([second, first]);
+    }
+
+    [Fact]
+    public void A_frame_that_fails_halfway_leaves_no_folder()
+    {
+        var draft = Draft() with { Stages = [new StageImage("bad/name", new Dictionary<string, string>(), Images.Png(4, 2), 4, 2)] };
+
+        Should.Throw<IOException>(() => Sink().Write(draft));
+
+        Directory.GetDirectories(_folder).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Half_frames_left_from_before_are_pruned()
+    {
+        var orphan = Directory.CreateDirectory(Path.Combine(_folder, "20261208-145000-000-1")).FullName;
+        File.WriteAllBytes(Path.Combine(orphan, "00-original.png"), Images.Png(2, 1));
+        Directory.SetLastWriteTimeUtc(orphan, DateTime.UtcNow.AddMinutes(-5));
+        var other = Directory.CreateDirectory(Path.Combine(_folder, "notes")).FullName;
+        Directory.SetLastWriteTimeUtc(other, DateTime.UtcNow.AddMinutes(-5));
+
+        var frame = Sink().Write(Draft()).ShouldNotBeNull();
+
+        Directory.Exists(orphan).ShouldBeFalse();
+        Directory.Exists(other).ShouldBeTrue();
+        Directory.Exists(frame).ShouldBeTrue();
     }
 
     [Fact]
