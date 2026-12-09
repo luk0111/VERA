@@ -118,7 +118,15 @@ public sealed class FrameBrowserViewModel : ObservableObject
         var byFolder = Frames.ToDictionary(f => f.Folder, StringComparer.Ordinal);
 
         var next = read.Select(info =>
-            byFolder.TryGetValue(info.Folder, out var known) && known.HasAnswer == (info.Answer is not null) ? known : new FrameViewModel(info)).ToList();
+        {
+            if (!byFolder.TryGetValue(info.Folder, out var known))
+            {
+                return new FrameViewModel(info);
+            }
+
+            known.SetAnswer(info.Answer); // In place, so what is being looked at stays put.
+            return known;
+        }).ToList();
 
         if (next.SequenceEqual(Frames))
         {

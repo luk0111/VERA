@@ -74,6 +74,25 @@ public sealed class FrameBrowserViewModelTests : IDisposable
     }
 
     [Fact]
+    public void An_answer_keeps_the_stage_and_slider_in_place()
+    {
+        var frame = Write("first");
+        var browser = new FrameBrowserViewModel(_folder);
+        var shown = browser.Selected.ShouldNotBeNull();
+        shown.SelectedStage = shown.Stages[0];
+        shown.CompareSplit = 0.8;
+
+        _sink.SetAnswer(frame, new FrameAnswer("Click", 3, "Save"));
+        browser.Refresh();
+
+        browser.Selected.ShouldBeSameAs(shown);
+        shown.SelectedStage.ShouldBe(shown.Stages[0]);
+        shown.CompareSplit.ShouldBe(0.8);
+        shown.HasAnswer.ShouldBeTrue();
+        shown.Boundaries.Single(b => b.Id == 3).IsChosen.ShouldBeTrue();
+    }
+
+    [Fact]
     public void The_chosen_boundary_is_marked()
     {
         var frame = Write("first");
