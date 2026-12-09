@@ -67,7 +67,7 @@ internal static class ElementNumbering
         {
             var locator = string.IsNullOrEmpty(c.AutomationId) ? $"{c.Role}:{c.Name}" : c.AutomationId;
             seen[locator] = seen.GetValueOrDefault(locator) + 1;
-            elements.Add(new UiElement(elements.Count, c.Role, c.Name, c.Bounds, c.IsEnabled, Locators.Counted(locator, seen[locator]), c.Value));
+            elements.Add(new UiElement(elements.Count, c.Role, c.Name, c.Bounds, c.IsEnabled, Locators.Counted(locator, seen[locator]), c.Value, Occurrence: seen[locator]));
         }
 
         return elements;

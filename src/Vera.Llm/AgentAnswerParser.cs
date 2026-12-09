@@ -34,9 +34,22 @@ internal static class AgentAnswerParser
                 return null;
             }
 
-            var target = Target(root, "target", elements, imageScale, out var targetGiven);
-            var to = Target(root, "to", elements, imageScale, out _);
-            if (targetGiven && target is null)
+            // Small models fill in targets an action doesn't use (e.g. "done" with 0): only the ones it uses must be right.
+            var (usesTarget, usesTo) = type switch
+            {
+                AgentActionType.Click or AgentActionType.Type or AgentActionType.DoubleClick or AgentActionType.RightClick
+                    or AgentActionType.Hover or AgentActionType.Scroll => (true, false),
+                AgentActionType.Drag => (true, true),
+                _ => (false, false),
+            };
+            var scroll = type == AgentActionType.Scroll;
+            ActionTarget? target = null, to = null;
+            if (usesTarget && !TryTarget(root, "target", elements, imageScale, scroll, out target))
+            {
+                return null;
+            }
+
+            if (usesTo && !TryTarget(root, "to", elements, imageScale, false, out to))
             {
                 return null;
             }
@@ -45,19 +58,18 @@ internal static class AgentAnswerParser
             var deltaX = Number(root, "delta_x");
             var valid = type switch
             {
-                AgentActionType.Click or AgentActionType.Type or AgentActionType.DoubleClick or AgentActionType.RightClick or AgentActionType.Hover => target is not null,
                 AgentActionType.Drag => target is not null && to is not null,
 
                 // Without a target a scroll scrolls the whole window, element 0.
                 AgentActionType.Scroll => deltaY != 0 || deltaX != 0,
-                _ => true,
+                _ => !usesTarget || target is not null,
             };
             if (!valid)
             {
                 return null;
             }
 
-            if (type == AgentActionType.Scroll)
+            if (scroll)
             {
                 target ??= ActionTarget.Element(0);
             }
@@ -70,30 +82,31 @@ internal static class AgentAnswerParser
         }
     }
 
-    // A number is an element of this screen; {"x":…,"y":…} a point on the image the model saw. Null when there is none or it isn't on this screen.
-    private static ActionTarget? Target(JsonElement root, string name, IReadOnlyList<UiElement> elements, double imageScale, out bool given)
+    // A number is an element of this screen; {"x":…,"y":…} a point on the image the model saw. False when one is given but isn't on this screen;
+    // true with null when none is given.
+    private static bool TryTarget(JsonElement root, string name, IReadOnlyList<UiElement> elements, double imageScale, bool orWindow, out ActionTarget? target)
     {
-        given = root.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null;
-        if (!given)
+        target = null;
+        if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
         {
-            return null;
+            return true;
         }
 
         if (value.ValueKind == JsonValueKind.Number)
         {
-            // The window, element 0, only for a scroll: VERA adds it itself.
-            return value.TryGetInt32(out var id) && elements.Any(e => e.Id > 0 && e.Id == id) ? ActionTarget.Element(id) : null;
+            // The window, element 0, only for a scroll: a click in its middle would hit whatever happens to be there.
+            if (value.TryGetInt32(out var id) && elements.Any(e => e.Id >= (orWindow ? 0 : 1) && e.Id == id))
+            {
+                target = ActionTarget.Element(id);
+            }
+
+            return target is not null;
         }
 
-        if (value.ValueKind != JsonValueKind.Object || !value.TryGetProperty("x", out _) || !value.TryGetProperty("y", out _) || imageScale <= 0)
+        if (value.ValueKind != JsonValueKind.Object || imageScale <= 0
+            || Coordinate(value, "x") is not { } x || Coordinate(value, "y") is not { } y || x < 0 || y < 0)
         {
-            return null;
-        }
-
-        var (x, y) = (Number(value, "x"), Number(value, "y"));
-        if (x < 0 || y < 0)
-        {
-            return null;
+            return false;
         }
 
         // From the image the model saw to the screenshot, then to where the window is, the space element bounds are in.
@@ -101,8 +114,18 @@ internal static class AgentAnswerParser
         var point = new ScreenPoint(
             (int)Math.Round(x / imageScale) + (window?.X ?? 0),
             (int)Math.Round(y / imageScale) + (window?.Y ?? 0));
-        return window is null || (point.X < window.X + window.Width && point.Y < window.Y + window.Height) ? ActionTarget.At(point) : null;
+        if (window is not null && (point.X >= window.X + window.Width || point.Y >= window.Y + window.Height))
+        {
+            return false;
+        }
+
+        target = ActionTarget.At(point);
+        return true;
     }
+
+    // A coordinate may have decimals; anything that isn't a number makes the point unreadable, never 0.
+    private static double? Coordinate(JsonElement point, string name) =>
+        point.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var n) && double.IsFinite(n) ? n : null;
 
     private static int Number(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) ? n : 0;

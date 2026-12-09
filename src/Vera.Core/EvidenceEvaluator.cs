@@ -21,6 +21,12 @@ public static class EvidenceEvaluator
             return Unbacked(judgement, "it gave no evidence");
         }
 
+        // Every text contains "", so empty evidence would back anything.
+        if (judgement.Evidence.Any(e => string.IsNullOrWhiteSpace(e.Text)))
+        {
+            return Unbacked(judgement, "a piece of its evidence is empty");
+        }
+
         var wrong = judgement.Evidence.FirstOrDefault(e => !Holds(e, screen));
         return wrong is null ? judgement : Unbacked(judgement, wrong.Kind switch
         {

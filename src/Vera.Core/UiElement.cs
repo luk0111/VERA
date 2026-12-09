@@ -7,6 +7,7 @@ namespace Vera.Core;
 /// <param name="Locator">A stable path to the element (e.g. AutomationId) that still finds it on a later screen. Replay uses it.</param>
 /// <param name="Value">The text inside the element, e.g. what is typed in a field. Null when it has none.</param>
 /// <param name="Source">Where VERA found it: in the operating system's list of elements, or as a box in the picture.</param>
+/// <param name="Occurrence">Which of the elements sharing a locator this is, in reading order: 1 for the first, 2 for the second (whose <paramref name="Locator"/> ends in <c>#2</c>), and so on.</param>
 public sealed record UiElement(
     int Id,
     string Role,
@@ -15,7 +16,8 @@ public sealed record UiElement(
     bool IsEnabled,
     string Locator,
     string? Value = null,
-    ElementSource Source = ElementSource.UiTree);
+    ElementSource Source = ElementSource.UiTree,
+    int Occurrence = 1);
 
 /// <summary>Where an element was found.</summary>
 public enum ElementSource

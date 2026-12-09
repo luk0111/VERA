@@ -919,6 +919,22 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Message.ShouldBe("The AI gave up: The page never finished loading");
     }
 
+    // The model saw the thing but pointed at a spot, not a numbered element: that is neither "there" nor "gone".
+    [Theory]
+    [InlineData("expect the results")]
+    [InlineData("expect no results")]
+    [InlineData("click the results")]
+    public async Task When_the_model_points_at_a_spot_the_step_is_inconclusive(string line)
+    {
+        ModelAnswers("the results", new AgentAction(AgentActionType.Click, ActionTarget.At(new ScreenPoint(40, 40)), null, "Under the heading"));
+
+        var result = await RunAsync(line);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps[0].Message.ShouldStartWith("The AI pointed at a spot, not at one of the numbered elements");
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task An_action_that_fails_is_a_step_not_done_and_not_a_stopped_run()
     {

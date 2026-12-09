@@ -88,6 +88,50 @@ public sealed class AgentAnswerParserTests
     }
 
     [Fact]
+    public void A_point_with_decimals_is_rounded()
+    {
+        var action = AgentAnswerParser.Parse("""{"action":"click","target":{"x":20.4,"y":9.6},"reason":"r"}""", Elements, imageScale: 0.5);
+
+        action.ShouldNotBeNull().Target.ShouldBe(ActionTarget.At(new ScreenPoint(141, 69)));
+    }
+
+    [Theory]
+    [InlineData("""{"x":"20","y":10}""")]
+    [InlineData("""{"x":20}""")]
+    [InlineData("""{"x":20,"y":null}""")]
+    [InlineData("""{"x":-1,"y":10}""")]
+    public void A_point_that_is_not_two_numbers_is_rejected(string point)
+    {
+        AgentAnswerParser.Parse($$"""{"action":"click","target":{{point}},"reason":"r"}""", Elements).ShouldBeNull();
+    }
+
+    // Small models often fill in a target they don't need; it must not make the answer unreadable.
+    [Theory]
+    [InlineData("done", AgentActionType.Done, "0")]
+    [InlineData("fail", AgentActionType.Fail, "99")]
+    [InlineData("wait", AgentActionType.Wait, "0")]
+    [InlineData("give_up", AgentActionType.GiveUp, """{"x":"a"}""")]
+    public void A_target_an_action_doesnt_use_is_ignored(string name, AgentActionType type, string target)
+    {
+        AgentAnswerParser.Parse($$"""{"action":"{{name}}","target":{{target}},"to":0,"reason":"r"}""", Elements)
+            .ShouldBe(new AgentAction(type, null, null, "r"));
+    }
+
+    [Fact]
+    public void A_bad_drop_place_is_ignored_when_nothing_is_dragged()
+    {
+        AgentAnswerParser.Parse("""{"action":"click","target":7,"to":99,"reason":"r"}""", Elements)
+            .ShouldBe(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "r"));
+    }
+
+    [Fact]
+    public void A_scroll_may_name_the_window()
+    {
+        AgentAnswerParser.Parse("""{"action":"scroll","target":0,"delta_y":3,"reason":"r"}""", Elements)
+            .ShouldBe(new AgentAction(AgentActionType.Scroll, ActionTarget.Element(0), null, "r", DeltaY: 3));
+    }
+
+    [Fact]
     public void A_drag_needs_where_to_drop()
     {
         AgentAnswerParser.Parse("""{"action":"drag","target":7,"reason":"r"}""", Elements).ShouldBeNull();

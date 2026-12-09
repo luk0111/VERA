@@ -65,6 +65,23 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task The_history_says_where_a_drag_dropped_and_how_far_a_scroll_went()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+        AgentStep[] history =
+        [
+            new(1, Screen("OK"), new AgentAction(AgentActionType.Drag, ActionTarget.Element(1), null, "Move it", ActionTarget.At(new ScreenPoint(40, 50))), TimeSpan.Zero),
+            new(2, Screen("OK"), new AgentAction(AgentActionType.Scroll, ActionTarget.Element(0), null, "See more", DeltaY: 3, DeltaX: -1), TimeSpan.Zero),
+        ];
+
+        await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK"), history, Ct);
+
+        var user = chat.Calls[0].Messages[^1].Text;
+        user.ShouldContain("1. Drag 1 to (40, 50) (Move it)");
+        user.ShouldContain("2. Scroll 0 delta_y 3 delta_x -1 (See more)");
+    }
+
+    [Fact]
     public async Task Judging_comes_with_the_agent()
     {
         var chat = new RecordingChatClient(ClickOne);

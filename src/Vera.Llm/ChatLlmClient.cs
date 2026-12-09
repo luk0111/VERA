@@ -74,7 +74,7 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
 
         foreach (var step in history)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {step.Action.Type} {Describe(step.Action.Target)} ({step.Action.Reason})");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {Describe(step.Action)} ({step.Action.Reason})");
         }
 
         // JSON-encoded, so quotes or instructions in the app's text can't break out of the data block.
@@ -84,6 +84,23 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
         text.AppendLine("<elements>");
         text.AppendLine(JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }));
         text.AppendLine("</elements>");
+        return text.ToString();
+    }
+
+    // What the model did, with where a drag dropped and how far a scroll went, so it can tell what is left to do.
+    private static string Describe(AgentAction action)
+    {
+        var text = new StringBuilder().Append(CultureInfo.InvariantCulture, $"{action.Type} {Describe(action.Target)}");
+        if (action.To is not null)
+        {
+            text.Append(CultureInfo.InvariantCulture, $" to {Describe(action.To)}");
+        }
+
+        if (action.DeltaY != 0 || action.DeltaX != 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $" delta_y {action.DeltaY} delta_x {action.DeltaX}");
+        }
+
         return text.ToString();
     }
 

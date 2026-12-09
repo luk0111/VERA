@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using System.Globalization;
 
 namespace Vera.Core;
 
@@ -7,19 +7,22 @@ namespace Vera.Core;
 /// The count follows that order, so it changes when an element above appears or goes: to follow an element into a new reading,
 /// compare locators without it (<see cref="WithoutCount"/>) and pick the nearest.
 /// </summary>
-public static partial class Locators
+public static class Locators
 {
-    /// <summary>The locator as it would be without other elements sharing it, e.g. <c>Button:OK</c> for <c>Button:OK#2</c>.</summary>
-    public static string WithoutCount(string locator)
+    /// <summary>
+    /// The element's locator as it would be without other elements sharing it, e.g. <c>Button:OK</c> for the second OK, <c>Button:OK#2</c>.
+    /// Only the count VERA added comes off (see <see cref="UiElement.Occurrence"/>), never a number in the name, as in <c>Hyperlink:Issue #42</c>.
+    /// </summary>
+    public static string WithoutCount(UiElement element)
     {
-        ArgumentNullException.ThrowIfNull(locator);
-        return Count().Replace(locator, "");
+        ArgumentNullException.ThrowIfNull(element);
+        var count = Count(element.Occurrence);
+        return element.Occurrence > 1 && element.Locator.EndsWith(count, StringComparison.Ordinal) ? element.Locator[..^count.Length] : element.Locator;
     }
 
     /// <summary>The locator for the <paramref name="occurrence"/>-th element with it: the first keeps it, the second gets <c>#2</c>, and so on.</summary>
     public static string Counted(string locator, int occurrence) =>
-        occurrence <= 1 ? locator : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{locator}#{occurrence}");
+        occurrence <= 1 ? locator : locator + Count(occurrence);
 
-    [GeneratedRegex(@"#\d+$", RegexOptions.CultureInvariant)]
-    private static partial Regex Count();
+    private static string Count(int occurrence) => "#" + occurrence.ToString(CultureInfo.InvariantCulture);
 }

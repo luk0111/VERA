@@ -2,7 +2,9 @@ namespace Vera.Core;
 
 /// <summary>
 /// Holds the real values behind <c>{{secret:name}}</c> placeholders, e.g. a test account's password, in Windows Credential Manager.
-/// Model API keys have their own <see cref="IApiKeyStore"/>, so a step can never reach them through this one.
+/// Model API keys have their own <see cref="IApiKeyStore"/>. For now both are kept in the same place under the same names
+/// (<c>VERA/&lt;name&gt;</c>), so <c>GetAsync("gemini")</c> here still returns the key: only the check in Run steps keeps it out of the app
+/// (<c>apiKeyNames</c> in <c>StepRunner</c>). Don't rely on this store to keep keys away until test secrets get their own names.
 /// </summary>
 public interface ISecretStore
 {

@@ -46,6 +46,20 @@ public sealed class EvidenceEvaluatorTests
         EvidenceEvaluator.Check(new Judgement(Verdict.Passed, "Looks fine", []), Screen).Verdict.ShouldBe(Verdict.Inconclusive);
     }
 
+    // Every text contains "", so empty evidence would back any verdict.
+    [Theory]
+    [InlineData(EvidenceKind.TextShown, "")]
+    [InlineData(EvidenceKind.TextShown, "   ")]
+    [InlineData(EvidenceKind.TitleContains, "")]
+    [InlineData(EvidenceKind.TextNotShown, " ")]
+    public void Evidence_without_text_backs_nothing(EvidenceKind kind, string text)
+    {
+        var checkedJudgement = EvidenceEvaluator.Check(new Judgement(Verdict.Passed, "Looks fine", [new Evidence(kind, text)]), Screen);
+
+        checkedJudgement.Verdict.ShouldBe(Verdict.Inconclusive);
+        checkedJudgement.Reason.ShouldStartWith("The model said Passed, but a piece of its evidence is empty.");
+    }
+
     [Fact]
     public void An_inconclusive_verdict_needs_no_evidence()
     {
