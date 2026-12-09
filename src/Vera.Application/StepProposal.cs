@@ -125,6 +125,11 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         };
     }
 
+    /// <summary>The numbers, from 1, of the steps the tester should look at before they run (<see cref="DeservesALook"/>).</summary>
+    /// <param name="rules">The words and keys that count; <see cref="RiskRules.Default"/> when null.</param>
+    public IReadOnlyList<int> ToLookAt(RiskRules? rules = null) =>
+        Steps.Select((step, i) => (step, number: i + 1)).Where(s => DeservesALook(s.step, rules)).Select(s => s.number).ToList();
+
     /// <summary>Whether a step checks anything. Without one, "passed" only means that VERA could do the steps.</summary>
     public bool ChecksSomething => Steps.Any(s => s is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep);
 

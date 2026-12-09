@@ -36,6 +36,16 @@ public sealed class StepProposalTests
         proposal.Steps.ShouldBe([new ClickStep("the File menu")]);
     }
 
+    // Review of #105: later batches run without the tester's Run, so the steps worth a look must be known to stop there.
+    [Fact]
+    public void The_steps_worth_a_look_are_numbered_from_one()
+    {
+        var proposal = StepProposal.Read("<steps>\nclick the File menu\ntype \"{{secret:pw}}\" into the password field\npress enter\nlook again\n</steps>", Keys);
+
+        proposal.ToLookAt().ShouldBe([2, 3]);
+        StepProposal.Read("<steps>\nclick the File menu\n</steps>", Keys).ToLookAt().ShouldBeEmpty();
+    }
+
     [Fact]
     public void A_list_without_look_again_is_the_last() =>
         StepProposal.Read("<steps>\nclick A\n</steps>", Keys).More.ShouldBeFalse();

@@ -738,8 +738,11 @@ internal static class StepsScreen
     /// <param name="askIn">VERA's window, when the run is one batch of several (#105); null when the run starts from VERA's window.</param>
     /// <param name="inBatches">One batch of several (#105): when every step was done the app stays in front, so an open menu stays open,
     /// and no verdict is shown. The caller brings VERA's window back and shows one verdict for all the batches.</param>
+    /// <param name="stopped">The tester's stop for a whole task in batches, whose Esc watcher is the caller's (<see cref="StartStopKeyAsync"/>);
+    /// when it can't be cancelled, this run watches Esc itself.</param>
     public static async Task<StepRunResult?> RunAsync(
-        AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, FrontWindow? askIn = null, bool inBatches = false)
+        AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, FrontWindow? askIn = null, bool inBatches = false,
+        CancellationToken stopped = default)
     {
         AnsiConsole.MarkupLine($"[grey]Running {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
         if (settings.IsLocalModel)
@@ -748,8 +751,8 @@ internal static class StepsScreen
         }
 
         // Esc stops the run wherever it's pressed (#47); without it the run still goes ahead.
-        using var stop = new CancellationTokenSource();
-        var stopKey = await StartStopKeyAsync(stop);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopped);
+        var stopKey = stopped.CanBeCanceled ? null : await StartStopKeyAsync(stop);
         AnsiConsole.WriteLine();
 
         // The running step and what VERA is doing in it (#59); cleared before anything else is written.
@@ -824,7 +827,7 @@ internal static class StepsScreen
     }
 
     // Watches for Esc and says so; null, with a warning, when the system won't let VERA watch the keyboard.
-    private static async Task<IDisposable?> StartStopKeyAsync(CancellationTokenSource stop)
+    internal static async Task<IDisposable?> StartStopKeyAsync(CancellationTokenSource stop)
     {
         try
         {
