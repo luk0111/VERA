@@ -41,4 +41,18 @@ public sealed class StepFactoryTests
     [Fact]
     public void Parameters_are_read_whatever_their_case() =>
         StepFactory.Create(new StepSpec("Contrast", new Dictionary<string, string> { ["amount"] = "2" })).Parameters["Amount"].ShouldBe("2");
+
+    [Fact]
+    public void An_unknown_parameter_is_named_in_the_error()
+    {
+        var error = Should.Throw<ArgumentException>(() => StepFactory.Create(new StepSpec("Resize", new Dictionary<string, string> { ["MaxWdith"] = "800" })));
+
+        error.Message.ShouldContain("MaxWdith");
+        error.Message.ShouldContain("MaxWidth");
+    }
+
+    [Fact]
+    public void A_step_without_parameters_rejects_any() =>
+        Should.Throw<ArgumentException>(() => StepFactory.Create(new StepSpec("Grayscale", new Dictionary<string, string> { ["MaxWidth"] = "1280" })))
+            .Message.ShouldContain("takes none");
 }

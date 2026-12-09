@@ -76,6 +76,18 @@ public sealed class VisionSettingsTests
         pipeline.Steps[0].Parameters["MaxWidth"].ShouldBe("1280");
     }
 
+    [Fact]
+    public void A_local_chain_replaces_the_shared_one_whole()
+    {
+        // .NET merges arrays by index, so a shared Steps array would leak its parameters into a local chain.
+        var config = new ConfigurationBuilder()
+            .AddJsonFile(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../src/Vera.Cli/appsettings.json")))
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Vision:Steps:0:Name"] = "Grayscale", ["Vision:Steps:1:Name"] = "Resize" })
+            .Build();
+
+        VisionSettings.ReadPipeline(config).Steps.Select(s => s.Name).ShouldBe(["Grayscale", "Resize"]);
+    }
+
     private static IConfiguration Config(Dictionary<string, string?> values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values).Build();
 }

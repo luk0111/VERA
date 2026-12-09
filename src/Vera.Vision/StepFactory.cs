@@ -18,7 +18,7 @@ public static class StepFactory
     /// <summary>The step names the settings may use.</summary>
     public static IReadOnlyList<string> Names { get; } = [.. Makers.Keys];
 
-    /// <exception cref="ArgumentException">The name is unknown or a parameter is not a valid number. The message says which.</exception>
+    /// <exception cref="ArgumentException">The name or a parameter is unknown, or a parameter is not a valid number. The message says which.</exception>
     public static IImageStep Create(StepSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
@@ -27,7 +27,17 @@ public static class StepFactory
             throw new ArgumentException($"Unknown image step '{spec.Name}'. Steps: {string.Join(", ", Names)}.");
         }
 
-        return make(new StepParameters(spec));
+        var step = make(new StepParameters(spec));
+
+        // A misspelled parameter would quietly run with the default; say so instead.
+        var unknown = spec.Parameters.Keys.FirstOrDefault(k => !step.Parameters.Keys.Contains(k, StringComparer.OrdinalIgnoreCase));
+        if (unknown is not null)
+        {
+            var known = step.Parameters.Count == 0 ? "it takes none" : "it takes " + string.Join(", ", step.Parameters.Keys);
+            throw new ArgumentException($"Image step '{spec.Name}' has no parameter '{unknown}'; {known}.");
+        }
+
+        return step;
     }
 
     private sealed class StepParameters(StepSpec spec)

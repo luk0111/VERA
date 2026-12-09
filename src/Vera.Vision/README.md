@@ -14,7 +14,7 @@ Choose the steps in the `Vision` section of `appsettings.json`, or better in you
 ] } }
 ```
 
-They run in that order. VERA reads them when it starts, so restart it after a change. A misspelled step or a bad value stops VERA at start and names the step.
+They run in that order. VERA reads them when it starts, so restart it after a change. A misspelled step or parameter, or a bad value, stops VERA at start and names the step.
 
 | Step | Parameters | What it does |
 |---|---|---|
@@ -23,7 +23,7 @@ They run in that order. VERA reads them when it starts, so restart it after a ch
 | `Contrast` | `Amount` (1.5) | 1 changes nothing, 2 doubles the contrast. |
 | `Sharpen` | `Amount` (1.0) | 0 changes nothing. |
 
-The shared default is only `Resize 1280`, which is what the model got before the chain existed. Leave a `Resize` at the end of your own chains too, or big screens cost the model more time.
+With no `Vision:Steps` the chain is only `Resize 1280`, which is what the model got before the chain existed. The shared `appsettings.json` has no `Steps` on purpose: .NET merges arrays by index, so a shared list would mix into yours. Leave a `Resize` at the end of your own chains too, or big screens cost the model more time.
 
 The numbered marks are not a step. They are always drawn last, on the chain's image, because the model answers with those numbers.
 
