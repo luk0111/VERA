@@ -6,10 +6,12 @@ namespace Vera.Secrets;
 
 public static class SecretsServiceCollectionExtensions
 {
-    /// <summary>Registers <see cref="WindowsCredentialSecretStore"/> as the <see cref="ISecretStore"/>.</summary>
+    /// <summary>Registers one <see cref="WindowsCredentialSecretStore"/> as both the <see cref="ISecretStore"/> and the <see cref="IApiKeyStore"/>.</summary>
     public static IServiceCollection AddVeraSecrets(this IServiceCollection services)
     {
-        services.AddSingleton<ISecretStore, WindowsCredentialSecretStore>();
+        services.AddSingleton<WindowsCredentialSecretStore>();
+        services.AddSingleton<ISecretStore>(sp => sp.GetRequiredService<WindowsCredentialSecretStore>());
+        services.AddSingleton<IApiKeyStore>(sp => sp.GetRequiredService<WindowsCredentialSecretStore>());
         return services;
     }
 }

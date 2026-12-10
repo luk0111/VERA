@@ -153,7 +153,7 @@ public sealed class PersonalDataTests
         var gemini = new LlmProfile { Name = "gemini", Provider = "Gemini", Endpoint = "https://generativelanguage.googleapis.com", Model = "g", ApiKeyName = "gemini" };
         var server = local with { Name = "server", Endpoint = "http://192.168.1.20:11434" };
         using var provider = new ServiceCollection()
-            .AddSingleton<ISecretStore>(new FakeSecretStore())
+            .AddSingleton<IApiKeyStore>(new FakeSecretStore())
             .AddVeraLlm(local)
             .AddVeraLlm(gemini, asDefault: false)
             .AddVeraLlm(server, asDefault: false)

@@ -23,7 +23,7 @@ public sealed class FindElementServiceTests : IDisposable
     [Fact]
     public async Task A_click_answer_is_found_and_saved()
     {
-        ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, "It says Log in"));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
 
         var result = await NewService().FindAsync(1234, "App", "Log in button", Ct);
 
@@ -42,8 +42,8 @@ public sealed class FindElementServiceTests : IDisposable
         var order = new List<string>();
         front.BringBackAsync(window, Arg.Any<CancellationToken>()).Returns(_ => { order.Add("front"); return true; });
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
-            .Returns(_ => { order.Add("model"); return new AgentAction(AgentActionType.Click, 7, null, ""); });
-        var service = new FindElementService(() => _adapter, _llm, _output, front);
+            .Returns(_ => { order.Add("model"); return new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, ""); });
+        var service = new FindElementService(_ => _adapter, _llm, _output, front);
 
         var found = await service.FindAsync(1234, "App", "Log in button", Ct);
         await service.ClickAsync(1234, "App", found.Element!, Ct);
@@ -57,13 +57,24 @@ public sealed class FindElementServiceTests : IDisposable
         var trail = new SecretTrail();
         trail.Typed(1234, LogIn, ["s3cret"]);
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, LogIn with { Name = "Log in as s3cret" }));
-        ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, "It says Log in"));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
 
-        var result = await new FindElementService(() => _adapter, _llm, _output, trail: trail).FindAsync(1234, "App", "Log in button", Ct);
+        var result = await new FindElementService(_ => _adapter, _llm, _output, trail: trail).FindAsync(1234, "App", "Log in button", Ct);
 
         result.Element.ShouldNotBeNull().Name.ShouldBe("Log in as ***");
         await _llm.Received(1).DecideNextActionAsync(
             Arg.Any<TestTask>(), Arg.Is<ScreenState>(s => s.Elements.All(e => !e.Name.Contains("s3cret"))), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_give_up_answer_is_not_found_and_says_why()
+    {
+        ModelAnswers(new AgentAction(AgentActionType.GiveUp, null, null, "The page is blank"));
+
+        var result = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+
+        result.Found.ShouldBeFalse();
+        result.Reason.ShouldBe("The AI gave up: The page is blank");
     }
 
     [Fact]
@@ -85,7 +96,7 @@ public sealed class FindElementServiceTests : IDisposable
     public async Task It_says_when_another_element_has_the_same_name(string otherName, bool expected)
     {
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, LogIn, LogIn with { Id = 8, Name = otherName }));
-        ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, ""));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, ""));
 
         var result = await NewService().FindAsync(1234, "App", "Log in button", Ct);
 
@@ -176,7 +187,7 @@ public sealed class FindElementServiceTests : IDisposable
 
         clicked.Id.ShouldBe(3);
         await _adapter.Received(1).StartAsync(Arg.Is<AppTarget>(t => t.ProcessId == 1234), Arg.Any<CancellationToken>());
-        await _adapter.Received(1).ClickAsync(3, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(3), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -188,7 +199,7 @@ public sealed class FindElementServiceTests : IDisposable
 
         await NewService().ClickAsync(1234, "App", LogIn, Ct);
 
-        await _adapter.Received(1).ClickAsync(4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -200,7 +211,7 @@ public sealed class FindElementServiceTests : IDisposable
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", LogIn, Ct));
 
         error.Message.ShouldBe("\"Log in\" is no longer on the screen.");
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -214,7 +225,7 @@ public sealed class FindElementServiceTests : IDisposable
     [Fact]
     public async Task A_click_the_app_refuses_passes_its_message_on()
     {
-        _adapter.ClickAsync(Arg.Any<int>(), Arg.Any<CancellationToken>())
+        _adapter.ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>())
             .Returns(Task.FromException(new InvalidOperationException("The app's window is minimized. Restore it and try again.")));
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", LogIn, Ct));
@@ -232,8 +243,8 @@ public sealed class FindElementServiceTests : IDisposable
         var typed = await NewService().TypeAsync(1234, "App", Email, "ana@example.com", Ct);
 
         typed.Id.ShouldBe(5);
-        await _adapter.Received(1).TypeAsync(5, "ana@example.com", Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default, Ct);
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(5), "ana@example.com", Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -242,7 +253,7 @@ public sealed class FindElementServiceTests : IDisposable
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().TypeAsync(1234, "App", Email, "x", Ct));
 
         error.Message.ShouldBe("\"Email\" is no longer on the screen.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -263,7 +274,7 @@ public sealed class FindElementServiceTests : IDisposable
         }
     }
 
-    private FindElementService NewService() => new(() => _adapter, _llm, _output);
+    private FindElementService NewService() => new(_ => _adapter, _llm, _output);
 
     private void ModelAnswers(AgentAction action) =>
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>()).Returns(action);

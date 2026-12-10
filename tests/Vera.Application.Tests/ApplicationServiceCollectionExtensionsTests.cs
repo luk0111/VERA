@@ -201,6 +201,14 @@ public sealed class ApplicationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void Model_keys_have_their_own_store_kept_in_the_same_place_for_now()
+    {
+        using var provider = Build(ValidConfig);
+
+        provider.GetRequiredService<IApiKeyStore>().ShouldBeSameAs(provider.GetRequiredService<ISecretStore>());
+    }
+
+    [Fact]
     public void A_Gemini_profile_without_an_ApiKeyName_gives_a_clear_error()
     {
         var config = WithGemini(ValidConfig);

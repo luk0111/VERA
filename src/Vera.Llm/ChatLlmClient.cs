@@ -58,13 +58,13 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
         for (var attempt = 0; attempt < 2; attempt++)
         {
             var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
-            if (AgentAnswerParser.Parse(response.Text, screen.Elements) is { } action)
+            if (AgentAnswerParser.Parse(response.Text, screen.Elements, image.Pipeline.Map.ToOriginal) is { } action)
             {
                 if (frame is not null)
                 {
                     SaveFrame(() =>
                     {
-                        _frames.SetAnswer(frame, new FrameAnswer(action.Type.ToString(), action.TargetId, action.Reason));
+                        _frames.SetAnswer(frame, new FrameAnswer(action.Type.ToString(), action.Target is ElementTarget e ? e.Id : null, action.Reason));
                         return frame;
                     });
                 }
@@ -75,6 +75,10 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
 
         throw new UnreadableAnswerException();
     }
+
+    /// <summary>The prompt for judging is written with the agent, which is the first to need it.</summary>
+    public Task<Judgement> JudgeAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct) =>
+        throw new NotImplementedException("The judge comes with the agent.");
 
     // A frame is for looking at later; a full disk or a locked file must not stop the test.
     private static string? SaveFrame(Func<string?> save)
@@ -102,7 +106,7 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
 
         foreach (var step in history)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {step.Action.Type} {step.Action.TargetId} ({step.Action.Reason})");
+            text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {Describe(step.Action)} ({step.Action.Reason})");
         }
 
         // JSON-encoded, so quotes or instructions in the app's text can't break out of the data block.
@@ -114,4 +118,28 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
         text.AppendLine("</elements>");
         return text.ToString();
     }
+
+    // What the model did, with where a drag dropped and how far a scroll went, so it can tell what is left to do.
+    private static string Describe(AgentAction action)
+    {
+        var text = new StringBuilder().Append(CultureInfo.InvariantCulture, $"{action.Type} {Describe(action.Target)}");
+        if (action.To is not null)
+        {
+            text.Append(CultureInfo.InvariantCulture, $" to {Describe(action.To)}");
+        }
+
+        if (action.DeltaY != 0 || action.DeltaX != 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $" delta_y {action.DeltaY} delta_x {action.DeltaX}");
+        }
+
+        return text.ToString();
+    }
+
+    private static string Describe(ActionTarget? target) => target switch
+    {
+        ElementTarget e => e.Id.ToString(CultureInfo.InvariantCulture),
+        PointTarget p => string.Create(CultureInfo.InvariantCulture, $"({p.Point.X}, {p.Point.Y})"),
+        _ => "",
+    };
 }
