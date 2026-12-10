@@ -1,0 +1,24 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Vera.Vision.Lab.App"
+             RequestedThemeVariant="Dark">
+  <!-- Dark, GitHub like: dark grayish blue, never pure black -->
+  <Application.Resources>
+    <Color x:Key="CanvasTop">#161B22</Color>
+    <Color x:Key="CanvasBottom">#0D1117</Color>
+    <SolidColorBrush x:Key="HeaderBrush" Color="#090D13" />
+    <SolidColorBrush x:Key="BorderBrushSubtle" Color="#30363D" />
+    <SolidColorBrush x:Key="TextBrush" Color="#E6EDF3" />
+    <SolidColorBrush x:Key="MutedBrush" Color="#8B949E" />
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#FCA311" RegionColor="#0D1117"
+                               BaseHigh="#E6EDF3" BaseMediumHigh="#C9D1D9" BaseMedium="#8B949E"
+                               ChromeMediumLow="#161B22" ChromeLow="#0D1117" ChromeMedium="#21262D" ChromeHigh="#30363D"
+                               AltHigh="#0D1117" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+  </Application.Styles>
+</Application>

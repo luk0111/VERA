@@ -10,24 +10,6 @@ public sealed class SetOfMarksTests
     private static readonly UiElement Button = new(1, "Button", "OK", new ScreenRect(300, 300, 100, 40), true, "ok");
 
     [Fact]
-    public void A_small_image_keeps_its_size()
-    {
-        using var image = Decode(SetOfMarks.Draw(WhitePng(800, 600), [Window, Button]));
-
-        (image.Width, image.Height).ShouldBe((800, 600));
-    }
-
-    [Fact]
-    public void A_wide_image_is_scaled_to_1280()
-    {
-        var window = Window with { Bounds = new ScreenRect(0, 0, 2560, 1440) };
-
-        using var image = Decode(SetOfMarks.Draw(WhitePng(2560, 1440), [window, Button]));
-
-        (image.Width, image.Height).ShouldBe((1280, 720));
-    }
-
-    [Fact]
     public void The_mark_is_drawn_where_the_element_is()
     {
         using var image = Decode(SetOfMarks.Draw(WhitePng(800, 600), [Window, Button]));

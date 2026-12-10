@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 
 using Vera.Core;
+using Vera.Vision.Frames;
 
 namespace Vera.Llm.Tests;
 
@@ -96,6 +97,53 @@ public sealed class ChatLlmClientTests
         var action = await new ChatLlmClient(chat, maxElements: 250).DecideNextActionAsync(Task, ManyButtons(6), [], Ct);
 
         action.TargetId.ShouldBe(5);
+    }
+
+    [Fact]
+    public async Task A_frame_is_written_with_the_answer()
+    {
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Any<FrameDraft>()).Returns("f1");
+
+        await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.Source == "model" && d.WindowTitle == "App" && d.Boundaries.Count == 1 && d.Boundaries[0].Name == "OK"));
+        frames.Received(1).SetAnswer("f1", new FrameAnswer("Click", 1, "It is the OK button"));
+    }
+
+    [Fact]
+    public async Task The_frame_has_exactly_what_the_model_got()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+        var frames = Substitute.For<IFrameSink>();
+
+        await new ChatLlmClient(chat, frames: frames).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        var sent = chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray();
+        frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.SentPng.SequenceEqual(sent)));
+    }
+
+    [Fact]
+    public async Task No_answer_is_set_when_the_model_answers_nonsense_twice()
+    {
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Any<FrameDraft>()).Returns("f1");
+
+        await Should.ThrowAsync<UnreadableAnswerException>(() =>
+            new ChatLlmClient(new RecordingChatClient("nonsense", "nonsense"), frames: frames).DecideNextActionAsync(Task, Screen("OK"), [], Ct));
+
+        frames.DidNotReceiveWithAnyArgs().SetAnswer(default!, default!);
+    }
+
+    [Fact]
+    public async Task A_frame_that_cant_be_saved_doesnt_stop_the_call()
+    {
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Any<FrameDraft>()).Returns(_ => throw new IOException("Disk full"));
+
+        var action = await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        action.TargetId.ShouldBe(1);
     }
 
     private static ScreenState ManyButtons(int count) => new(
