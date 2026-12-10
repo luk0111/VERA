@@ -5,12 +5,19 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 using Vera.Core;
+using Vera.Vision;
+using Vera.Vision.Frames;
 
 namespace Vera.Llm;
 
 /// <summary>Asks any <see cref="IChatClient"/> model for the next action on a numbered screen (Set-of-Marks).</summary>
-internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : ILlmClient
+/// <param name="pipeline">The image steps the screenshot goes through before the marks; <see cref="ImagePipeline.Default"/> when null.</param>
+/// <param name="frames">Where each image sent is saved, with the answer (#104); nowhere when null.</param>
+internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null) : ILlmClient
 {
+    private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
+    private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
+
     internal const string SystemPrompt = """
         You are VERA, a tool that tests desktop and web apps by acting on them like a person.
         You get a test, the steps taken so far, and the current screen: a screenshot with numbered marks and the list of numbered elements.
@@ -34,13 +41,16 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
         // so the caller can still find the chosen element in the full list.
         screen = screen with { Elements = screen.Elements.Take(maxElements + 1).ToList() };
 
+        var image = ModelImage.Build(screen, _pipeline);
+        var frame = SaveFrame(() => _frames.Write(ModelImage.ToDraft(image, FrameSources.Model, screen.WindowTitle)));
+
         ChatMessage[] messages =
         [
             new(ChatRole.System, SystemPrompt),
             new(ChatRole.User,
             [
                 new TextContent(Describe(task, screen, history)),
-                new DataContent(SetOfMarks.Draw(screen.ScreenshotPng, screen.Elements), "image/png"),
+                new DataContent(image.SentPng, "image/png"),
             ]),
         ];
 
@@ -50,11 +60,33 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80) : IL
             var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
             if (AgentAnswerParser.Parse(response.Text, screen.Elements) is { } action)
             {
+                if (frame is not null)
+                {
+                    SaveFrame(() =>
+                    {
+                        _frames.SetAnswer(frame, new FrameAnswer(action.Type.ToString(), action.TargetId, action.Reason));
+                        return frame;
+                    });
+                }
+
                 return action;
             }
         }
 
         throw new UnreadableAnswerException();
+    }
+
+    // A frame is for looking at later; a full disk or a locked file must not stop the test.
+    private static string? SaveFrame(Func<string?> save)
+    {
+        try
+        {
+            return save();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string Describe(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history)

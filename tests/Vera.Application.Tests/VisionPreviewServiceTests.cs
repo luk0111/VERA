@@ -1,0 +1,126 @@
+using SkiaSharp;
+
+using Vera.Core;
+using Vera.Input;
+using Vera.Vision;
+using Vera.Vision.Frames;
+
+namespace Vera.Application.Tests;
+
+public sealed class VisionPreviewServiceTests
+{
+    private const int App = 42;
+
+    private static readonly UiElement Window = new(0, "Window", "Shop", new ScreenRect(100, 100, 400, 300), true, "window");
+    private static readonly UiElement Password = new(1, "Edit", "Password", new ScreenRect(110, 110, 200, 20), true, "pw", "s3cret");
+    private static readonly UiElement Save = new(2, "Button", "Save", new ScreenRect(110, 150, 80, 20), true, "save");
+
+    private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
+    private readonly IFrameSink _frames = Substitute.For<IFrameSink>();
+
+    public VisionPreviewServiceTests()
+    {
+        _frames.Write(Arg.Any<FrameDraft>()).Returns("frame-1");
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_preview_writes_a_preview_frame()
+    {
+        ScreenShows(Window, Password, Save);
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult("frame-1", null));
+        _frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.Source == "preview" && d.WindowTitle == "Shop" && d.Boundaries.Count == 2));
+        _frames.DidNotReceiveWithAnyArgs().SetAnswer(default!, default!);
+    }
+
+    [Fact]
+    public async Task The_preview_marks_only_the_models_share()
+    {
+        ScreenShows(Window, Password, Save);
+
+        await Service(maxElements: 1).PreviewAsync(App, "Shop", 0, Ct);
+
+        _frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.Boundaries.Count == 1 && d.Boundaries[0].Name == "Password"));
+    }
+
+    [Fact]
+    public async Task A_window_that_cant_be_read_gives_a_problem_and_no_frame()
+    {
+        _adapter.StartAsync(Arg.Any<AppTarget>(), Arg.Any<CancellationToken>()).Returns(_ => throw new InvalidOperationException("The app is gone."));
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult(null, "The app is gone."));
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    [Fact]
+    public async Task A_screen_that_cant_be_seen_gives_a_problem_and_no_frame()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>())
+            .Returns<ScreenState>(_ => throw new ScreenUnavailableException(ScreenUnavailableReason.BlackFrame, "No screen recording permission."));
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult(null, "No screen recording permission."));
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    [Fact]
+    public async Task A_screenshot_that_isnt_an_image_gives_a_problem_and_no_frame()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop", [Window, Password, Save], new byte[] { 1, 2, 3 }, []));
+
+        var result = await Service().PreviewAsync(App, "Shop", 0, Ct);
+
+        result.FrameFolder.ShouldBeNull();
+        result.Problem.ShouldStartWith("The screenshot couldn't be read");
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    [Fact]
+    public async Task A_window_without_elements_gives_a_problem()
+    {
+        ScreenShows(Window);
+
+        (await Service().PreviewAsync(App, "Shop", 0, Ct)).Problem.ShouldBe(VisionPreviewService.NoElements);
+    }
+
+    [Fact]
+    public async Task Saving_off_says_so()
+    {
+        ScreenShows(Window, Password, Save);
+
+        var result = await new VisionPreviewService(() => _adapter, ImagePipeline.Default, NullFrameSink.Instance, 80).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult(null, VisionPreviewService.SavingOff));
+    }
+
+    [Fact]
+    public async Task Secrets_typed_earlier_stay_hidden_in_the_preview()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"]);
+        ScreenShows(Window, Password, Save);
+
+        await new VisionPreviewService(() => _adapter, ImagePipeline.Default, _frames, 80, trail: trail).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(20, 20).ShouldBe(SKColors.Black);
+    }
+
+    private VisionPreviewService Service(int maxElements = 80) => new(() => _adapter, ImagePipeline.Default, _frames, maxElements);
+
+    private void ScreenShows(params UiElement[] elements)
+    {
+        using var bitmap = new SKBitmap(400, 300);
+        bitmap.Erase(SKColors.White);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop", elements, data.ToArray(), []));
+    }
+}

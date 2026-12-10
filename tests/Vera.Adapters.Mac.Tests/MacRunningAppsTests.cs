@@ -32,6 +32,42 @@ public sealed class MacRunningAppsTests
     }
 
     [Fact]
+    public void Apps_in_the_background_are_listed_but_not_system_helpers()
+    {
+        MacWindowInfo[] onScreen = [new(2, "Safari", "Apple", 0, 20, 800)];
+        MacWindowInfo[] all =
+        [
+            new(2, "Safari", "Apple", 0, 20, 800),
+            new(5, "Preview", "", 0, 50, 33),
+            new(5, "Preview", "report.pdf", 0, 51, 819),
+            new(6, "\u200eWhatsApp", "", 0, 60, 500),
+            new(7, "AutoFill", "", 0, 70, 251),
+            new(8, "Siri", "", 0, 80, 500),
+        ];
+        var dock = new Dictionary<int, string> { [2] = "Safari", [5] = "Preview", [6] = "WhatsApp", [9] = "Notes" };
+
+        var apps = MacRunningApps.Pick(MacRunningApps.Combine(onScreen, all, dock), OwnProcess, dock);
+
+        apps.ShouldBe(
+        [
+            new RunningAppInfo(2, "Safari", "Apple"),
+            new RunningAppInfo(5, "Preview", "report.pdf"),
+            new RunningAppInfo(6, "WhatsApp", ""),
+            new RunningAppInfo(9, "Notes", ""),
+        ]);
+    }
+
+    [Fact]
+    public void The_window_shown_for_a_background_app_is_a_real_one()
+    {
+        var dock = new Dictionary<int, string> { [5] = "Preview" };
+
+        var shown = MacRunningApps.Shown(MacRunningApps.Combine([], [new(5, "Preview", "", 0, 50, 33), new(5, "Preview", "", 0, 51, 819)], dock));
+
+        shown[5].ShouldBe(51);
+    }
+
+    [Fact]
     [Trait("Category", "Integration")]
     public void The_real_window_list_can_be_read_on_a_Mac()
     {
