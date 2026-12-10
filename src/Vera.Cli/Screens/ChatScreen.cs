@@ -24,6 +24,7 @@ internal static class ChatScreen
     private const string ElementsCommand = "/elements";
     private const string StepsCommand = "/steps";
     private const string FindCommand = "/find";
+    private const string PreviewCommand = "/preview";
 
     private enum Proposed
     {
@@ -43,7 +44,7 @@ internal static class ChatScreen
     // From here on the wait is longer than usual, so it says what may be going on and how to stop.
     private static readonly TimeSpan SlowAfter = TimeSpan.FromSeconds(10);
 
-    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, StepFileStore store)
+    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store)
     {
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
@@ -56,7 +57,7 @@ internal static class ChatScreen
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps.[/]");
         AnsiConsole.MarkupLine(
-            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] to see what VERA reads in it, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
+            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
         AnsiConsole.MarkupLine($"[grey]Attach a text or PDF file: [teal]{Markup.Escape(FileCommand.Usage)}[/][/]");
         AnsiConsole.WriteLine();
 
@@ -94,6 +95,13 @@ internal static class ChatScreen
             if (Is(message, ElementsCommand))
             {
                 ShowElements(session.App, session.ElementLimit);
+                AnsiConsole.WriteLine();
+                continue;
+            }
+
+            if (Is(message, PreviewCommand))
+            {
+                await PreviewAsync(app, preview);
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -153,7 +161,7 @@ internal static class ChatScreen
             if (message.StartsWith('/') && !message.Contains(' ', StringComparison.Ordinal))
             {
                 AnsiConsole.MarkupLine(
-                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
+                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{PreviewCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -582,6 +590,16 @@ internal static class ChatScreen
     }
 
     // Reads the app's window and tells the model about it. A window that can't be read is shown in the Session panel, not as an error.
+    // Saves what the model would get, without asking it (#104). The tester looks at it in Vera.Vision.Lab.
+    private static async Task PreviewAsync(RunningApp app, VisionPreviewService preview)
+    {
+        var result = await AnsiConsole.Status()
+            .StartAsync("Reading the app's window…", _ => preview.PreviewAsync(app.Id, app.WindowTitle, app.Window, CancellationToken.None));
+        AnsiConsole.MarkupLine(result.FrameFolder is { } folder
+            ? $"[grey]Preview saved:[/] {Markup.Escape(folder)} [grey]Open it in Vera.Vision.Lab ([teal]dotnet run --project tools/Vera.Vision.Lab[/]).[/]"
+            : $"[yellow]{Markup.Escape(result.Problem ?? "Nothing was saved.")}[/]");
+    }
+
     private static async Task ReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader)
     {
         var context = await AnsiConsole.Status()

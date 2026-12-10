@@ -11,8 +11,8 @@ namespace Vera.Llm;
 internal static class AgentAnswerParser
 {
     /// <param name="elements">Element 0 is the window, as the adapter read it.</param>
-    /// <param name="imageScale">How much the image the model saw was shrunk from the screenshot (see <see cref="SetOfMarks"/>): a point it gives is on that image.</param>
-    public static AgentAction? Parse(string reply, IReadOnlyList<UiElement> elements, double imageScale = 1)
+    /// <param name="toScreenshot">Turns a point on the image the model saw into the screenshot's pixels (the image chain's <c>PixelMap.ToOriginal</c>); null when the model saw the screenshot itself.</param>
+    public static AgentAction? Parse(string reply, IReadOnlyList<UiElement> elements, Func<double, double, (int X, int Y)>? toScreenshot = null)
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(elements);
@@ -44,12 +44,12 @@ internal static class AgentAnswerParser
             };
             var scroll = type == AgentActionType.Scroll;
             ActionTarget? target = null, to = null;
-            if (usesTarget && !TryTarget(root, "target", elements, imageScale, scroll, out target))
+            if (usesTarget && !TryTarget(root, "target", elements, toScreenshot, scroll, out target))
             {
                 return null;
             }
 
-            if (usesTo && !TryTarget(root, "to", elements, imageScale, false, out to))
+            if (usesTo && !TryTarget(root, "to", elements, toScreenshot, false, out to))
             {
                 return null;
             }
@@ -84,7 +84,7 @@ internal static class AgentAnswerParser
 
     // A number is an element of this screen; {"x":…,"y":…} a point on the image the model saw. False when one is given but isn't on this screen;
     // true with null when none is given.
-    private static bool TryTarget(JsonElement root, string name, IReadOnlyList<UiElement> elements, double imageScale, bool orWindow, out ActionTarget? target)
+    private static bool TryTarget(JsonElement root, string name, IReadOnlyList<UiElement> elements, Func<double, double, (int X, int Y)>? toScreenshot, bool orWindow, out ActionTarget? target)
     {
         target = null;
         if (!root.TryGetProperty(name, out var value) || value.ValueKind == JsonValueKind.Null)
@@ -103,7 +103,7 @@ internal static class AgentAnswerParser
             return target is not null;
         }
 
-        if (value.ValueKind != JsonValueKind.Object || imageScale <= 0
+        if (value.ValueKind != JsonValueKind.Object
             || Coordinate(value, "x") is not { } x || Coordinate(value, "y") is not { } y || x < 0 || y < 0)
         {
             return false;
@@ -111,9 +111,8 @@ internal static class AgentAnswerParser
 
         // From the image the model saw to the screenshot, then to where the window is, the space element bounds are in.
         var window = elements.FirstOrDefault(e => e.Id == 0)?.Bounds;
-        var point = new ScreenPoint(
-            (int)Math.Round(x / imageScale) + (window?.X ?? 0),
-            (int)Math.Round(y / imageScale) + (window?.Y ?? 0));
+        var (shotX, shotY) = toScreenshot is null ? ((int)Math.Round(x, MidpointRounding.AwayFromZero), (int)Math.Round(y, MidpointRounding.AwayFromZero)) : toScreenshot(x, y);
+        var point = new ScreenPoint(shotX + (window?.X ?? 0), shotY + (window?.Y ?? 0));
         if (window is not null && (point.X >= window.X + window.Width || point.Y >= window.Y + window.Height))
         {
             return false;

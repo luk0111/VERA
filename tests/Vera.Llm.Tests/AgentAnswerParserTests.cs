@@ -10,6 +10,9 @@ public sealed class AgentAnswerParserTests
         new(7, "Button", "Log in", new ScreenRect(10, 10, 80, 30), true, "login"),
     ];
 
+    // The model saw the screenshot shrunk to half.
+    private static (int X, int Y) Half(double x, double y) => ((int)Math.Round(x * 2, MidpointRounding.AwayFromZero), (int)Math.Round(y * 2, MidpointRounding.AwayFromZero));
+
     [Fact]
     public void A_plain_click_is_read()
     {
@@ -76,7 +79,7 @@ public sealed class AgentAnswerParserTests
     public void A_point_on_the_image_becomes_a_point_on_the_screen()
     {
         // The model saw the window shrunk to half; the window starts at (100, 50).
-        var action = AgentAnswerParser.Parse("""{"action":"click","target":{"x":20,"y":10},"reason":"r"}""", Elements, imageScale: 0.5);
+        var action = AgentAnswerParser.Parse("""{"action":"click","target":{"x":20,"y":10},"reason":"r"}""", Elements, Half);
 
         action.ShouldNotBeNull().Target.ShouldBe(ActionTarget.At(new ScreenPoint(140, 70)));
     }
@@ -90,7 +93,7 @@ public sealed class AgentAnswerParserTests
     [Fact]
     public void A_point_with_decimals_is_rounded()
     {
-        var action = AgentAnswerParser.Parse("""{"action":"click","target":{"x":20.4,"y":9.6},"reason":"r"}""", Elements, imageScale: 0.5);
+        var action = AgentAnswerParser.Parse("""{"action":"click","target":{"x":20.4,"y":9.6},"reason":"r"}""", Elements, Half);
 
         action.ShouldNotBeNull().Target.ShouldBe(ActionTarget.At(new ScreenPoint(141, 69)));
     }

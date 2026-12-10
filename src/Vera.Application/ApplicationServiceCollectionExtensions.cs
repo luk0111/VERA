@@ -14,6 +14,8 @@ using Vera.Adapters.Mac;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Vision;
+using Vera.Vision.Frames;
 
 namespace Vera.Application;
 
@@ -67,6 +69,9 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IReadOnlyList<ConfiguredModel>>(profiles
             .Select(p => new ConfiguredModel(p.Name, p.Provider, p.DisplayName, p.Model, !string.IsNullOrWhiteSpace(p.ApiKeyName), p.ApiKeyName))
             .ToList());
+        // Every model call sends the screenshot through these steps and saves what it sent (#104).
+        services.AddSingleton(VisionSettings.ReadPipeline(config));
+        services.AddSingleton(VisionSettings.ReadFrames(config, TimeProvider.System));
         CheckFilesSection(config);
         services.AddVeraFiles(config);
         string[] apiKeyNames = [.. profiles.Select(p => p.ApiKeyName).Where(n => !string.IsNullOrWhiteSpace(n))];
@@ -91,6 +96,12 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
+        services.AddTransient(sp => new VisionPreviewService(
+            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
+            sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
+        services.AddSingleton<Func<string, VisionPreviewService>>(sp => name => new VisionPreviewService(
+            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
+            sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
         services.AddSingleton<Func<string, FindElementService>>(sp => name => new FindElementService(

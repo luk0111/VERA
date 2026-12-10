@@ -1,50 +1,51 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Vision;
 
 namespace Vera.Llm;
 
 /// <summary>
 /// Draws each element's number on a copy of the screenshot (Set-of-Marks), so the model can answer with a number.
 /// Part of what the model sees; the screenshot in <see cref="ScreenState"/> itself stays unmarked.
+/// Always drawn last, after the image steps (<see cref="ModelImage"/>), and not one of them: without the numbers the model can't answer.
 /// </summary>
 internal static class SetOfMarks
 {
-    /// <summary>Wider images are scaled down: they cost the model more context and time without helping it.</summary>
-    public const int MaxWidth = 1280;
-
-    /// <summary>How much <see cref="Draw"/> shrinks this screenshot: a point the model gives on the image, divided by it, is on the screenshot.</summary>
-    public static double Scale(ReadOnlyMemory<byte> png)
-    {
-        using var data = SKData.CreateCopy(png.Span);
-        using var codec = SKCodec.Create(data);
-        return codec is null ? 1 : Math.Min(1f, (float)MaxWidth / codec.Info.Width);
-    }
-
     private static readonly SKColor MarkColor = new(255, 0, 170);
 
+    /// <summary>Marks the screenshot as it is, without any image steps.</summary>
     /// <param name="elements">Element 0 is the window: its bounds are the screenshot's area. The others are marked.</param>
     public static byte[] Draw(ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements)
     {
+        using var image = SKBitmap.Decode(png.ToArray());
+        return Draw(image, elements, PixelMap.Identity);
+    }
+
+    /// <summary>Marks an image the chain made from the screenshot.</summary>
+    /// <param name="image">The chain's last image. Not changed.</param>
+    /// <param name="elements">Element 0 is the window: its bounds are the screenshot's area. The others are marked.</param>
+    /// <param name="map">From the screenshot to <paramref name="image"/>, so each mark lands on its element.</param>
+    public static byte[] Draw(SKBitmap image, IReadOnlyList<UiElement> elements, PixelMap map)
+    {
+        ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(elements);
-        if (elements.Count == 0 || elements[0].Role != "Window")
-        {
-            throw new ArgumentException("The first element must be the window.", nameof(elements));
-        }
+        ArgumentNullException.ThrowIfNull(map);
+        CheckWindowFirst(elements);
 
-        using var source = SKBitmap.Decode(png.ToArray());
-        var scale = Math.Min(1f, (float)MaxWidth / source.Width);
-        var info = new SKImageInfo((int)Math.Round(source.Width * scale), (int)Math.Round(source.Height * scale));
-
-        using var surface = SKSurface.Create(info);
+        using var surface = SKSurface.Create(new SKImageInfo(image.Width, image.Height));
         var canvas = surface.Canvas;
-        canvas.Scale(scale);
-        using (var sourceImage = SKImage.FromBitmap(source))
+        using (var source = SKImage.FromBitmap(image))
         {
-            canvas.DrawImage(sourceImage, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            canvas.DrawImage(source, 0, 0, SKSamplingOptions.Default);
         }
 
-        // Sizes are in screenshot pixels, so after scaling they shrink with the image.
+        // Marks are drawn in screenshot pixels and shrink with the image, as they did before the chain (#104),
+        // so with the default chain the model gets the same picture.
+        var total = map.Total;
+        canvas.Scale((float)total.ScaleX, (float)total.ScaleY);
+        canvas.Translate((float)-total.OffsetX, (float)-total.OffsetY);
+
         // With many marks (a big page for Gemini, #41) labels and outlines get smaller, so they don't cover each other and the buttons.
         var (fontSize, strokeWidth) = MarkSize(elements.Count - 1);
         using var outline = new SKPaint { Color = MarkColor, Style = SKPaintStyle.Stroke, StrokeWidth = strokeWidth, IsAntialias = false };
@@ -65,9 +66,17 @@ internal static class SetOfMarks
             canvas.DrawText(number, x + 3, y + font.Size, SKTextAlign.Left, font, text);
         }
 
-        using var image = surface.Snapshot();
-        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var snapshot = surface.Snapshot();
+        using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+    }
+
+    internal static void CheckWindowFirst(IReadOnlyList<UiElement> elements)
+    {
+        if (elements.Count == 0 || elements[0].Role != "Window")
+        {
+            throw new ArgumentException("The first element must be the window.", nameof(elements));
+        }
     }
 
     /// <summary>Label size and outline width for <paramref name="marks"/> numbers: the usual size up to 80, then smaller.</summary>
