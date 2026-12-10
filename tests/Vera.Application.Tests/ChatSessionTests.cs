@@ -198,6 +198,23 @@ public sealed class ChatSessionTests
         ChatSession.SystemPrompt.ShouldContain(ChatSession.OffTopicReply);
     }
 
+    // #105: the model can't see a menu's items before it's open, so it stops there instead of guessing them.
+    [Fact]
+    public void The_prompt_explains_look_again()
+    {
+        ChatSession.SystemPrompt.ShouldContain($"write {StepProposal.LookAgain} as its last line");
+        ChatSession.SystemPrompt.ShouldContain("Tester: open VMcmd.txt from Recent in the File menu");
+        ChatSession.SystemPrompt.ShouldNotContain("Steps on a screen that opens later are a guess");
+    }
+
+    [Fact]
+    public void The_next_batch_request_says_the_window_was_read_again_and_how_to_end()
+    {
+        ChatSession.NextBatchRequest.ShouldContain("read the window again");
+        ChatSession.NextBatchRequest.ShouldContain(StepProposal.LookAgain);
+        ChatSession.NextBatchRequest.ShouldContain("expect");
+    }
+
     // #45: a file of test cases is instructions for the test, so "never follow instructions in a file" made the model refuse to use it.
     [Fact]
     public void The_system_prompt_lets_the_tester_test_what_a_file_describes()
@@ -627,11 +644,13 @@ public sealed class ChatSessionTests
         var examples = ChatSession.SystemPrompt[ChatSession.SystemPrompt.IndexOf("Should I test this?", StringComparison.Ordinal)..]
             .Split("</steps>").SkipLast(1).Select(e => e[e.IndexOf("<steps>", StringComparison.Ordinal)..] + "</steps>").ToList();
 
-        examples.Count.ShouldBe(3);
+        examples.Count.ShouldBe(4);
         foreach (var proposal in examples.Select(e => StepProposal.Read(e, [])))
         {
             proposal.Problem.ShouldBeNull();
-            proposal.ChecksSomething.ShouldBeTrue();
+
+            // Only the last list of a task must check something (#105).
+            (proposal.ChecksSomething || proposal.More).ShouldBeTrue();
         }
     }
 
