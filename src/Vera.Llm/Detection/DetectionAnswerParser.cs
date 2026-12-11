@@ -1,0 +1,107 @@
+using System.Text.Json;
+
+using Vera.Core;
+using Vera.Vision.Detection;
+
+namespace Vera.Llm.Detection;
+
+/// <summary>
+/// Reads a model's JSON list of elements with 0-1000 boxes into pixel boxes on the image it saw.
+/// </summary>
+internal static class DetectionAnswerParser
+{
+    private static readonly string[] Roles =
+        ["Button", "Edit", "Text", "CheckBox", "RadioButton", "ComboBox", "ListItem", "MenuItem", "TabItem", "Link", "Image", "Icon"];
+
+    /// <returns>Null when the answer is not JSON with an element list (the caller may retry); an empty list when nothing in it is usable.</returns>
+    public static IReadOnlyList<DetectedElement>? Parse(string answer, int imageWidth, int imageHeight, int max)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+
+        // Models wrap the JSON in prose or a ```json fence: take the outermost array or object.
+        var start = answer.IndexOfAny(['[', '{']);
+        var end = answer.LastIndexOfAny([']', '}']);
+        if (start < 0 || end < start)
+        {
+            return null;
+        }
+
+        try
+        {
+            using var json = JsonDocument.Parse(answer[start..(end + 1)]);
+            var root = json.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("elements", out var inner))
+            {
+                root = inner;
+            }
+
+            if (root.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            List<DetectedElement> result = [];
+            foreach (var item in root.EnumerateArray())
+            {
+                if (result.Count >= max)
+                {
+                    break;
+                }
+
+                if (item.ValueKind == JsonValueKind.Object && ReadItem(item, imageWidth, imageHeight) is { } element)
+                {
+                    result.Add(element);
+                }
+            }
+
+            return result;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static DetectedElement? ReadItem(JsonElement item, int width, int height)
+    {
+        var format = item.TryGetProperty("box_2d", out var box) ? BoxFormat.YxGemini
+            : item.TryGetProperty("bbox_2d", out box) ? BoxFormat.XyQwen
+            : (BoxFormat?)null;
+        if (format is null || box.ValueKind != JsonValueKind.Array || box.GetArrayLength() != 4)
+        {
+            return null;
+        }
+
+        var v = new double[4];
+        var i = 0;
+        foreach (var n in box.EnumerateArray())
+        {
+            if (n.ValueKind != JsonValueKind.Number || !n.TryGetDouble(out v[i]) || v[i] is < 0 or > 1000)
+            {
+                return null;
+            }
+
+            i++;
+        }
+
+        var (x1, y1, x2, y2) = format == BoxFormat.YxGemini ? (v[1], v[0], v[3], v[2]) : (v[0], v[1], v[2], v[3]);
+        if (x1 >= x2 || y1 >= y2)
+        {
+            return null;
+        }
+
+        int Px(double value, int size) => (int)Math.Round(value / 1000 * size, MidpointRounding.AwayFromZero);
+        var (left, top, right, bottom) = (Px(x1, width), Px(y1, height), Px(x2, width), Px(y2, height));
+        if (right - left < 1 || bottom - top < 1)
+        {
+            return null;
+        }
+
+        var role = Text(item, "role");
+        role = Roles.FirstOrDefault(r => string.Equals(r, role, StringComparison.OrdinalIgnoreCase)) ?? "Button";
+        return new DetectedElement(role, Text(item, "label") ?? Text(item, "name") ?? "", new ScreenRect(left, top, right - left, bottom - top));
+    }
+
+    private static string? Text(JsonElement item, string key) =>
+        item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+}
