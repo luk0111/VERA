@@ -11,7 +11,7 @@ namespace Vera.Llm.Detection;
 internal static class DetectionAnswerParser
 {
     private static readonly string[] Roles =
-        ["Button", "Edit", "Text", "CheckBox", "RadioButton", "ComboBox", "ListItem", "MenuItem", "TabItem", "Link", "Image", "Icon"];
+        ["Button", "Edit", "CheckBox", "RadioButton", "ComboBox", "Hyperlink", "MenuItem", "TabItem", "ListItem", "Slider", "Document"];
 
     /// <returns>Null when the answer is not JSON with an element list (the caller may retry); an empty list when nothing in it is usable.</returns>
     public static IReadOnlyList<DetectedElement>? Parse(string answer, int imageWidth, int imageHeight, int max)

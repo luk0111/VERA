@@ -35,13 +35,22 @@ public sealed class DetectionAnswerParserTests
     public void Prose_gives_null() =>
         DetectionAnswerParser.Parse("I cannot see any elements.", 100, 100, 10).ShouldBeNull();
 
-    [Fact]
-    public void Inverted_and_out_of_range_boxes_are_dropped()
-    {
-        var answer = """[{"role":"Button","label":"a","box_2d":[500,500,100,100]},{"role":"Button","label":"b","box_2d":[0,0,1200,500]},{"role":"Button","label":"c","box_2d":[0,0,1,1]}]""";
+    [Theory]
+    [InlineData("[500,500,100,100]")]
+    [InlineData("[0,0,1200,500]")]
+    [InlineData("[0,0,1,1]")]
+    public void A_bad_box_is_dropped(string box) =>
+        DetectionAnswerParser.Parse($$"""[{"role":"Button","label":"a","box_2d":{{box}}}]""", 100, 100, 10).ShouldNotBeNull().ShouldBeEmpty();
 
-        DetectionAnswerParser.Parse(answer, 100, 100, 10).ShouldNotBeNull().ShouldBeEmpty();
-    }
+    [Theory]
+    [InlineData("Hyperlink", "Hyperlink")]
+    [InlineData("slider", "Slider")]
+    [InlineData("Document", "Document")]
+    [InlineData("Link", "Button")]
+    [InlineData("Text", "Button")]
+    public void Only_the_detectors_roles_are_kept(string given, string expected) =>
+        DetectionAnswerParser.Parse($$"""[{"role":"{{given}}","label":"x","box_2d":[0,0,500,500]}]""", 100, 100, 10)
+            .ShouldNotBeNull().Single().Role.ShouldBe(expected);
 
     [Fact]
     public void An_unknown_role_becomes_Button()
