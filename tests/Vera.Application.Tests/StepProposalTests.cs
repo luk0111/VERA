@@ -220,4 +220,10 @@ public sealed class StepProposalTests
         StepProposal.Read("<steps>\nclick Pay\nexpect the receipt\n</steps>", Keys, rules).Problem.ShouldBeNull();
         StepProposal.Read("<steps>\nclick Approve\nexpect the receipt\n</steps>", Keys, rules).Problem.ShouldNotBeNull();
     }
+
+    [Fact]
+    public void Visible_hides_the_find_block() => StepProposal.Visible("Sure.\n<find>the login button</find>").ShouldBe("Sure.");
+
+    [Fact]
+    public void Visible_hides_a_half_streamed_find_block() => StepProposal.Visible("Sure.\n<fi").ShouldBe("Sure.");
 }

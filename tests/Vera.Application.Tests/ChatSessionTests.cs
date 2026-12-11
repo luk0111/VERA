@@ -777,4 +777,11 @@ public sealed class ChatSessionTests
 
         return chunks;
     }
+
+    [Fact]
+    public void The_system_prompt_explains_find_blocks()
+    {
+        ChatSession.SystemPrompt.ShouldContain("<find>the login button</find>");
+        ChatSession.SystemPrompt.ShouldContain("in any language");
+    }
 }

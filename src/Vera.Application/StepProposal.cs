@@ -24,6 +24,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public const string LookAgain = "look again";
 
     private const string Open = "<steps>";
+    private const string FindOpen = "<find>";
 
     /// <summary>Reads a finished reply. One bad line drops them all: a test with a step missing would check something else.</summary>
     /// <param name="apiKeyNames">Saved secrets that are VERA's own keys. A step that would type one into the app is refused.</param>
@@ -137,16 +138,22 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public static string Visible(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        var start = reply.IndexOf(Open, StringComparison.OrdinalIgnoreCase);
+        return HideTag(HideTag(reply, Open, Block()), FindOpen, ChatFind.Block());
+    }
+
+    // Hides a whole block, an unfinished one, and the start of an opening tag that is still arriving.
+    private static string HideTag(string reply, string open, Regex pattern)
+    {
+        var start = reply.IndexOf(open, StringComparison.OrdinalIgnoreCase);
         if (start >= 0)
         {
-            var after = Block().Match(reply) is { Success: true } block ? reply[(block.Index + block.Length)..] : "";
-            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(Open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+            var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
+            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
         }
 
-        for (var length = Math.Min(Open.Length - 1, reply.Length); length > 0; length--)
+        for (var length = Math.Min(open.Length - 1, reply.Length); length > 0; length--)
         {
-            if (reply.EndsWith(Open[..length], StringComparison.OrdinalIgnoreCase))
+            if (reply.EndsWith(open[..length], StringComparison.OrdinalIgnoreCase))
             {
                 return reply[..^length].TrimEnd();
             }
