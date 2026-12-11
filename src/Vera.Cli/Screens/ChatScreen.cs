@@ -53,11 +53,18 @@ internal static class ChatScreen
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
-        await ReadAppAsync(app, session, appReader);
+        var readError = await TryReadAppAsync(app, session, appReader);
 
         Ui.ShowHeader(settings);
         Ui.Title(Title);
         AnsiConsole.Write(SessionPanel(settings, app, session));
+
+        // Shown after the header is drawn again, which clears the screen.
+        if (readError is not null)
+        {
+            ShowError(settings, app, session, readError);
+        }
+
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps.[/]");
         AnsiConsole.MarkupLine(
@@ -125,14 +132,14 @@ internal static class ChatScreen
 
             if (Is(message, PreviewCommand))
             {
-                await PreviewAsync(app, preview);
+                await PreviewAsync(settings, app, session, preview);
                 AnsiConsole.WriteLine();
                 continue;
             }
 
             if (Is(message, RefreshCommand))
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader);
                 AnsiConsole.Write(SessionPanel(settings, app, session));
                 AnsiConsole.WriteLine();
                 continue;
@@ -182,7 +189,7 @@ internal static class ChatScreen
             // E.g. the tester switched to another browser tab: read the window again so the model answers about the new page.
             if (session.App is { } last && appReader.TitleChanged(last))
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader);
                 AnsiConsole.MarkupLine(
                     $"[grey]The window changed to[/] [teal]{Markup.Escape(session.App?.WindowTitle ?? "")}[/][grey], VERA read it again:[/] {WindowSummary(session.App)}");
             }
@@ -190,7 +197,7 @@ internal static class ChatScreen
             // The title is often the same after VERA clicked or typed.
             else if (acted && session.App is not null)
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader);
             }
 
             acted = false;
@@ -393,7 +400,13 @@ internal static class ChatScreen
                     break;
                 }
 
-                await ReadAppAsync(app, session, appReader);
+                // A read that failed, e.g. the model's quota ran out, was shown; the next steps would be written for an old picture.
+                if (!await ReadAppAsync(settings, app, session, appReader, stop.Token) && !stop.IsCancellationRequested)
+                {
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
                 var next = stop.IsCancellationRequested ? null : await AskForStepsAsync(settings, app, session, ChatSession.NextBatchRequest, stopped: stop.Token);
                 if (stop.IsCancellationRequested)
                 {
@@ -753,20 +766,59 @@ internal static class ChatScreen
 
     // Reads the app's window and tells the model about it. A window that can't be read is shown in the Session panel, not as an error.
     // Saves what the model would get, without asking it (#104). The tester looks at it in Vera.Vision.Lab.
-    private static async Task PreviewAsync(RunningApp app, VisionPreviewService preview)
+    private static async Task PreviewAsync(AppSettings settings, RunningApp app, ChatSession session, VisionPreviewService preview)
     {
-        var result = await AnsiConsole.Status()
-            .StartAsync("Reading the app's window…", _ => preview.PreviewAsync(app.Id, app.WindowTitle, app.Window, CancellationToken.None));
+        PreviewResult result;
+        try
+        {
+            result = await AnsiConsole.Status()
+                .StartAsync("Reading the app's window…", _ => preview.PreviewAsync(app.Id, app.WindowTitle, app.Window, CancellationToken.None));
+        }
+#pragma warning disable CA1031 // In Pure Computer Vision the read asks the model, which can fail in many ways; the chat must stay open.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            ShowError(settings, app, session, e);
+            return;
+        }
+
         AnsiConsole.MarkupLine(result.FrameFolder is { } folder
             ? $"[grey]Preview saved:[/] {Markup.Escape(folder)} [grey]Open it in Vera.Vision.Lab ([teal]dotnet run --project tools/Vera.Vision.Lab[/]).[/]"
             : $"[yellow]{Markup.Escape(result.Problem ?? "Nothing was saved.")}[/]");
     }
 
-    private static async Task ReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader)
+    // True when the window was read. Otherwise the error is shown and the model keeps what it was told before.
+    private static async Task<bool> ReadAppAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, CancellationToken ct = default)
     {
-        var context = await AnsiConsole.Status()
-            .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, CancellationToken.None, app.Window));
-        session.SetApp(context);
+        if (await TryReadAppAsync(app, session, appReader, ct) is not { } error)
+        {
+            return !ct.IsCancellationRequested;
+        }
+
+        ShowError(settings, app, session, error);
+        return false;
+    }
+
+    // Null when the window was read or `ct` stopped it; otherwise why not, e.g. the model's quota ran out or there is no internet (Pure Computer Vision asks the model).
+    private static async Task<Exception?> TryReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, CancellationToken ct = default)
+    {
+        try
+        {
+            var context = await AnsiConsole.Status()
+                .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window));
+            session.SetApp(context);
+            return null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+#pragma warning disable CA1031 // In Pure Computer Vision the read asks the model, which can fail in many ways; the chat must stay open.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return e;
+        }
     }
 
     // e.g. "23 elements seen", or why the window couldn't be read.
