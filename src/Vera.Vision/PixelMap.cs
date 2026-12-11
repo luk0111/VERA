@@ -34,5 +34,14 @@ public sealed class PixelMap
     public (int X, int Y) ToOriginal(double x, double y) =>
         (Round((x / Total.ScaleX) + Total.OffsetX), Round((y / Total.ScaleY) + Total.OffsetY));
 
+    /// <summary>A rectangle of the processed image, on the original screenshot (the inverse of <see cref="ToProcessed"/>).</summary>
+    public ScreenRect ToOriginal(ScreenRect rectInProcessed)
+    {
+        ArgumentNullException.ThrowIfNull(rectInProcessed);
+        var (left, top) = ToOriginal(rectInProcessed.X, rectInProcessed.Y);
+        var (right, bottom) = ToOriginal(rectInProcessed.X + rectInProcessed.Width, rectInProcessed.Y + rectInProcessed.Height);
+        return new ScreenRect(left, top, right - left, bottom - top);
+    }
+
     private static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 }

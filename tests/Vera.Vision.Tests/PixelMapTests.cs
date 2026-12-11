@@ -36,4 +36,17 @@ public sealed class PixelMapTests
     public void A_rect_outside_the_image_still_maps() =>
         PixelMap.Identity.Then(new PixelTransform(0.5, 0.5, 0, 0)).ToProcessed(new ScreenRect(-20, -10, 40, 20))
             .ShouldBe(new ScreenRect(-10, -5, 20, 10));
+
+    [Fact]
+    public void ToOriginal_of_ToProcessed_gives_the_rect_back()
+    {
+        var map = PixelMap.Identity.Then(new PixelTransform(0.5, 0.5, 0, 0));
+
+        map.ToOriginal(map.ToProcessed(new ScreenRect(100, 200, 40, 20))).ShouldBe(new ScreenRect(100, 200, 40, 20));
+    }
+
+    [Fact]
+    public void ToOriginal_scales_a_processed_rect_up() =>
+        PixelMap.Identity.Then(new PixelTransform(0.5, 0.5, 0, 0)).ToOriginal(new ScreenRect(50, 100, 20, 10))
+            .ShouldBe(new ScreenRect(100, 200, 40, 20));
 }

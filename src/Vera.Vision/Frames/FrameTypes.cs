@@ -7,6 +7,7 @@ public static class FrameSources
 {
     public const string Model = "model";
     public const string Preview = "preview";
+    public const string Detection = "detection";
 }
 
 /// <summary>Who drew the boundaries: the UI tree (the numbered elements, today) or the model (computer vision, after #99).</summary>
