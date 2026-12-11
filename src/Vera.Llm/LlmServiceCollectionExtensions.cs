@@ -2,7 +2,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
+using Vera.Llm.Detection;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Llm;
@@ -50,6 +52,10 @@ public static class LlmServiceCollectionExtensions
         services.AddKeyedSingleton(key, profile);
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
             sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>()));
+
+        var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
+        services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(
+            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance));
 
         if (asDefault)
         {
