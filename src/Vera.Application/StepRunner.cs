@@ -63,11 +63,23 @@ public sealed class StepRunner(
         bool proposedByVera = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        var folder = Path.GetFullPath(Path.Combine(outputDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
         var stoppedByTester = false;
+
+        // Its own folder, even for a second run in the same second, so no run overwrites another's screenshots (#128).
+        string folder;
+        try
+        {
+            folder = OutputNames.NewRunFolder(outputDirectory, DateTime.Now);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Every step would fail to save its screenshot: the run ends before its first step.
+            folder = Path.GetFullPath(outputDirectory);
+            stoppedBy = e;
+        }
 
         // The tester just started the run, so VERA's window is in front.
         var asksIn = front?.Current();
@@ -87,7 +99,7 @@ public sealed class StepRunner(
                 stoppedByTester = true;
             }
 
-            for (var i = 0; i < steps.Count && !stoppedByTester; i++)
+            for (var i = 0; i < steps.Count && !stoppedByTester && stoppedBy is null; i++)
             {
                 StepResult result;
                 try
@@ -224,7 +236,7 @@ public sealed class StepRunner(
                     }
 
                     var names = SecretPlaceholder.FindNames(type.Text);
-                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Contains(n, StringComparer.OrdinalIgnoreCase)) is { } apiKey)
+                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))) is { } apiKey)
                     {
                         throw new StepNotDoneException($"\"{apiKey}\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
                     }
@@ -293,7 +305,7 @@ public sealed class StepRunner(
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
                         dragged = StillThere(dragged);
-                        drop = StillThere(drop);
+                        drop = StillThere(drop, mustBeEnabled: false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -444,10 +456,11 @@ public sealed class StepRunner(
             return StillThere(element);
         }
 
-        private UiElement StillThere(UiElement element)
+        // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
+        private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
         {
             _element = ElementFinder.Same(_screen!.Elements, element);
-            return _element is { IsEnabled: true }
+            return _element is not null && (_element.IsEnabled || !mustBeEnabled)
                 ? _element
                 : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
         }
@@ -655,7 +668,6 @@ public sealed class StepRunner(
             var png = _element is not null && _screen.Elements.Count > 0
                 ? ElementHighlight.DrawBox(_screen.ScreenshotPng, _screen.Elements[0].Bounds, _element.Bounds)
                 : _screen.ScreenshotPng.ToArray();
-            Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, $"{number:00}.png");
             await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
             return path;

@@ -170,4 +170,28 @@ public sealed class PersonalDataTests
         var end = message.IndexOf($"</{tag}>", StringComparison.Ordinal);
         return JsonDocument.Parse(message[start..end]).RootElement;
     }
+
+    [Fact]
+    public void Hidden_blocks_keep_Romanian_letters()
+    {
+        var hidden = PersonalData.HideInAppData("<app>\n{\"name\":\"Salvează ana@x.ro\"}\n</app>", NoWords);
+
+        hidden.ShouldContain("Salvează [email]");
+    }
+
+    [Fact]
+    public void Emoji_stay_valid_json()
+    {
+        var json = Json(PersonalData.HideInAppData("<app>\n{\"name\":\"Ok 👍\"}\n</app>", NoWords), "app");
+
+        json.GetProperty("name").GetString().ShouldBe("Ok 👍");
+    }
+
+    [Fact]
+    public void Hidden_blocks_still_cannot_be_closed_by_app_text()
+    {
+        var hidden = PersonalData.HideInAppData("<app>\n{\"name\":\"a\\u003C/app\\u003Eb\"}\n</app>", NoWords);
+
+        hidden.Split("</app>").Length.ShouldBe(2);
+    }
 }

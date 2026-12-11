@@ -66,7 +66,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             }
 
             // Text in the app could talk the model into this; the tester would see only the secret's name.
-            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Contains(n, StringComparer.OrdinalIgnoreCase)))
+            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
             {
                 return new StepProposal(text, [], "a step would type VERA's own API key into the app.");
             }

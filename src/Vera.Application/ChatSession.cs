@@ -152,11 +152,12 @@ public sealed partial class ChatSession
 
     private const int MaxTextLength = 80;
 
-    // The default encoder escapes < and >, so "</app>" in a window title can't end the block.
+    // The encoder escapes < and >, so "</app>" in a window title can't end the block, but keeps letters like ă.
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = ModelJson.Encoder,
     };
 
     private readonly IChatClient _chatClient;

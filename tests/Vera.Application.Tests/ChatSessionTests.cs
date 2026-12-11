@@ -351,6 +351,16 @@ public sealed class ChatSessionTests
     }
 
     [Fact]
+    public void The_app_block_keeps_Romanian_letters()
+    {
+        var text = ChatSession.DescribeApp(App("Notes", "Fișier nou", Element(1, "Button", "Șterge")), isWindows: true);
+
+        text.ShouldContain("Șterge");
+        text.ShouldContain("Fișier nou");
+        text.ShouldNotContain("\\u0218");
+    }
+
+    [Fact]
     public void The_window_itself_unnamed_and_repeated_elements_are_left_out()
     {
         var text = ChatSession.DescribeApp(

@@ -350,6 +350,31 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_approved_drop_onto_a_disabled_risky_element_is_done()
+    {
+        // A drop area such as a trash can is often shown as disabled; it still takes drops.
+        ScreenShows(Window, SearchBox, SearchButton, Results, Delete with { IsEnabled = false });
+
+        var result = await RunAsync(["drag the results to the delete button"], _ => Task.FromResult(true));
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
+        await _adapter.Received(1).DragAsync(3, 4, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_dragged_element_that_turned_disabled_after_the_question_is_not_dragged()
+    {
+        var result = await RunAsync(["drag the results to the delete button"], _ =>
+        {
+            ScreenShows(Window, SearchBox, SearchButton, Results with { IsEnabled = false }, Delete);
+            return Task.FromResult(true);
+        });
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default, default, Ct);
+    }
+
+    [Fact]
     public async Task A_hover_step_rests_on_the_element_the_model_found()
     {
         var result = await RunAsync("hover over the search button");
@@ -457,6 +482,32 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Message.ShouldBe("\"gemini\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
         await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
         await _secrets.DidNotReceiveWithAnyArgs().GetAsync(default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_model_API_key_is_never_typed_under_another_spelling()
+    {
+        // The secret store reads gemini-key and gemini_key as the same secret.
+        _secrets.GetAsync("gemini_key", Arg.Any<CancellationToken>()).Returns("AIza-key");
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini-key"]);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini_key}}\" into the search box"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[0].Message.ShouldBe("\"gemini_key\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_secret_with_a_similar_but_different_name_is_typed()
+    {
+        _secrets.GetAsync("gemini2", Arg.Any<CancellationToken>()).Returns("app-pw");
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini"]);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini2}}\" into the search box"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
+        await _adapter.Received(1).TypeAsync(1, "app-pw", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -924,6 +975,38 @@ public sealed class StepRunnerTests : IDisposable
         result.Folder.ShouldStartWith(Path.GetFullPath(_output));
         result.Steps.Select(s => Path.GetFileName(s.ScreenshotPath)).ShouldBe(["01.png", "02.png"]);
         result.Steps.ShouldAllBe(s => File.Exists(s.ScreenshotPath));
+    }
+
+    [Fact]
+    public async Task Two_runs_in_the_same_second_keep_their_own_screenshots()
+    {
+        var first = await RunAsync("click the search button");
+        var second = await RunAsync("click the search button");
+
+        second.Folder.ShouldNotBe(first.Folder);
+        File.Exists(first.Steps[0].ScreenshotPath).ShouldBeTrue();
+        File.Exists(second.Steps[0].ScreenshotPath).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_run_whose_folder_cannot_be_made_stops_without_a_step()
+    {
+        // A file where the output folder should be: no folder can be made under it.
+        Directory.CreateDirectory(Path.GetDirectoryName(_output)!);
+        await File.WriteAllTextAsync(_output, "", Ct);
+        try
+        {
+            var result = await RunAsync("press enter");
+
+            result.Verdict.ShouldBe(Verdict.Inconclusive);
+            result.StoppedBy.ShouldNotBeNull();
+            result.Steps.ShouldBeEmpty();
+            await _adapter.DidNotReceiveWithAnyArgs().PressKeyAsync(default!, Ct);
+        }
+        finally
+        {
+            File.Delete(_output);
+        }
     }
 
     [Fact]

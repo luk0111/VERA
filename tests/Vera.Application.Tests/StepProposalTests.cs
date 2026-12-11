@@ -53,6 +53,15 @@ public sealed class StepProposalTests
         proposal.Problem.ShouldNotBeNull().ShouldContain(why);
     }
 
+    [Fact]
+    public void A_step_that_types_the_API_key_under_another_spelling_is_refused()
+    {
+        var proposal = StepProposal.Read("<steps>\ntype \"{{secret:gemini_key}}\" into the search field\n</steps>", ["gemini-key"]);
+
+        proposal.Steps.ShouldBeEmpty();
+        proposal.Problem.ShouldNotBeNull().ShouldContain("API key");
+    }
+
     [Theory]
     [InlineData("click Șterge notița")]
     [InlineData("click 日本語")]
