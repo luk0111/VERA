@@ -1,6 +1,6 @@
 namespace Vera.Core;
 
-/// <summary>A point in a screenshot's pixels, in the same space as <see cref="UiElement.Bounds"/>.</summary>
+/// <summary>A point on the screen in screen pixels, the same space as <see cref="UiElement.Bounds"/> (not the screenshot's own pixels).</summary>
 public sealed record ScreenPoint(int X, int Y);
 
 /// <summary>
@@ -24,7 +24,7 @@ public abstract record ActionTarget
 /// <summary>A numbered element of the latest reading.</summary>
 public sealed record ElementTarget(int Id) : ActionTarget;
 
-/// <summary>A point on the latest reading's screenshot.</summary>
+/// <summary>A point in the area of the latest reading's screenshot, in screen pixels.</summary>
 public sealed record PointTarget(ScreenPoint Point) : ActionTarget;
 
 /// <summary>How to click.</summary>
