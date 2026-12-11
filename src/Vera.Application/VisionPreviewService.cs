@@ -23,6 +23,7 @@ public sealed class VisionPreviewService(
 {
     internal const string SavingOff = "Saving frames is off (Vision:Frames:Save in appsettings).";
     internal const string NoElements = "VERA can't see any buttons or fields in this window. Is it minimized?";
+    internal const string NoElementsSeen = "The model found no buttons or fields in this window's picture. Try /preview again, or another model.";
 
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -50,7 +51,7 @@ public sealed class VisionPreviewService(
 
         if (screen.Elements.Count <= 1 || screen.ScreenshotPng.IsEmpty)
         {
-            return new PreviewResult(null, NoElements);
+            return new PreviewResult(null, mode == InteractionMode.Vision ? NoElementsSeen : NoElements);
         }
 
         // The same share and the same builder as a model call (ChatLlmClient), so the preview is what the model would get.

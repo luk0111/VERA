@@ -91,6 +91,16 @@ public sealed class VisionPreviewServiceTests
     }
 
     [Fact]
+    public async Task In_vision_mode_no_elements_says_the_model_found_none()
+    {
+        ScreenShows(Window);
+
+        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.Problem.ShouldBe(VisionPreviewService.NoElementsSeen);
+    }
+
+    [Fact]
     public async Task Saving_off_says_so()
     {
         ScreenShows(Window, Password, Save);
