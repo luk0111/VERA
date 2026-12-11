@@ -62,6 +62,8 @@ internal static class DetectionAnswerParser
         }
     }
 
+    private const double EdgeSlack = 10;
+
     private static DetectedElement? ReadItem(JsonElement item, int width, int height)
     {
         var format = item.TryGetProperty("box_2d", out var box) ? BoxFormat.YxGemini
@@ -76,10 +78,13 @@ internal static class DetectionAnswerParser
         var i = 0;
         foreach (var n in box.EnumerateArray())
         {
-            if (n.ValueKind != JsonValueKind.Number || !n.TryGetDouble(out v[i]) || v[i] is < 0 or > 1000)
+            // A little past the edge is the model's rounding: kept inside the image. Far past it, the box is nonsense.
+            if (n.ValueKind != JsonValueKind.Number || !n.TryGetDouble(out v[i]) || v[i] is < -EdgeSlack or > 1000 + EdgeSlack)
             {
                 return null;
             }
+
+            v[i] = Math.Clamp(v[i], 0, 1000);
 
             i++;
         }

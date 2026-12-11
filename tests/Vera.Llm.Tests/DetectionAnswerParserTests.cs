@@ -35,6 +35,14 @@ public sealed class DetectionAnswerParserTests
     public void Prose_gives_null() =>
         DetectionAnswerParser.Parse("I cannot see any elements.", 100, 100, 10).ShouldBeNull();
 
+    [Fact]
+    public void A_box_a_little_past_the_edge_is_kept_inside_the_image()
+    {
+        var list = DetectionAnswerParser.Parse("""[{"role":"Button","label":"Close","box_2d":[-2,950,40,1004]}]""", 100, 100, 10);
+
+        list.ShouldNotBeNull().Single().Bounds.ShouldBe(new ScreenRect(95, 0, 5, 4));
+    }
+
     [Theory]
     [InlineData("[500,500,100,100]")]
     [InlineData("[0,0,1200,500]")]
