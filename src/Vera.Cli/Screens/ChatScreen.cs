@@ -729,7 +729,7 @@ internal static class ChatScreen
         var grid = new Grid()
             .AddColumn(new GridColumn().NoWrap())
             .AddColumn()
-            .AddRow("[grey]Mode[/]", _mode == InteractionMode.Vision ? "[teal]Mode: Pure CV[/]" : "[teal]Mode: Classic[/]")
+            .AddRow("[grey]Mode[/]", _mode == InteractionMode.Vision ? "[teal]Pure CV[/]" : "[teal]Classic[/]")
             .AddRow("[grey]Process[/]", $"[teal]{Markup.Escape(current.ToString())}[/]")
             .AddRow("[grey]Model[/]", $"[teal]{Markup.Escape(session.ModelName)}[/]")
             .AddRow("[grey]Connected to[/]", connectedTo)

@@ -13,7 +13,7 @@ public sealed class VisionLabLauncherTests
         launcher.TryStart(Lab, "runs/vision").ShouldBeNull();
 
         exe.ShouldBe(Lab);
-        argument.ShouldBe($"\"{Path.GetFullPath("runs/vision")}\"");
+        argument.ShouldBe(Path.GetFullPath("runs/vision"));
     }
 
     [Fact]

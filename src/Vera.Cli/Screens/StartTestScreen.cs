@@ -37,7 +37,7 @@ internal static class StartTestScreen
         var exe = Path.Combine(AppContext.BaseDirectory, "lab", OperatingSystem.IsWindows() ? "Vera.Vision.Lab.exe" : "Vera.Vision.Lab");
         if (lab.TryStart(exe, frames.Folder) is { } problem)
         {
-            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(problem)}[/]");
+            AnsiConsole.MarkupLine($"[grey]{Markup.Escape(problem)}[/]");
         }
     }
 }

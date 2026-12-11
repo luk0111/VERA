@@ -22,9 +22,17 @@
     <Content Include="appsettings.Local.json" Condition="Exists('appsettings.Local.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- Vision Lab (Avalonia) goes in its own folder: its SkiaSharp must not mix with VERA's. Windows only, like Pure CV. -->
-  <Target Name="BuildVisionLab" AfterTargets="Build" Condition="'$(VeraHostTfm)' == '$(VeraWindowsTfm)'">
-    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)../../tools/Vera.Vision.Lab/Vera.Vision.Lab.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)lab&quot; --nologo -v:q" />
+  <!-- Vision Lab (Avalonia) is built once with the rest of the solution, then copied to its own folder: its SkiaSharp must not mix with VERA's. Windows only, like Pure CV. -->
+  <ItemGroup Condition="'$(VeraHostTfm)' == '$(VeraWindowsTfm)'">
+    <ProjectReference Include="../../tools/Vera.Vision.Lab/Vera.Vision.Lab.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <Target Name="CopyVisionLab" AfterTargets="Build" Condition="'$(VeraHostTfm)' == '$(VeraWindowsTfm)'">
+    <ItemGroup>
+      <VisionLabFiles Include="$(MSBuildThisFileDirectory)../../tools/Vera.Vision.Lab/bin/$(Configuration)/$(VeraTfm)/**" />
+    </ItemGroup>
+    <!-- A Lab that is open locks its files; the copy then keeps the old ones instead of failing the build. -->
+    <Copy SourceFiles="@(VisionLabFiles)" DestinationFiles="@(VisionLabFiles->'$(OutDir)lab/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Retries="0" ContinueOnError="true" />
   </Target>
 
 </Project>
