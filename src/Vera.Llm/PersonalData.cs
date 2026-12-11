@@ -10,6 +10,8 @@ namespace Vera.Llm;
 /// </summary>
 public static partial class PersonalData
 {
+    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions = new() { Encoder = ModelJson.Encoder };
+
     public const string Email = "[email]";
     public const string Phone = "[phone]";
     public const string CardNumber = "[card number]";
@@ -75,7 +77,7 @@ public static partial class PersonalData
         }
 
         Walk(root, hideWords);
-        return root.ToJsonString();
+        return root.ToJsonString(JsonOptions);
     }
 
     private static void Walk(JsonNode node, IReadOnlyCollection<string> hideWords)
