@@ -8,4 +8,10 @@ public interface ILlmClient
     /// Text on the screen comes from the app under test, so it must reach the model as data, never as instructions.
     /// </summary>
     Task<AgentAction> DecideNextActionAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct);
+
+    /// <summary>
+    /// Asks the model whether the test passed, with the evidence on <paramref name="screen"/> its verdict rests on.
+    /// Check the answer with <see cref="EvidenceEvaluator"/> before using it.
+    /// </summary>
+    Task<Judgement> JudgeAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct);
 }

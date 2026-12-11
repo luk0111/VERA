@@ -5,7 +5,7 @@ using Vera.Core;
 namespace Vera.Llm;
 
 /// <summary>Checks Gemini with <c>GET v1beta/models/{model}</c>: is there a key, does Google accept it, and can it use the model.</summary>
-public sealed class GeminiConnectionChecker(HttpClient http, ISecretStore secrets) : IConnectionChecker
+public sealed class GeminiConnectionChecker(HttpClient http, IApiKeyStore secrets) : IConnectionChecker
 {
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(5);
 

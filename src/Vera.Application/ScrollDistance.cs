@@ -49,7 +49,7 @@ internal static class ScrollDistance
     private static Dictionary<(string, string, string), int> Places(ScreenState screen, bool vertical) =>
         screen.Elements
             .Where(e => e.Id >= 1)
-            .GroupBy(e => (e.Role, e.Name, e.Locator))
+            .GroupBy(e => (e.Role, e.Name, Locators.WithoutCount(e)))
             .Where(g => g.Count() == 1)
             .ToDictionary(g => g.Key, g => vertical ? g.First().Bounds.Y : g.First().Bounds.X);
 }

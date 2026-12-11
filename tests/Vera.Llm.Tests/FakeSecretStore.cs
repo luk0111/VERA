@@ -3,7 +3,7 @@ using Vera.Core;
 namespace Vera.Llm.Tests;
 
 /// <summary>An in-memory secret store. Values here are made up for tests, never real keys.</summary>
-internal sealed class FakeSecretStore(params (string Name, string Value)[] secrets) : ISecretStore
+internal sealed class FakeSecretStore(params (string Name, string Value)[] secrets) : ISecretStore, IApiKeyStore
 {
     private readonly Dictionary<string, string> _values = secrets.ToDictionary(s => s.Name, s => s.Value);
 
@@ -15,4 +15,12 @@ internal sealed class FakeSecretStore(params (string Name, string Value)[] secre
         _values[name] = value;
         return Task.CompletedTask;
     }
+
+    public Task DeleteAsync(string name, CancellationToken ct)
+    {
+        _values.Remove(name);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([.. _values.Keys]);
 }

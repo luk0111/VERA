@@ -10,7 +10,7 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Brings VERA's window back after the app was brought to the front; null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of every reading; a new, empty one when null.</param>
-public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
+public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -22,7 +22,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
         // Back to VERA right after the reading: asking the model can take a while, and the tester watches VERA meanwhile.
         var screen = await FocusReturn.AroundAsync(front, async () =>
         {
-            var adapter = newAdapter();
+            var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);
@@ -30,7 +30,18 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
             }
         }).ConfigureAwait(false);
 
-        var (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+        UiElement? element;
+        string reason;
+        try
+        {
+            (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+        }
+        catch (ModelGaveUpException e)
+        {
+            // In Find it is the same as not finding it; the message says why.
+            (element, reason) = (null, e.Message);
+        }
+
         var image = element is null ? screen.ScreenshotPng : ElementHighlight.DrawBox(screen.ScreenshotPng, screen.Elements[0].Bounds, element.Bounds);
         var sameNameElsewhere = element is not null && screen.Elements.Count(e => e.Id >= 1 && e.Role == element.Role && e.Name == element.Name) > 1;
         return new FindResult(element is not null, element, reason, await SaveAsync(image, ct).ConfigureAwait(false), sameNameElsewhere);
@@ -44,7 +55,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
     /// <exception cref="InvalidOperationException">The app is closed, the element is no longer on the screen, or it can't be clicked (the message says why).</exception>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
     public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0) =>
-        ActOnAsync(Target(processId, windowTitle, window), found, (adapter, id) => adapter.ClickAsync(id, ct), ct);
+        ActOnAsync(Target(processId, windowTitle, window), found, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
 
     /// <summary>
     /// Replaces the text of a field that <see cref="FindAsync"/> returned, finding it again as <see cref="ClickAsync"/> does.
@@ -58,7 +69,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
         ArgumentNullException.ThrowIfNull(text);
         return ActOnAsync(Target(processId, windowTitle, window), found, async (adapter, id) =>
         {
-            await adapter.TypeAsync(id, text, ct).ConfigureAwait(false);
+            await adapter.TypeAsync(ActionTarget.Element(id), text, ct).ConfigureAwait(false);
 
             // The tester's own text, never a secret (Find doesn't fill them in): the field can be read again.
             Trail.Forget(processId, found);
@@ -91,7 +102,7 @@ public sealed class FindElementService(Func<IAppAdapter> newAdapter, ILlmClient 
 
     private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
-        var adapter = newAdapter();
+        var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
         {
             await adapter.StartAsync(target, ct).ConfigureAwait(false);

@@ -46,7 +46,50 @@ public sealed class ChatLlmClientTests
     {
         var action = await new ChatLlmClient(new RecordingChatClient(ClickOne)).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
 
-        action.ShouldBe(new AgentAction(AgentActionType.Click, 1, null, "It is the OK button"));
+        action.ShouldBe(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "It is the OK button"));
+    }
+
+    [Fact]
+    public async Task A_point_on_a_shrunk_image_becomes_a_point_on_the_screen()
+    {
+        // A window 2560 wide at (300, 200) is sent 1280 wide, half its size.
+        var wide = new ScreenState(
+            "App",
+            [new UiElement(0, "Window", "App", new ScreenRect(300, 200, 2560, 100), true, "window"), new UiElement(1, "Button", "OK", new ScreenRect(310, 210, 80, 30), true, "ok")],
+            SetOfMarksTests.WhitePng(2560, 100),
+            []);
+
+        var action = await new ChatLlmClient(new RecordingChatClient("""{"action":"click","target":{"x":100,"y":20},"reason":"r"}"""))
+            .DecideNextActionAsync(Task, wide, [], Ct);
+
+        action.Target.ShouldBe(ActionTarget.At(new ScreenPoint(500, 240)));
+    }
+
+    [Fact]
+    public async Task The_history_says_where_a_drag_dropped_and_how_far_a_scroll_went()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+        AgentStep[] history =
+        [
+            new(1, Screen("OK"), new AgentAction(AgentActionType.Drag, ActionTarget.Element(1), null, "Move it", ActionTarget.At(new ScreenPoint(40, 50))), TimeSpan.Zero),
+            new(2, Screen("OK"), new AgentAction(AgentActionType.Scroll, ActionTarget.Element(0), null, "See more", DeltaY: 3, DeltaX: -1), TimeSpan.Zero),
+        ];
+
+        await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK"), history, Ct);
+
+        var user = chat.Calls[0].Messages[^1].Text;
+        user.ShouldContain("1. Drag 1 to (40, 50) (Move it)");
+        user.ShouldContain("2. Scroll 0 delta_y 3 delta_x -1 (See more)");
+    }
+
+    [Fact]
+    public async Task Judging_comes_with_the_agent()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        (await Should.ThrowAsync<NotImplementedException>(() => new ChatLlmClient(chat).JudgeAsync(Task, Screen("OK"), [], Ct)))
+            .Message.ShouldBe("The judge comes with the agent.");
+        chat.Calls.ShouldBeEmpty();
     }
 
     [Fact]
@@ -56,7 +99,7 @@ public sealed class ChatLlmClientTests
 
         var action = await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
 
-        action.TargetId.ShouldBe(1);
+        action.Target.ShouldBe(ActionTarget.Element(1));
         chat.Calls.Count.ShouldBe(2);
     }
 
@@ -96,7 +139,7 @@ public sealed class ChatLlmClientTests
 
         var action = await new ChatLlmClient(chat, maxElements: 250).DecideNextActionAsync(Task, ManyButtons(6), [], Ct);
 
-        action.TargetId.ShouldBe(5);
+        action.Target.ShouldBe(ActionTarget.Element(5));
     }
 
     [Fact]
@@ -143,7 +186,7 @@ public sealed class ChatLlmClientTests
 
         var action = await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
 
-        action.TargetId.ShouldBe(1);
+        action.Target.ShouldBe(ActionTarget.Element(1));
     }
 
     private static ScreenState ManyButtons(int count) => new(
