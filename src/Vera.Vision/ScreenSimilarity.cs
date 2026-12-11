@@ -5,12 +5,18 @@ namespace Vera.Vision;
 /// <summary>Tells whether two screenshots show the same screen, ignoring small changes like a blinking cursor.</summary>
 public static class ScreenSimilarity
 {
-    /// <summary>Largest average brightness difference (0 to 255) still counted as the same screen.</summary>
+    /// <summary>Largest average brightness difference (0 to 255) in any one part of the picture still counted as the same screen.</summary>
     public const double DefaultThreshold = 2.0;
 
     private const int Side = 64;
 
-    /// <summary>False when the sizes differ. Otherwise both shrink to 64x64 grey and the average difference must be at most <paramref name="threshold"/>.</summary>
+    // 8x8 parts of 8x8 pixels: a small menu or dropdown changes its parts a lot even when the whole picture's average barely moves.
+    private const int Cell = 8;
+
+    /// <summary>
+    /// False when the sizes differ. Otherwise both shrink to 64x64 grey and are split into 8x8 parts;
+    /// in every part the average difference must be at most <paramref name="threshold"/>.
+    /// </summary>
     public static bool AlmostSame(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, double threshold)
     {
         using var a = SKBitmap.Decode(pngA.Span);
@@ -25,16 +31,27 @@ public static class ScreenSimilarity
         using var sa = a.Resize(small, sampling);
         using var sb = b.Resize(small, sampling);
 
-        double total = 0;
-        for (var y = 0; y < Side; y++)
+        for (var cy = 0; cy < Side; cy += Cell)
         {
-            for (var x = 0; x < Side; x++)
+            for (var cx = 0; cx < Side; cx += Cell)
             {
-                total += Math.Abs(Grey(sa.GetPixel(x, y)) - Grey(sb.GetPixel(x, y)));
+                double total = 0;
+                for (var y = cy; y < cy + Cell; y++)
+                {
+                    for (var x = cx; x < cx + Cell; x++)
+                    {
+                        total += Math.Abs(Grey(sa.GetPixel(x, y)) - Grey(sb.GetPixel(x, y)));
+                    }
+                }
+
+                if (total / (Cell * Cell) > threshold)
+                {
+                    return false;
+                }
             }
         }
 
-        return total / (Side * Side) <= threshold;
+        return true;
     }
 
     private static double Grey(SKColor c) => (0.299 * c.Red) + (0.587 * c.Green) + (0.114 * c.Blue);

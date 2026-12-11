@@ -43,6 +43,23 @@ public sealed class ScreenSimilarityTests
     }
 
     [Fact]
+    public void A_small_dropdown_is_not_the_same()
+    {
+        using var bitmap = Images.Filled(800, 600, SKColors.White);
+
+        // A light menu on a white window: over the whole picture the change is only about 1 grey level on average.
+        using (var canvas = new SKCanvas(bitmap))
+        using (var paint = new SKPaint { Color = new SKColor(230, 230, 230) })
+        {
+            canvas.DrawRect(100, 80, 120, 160, paint);
+        }
+
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+
+        ScreenSimilarity.AlmostSame(Images.Png(800, 600), data.ToArray(), ScreenSimilarity.DefaultThreshold).ShouldBeFalse();
+    }
+
+    [Fact]
     public void Different_sizes_are_not_the_same() =>
         ScreenSimilarity.AlmostSame(Images.Png(800, 600), Images.Png(801, 600), ScreenSimilarity.DefaultThreshold).ShouldBeFalse();
 }
