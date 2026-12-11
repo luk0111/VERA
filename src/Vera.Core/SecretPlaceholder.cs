@@ -40,6 +40,20 @@ public static partial class SecretPlaceholder
         return values.Count == 0 ? text : Pattern().Replace(text, m => values[m.Groups[1].Value]);
     }
 
+    /// <summary>
+    /// Whether two secret names read the same secret. The environment store reads a name in capitals with - as _,
+    /// so "gemini-key" and "GEMINI_KEY" are one secret there.
+    /// </summary>
+    public static bool SameSecret(string a, string b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+
+        return string.Equals(Normal(a), Normal(b), StringComparison.Ordinal);
+
+        static string Normal(string name) => name.Trim().ToUpperInvariant().Replace('-', '_');
+    }
+
     /// <summary>Replaces every occurrence of each non-empty value in <paramref name="text"/> with <see cref="MaskText"/>.</summary>
     public static string Mask(string text, IEnumerable<string> secretValues)
     {

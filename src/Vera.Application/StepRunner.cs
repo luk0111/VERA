@@ -224,7 +224,7 @@ public sealed class StepRunner(
                     }
 
                     var names = SecretPlaceholder.FindNames(type.Text);
-                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Contains(n, StringComparer.OrdinalIgnoreCase)) is { } apiKey)
+                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))) is { } apiKey)
                     {
                         throw new StepNotDoneException($"\"{apiKey}\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
                     }

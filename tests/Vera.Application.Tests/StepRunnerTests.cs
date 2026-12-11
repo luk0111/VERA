@@ -485,6 +485,32 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_model_API_key_is_never_typed_under_another_spelling()
+    {
+        // The secret store reads gemini-key and gemini_key as the same secret.
+        _secrets.GetAsync("gemini_key", Arg.Any<CancellationToken>()).Returns("AIza-key");
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini-key"]);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini_key}}\" into the search box"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[0].Message.ShouldBe("\"gemini_key\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_secret_with_a_similar_but_different_name_is_typed()
+    {
+        _secrets.GetAsync("gemini2", Arg.Any<CancellationToken>()).Returns("app-pw");
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini"]);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini2}}\" into the search box"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
+        await _adapter.Received(1).TypeAsync(1, "app-pw", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task A_secret_that_is_not_saved_stops_the_run_before_typing()
     {
         var result = await RunAsync("type \"{{secret:pw}}\" into the search box", "click the search button");
