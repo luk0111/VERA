@@ -1,0 +1,199 @@
+using Microsoft.Extensions.Time.Testing;
+
+using SkiaSharp;
+
+using Vera.Core;
+using Vera.Input;
+using Vera.Input.Testing;
+using Vera.Vision.Detection;
+
+namespace Vera.Adapters.Desktop.Tests;
+
+public sealed class ScreenAdapterTests
+{
+    private const nint Handle = 42;
+
+    private static readonly ScreenRect Window = new(100, 200, 400, 300);
+    private static readonly byte[] White = Png(SKColors.White);
+    private static readonly byte[] Black = Png(SKColors.Black);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakeTimeProvider _time = new();
+    private readonly FakeGeometry _geometry = new();
+    private readonly FakeDetector _detector = new(new DetectedElement("Button", "Search", new ScreenRect(10, 50, 80, 20)), new DetectedElement("Button", "OK", new ScreenRect(10, 10, 50, 20)));
+
+    [Fact]
+    public async Task Elements_come_from_the_detector_numbered_top_to_bottom()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache());
+
+        var state = await ReadAsync(adapter);
+
+        state.WindowTitle.ShouldBe("Demo");
+        state.Elements[0].Id.ShouldBe(0);
+        state.Elements[0].Role.ShouldBe("Window");
+        state.Elements[0].Bounds.ShouldBe(Window);
+        state.Elements[1].ShouldSatisfyAllConditions(e => e.Id.ShouldBe(1), e => e.Name.ShouldBe("OK"), e => e.Locator.ShouldBe("vision:Button:OK"));
+        state.Elements[2].ShouldSatisfyAllConditions(e => e.Id.ShouldBe(2), e => e.Name.ShouldBe("Search"));
+        state.Elements.ShouldAllBe(e => e.Source == ElementSource.Vision);
+    }
+
+    [Fact]
+    public async Task Element_bounds_are_on_the_screen()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache());
+
+        var state = await ReadAsync(adapter);
+
+        state.Elements[1].Bounds.ShouldBe(new ScreenRect(110, 210, 50, 20));
+    }
+
+    [Fact]
+    public async Task Clicking_an_element_clicks_the_centre_of_its_box()
+    {
+        var screen = new FakeScreen([White]);
+        await using var adapter = await StartedAsync(screen, new VisionReadingCache());
+        await ReadAsync(adapter);
+
+        await adapter.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Ct);
+
+        // (135, 220) on the screen; the input layer takes points in the window screenshot's pixels, which start at (100, 200).
+        screen.Actions[^1].ShouldBe(new Clicked(35, 20, MouseButton.Left, 1));
+    }
+
+    [Fact]
+    public async Task Clicking_a_point_clicks_it()
+    {
+        var screen = new FakeScreen([White]);
+        await using var adapter = await StartedAsync(screen, new VisionReadingCache());
+        await ReadAsync(adapter);
+
+        await adapter.ClickAsync(ActionTarget.At(new ScreenPoint(300, 250)), ClickKind.Left, Ct);
+
+        screen.Actions[^1].ShouldBe(new Clicked(200, 50, MouseButton.Left, 1));
+    }
+
+    [Fact]
+    public async Task Two_adapters_on_an_unchanged_window_detect_once()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen([White]), cache);
+        await using var second = await StartedAsync(new FakeScreen([White]), cache);
+
+        await ReadAsync(first);
+        var state = await ReadAsync(second);
+
+        _detector.Calls.ShouldBe(1);
+        state.Elements.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task A_changed_picture_is_detected_again()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen([White]), cache);
+        await using var second = await StartedAsync(new FakeScreen([Black]), cache);
+
+        await ReadAsync(first);
+        await ReadAsync(second);
+
+        _detector.Calls.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task It_waits_for_the_picture_to_settle_before_detecting()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White, Black, Black]), new VisionReadingCache());
+
+        var state = await ReadAsync(adapter);
+
+        _detector.Seen.ShouldBe([Black]);
+        state.ScreenshotPng.ToArray().ShouldBe(Black);
+    }
+
+    [Fact]
+    public async Task Acting_after_the_window_moved_fails()
+    {
+        var screen = new FakeScreen([White]);
+        await using var adapter = await StartedAsync(screen, new VisionReadingCache());
+        await ReadAsync(adapter);
+        _geometry.Bounds = Window with { X = 150 };
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Ct));
+
+        e.Message.ShouldContain("moved");
+        screen.Actions.ShouldNotContain(a => a is Clicked);
+    }
+
+    [Fact]
+    public async Task A_minimized_window_is_refused()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache());
+        _geometry.Minimized = true;
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => adapter.GetScreenStateAsync(Ct));
+
+        e.Message.ShouldContain("minimized");
+        _detector.Calls.ShouldBe(0);
+    }
+
+    private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache)
+    {
+        var adapter = new ScreenAdapter(screen, _detector, cache, 2.0, _geometry, _time);
+        await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
+        return adapter;
+    }
+
+    // The settle waits run on the fake clock, so the clock is moved on until the reading is done.
+    private async Task<ScreenState> ReadAsync(ScreenAdapter adapter)
+    {
+        var reading = adapter.GetScreenStateAsync(Ct);
+        while (!reading.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(1, Ct);
+        }
+
+        return await reading;
+    }
+
+    private static byte[] Png(SKColor color)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(Window.Width, Window.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
+        bitmap.Erase(color);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
+    private sealed class FakeDetector(params DetectedElement[] elements) : IElementDetector
+    {
+        public int Calls { get; private set; }
+
+        public List<byte[]> Seen { get; } = [];
+
+        public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
+        {
+            Calls++;
+            Seen.Add(screenshotPng.ToArray());
+            return Task.FromResult<IReadOnlyList<DetectedElement>>(elements);
+        }
+    }
+
+    private sealed class FakeGeometry : IWindowGeometry
+    {
+        public ScreenRect? Bounds { get; set; } = Window;
+
+        public bool Minimized { get; set; }
+
+        public nint Find(AppTarget target) => Handle;
+
+        public ScreenRect? VisibleBounds(nint window) => Bounds;
+
+        public bool IsMinimized(nint window) => Minimized;
+
+        public Task<bool> BringToFrontAsync(nint window, CancellationToken ct) => Task.FromResult(false);
+
+        public string Title(nint window) => "Demo";
+    }
+}

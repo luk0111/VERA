@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
 using Vera.Input;
+using Vera.Vision.Detection;
 
 namespace Vera.Adapters.Desktop;
 
@@ -17,4 +18,19 @@ public static class DesktopAdapterServiceCollectionExtensions
             var screen = sp.GetRequiredService<IScreen>();
             return () => new DesktopAdapter(screen);
         });
+
+    /// <summary>
+    /// Registers a <see cref="Func{IElementDetector, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector and reuse threshold,
+    /// and one <see cref="VisionReadingCache"/> all of them share. Needs an <see cref="IScreen"/> registered. The caller disposes each adapter.
+    /// </summary>
+    public static IServiceCollection AddVeraScreenAdapter(this IServiceCollection services)
+    {
+        services.AddSingleton<VisionReadingCache>();
+        return services.AddSingleton<Func<IElementDetector, double, IAppAdapter>>(sp =>
+        {
+            var screen = sp.GetRequiredService<IScreen>();
+            var cache = sp.GetRequiredService<VisionReadingCache>();
+            return (detector, reuseThreshold) => new ScreenAdapter(screen, detector, cache, reuseThreshold);
+        });
+    }
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 using FlaUI.Core.AutomationElements;
@@ -21,10 +20,10 @@ namespace Vera.Adapters.Desktop;
 /// </summary>
 public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 {
-    private const string WindowGone = "The app is closed or has no window.";
-    private const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
-    private const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
-    private const string WindowOffScreen = "The window is off the screen. Move it fully onto the screen and try again.";
+    internal const string WindowGone = "The app is closed or has no window.";
+    internal const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
+    internal const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
+    internal const string WindowOffScreen = "The window is off the screen. Move it fully onto the screen and try again.";
 
     /// <summary>How long Windows gets to redraw a window it just brought to the front.</summary>
     private static readonly TimeSpan RedrawTime = TimeSpan.FromMilliseconds(200);
@@ -45,31 +44,7 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
     /// <exception cref="InvalidOperationException">The process is gone or has no window.</exception>
     public Task StartAsync(AppTarget target, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(target);
-        if (target.ProcessId is not { } processId)
-        {
-            throw new NotSupportedException("Starting an app is not supported yet. Pick a running app.");
-        }
-
-        try
-        {
-            using var process = Process.GetProcessById(processId);
-
-            // The handle stays right when the title changes, e.g. another browser tab; the title is only for a target without one.
-            _window = ProcessWindows.Belongs(target.Window, processId)
-                ? target.Window
-                : ProcessWindows.Pick(ProcessWindows.Of(processId), target.Name, process.MainWindowHandle);
-        }
-        catch (ArgumentException e)
-        {
-            throw new InvalidOperationException(WindowGone, e);
-        }
-
-        if (_window == IntPtr.Zero)
-        {
-            throw new InvalidOperationException(WindowGone);
-        }
-
+        _window = ProcessWindows.Find(target);
         return Task.CompletedTask;
     }
 
@@ -140,11 +115,14 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
     // Element 0, the window, only to scroll in: a click in its middle would hit whatever happens to be there.
     internal static (int X, int Y) PointOf(ScreenState state, ScreenRect window, ActionTarget target, bool orWindow = false)
     {
-        // Pixel targets come with the Screen adapter; this one acts on the elements it read.
-        if (target is not ElementTarget { Id: var elementId })
+        // A point is in the same screen pixels as the elements' bounds.
+        if (target is PointTarget { Point: var p })
         {
-            throw new ActionFailedException("This adapter acts on numbered elements, not on a point of the screenshot.");
+            return ClickPoint.Of(new ScreenRect(p.X, p.Y, 1, 1), window)
+                ?? throw new ActionFailedException($"The point ({p.X}, {p.Y}) is outside the window.");
         }
+
+        var elementId = ((ElementTarget)target).Id;
 
         var element = state.Elements.FirstOrDefault(e => e.Id >= (orWindow ? 0 : 1) && e.Id == elementId)
             ?? throw new ActionFailedException($"Element {elementId} is not on the latest screen.");

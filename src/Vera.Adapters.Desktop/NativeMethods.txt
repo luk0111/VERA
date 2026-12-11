@@ -35,3 +35,7 @@ GetWindowTextLength
 GetAncestor
 IsWindow
 DwmGetWindowAttribute
+
+// The screen adapter: where the window is and whether it is minimized, without UI Automation
+GetWindowRect
+IsIconic
