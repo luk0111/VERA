@@ -23,15 +23,16 @@ public sealed class SecretTrail
 
     private readonly Lock _lock = new();
     private readonly HashSet<string> _values = new(StringComparer.Ordinal);
-    private readonly List<(int ProcessId, UiElement Field)> _fields = [];
+    private readonly List<(int ProcessId, UiElement Field, ScreenRect? Window)> _fields = [];
 
     /// <summary>Remembers the secret values going into a field of an app, before they are typed.</summary>
-    internal void Typed(int processId, UiElement field, IEnumerable<string> values)
+    /// <param name="window">The app's window in the reading the field came from, so <see cref="FieldsInWindow"/> can find the field on a later picture.</param>
+    internal void Typed(int processId, UiElement field, IEnumerable<string> values, ScreenRect? window = null)
     {
         lock (_lock)
         {
             RemoveField(processId, field);
-            _fields.Add((processId, field));
+            _fields.Add((processId, field, window));
             _values.UnionWith(values.Where(v => v.Length > 0));
         }
     }
@@ -42,6 +43,20 @@ public sealed class SecretTrail
         lock (_lock)
         {
             RemoveField(processId, field);
+        }
+    }
+
+    /// <summary>
+    /// The boxes of the app's fields a secret was typed into, in pixels of a picture of its window (0, 0 is the window's corner).
+    /// The field moves with the window, so this holds while the window keeps its size and layout. Fields typed without a known window are left out.
+    /// </summary>
+    internal IReadOnlyList<ScreenRect> FieldsInWindow(int processId)
+    {
+        lock (_lock)
+        {
+            return [.. _fields
+                .Where(f => f.ProcessId == processId && f.Window is not null)
+                .Select(f => f.Field.Bounds with { X = f.Field.Bounds.X - f.Window!.X, Y = f.Field.Bounds.Y - f.Window.Y })];
         }
     }
 

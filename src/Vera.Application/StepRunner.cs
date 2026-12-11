@@ -266,7 +266,7 @@ public sealed class StepRunner(
                     var text = await SecretPlaceholder.ResolveAsync(type.Text, used, ct).ConfigureAwait(false);
                     if (names.Count > 0)
                     {
-                        runner.Trail.Typed(ProcessId, field, used.Values);
+                        runner.Trail.Typed(ProcessId, field, used.Values, _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null);
                     }
                     else
                     {

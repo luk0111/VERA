@@ -125,12 +125,16 @@ public static class ApplicationServiceCollectionExtensions
     }
 
     // The adapter chooser for one model profile: the screen adapter reads with that profile's detector. No screen adapter registered (macOS) means null.
+    // The detector sees the app's picture with the fields a secret was typed into painted over.
     private static Func<AppTarget, IAppAdapter> ChooserFor(IServiceProvider sp, string profile, double reuseThreshold)
     {
         var screen = sp.GetService<Func<IElementDetector, double, IAppAdapter>>();
-        return AdapterChooser.Create(
-            sp.GetRequiredService<Func<IAppAdapter>>(),
-            screen is null ? null : () => screen(sp.GetRequiredKeyedService<IElementDetector>(profile), reuseThreshold));
+        var thisSystem = sp.GetRequiredService<Func<IAppAdapter>>();
+        return target => AdapterChooser.Create(
+            thisSystem,
+            screen is null ? null : () => screen(
+                new SecretCoveringDetector(sp.GetRequiredKeyedService<IElementDetector>(profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
+                reuseThreshold))(target);
     }
 
     // The console app has no host, so the options are not checked at start. Check the Files section here to report a mistake in it as a configuration error.
