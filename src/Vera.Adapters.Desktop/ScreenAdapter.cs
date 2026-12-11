@@ -18,6 +18,9 @@ public sealed class ScreenAdapter : IAppAdapter
     /// <summary>A picture that never settles (a video, a spinner) is read as it is after this long.</summary>
     private static readonly TimeSpan SettleCap = TimeSpan.FromSeconds(3);
 
+    /// <summary>The longest one model call may take to find a window's elements.</summary>
+    internal static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(90);
+
     /// <summary>How long Windows gets to redraw a window it just brought to the front.</summary>
     private static readonly TimeSpan RedrawTime = TimeSpan.FromMilliseconds(200);
 
@@ -219,7 +222,19 @@ public sealed class ScreenAdapter : IAppAdapter
 
     private async Task<IReadOnlyList<UiElement>> DetectAsync(string title, ScreenRect bounds, ReadOnlyMemory<byte> png, CancellationToken ct)
     {
-        var detected = await _detector.DetectAsync(png, title, ct).ConfigureAwait(false);
+        // One overall limit: retries and rate-limit waits inside the model client could otherwise hold the tester for many minutes.
+        using var limit = new CancellationTokenSource(ReadLimit, _time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        IReadOnlyList<DetectedElement> detected;
+        try
+        {
+            detected = await _detector.DetectAsync(png, title, both.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"The model took longer than {ReadLimit.TotalSeconds:0} s to find the elements. Try again, or pick a faster model in Settings.");
+        }
 
         // The detector's boxes are in the screenshot's pixels; elements are on the screen, like UI Automation's.
         var raws = detected

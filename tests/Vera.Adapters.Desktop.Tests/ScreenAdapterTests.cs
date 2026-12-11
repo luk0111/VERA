@@ -166,6 +166,26 @@ public sealed class ScreenAdapterTests
         _detector.Calls.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task A_model_that_never_answers_stops_the_reading_after_the_time_limit()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache(), new SilentDetector());
+
+        // ReadAsync moves the fake clock on until the reading ends.
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => ReadAsync(adapter));
+
+        error.Message.ShouldContain("took longer than");
+    }
+
+    private sealed class SilentDetector : IElementDetector
+    {
+        public async Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return [];
+        }
+    }
+
     private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache, IElementDetector? detector = null)
     {
         var adapter = new ScreenAdapter(screen, detector ?? _detector, cache, 2.0, _geometry, _time);
