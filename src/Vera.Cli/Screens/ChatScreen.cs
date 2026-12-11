@@ -508,6 +508,12 @@ internal static class ChatScreen
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(AttachedFileSummary.Describe(file))}[/]");
             return command.Question;
         }
+        catch (FileAccessException e) when (spotted is not null)
+        {
+            // The path was only spotted in the question, e.g. "test that C:\Apps\foo.exe opens": the question still goes to the model.
+            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(e.Message)}[/] [grey]Sending your message without the file.[/]");
+            return message;
+        }
         catch (FileAccessException e)
         {
             ShowErrorPanel(e.Message);
