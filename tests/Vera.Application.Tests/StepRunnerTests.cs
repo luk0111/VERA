@@ -978,6 +978,38 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_runs_in_the_same_second_keep_their_own_screenshots()
+    {
+        var first = await RunAsync("click the search button");
+        var second = await RunAsync("click the search button");
+
+        second.Folder.ShouldNotBe(first.Folder);
+        File.Exists(first.Steps[0].ScreenshotPath).ShouldBeTrue();
+        File.Exists(second.Steps[0].ScreenshotPath).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_run_whose_folder_cannot_be_made_stops_without_a_step()
+    {
+        // A file where the output folder should be: no folder can be made under it.
+        Directory.CreateDirectory(Path.GetDirectoryName(_output)!);
+        await File.WriteAllTextAsync(_output, "", Ct);
+        try
+        {
+            var result = await RunAsync("press enter");
+
+            result.Verdict.ShouldBe(Verdict.Inconclusive);
+            result.StoppedBy.ShouldNotBeNull();
+            result.Steps.ShouldBeEmpty();
+            await _adapter.DidNotReceiveWithAnyArgs().PressKeyAsync(default!, Ct);
+        }
+        finally
+        {
+            File.Delete(_output);
+        }
+    }
+
+    [Fact]
     public async Task Each_step_is_reported_as_soon_as_it_is_finished()
     {
         var reported = new ListProgress<StepResult>();
