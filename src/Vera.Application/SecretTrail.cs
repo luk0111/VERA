@@ -121,6 +121,18 @@ public sealed class SecretTrail
         return screen with { WindowTitle = Mask(screen.WindowTitle, values), Elements = elements, ScreenshotPng = png };
     }
 
+    /// <summary>The text with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/>, as in <see cref="Hide"/>.</summary>
+    internal string Mask(string text)
+    {
+        string[] values;
+        lock (_lock)
+        {
+            values = [.. _values.OrderByDescending(v => v.Length)];
+        }
+
+        return Mask(text, values);
+    }
+
     private static string Mask(string text, string[] values)
     {
         foreach (var value in values)

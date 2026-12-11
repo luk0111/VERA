@@ -41,6 +41,18 @@ public sealed class SecretCoveringDetectorTests
         inner.Seen.ShouldBe(png);
     }
 
+    [Fact]
+    public async Task The_detector_gets_the_window_title_with_the_secret_masked()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"], Window);
+        var inner = new FakeDetector();
+
+        await new SecretCoveringDetector(inner, trail, App).DetectAsync(WhitePng(), "Welcome s3cret", Ct);
+
+        inner.Title.ShouldBe("Welcome ***");
+    }
+
     private static byte[] WhitePng()
     {
         using var bitmap = new SKBitmap(new SKImageInfo(Window.Width, Window.Height, SKColorType.Rgba8888, SKAlphaType.Premul));
@@ -53,9 +65,12 @@ public sealed class SecretCoveringDetectorTests
     {
         public byte[] Seen { get; private set; } = [];
 
+        public string Title { get; private set; } = "";
+
         public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
         {
             Seen = screenshotPng.ToArray();
+            Title = windowTitle;
             return Task.FromResult<IReadOnlyList<DetectedElement>>([]);
         }
     }
