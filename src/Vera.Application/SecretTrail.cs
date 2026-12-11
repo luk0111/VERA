@@ -66,6 +66,7 @@ public sealed class SecretTrail
     /// <summary>
     /// The reading with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/> in names, values and the title.
     /// A field a secret went into shows only <see cref="SecretPlaceholder.MaskText"/>. Both are painted over on the screenshot.
+    /// So is every field recorded for the app (<see cref="FieldsInWindow"/>), whether or not the reading found an element over it.
     /// </summary>
     public ScreenState Hide(int processId, ScreenState screen)
     {
@@ -103,6 +104,13 @@ public sealed class SecretTrail
 
             return hidden;
         }).ToList();
+
+        // The recorded fields too: in Pure Computer Vision the model may find no element over the field this time, yet the picture still shows it.
+        if (screen.Elements.Count > 0)
+        {
+            var window = screen.Elements[0].Bounds;
+            cover.AddRange(FieldsInWindow(processId).Select(f => f with { X = f.X + window.X, Y = f.Y + window.Y }));
+        }
 
         var png = cover.Count > 0 && !screen.ScreenshotPng.IsEmpty && screen.Elements.Count > 0
             ? ElementHighlight.Cover(screen.ScreenshotPng, screen.Elements[0].Bounds, cover)
