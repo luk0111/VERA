@@ -15,6 +15,7 @@ using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Application;
@@ -87,6 +88,7 @@ public static class ApplicationServiceCollectionExtensions
 #if WINDOWS
         services.AddVeraInput(config);
         services.AddVeraDesktopAdapter();
+        services.AddVeraScreenAdapter();
         services.AddSingleton<IRunningAppSource, WindowsRunningApps>();
         services.AddSingleton<IFrontWindow, WindowsFrontWindow>();
 #else
@@ -99,23 +101,35 @@ public static class ApplicationServiceCollectionExtensions
         services.AddTransient(sp => new VisionPreviewService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
-        services.AddSingleton<Func<string, VisionPreviewService>>(sp => name => new VisionPreviewService(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
-            sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
+        var reuseThreshold = VisionSettings.ReadReuseThreshold(config);
+        services.AddSingleton<Func<string, InteractionMode, VisionPreviewService>>(sp => (name, mode) => new VisionPreviewService(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
+            sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
-        services.AddSingleton<Func<string, FindElementService>>(sp => name => new FindElementService(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>()));
+        services.AddSingleton<Func<string, InteractionMode, FindElementService>>(sp => (name, mode) => new FindElementService(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode));
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
             trail: sp.GetRequiredService<SecretTrail>(), rules: rules));
-        services.AddSingleton<Func<string, StepRunner>>(sp => name => new StepRunner(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
-            Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
-            trail: sp.GetRequiredService<SecretTrail>(), rules: rules));
+        services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
+            Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
+            front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules, mode: mode));
+        services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp => (name, mode) => new ChatAppContextReader(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode));
         services.AddSingleton(new StepFileStore("steps"));
         return services;
+    }
+
+    // The adapter chooser for one model profile: the screen adapter reads with that profile's detector. No screen adapter registered (macOS) means null.
+    private static Func<AppTarget, IAppAdapter> ChooserFor(IServiceProvider sp, string profile, double reuseThreshold)
+    {
+        var screen = sp.GetService<Func<IElementDetector, double, IAppAdapter>>();
+        return AdapterChooser.Create(
+            sp.GetRequiredService<Func<IAppAdapter>>(),
+            screen is null ? null : () => screen(sp.GetRequiredKeyedService<IElementDetector>(profile), reuseThreshold));
     }
 
     // The console app has no host, so the options are not checked at start. Check the Files section here to report a mistake in it as a configuration error.

@@ -10,7 +10,8 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Brings VERA's window back after the app was brought to the front; null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of every reading; a new, empty one when null.</param>
-public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
+public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, InteractionMode mode = InteractionMode.UiTree)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -116,8 +117,8 @@ public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, 
 
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
 
-    private static AppTarget Target(int processId, string windowTitle, nint window) =>
-        new(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+    private AppTarget Target(int processId, string windowTitle, nint window) =>
+        new(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
 
     private async Task<string> SaveAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
     {

@@ -8,7 +8,8 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Gives VERA's window the front back after each read (#58); null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
-public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null)
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
+public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, InteractionMode mode = InteractionMode.UiTree)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -26,7 +27,7 @@ public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter
         var listedTitle = ListedTitle(processId, window);
 
         // The window, or its title, tells the adapter which one it is when the app has several, like Find and the steps runner do (#44).
-        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
         try
         {
             ScreenState screen;

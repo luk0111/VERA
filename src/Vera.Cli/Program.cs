@@ -42,9 +42,9 @@ var settings = new AppSettings
 var secrets = services.GetRequiredService<ISecretStore>();
 var keys = services.GetRequiredService<IApiKeyStore>();
 var newChat = services.GetRequiredService<Func<string, ChatSession>>();
-var newFind = services.GetRequiredService<Func<string, FindElementService>>();
-var newPreview = services.GetRequiredService<Func<string, VisionPreviewService>>();
-var newSteps = services.GetRequiredService<Func<string, StepRunner>>();
+var newFind = services.GetRequiredService<Func<string, InteractionMode, FindElementService>>();
+var newPreview = services.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>();
+var newSteps = services.GetRequiredService<Func<string, InteractionMode, StepRunner>>();
 var runningApps = services.GetRequiredService<IRunningAppSource>();
 var stepFiles = services.GetRequiredService<StepFileStore>();
 await SettingsScreen.RefreshApiKeyStateAsync(settings, keys);
@@ -83,8 +83,8 @@ while (true)
         case MainMenuOption.StartTesting:
             await StartTestScreen.ShowAsync(
                 settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), services.GetRequiredService<ChatAppContextReader>(),
-                () => newFind(settings.SelectedModel!.ProfileName), () => newSteps(settings.SelectedModel!.ProfileName),
-                () => newPreview(settings.SelectedModel!.ProfileName), stepFiles);
+                () => newFind(settings.SelectedModel!.ProfileName, InteractionMode.UiTree), () => newSteps(settings.SelectedModel!.ProfileName, InteractionMode.UiTree),
+                () => newPreview(settings.SelectedModel!.ProfileName, InteractionMode.UiTree), stepFiles);
             break;
         case MainMenuOption.Settings:
             await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);

@@ -1189,6 +1189,17 @@ public sealed class StepRunnerTests : IDisposable
     private StepRunner NewRunner(TimeSpan? wait = null, TimeSpan? pause = null) =>
         new(_ => _adapter, _llm, _secrets, _output, pause ?? TimeSpan.Zero, wait ?? TimeSpan.Zero);
 
+    [Fact]
+    public async Task Steps_in_vision_mode_read_with_a_vision_target()
+    {
+        AppTarget? seen = null;
+        var runner = new StepRunner(t => { seen = t; return _adapter; }, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision);
+
+        await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
 
     private Task<StepRunResult> RunAsync(string[] lines, Func<string, Task<bool>>? approveRisky) =>

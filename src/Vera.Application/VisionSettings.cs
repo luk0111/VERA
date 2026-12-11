@@ -47,6 +47,25 @@ internal static class VisionSettings
         }
     }
 
+    /// <summary>The ReuseThreshold of <c>Vision:Detection</c>: how different two screens must be before the model reads the screen again.</summary>
+    /// <exception cref="VeraConfigurationException">It is not a number from 0 to 255.</exception>
+    public static double ReadReuseThreshold(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var text = config["Vision:Detection:ReuseThreshold"];
+        if (text is null)
+        {
+            return ScreenSimilarity.DefaultThreshold;
+        }
+
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value is < 0 or > 255)
+        {
+            throw new VeraConfigurationException($"Vision: Detection:ReuseThreshold must be a number from 0 to 255, not '{text}'.");
+        }
+
+        return value;
+    }
+
     /// <summary>A sink that saves frames under <c>Vision:Frames:Folder</c>, or one that saves nothing when <c>Vision:Frames:Save</c> is false.</summary>
     /// <exception cref="VeraConfigurationException">Save or Keep is not valid.</exception>
     public static IFrameSink ReadFrames(IConfiguration config, TimeProvider time)

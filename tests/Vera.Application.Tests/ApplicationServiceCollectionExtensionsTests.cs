@@ -83,7 +83,7 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         using var provider = Build(ValidConfig);
 
         provider.GetRequiredService<StepRunner>().ShouldNotBeNull();
-        provider.GetRequiredService<Func<string, StepRunner>>()("local").ShouldNotBeNull();
+        provider.GetRequiredService<Func<string, InteractionMode, StepRunner>>()("local", InteractionMode.UiTree).ShouldNotBeNull();
     }
 
     [Fact]
@@ -228,6 +228,19 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         var error = Should.Throw<VeraConfigurationException>(() => Build(config));
 
         error.Message.ShouldStartWith("Model profile 'gemini' has no valid 'Endpoint'");
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("gemini")]
+    public void Each_profile_gets_a_vision_find_service(string profile)
+    {
+        using var provider = Build(WithGemini(ValidConfig));
+
+        provider.GetRequiredService<Func<string, InteractionMode, FindElementService>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
+        provider.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
+        provider.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
+        provider.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
     }
 
     private static ServiceProvider Build(Dictionary<string, string?> values)

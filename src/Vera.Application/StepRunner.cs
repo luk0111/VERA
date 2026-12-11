@@ -20,16 +20,21 @@ namespace Vera.Application;
 /// <param name="front">Brings the window that was in front when the run started, VERA's own, back to ask about a risky step and when the run ends (#58). Null leaves the app in front.</param>
 /// <param name="apiKeyNames">The secrets that hold VERA's own model API keys. A <c>type</c> step that names one is not done: they never go into the app.</param>
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
-    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null)
+    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
+    InteractionMode mode = InteractionMode.UiTree)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
 
     /// <summary>How long a step waits for the app before it gives up.</summary>
     public static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long a step waits in Pure Computer Vision mode: each reading asks the model, so it is slow.</summary>
+    public static readonly TimeSpan VisionWait = TimeSpan.FromSeconds(30);
 
     /// <summary>How often <see cref="ScrollUntilStep"/> scrolls before it gives up. Each time can cost one question to the model.</summary>
     internal const int MaxScrolls = 10;
@@ -75,7 +80,7 @@ public sealed class StepRunner(
         bool leaveAppInFrontIfDone = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
-        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
         var stoppedByTester = false;

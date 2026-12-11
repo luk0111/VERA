@@ -114,6 +114,17 @@ public sealed class VisionPreviewServiceTests
         original.GetPixel(20, 20).ShouldBe(SKColors.Black);
     }
 
+    [Fact]
+    public async Task A_preview_in_vision_mode_reads_with_a_vision_target()
+    {
+        ScreenShows(Window, Save);
+        AppTarget? seen = null;
+
+        await new VisionPreviewService(t => { seen = t; return _adapter; }, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);
 
     private void ScreenShows(params UiElement[] elements)

@@ -89,10 +89,39 @@ internal static partial class ElementFinder
     /// The element found in an earlier reading, in a new one: same role, name and locator (without its count, see <see cref="Locators"/>), the nearest to its old place. No model call.
     /// Null when it's gone.
     /// </summary>
-    public static UiElement? Same(IReadOnlyList<UiElement> elements, UiElement found) =>
-        elements
+    public static UiElement? Same(IReadOnlyList<UiElement> elements, UiElement found)
+    {
+        var exact = elements
             .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e) == Locators.WithoutCount(found))
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
+        if (exact is not null || found.Source != ElementSource.Vision)
+        {
+            return exact;
+        }
+
+        // The model names a detected box differently each time ("OK", "Ok button"), so the box is all that stays the same.
+        return elements
+            .Where(e => e.Id >= 1 && e.Source == ElementSource.Vision)
+            .Select(e => (Element: e, Iou: Overlap(e.Bounds, found.Bounds)))
+            .Where(x => x.Iou >= 0.5)
+            .OrderByDescending(x => x.Iou)
+            .Select(x => x.Element)
+            .FirstOrDefault();
+    }
+
+    // Intersection over union of two boxes: 1 for the same box, 0 for boxes that don't touch.
+    private static double Overlap(ScreenRect a, ScreenRect b)
+    {
+        long w = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X);
+        long h = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
+        if (w <= 0 || h <= 0)
+        {
+            return 0;
+        }
+
+        double inter = w * h;
+        return inter / (((long)a.Width * a.Height) + ((long)b.Width * b.Height) - inter);
+    }
 
     /// <summary>What the model would see in a reading, without the text inside fields: when it's the same, the model would answer the same.</summary>
     public static string Seen(ScreenState screen) =>
