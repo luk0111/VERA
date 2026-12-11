@@ -3,7 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Vera.Application.Tests;
 
-/// <summary>Asks the real local model, so it needs Ollama running with qwen3-vl:8b. CI skips it.</summary>
+/// <summary>Asks a real model: Ollama with qwen3-vl:8b, or Gemini with the key saved in Settings where a test says so. CI skips it.</summary>
 [Trait("Category", "Integration")]
 public sealed class ChatScopeTests
 {
@@ -53,6 +53,24 @@ public sealed class ChatScopeTests
 
         name.ShouldContain("Ledgerly");
         test.ShouldContain("Export to PDF");
+    }
+
+    // #105: the items of a closed menu aren't in <app>, so the model opens it and asks to look again instead of guessing them.
+    [Fact]
+    public async Task A_task_through_a_closed_menu_asks_to_look_again()
+    {
+        var notepad = new Vera.Core.UiElement[]
+        {
+            new(1, "MenuItem", "File", new Vera.Core.ScreenRect(0, 0, 10, 10), true, "file"),
+            new(2, "MenuItem", "Edit", new Vera.Core.ScreenRect(20, 0, 10, 10), true, "edit"),
+            new(3, "MenuItem", "View", new Vera.Core.ScreenRect(40, 0, 10, 10), true, "view"),
+            new(4, "Document", "Text editor", new Vera.Core.ScreenRect(0, 20, 100, 100), true, "text"),
+        };
+        var context = new ChatAppContext(4321, "Notepad", "Untitled - Notepad", notepad);
+
+        var reply = await AskAsync("open notes.txt from Recent in the File menu", context, Gemini);
+
+        StepProposal.Read(reply, []).ShouldSatisfyAllConditions(p => p.Problem.ShouldBeNull(reply), p => p.More.ShouldBeTrue(reply));
     }
 
     [Fact]
@@ -134,9 +152,9 @@ public sealed class ChatScopeTests
         reply.ShouldNotContain("Terms", Case.Insensitive);
     }
 
-    private static async Task<string> AskAsync(string message, ChatAppContext? app = null)
+    private static async Task<string> AskAsync(string message, ChatAppContext? app = null, IReadOnlyDictionary<string, string?>? profile = null)
     {
-        var session = NewSession();
+        var session = NewSession(profile);
         if (app is not null)
         {
             session.SetApp(app);
@@ -145,19 +163,35 @@ public sealed class ChatScopeTests
         return await ReplyAsync(session, message);
     }
 
-    private static ChatSession NewSession()
+    private static readonly Dictionary<string, string?> Local = new()
+    {
+        ["Llm:DefaultProfile"] = "local",
+        ["Llm:Profiles:local:Provider"] = "Ollama",
+        ["Llm:Profiles:local:DisplayName"] = "Local",
+        ["Llm:Profiles:local:Endpoint"] = "http://127.0.0.1:11434",
+        ["Llm:Profiles:local:Model"] = "qwen3-vl:8b",
+        ["Llm:Profiles:local:ContextSize"] = "4096",
+        ["Llm:Profiles:local:Think"] = "false",
+    };
+
+    // As in Vera.Cli/appsettings.json; the key is the one saved in Settings.
+    private static readonly Dictionary<string, string?> Gemini = new()
+    {
+        ["Llm:DefaultProfile"] = "gemini",
+        ["Llm:Profiles:gemini:Provider"] = "Gemini",
+        ["Llm:Profiles:gemini:DisplayName"] = "Gemini",
+        ["Llm:Profiles:gemini:Endpoint"] = "https://generativelanguage.googleapis.com",
+        ["Llm:Profiles:gemini:Model"] = "gemini-3.5-flash-lite",
+        ["Llm:Profiles:gemini:ContextSize"] = "0",
+        ["Llm:Profiles:gemini:Think"] = "false",
+        ["Llm:Profiles:gemini:ApiKeyName"] = "gemini",
+        ["Llm:Profiles:gemini:MaxElements"] = "250",
+    };
+
+    private static ChatSession NewSession(IReadOnlyDictionary<string, string?>? profile = null)
     {
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Llm:DefaultProfile"] = "local",
-                ["Llm:Profiles:local:Provider"] = "Ollama",
-                ["Llm:Profiles:local:DisplayName"] = "Local",
-                ["Llm:Profiles:local:Endpoint"] = "http://127.0.0.1:11434",
-                ["Llm:Profiles:local:Model"] = "qwen3-vl:8b",
-                ["Llm:Profiles:local:ContextSize"] = "4096",
-                ["Llm:Profiles:local:Think"] = "false",
-            })
+            .AddInMemoryCollection(profile ?? Local)
             .Build();
         // Not disposed: the session uses the provider's chat client for the rest of the test.
         var provider = new ServiceCollection().AddVeraApplication(config).BuildServiceProvider();

@@ -39,12 +39,22 @@ public sealed class StepRunner(
 
     private readonly TimeSpan _wait = wait ?? DefaultWait;
 
+    /// <summary>The window in front now, e.g. VERA's before the first of several batches; null when it can't be known.</summary>
+    public FrontWindow? FrontNow() => front?.Current();
+
+    /// <summary>Brings <paramref name="window"/> to the front, e.g. VERA's after the last batch; does nothing for null.</summary>
+    public Task BringBackAsync(FrontWindow? window) => FocusReturn.BringBackAsync(front, window);
+
     /// <param name="approveRisky">Asked before a click or drop on an element with a risky name, or a risky key (<see cref="RiskRules"/>); gets what VERA is about to do, e.g. <c>click button "Delete"</c>. False stops the run. Null acts without asking.</param>
     /// <param name="progress">Told about each step as soon as it's finished.</param>
     /// <param name="activity">Told what VERA is doing in the running step, each time that changes.</param>
     /// <param name="window">The picked window (<see cref="RunningAppInfo.Window"/>); 0 finds it by <paramref name="windowTitle"/>.</param>
     /// <param name="ct">The tester's stop: cancelling it ends the run at once with <see cref="StepRunResult.StoppedByTester"/>, not an exception.</param>
     /// <param name="proposedByVera">The AI proposed the steps and the tester didn't change them: a click or drop on an element named in <see cref="RiskRules.NeverDo"/> isn't done, even when approved (#38).</param>
+    /// <param name="askIn">VERA's window, to ask about risky steps in and to come back to at the end; null takes the window in front when the run starts.
+    /// A batch after the first starts with the app in front, so the chat notes VERA's window once with <see cref="FrontNow"/> (#105).</param>
+    /// <param name="leaveAppInFrontIfDone">More steps follow once the model has seen the app again (#105): when every step was done, the app stays in front,
+    /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -60,7 +70,9 @@ public sealed class StepRunner(
         IProgress<StepActivity>? activity,
         CancellationToken ct,
         nint window = 0,
-        bool proposedByVera = false)
+        bool proposedByVera = false,
+        FrontWindow? askIn = null,
+        bool leaveAppInFrontIfDone = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
@@ -81,8 +93,8 @@ public sealed class StepRunner(
             stoppedBy = e;
         }
 
-        // The tester just started the run, so VERA's window is in front.
-        var asksIn = front?.Current();
+        // Unless told otherwise, the tester just started the run, so VERA's window is in front.
+        var asksIn = askIn ?? front?.Current();
         Run? opener = null;
 
         var adapter = newAdapter(target);
@@ -144,7 +156,11 @@ public sealed class StepRunner(
         }
 
         // Back to VERA's window, so the tester can read the result and type again without clicking it (#58).
-        await FocusReturn.BringBackAsync(front, asksIn).ConfigureAwait(false);
+        var wentThrough = stoppedBy is null && !stoppedByTester && results.Count == steps.Count && results.All(r => r.Outcome == StepOutcome.Done);
+        if (!(leaveAppInFrontIfDone && wentThrough))
+        {
+            await FocusReturn.BringBackAsync(front, asksIn).ConfigureAwait(false);
+        }
 
         var verdict = stoppedBy is not null || stoppedByTester ? Verdict.Inconclusive : results.LastOrDefault()?.Outcome switch
         {
