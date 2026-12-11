@@ -102,6 +102,20 @@ public sealed class ScreenAdapterTests
     }
 
     [Fact]
+    public async Task A_reading_where_the_detector_found_nothing_is_not_reused()
+    {
+        var cache = new VisionReadingCache();
+        var empty = new FakeDetector();
+        await using var first = await StartedAsync(new FakeScreen([White]), cache, empty);
+        await using var second = await StartedAsync(new FakeScreen([White]), cache, empty);
+
+        await ReadAsync(first);
+        await ReadAsync(second);
+
+        empty.Calls.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task It_waits_for_the_picture_to_settle_before_detecting()
     {
         await using var adapter = await StartedAsync(new FakeScreen([White, Black, Black]), new VisionReadingCache());
@@ -138,9 +152,9 @@ public sealed class ScreenAdapterTests
         _detector.Calls.ShouldBe(0);
     }
 
-    private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache)
+    private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache, IElementDetector? detector = null)
     {
-        var adapter = new ScreenAdapter(screen, _detector, cache, 2.0, _geometry, _time);
+        var adapter = new ScreenAdapter(screen, detector ?? _detector, cache, 2.0, _geometry, _time);
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         return adapter;
     }

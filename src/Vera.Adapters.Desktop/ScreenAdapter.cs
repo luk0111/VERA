@@ -65,7 +65,7 @@ public sealed class ScreenAdapter : IAppAdapter
 
     /// <summary>
     /// Brings the window to the front, waits until its picture stops changing, then asks the detector for its elements,
-    /// or reuses the last ones found when the window looks the same.
+    /// or reuses the last ones found when the window looks the same. A reading where nothing was found is never reused.
     /// </summary>
     /// <exception cref="InvalidOperationException">The window is gone, minimized, off the screen or can't be brought to the front, or the screen can't be seen.</exception>
     public async Task<ScreenState> GetScreenStateAsync(CancellationToken ct)
@@ -86,7 +86,12 @@ public sealed class ScreenAdapter : IAppAdapter
             if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements))
             {
                 elements = await DetectAsync(title, bounds, png, ct).ConfigureAwait(false);
-                _cache.Put(_window, bounds, png, elements);
+
+                // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
+                if (elements.Count > 1)
+                {
+                    _cache.Put(_window, bounds, png, elements);
+                }
             }
 
             var state = new ScreenState(title, elements, png, []);
