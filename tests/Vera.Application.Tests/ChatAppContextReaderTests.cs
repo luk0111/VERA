@@ -208,5 +208,21 @@ public sealed class ChatAppContextReaderTests
         seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
     }
 
+    [Fact]
+    public async Task Reading_again_first_forgets_the_pictures_already_read()
+    {
+        ScreenShows("Fresh title", Window, Save);
+        var forgot = 0;
+        var reader = new ChatAppContextReader(_ => _adapter, _runningApps, forgetReadings: () => forgot++);
+
+        await reader.ReadAsync(1234, "Notepad", "Picker title", Ct);
+        forgot.ShouldBe(0);
+
+        var app = await reader.ReadAgainAsync(1234, "Notepad", "Picker title", Ct);
+
+        forgot.ShouldBe(1);
+        app.Elements.ShouldBe([Window, Save]);
+    }
+
     private ChatAppContextReader NewReader() => new(_ => _adapter, _runningApps);
 }

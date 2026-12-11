@@ -29,6 +29,15 @@ public sealed class VisionReadingCache
         return same;
     }
 
+    /// <summary>Drops every reading, so each window is sent to the model again, e.g. after the tester asks to read it again or picks another model.</summary>
+    public void Forget()
+    {
+        lock (_lock)
+        {
+            _readings.Clear();
+        }
+    }
+
     /// <summary>Keeps the elements read for the window, in place of its earlier reading.</summary>
     public void Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements)
     {

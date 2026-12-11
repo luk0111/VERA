@@ -89,6 +89,20 @@ public sealed class ScreenAdapterTests
     }
 
     [Fact]
+    public async Task A_forgotten_reading_is_detected_again()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen([White]), cache);
+        await using var second = await StartedAsync(new FakeScreen([White]), cache);
+
+        await ReadAsync(first);
+        cache.Forget();
+        await ReadAsync(second);
+
+        _detector.Calls.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task A_changed_picture_is_detected_again()
     {
         var cache = new VisionReadingCache();

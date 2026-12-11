@@ -118,10 +118,35 @@ public static class ApplicationServiceCollectionExtensions
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
             front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules, mode: mode));
-        services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp => (name, mode) => new ChatAppContextReader(
-            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode));
+        services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
+        {
+            var forget = ForgetReadings(sp);
+            string? lastProfile = null;
+            return (name, mode) =>
+            {
+                // Each chat starts with a new reader. Readings kept for unchanged windows came from the model that made them, so another model starts afresh.
+                if (lastProfile is not null && lastProfile != name)
+                {
+                    forget?.Invoke();
+                }
+
+                lastProfile = name;
+                return new ChatAppContextReader(
+                    ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode, forget);
+            };
+        });
         services.AddSingleton(new StepFileStore("steps"));
         return services;
+    }
+
+    // Drops the elements Pure Computer Vision keeps for unchanged windows; null where there is no screen adapter (macOS).
+    private static Action? ForgetReadings(IServiceProvider sp)
+    {
+#if WINDOWS
+        return sp.GetService<VisionReadingCache>() is { } cache ? cache.Forget : null;
+#else
+        return null;
+#endif
     }
 
     // The adapter chooser for one model profile: the screen adapter reads with that profile's detector. No screen adapter registered (macOS) means null.

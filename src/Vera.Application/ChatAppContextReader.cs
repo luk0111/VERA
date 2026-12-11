@@ -9,7 +9,10 @@ namespace Vera.Application;
 /// <param name="front">Gives VERA's window the front back after each read (#58); null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
-public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, InteractionMode mode = InteractionMode.UiTree)
+/// <param name="forgetReadings">Drops the readings Pure Computer Vision keeps for unchanged windows; null when nothing is kept.</param>
+public sealed class ChatAppContextReader(
+    Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, InteractionMode mode = InteractionMode.UiTree,
+    Action? forgetReadings = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -20,6 +23,13 @@ public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter
     /// <param name="window">The picked window (<see cref="RunningAppInfo.Window"/>); 0 finds it by <paramref name="windowTitle"/>.</param>
     public Task<ChatAppContext> ReadAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0) =>
         FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, ct));
+
+    /// <summary>Like <see cref="ReadAsync"/>, but never reuses an earlier reading: the tester asked to read the window again, e.g. after a poor detection.</summary>
+    public Task<ChatAppContext> ReadAgainAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0)
+    {
+        forgetReadings?.Invoke();
+        return ReadAsync(processId, name, windowTitle, ct, window);
+    }
 
     private async Task<ChatAppContext> ReadWindowAsync(int processId, string name, string windowTitle, nint window, CancellationToken ct)
     {
