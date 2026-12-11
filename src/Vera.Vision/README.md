@@ -23,6 +23,15 @@ They run in that order. VERA reads them when it starts, so restart it after a ch
 | `Contrast` | `Amount` (1.5) | 1 changes nothing, 2 doubles the contrast. |
 | `Sharpen` | `Amount` (1.0) | 0 changes nothing. |
 
+For Pure Computer Vision, where the model draws the boxes, keep `Contrast` at 1.2 or less: from about 1.5 the light greys of Windows 11 borders turn white and buttons look like plain text. `Sharpen` makes control borders stronger and keeps colour. A suggested chain, tried on Notepad with Gemini Flash Lite:
+
+```json
+"Steps": [
+  { "Name": "Sharpen", "Amount": 1 },
+  { "Name": "Resize", "MaxWidth": 1280 }
+]
+```
+
 With no `Vision:Steps` the chain is only `Resize 1280`, which is what the model got before the chain existed. The shared `appsettings.json` has no `Steps` on purpose: .NET merges arrays by index, so a shared list would mix into yours. Leave a `Resize` at the end of your own chains too, or big screens cost the model more time.
 
 The numbered marks are not a step. They are always drawn last, on the chain's image, because the model answers with those numbers.
