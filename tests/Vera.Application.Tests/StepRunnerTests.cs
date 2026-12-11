@@ -350,6 +350,31 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_approved_drop_onto_a_disabled_risky_element_is_done()
+    {
+        // A drop area such as a trash can is often shown as disabled; it still takes drops.
+        ScreenShows(Window, SearchBox, SearchButton, Results, Delete with { IsEnabled = false });
+
+        var result = await RunAsync(["drag the results to the delete button"], _ => Task.FromResult(true));
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
+        await _adapter.Received(1).DragAsync(3, 4, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_dragged_element_that_turned_disabled_after_the_question_is_not_dragged()
+    {
+        var result = await RunAsync(["drag the results to the delete button"], _ =>
+        {
+            ScreenShows(Window, SearchBox, SearchButton, Results with { IsEnabled = false }, Delete);
+            return Task.FromResult(true);
+        });
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default, default, Ct);
+    }
+
+    [Fact]
     public async Task A_hover_step_rests_on_the_element_the_model_found()
     {
         var result = await RunAsync("hover over the search button");

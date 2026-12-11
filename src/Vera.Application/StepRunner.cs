@@ -293,7 +293,7 @@ public sealed class StepRunner(
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
                         dragged = StillThere(dragged);
-                        drop = StillThere(drop);
+                        drop = StillThere(drop, mustBeEnabled: false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -444,10 +444,11 @@ public sealed class StepRunner(
             return StillThere(element);
         }
 
-        private UiElement StillThere(UiElement element)
+        // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
+        private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
         {
             _element = ElementFinder.Same(_screen!.Elements, element);
-            return _element is { IsEnabled: true }
+            return _element is not null && (_element.IsEnabled || !mustBeEnabled)
                 ? _element
                 : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
         }
