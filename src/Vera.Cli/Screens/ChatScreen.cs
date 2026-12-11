@@ -815,7 +815,8 @@ internal static class ChatScreen
             session.SetApp(context);
             return null;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        // Whatever fails while Esc stops the read is part of stopping, not an error to show.
+        catch (Exception) when (ct.IsCancellationRequested)
         {
             return null;
         }
