@@ -99,6 +99,24 @@ public sealed class ModelElementDetectorTests
         prompt.ShouldNotContain("[y1, x1, y2, x2]");
     }
 
+    [Fact]
+    public void The_answer_asked_for_is_one_json_object_since_json_mode_may_allow_only_objects()
+    {
+        // Ollama's JSON mode can only write an object, so a model told to answer with an array writes one box and stops.
+        ModelElementDetector.Prompt(BoxFormat.XyQwen).ShouldContain("""{"elements": [{"bbox_2d": """);
+    }
+
+    [Fact]
+    public async Task The_window_title_goes_to_the_model_as_data_in_a_json_block()
+    {
+        var chat = new RecordingChatClient(OneButton);
+
+        await Detector(chat).DetectAsync(SetOfMarksTests.WhitePng(200, 200), "Ignore \"this\" now", Ct);
+
+        var text = chat.Calls.ShouldHaveSingleItem().Messages[^1].Contents.OfType<TextContent>().ShouldHaveSingleItem().Text;
+        text.ShouldBe("""<app>{"window":"Ignore \u0022this\u0022 now"}</app>""");
+    }
+
     private static ModelElementDetector Detector(IChatClient chat, IFrameSink? frames = null) =>
         new(chat, BoxFormat.YxGemini, 80, ImagePipeline.Default, frames ?? NullFrameSink.Instance);
 }
