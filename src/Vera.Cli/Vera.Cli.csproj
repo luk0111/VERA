@@ -22,4 +22,9 @@
     <Content Include="appsettings.Local.json" Condition="Exists('appsettings.Local.json')" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <!-- Vision Lab (Avalonia) goes in its own folder: its SkiaSharp must not mix with VERA's. Windows only, like Pure CV. -->
+  <Target Name="BuildVisionLab" AfterTargets="Build" Condition="'$(VeraHostTfm)' == '$(VeraWindowsTfm)'">
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)../../tools/Vera.Vision.Lab/Vera.Vision.Lab.csproj&quot; -c $(Configuration) -o &quot;$(OutDir)lab&quot; --nologo -v:q" />
+  </Target>
+
 </Project>

@@ -42,6 +42,8 @@ var settings = new AppSettings
 var secrets = services.GetRequiredService<ISecretStore>();
 var keys = services.GetRequiredService<IApiKeyStore>();
 var newChat = services.GetRequiredService<Func<string, ChatSession>>();
+var newReader = services.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>();
+var frames = services.GetRequiredService<VisionFrames>();
 var newFind = services.GetRequiredService<Func<string, InteractionMode, FindElementService>>();
 var newPreview = services.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>();
 var newSteps = services.GetRequiredService<Func<string, InteractionMode, StepRunner>>();
@@ -82,9 +84,9 @@ while (true)
     {
         case MainMenuOption.StartTesting:
             await StartTestScreen.ShowAsync(
-                settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), services.GetRequiredService<ChatAppContextReader>(),
-                () => newFind(settings.SelectedModel!.ProfileName, InteractionMode.UiTree), () => newSteps(settings.SelectedModel!.ProfileName, InteractionMode.UiTree),
-                () => newPreview(settings.SelectedModel!.ProfileName, InteractionMode.UiTree), stepFiles);
+                settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), mode => newReader(settings.SelectedModel!.ProfileName, mode),
+                mode => newFind(settings.SelectedModel!.ProfileName, mode), mode => newSteps(settings.SelectedModel!.ProfileName, mode),
+                mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create());
             break;
         case MainMenuOption.Settings:
             await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);

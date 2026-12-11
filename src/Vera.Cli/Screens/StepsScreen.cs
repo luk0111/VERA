@@ -75,7 +75,7 @@ internal static class StepsScreen
     /// <param name="ran">Told about every run, with the steps that ran.</param>
     /// <returns>The steps the chat keeps: those worked on here, or <paramref name="opened"/> when the tester left without saving.</returns>
     public static async Task<StepChain> ShowAsync(
-        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran)
+        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran, InteractionMode mode)
     {
         StepChain? chain = null;
         if (opened.Steps.Count > 0)
@@ -87,7 +87,7 @@ internal static class StepsScreen
 
         while (true)
         {
-            chain ??= await ChooseAsync(settings, app, find, store);
+            chain ??= await ChooseAsync(settings, app, find, store, mode);
             if (chain is null)
             {
                 return opened;
@@ -184,13 +184,14 @@ internal static class StepsScreen
     }
 
     // Write new steps, record them or load saved ones, without running them yet; null to go back to the chat.
-    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store)
+    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store, InteractionMode mode)
     {
         while (true)
         {
             var saved = store.List();
             List<Start> choices = [Start.Write];
-            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            // Recording reads buttons and fields, which Pure CV does not use.
+            if (mode == InteractionMode.UiTree && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
             {
                 choices.Add(Start.Record);
             }

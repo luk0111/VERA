@@ -66,6 +66,14 @@ internal static class VisionSettings
         return value;
     }
 
+    /// <summary>The folder and the on/off switch of <c>Vision:Frames</c>, for Vision Lab.</summary>
+    public static VisionFrames ReadFramesLocation(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var folder = config["Vision:Frames:Folder"];
+        return new VisionFrames(string.IsNullOrWhiteSpace(folder) ? DefaultFolder : folder, !bool.TryParse(config["Vision:Frames:Save"], out var save) || save);
+    }
+
     /// <summary>A sink that saves frames under <c>Vision:Frames:Folder</c>, or one that saves nothing when <c>Vision:Frames:Save</c> is false.</summary>
     /// <exception cref="VeraConfigurationException">Save or Keep is not valid.</exception>
     public static IFrameSink ReadFrames(IConfiguration config, TimeProvider time)

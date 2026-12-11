@@ -73,6 +73,7 @@ public static class ApplicationServiceCollectionExtensions
         // Every model call sends the screenshot through these steps and saves what it sent (#104).
         services.AddSingleton(VisionSettings.ReadPipeline(config));
         services.AddSingleton(VisionSettings.ReadFrames(config, TimeProvider.System));
+        services.AddSingleton(VisionSettings.ReadFramesLocation(config));
         CheckFilesSection(config);
         services.AddVeraFiles(config);
         string[] apiKeyNames = [.. profiles.Select(p => p.ApiKeyName).Where(n => !string.IsNullOrWhiteSpace(n))];

@@ -58,7 +58,9 @@ A frame is a folder with a PNG after each step (`00-original.png`, `01-resize.pn
 
 ## Looking at frames
 
-Start VERA and the Lab from the same folder (the repo root), so both use `runs/vision`:
+In Pure Computer Vision mode (chosen in Start testing, before the app) VERA opens the Lab by itself, from `lab/` next to `Vera.Cli.exe`, on the folder in `Vision:Frames:Folder`. It does not open it twice. If `Vision:Frames:Save` is false the Lab stays empty, and VERA says so.
+
+To start the Lab yourself, from the same folder as VERA (the repo root), so both use `runs/vision`:
 
 ```powershell
 dotnet run --project tools/Vera.Vision.Lab

@@ -44,8 +44,12 @@ internal static class ChatScreen
     // From here on the wait is longer than usual, so it says what may be going on and how to stop.
     private static readonly TimeSpan SlowAfter = TimeSpan.FromSeconds(10);
 
-    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store)
+    // One chat is open at a time; the panel is redrawn from several places, so the mode is kept here instead of passed along each.
+    private static InteractionMode _mode;
+
+    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store, InteractionMode mode)
     {
+        _mode = mode;
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
@@ -66,6 +70,26 @@ internal static class ChatScreen
 
         // VERA acted in the app, so what the model was told about the window may be old.
         var acted = false;
+
+        // Find in the app and offer what was found as a step; true when VERA clicked or typed.
+        async Task<bool> FindAsync(string what)
+        {
+            var (step, didAct) = await FindInSteps.RunAsync(settings, app, find, what);
+            if (step is not null)
+            {
+                // Steps VERA proposed and the tester left alone aren't theirs: a found step starts a new list.
+                if (!draft.Steps.Own)
+                {
+                    draft.Steps = new StepChain();
+                }
+
+                draft.Steps.Steps.Add(step);
+                AnsiConsole.MarkupLine($"[grey]Step {draft.Steps.Steps.Count} >[/] {Markup.Escape(step.ToString())} [grey](type[/] [teal]{StepsCommand}[/] [grey]to see, run or save your steps)[/]");
+            }
+
+            return didAct;
+        }
+
         while (true)
         {
             var message = Ask();
@@ -116,7 +140,7 @@ internal static class ChatScreen
 
             if (Is(message, StepsCommand))
             {
-                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; });
+                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; }, mode);
 
                 // Finding there can click or type too.
                 acted = true;
@@ -126,28 +150,17 @@ internal static class ChatScreen
 
             if (FindInSteps.AskedInChat(message) is { } what)
             {
-                var (step, didAct) = await FindInSteps.RunAsync(settings, app, find, what);
-                acted |= didAct;
-                if (step is not null)
-                {
-                    // Steps VERA proposed and the tester left alone aren't theirs: a found step starts a new list.
-                    if (!draft.Steps.Own)
-                    {
-                        draft.Steps = new StepChain();
-                    }
-
-                    draft.Steps.Steps.Add(step);
-                    AnsiConsole.MarkupLine($"[grey]Step {draft.Steps.Steps.Count} >[/] {Markup.Escape(step.ToString())} [grey](type[/] [teal]{StepsCommand}[/] [grey]to see, run or save your steps)[/]");
-                }
-
+                acted |= await FindAsync(what);
                 AnsiConsole.WriteLine();
                 continue;
             }
 
-            if (FileCommand.IsFileCommand(message))
+            // A file path in plain words: attach it like /file, then send the whole message as the question.
+            var spotted = FileCommand.IsFileCommand(message) ? null : ChatFilePath.Find(message, File.Exists);
+            if (spotted is not null || FileCommand.IsFileCommand(message))
             {
                 // With a question, the file is attached and the question is sent as the next message.
-                var question = await AttachFileAsync(session, message);
+                var question = await AttachFileAsync(session, spotted, message);
                 if (question is null)
                 {
                     AnsiConsole.WriteLine();
@@ -181,21 +194,28 @@ internal static class ChatScreen
             }
 
             acted = false;
-            if (await AskForStepsAsync(settings, app, session, message) is { } proposal)
+            if (await AskForStepsAsync(settings, app, session, message, onFind: async what => acted |= await FindAsync(what)) is { } proposal)
             {
-                acted = await OfferStepsAsync(settings, app, session, appReader, find, runner, store, draft, proposal);
+                acted |= await OfferStepsAsync(settings, app, session, appReader, find, runner, store, draft, proposal);
             }
         }
     }
 
     // Sends a message and reads the steps in the reply; null when the reply was stopped or failed. `stopped` also stops it, e.g. Esc between batches.
-    private static async Task<StepProposal?> AskForStepsAsync(AppSettings settings, RunningApp app, ChatSession session, string message, CancellationToken stopped = default)
+    private static async Task<StepProposal?> AskForStepsAsync(AppSettings settings, RunningApp app, ChatSession session, string message, Func<string, Task>? onFind = null,
+        CancellationToken stopped = default)
     {
         var reply = await StreamReplyAsync(settings, app, session, message, stopped);
         AnsiConsole.WriteLine();
         if (reply is null)
         {
             return null;
+        }
+
+        // The model asked to show where something is: do what a typed "find the X" does.
+        if (onFind is not null && ChatFind.FromReply(reply) is { } what)
+        {
+            await onFind(what);
         }
 
         var proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
@@ -302,7 +322,7 @@ internal static class ChatScreen
                         break;
                     }
 
-                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun);
+                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun, _mode);
                     ShowSessionAgain(settings, app, session);
 
                     // Finding there can click or type too, not only a run.
@@ -374,7 +394,7 @@ internal static class ChatScreen
                 }
 
                 await ReadAppAsync(app, session, appReader);
-                var next = stop.IsCancellationRequested ? null : await AskForStepsAsync(settings, app, session, ChatSession.NextBatchRequest, stop.Token);
+                var next = stop.IsCancellationRequested ? null : await AskForStepsAsync(settings, app, session, ChatSession.NextBatchRequest, stopped: stop.Token);
                 if (stop.IsCancellationRequested)
                 {
                     AnsiConsole.MarkupLine("[yellow]Stopped by you.[/]");
@@ -459,9 +479,10 @@ internal static class ChatScreen
     }
 
     // Returns the question to send next, or null when there is nothing to send: the tester gave no question, or the file was not attached.
-    private static async Task<string?> AttachFileAsync(ChatSession session, string message)
+    private static async Task<string?> AttachFileAsync(ChatSession session, FileCommand? spotted, string message)
     {
-        if (!FileCommand.TryParse(message, out var command, out var problem))
+        var command = spotted;
+        if (command is null && !FileCommand.TryParse(message, out command, out var problem))
         {
             AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(problem)}[/] [grey]Use: {Markup.Escape(FileCommand.Usage)}[/]");
             return null;
@@ -708,6 +729,7 @@ internal static class ChatScreen
         var grid = new Grid()
             .AddColumn(new GridColumn().NoWrap())
             .AddColumn()
+            .AddRow("[grey]Mode[/]", _mode == InteractionMode.Vision ? "[teal]Mode: Pure CV[/]" : "[teal]Mode: Classic[/]")
             .AddRow("[grey]Process[/]", $"[teal]{Markup.Escape(current.ToString())}[/]")
             .AddRow("[grey]Model[/]", $"[teal]{Markup.Escape(session.ModelName)}[/]")
             .AddRow("[grey]Connected to[/]", connectedTo)
