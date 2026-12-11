@@ -50,12 +50,14 @@ public sealed class SecretTrail
     /// The boxes of the app's fields a secret was typed into, in pixels of a picture of its window (0, 0 is the window's corner).
     /// The field moves with the window, so this holds while the window keeps its size and layout. Fields typed without a known window are left out.
     /// </summary>
-    internal IReadOnlyList<ScreenRect> FieldsInWindow(int processId)
+    /// <param name="windowSize">The window's size now (width, height); fields typed into a window of another size are left out, since the layout moved.</param>
+    internal IReadOnlyList<ScreenRect> FieldsInWindow(int processId, (int Width, int Height)? windowSize = null)
     {
         lock (_lock)
         {
             return [.. _fields
-                .Where(f => f.ProcessId == processId && f.Window is not null)
+                .Where(f => f.ProcessId == processId && f.Window is not null
+                    && (windowSize is null || (f.Window.Width, f.Window.Height) == windowSize.Value))
                 .Select(f => f.Field.Bounds with { X = f.Field.Bounds.X - f.Window!.X, Y = f.Field.Bounds.Y - f.Window.Y })];
         }
     }
@@ -66,7 +68,8 @@ public sealed class SecretTrail
     /// <summary>
     /// The reading with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/> in names, values and the title.
     /// A field a secret went into shows only <see cref="SecretPlaceholder.MaskText"/>. Both are painted over on the screenshot.
-    /// So is every field recorded for the app (<see cref="FieldsInWindow"/>), whether or not the reading found an element over it.
+    /// In a picture reading (Pure Computer Vision) so is every field recorded for the app (<see cref="FieldsInWindow"/>) while the window
+    /// keeps its size, whether or not the model found an element over it. The operating system's list is trusted to show a field that is still there.
     /// </summary>
     public ScreenState Hide(int processId, ScreenState screen)
     {
@@ -106,10 +109,10 @@ public sealed class SecretTrail
         }).ToList();
 
         // The recorded fields too: in Pure Computer Vision the model may find no element over the field this time, yet the picture still shows it.
-        if (screen.Elements.Count > 0)
+        if (screen.Elements.Count > 0 && screen.Elements[0].Source == ElementSource.Vision)
         {
             var window = screen.Elements[0].Bounds;
-            cover.AddRange(FieldsInWindow(processId).Select(f => f with { X = f.X + window.X, Y = f.Y + window.Y }));
+            cover.AddRange(FieldsInWindow(processId, (window.Width, window.Height)).Select(f => f with { X = f.X + window.X, Y = f.Y + window.Y }));
         }
 
         var png = cover.Count > 0 && !screen.ScreenshotPng.IsEmpty && screen.Elements.Count > 0
