@@ -237,7 +237,8 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
             return state;
         }
         // FlaUI reports a window that has gone as ElementNotAvailableException, which has no message of its own.
-        catch (Exception e) when (e is COMException or FlaUI.Core.Exceptions.ElementNotAvailableException)
+        // On recent Windows 11 builds asking a closed window can also time out (TimeoutException).
+        catch (Exception e) when (e is COMException or FlaUI.Core.Exceptions.ElementNotAvailableException or TimeoutException)
         {
             throw new InvalidOperationException(WindowGone, e);
         }
