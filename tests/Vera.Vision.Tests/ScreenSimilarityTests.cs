@@ -28,6 +28,37 @@ public sealed class ScreenSimilarityTests
     }
 
     [Fact]
+    public void A_blinking_cursor_in_a_small_dialog_is_almost_same()
+    {
+        // 150% scaling: a 2x24 caret is most of one part's change in a 360x240 login dialog.
+        using var bitmap = Images.Filled(360, 240, SKColors.White);
+        using (var canvas = new SKCanvas(bitmap))
+        using (var paint = new SKPaint { Color = SKColors.Black })
+        {
+            canvas.DrawRect(100, 100, 2, 24, paint);
+        }
+
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+
+        ScreenSimilarity.AlmostSame(Images.Png(360, 240), data.ToArray(), ScreenSimilarity.DefaultThreshold).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void A_small_menu_in_a_small_dialog_is_not_the_same()
+    {
+        using var bitmap = Images.Filled(360, 240, SKColors.White);
+        using (var canvas = new SKCanvas(bitmap))
+        using (var paint = new SKPaint { Color = new SKColor(230, 230, 230) })
+        {
+            canvas.DrawRect(20, 30, 80, 60, paint);
+        }
+
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+
+        ScreenSimilarity.AlmostSame(Images.Png(360, 240), data.ToArray(), ScreenSimilarity.DefaultThreshold).ShouldBeFalse();
+    }
+
+    [Fact]
     public void A_new_dialog_is_not_the_same()
     {
         using var bitmap = Images.Filled(800, 600, SKColors.White);
