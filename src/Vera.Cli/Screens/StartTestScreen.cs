@@ -29,15 +29,25 @@ internal static class StartTestScreen
     // Once per choice of Pure CV; the Lab keeps showing frames while VERA works.
     private static void OpenLab(VisionFrames frames, VisionLabLauncher lab)
     {
+        var said = false;
         if (!frames.Save)
         {
             AnsiConsole.MarkupLine("[yellow]Saving frames is off, so Vision Lab will stay empty (Vision:Frames:Save).[/]");
+            said = true;
         }
 
         var exe = Path.Combine(AppContext.BaseDirectory, "lab", OperatingSystem.IsWindows() ? "Vera.Vision.Lab.exe" : "Vera.Vision.Lab");
         if (lab.TryStart(exe, frames.Folder) is { } problem)
         {
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(problem)}[/]");
+            said = true;
+        }
+
+        // The app picker clears the screen next, so the tester reads this first.
+        if (said)
+        {
+            AnsiConsole.MarkupLine("[grey]Press any key to go on...[/]");
+            Console.ReadKey(intercept: true);
         }
     }
 }

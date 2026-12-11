@@ -30,7 +30,8 @@ public static partial class ChatFilePath
 
         foreach (Match start in Words().Matches(message))
         {
-            if (!StartsPath().IsMatch(start.Value))
+            // A network path only in quotes: a server that doesn't answer would hold up every run of words tried.
+            if (!StartsPath().IsMatch(start.Value) || start.Value.TrimStart('"', '\'').StartsWith(@"\\", StringComparison.Ordinal))
             {
                 continue;
             }

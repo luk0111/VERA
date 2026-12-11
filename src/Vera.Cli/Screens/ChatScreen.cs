@@ -139,7 +139,7 @@ internal static class ChatScreen
 
             if (Is(message, RefreshCommand))
             {
-                await ReadAppAsync(settings, app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader, again: true);
                 AnsiConsole.Write(SessionPanel(settings, app, session));
                 AnsiConsole.WriteLine();
                 continue;
@@ -194,8 +194,8 @@ internal static class ChatScreen
                     $"[grey]The window changed to[/] [teal]{Markup.Escape(session.App?.WindowTitle ?? "")}[/][grey], VERA read it again:[/] {WindowSummary(session.App)}");
             }
 
-            // The title is often the same after VERA clicked or typed.
-            else if (acted && session.App is not null)
+            // The title is often the same after VERA clicked or typed. A first read that failed (e.g. the model's quota) is tried again too.
+            else if (acted || session.App is null)
             {
                 await ReadAppAsync(settings, app, session, appReader);
             }
@@ -401,7 +401,7 @@ internal static class ChatScreen
                 }
 
                 // A read that failed, e.g. the model's quota ran out, was shown; the next steps would be written for an old picture.
-                if (!await ReadAppAsync(settings, app, session, appReader, stop.Token) && !stop.IsCancellationRequested)
+                if (!await ReadAppAsync(settings, app, session, appReader, ct: stop.Token) && !stop.IsCancellationRequested)
                 {
                     verdict = Verdict.Inconclusive;
                     break;
@@ -794,9 +794,10 @@ internal static class ChatScreen
     }
 
     // True when the window was read. Otherwise the error is shown and the model keeps what it was told before.
-    private static async Task<bool> ReadAppAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, CancellationToken ct = default)
+    // `again` never reuses an earlier reading of the window (/refresh after a poor detection).
+    private static async Task<bool> ReadAppAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
     {
-        if (await TryReadAppAsync(app, session, appReader, ct) is not { } error)
+        if (await TryReadAppAsync(app, session, appReader, again, ct) is not { } error)
         {
             return !ct.IsCancellationRequested;
         }
@@ -806,12 +807,14 @@ internal static class ChatScreen
     }
 
     // Null when the window was read or `ct` stopped it; otherwise why not, e.g. the model's quota ran out or there is no internet (Pure Computer Vision asks the model).
-    private static async Task<Exception?> TryReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, CancellationToken ct = default)
+    private static async Task<Exception?> TryReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
     {
         try
         {
             var context = await AnsiConsole.Status()
-                .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window));
+                .StartAsync("Reading the app's window…", _ => again
+                    ? appReader.ReadAgainAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window)
+                    : appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window));
             session.SetApp(context);
             return null;
         }
