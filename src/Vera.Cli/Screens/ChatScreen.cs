@@ -163,7 +163,13 @@ internal static class ChatScreen
             }
 
             // A file path in plain words: attach it like /file, then send the whole message as the question.
+            // Asked first: the path may only be part of a test ("type C:\x\clients.csv in the box"), and an attached file goes to the model.
             var spotted = FileCommand.IsFileCommand(message) ? null : ChatFilePath.Find(message, File.Exists);
+            if (spotted is not null && !AnsiConsole.Confirm($"Attach [teal]{Markup.Escape(spotted.Path)}[/] to the chat?", defaultValue: false))
+            {
+                spotted = null;
+            }
+
             if (spotted is not null || FileCommand.IsFileCommand(message))
             {
                 // With a question, the file is attached and the question is sent as the next message.
