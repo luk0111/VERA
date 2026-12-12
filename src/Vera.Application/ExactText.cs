@@ -1,15 +1,28 @@
+using System.Text.RegularExpressions;
+
 using Vera.Core;
 
 namespace Vera.Application;
 
-/// <summary>Whether exact text is on a screen, case ignored: in a line VERA read, or in an element's name or value. Nothing is sent to the model.</summary>
-internal static class ExactText
+/// <summary>
+/// Whether exact text is on a screen, case ignored: in a line VERA read, or in an element's name or value. Nothing is sent to the model.
+/// Curly quotes, "…" and runs of spaces count as the ', " , "..." and single space a tester types.
+/// </summary>
+internal static partial class ExactText
 {
     public static bool IsOn(ScreenState screen, string text)
     {
         ArgumentNullException.ThrowIfNull(screen);
-        return screen.Texts.Any(t => Has(t.Text, text)) || screen.Elements.Skip(1).Any(e => Has(e.Name, text) || Has(e.Value, text));
+        var wanted = Plain(text);
+        return screen.Texts.Any(t => Has(t.Text, wanted)) || screen.Elements.Skip(1).Any(e => Has(e.Name, wanted) || Has(e.Value, wanted));
     }
 
-    private static bool Has(string? where, string what) => where is not null && where.Contains(what, StringComparison.OrdinalIgnoreCase);
+    private static bool Has(string? where, string what) => where is not null && Plain(where).Contains(what, StringComparison.OrdinalIgnoreCase);
+
+    private static string Plain(string text) => Spaces().Replace(
+        text.Replace('’', '\'').Replace('‘', '\'').Replace('“', '"').Replace('”', '"').Replace("…", "...", StringComparison.Ordinal),
+        " ").Trim();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
 }

@@ -63,13 +63,14 @@ internal static partial class ScreenTextReading
         }
 
         var elements = screen.Elements.ToList();
+        var next = elements.Max(e => e.Id) + 1;
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var text in Clean(texts, screen.Elements).Where(t => !IsLabelOf(t, screen.Elements)))
         {
             var locator = $"{TextLines.Role}:{text.Text}";
             seen[locator] = seen.GetValueOrDefault(locator) + 1;
             elements.Add(new UiElement(
-                elements.Count, TextLines.Role, text.Text, text.Bounds, IsEnabled: true, Locators.Counted(locator, seen[locator]), text.Text, ElementSource.Vision, seen[locator]));
+                next++, TextLines.Role, text.Text, text.Bounds, IsEnabled: true, Locators.Counted(locator, seen[locator]), text.Text, ElementSource.Vision, seen[locator]));
         }
 
         return screen with { Elements = elements, Texts = texts };
@@ -79,7 +80,7 @@ internal static partial class ScreenTextReading
     public static bool KeptBack(ScreenState screen)
     {
         ArgumentNullException.ThrowIfNull(screen);
-        return screen.Texts.Count > 0 && !screen.Elements.Any(TextLines.Is);
+        return screen.Texts.Count > 0 && !screen.Elements.Any(TextLines.Is) && InvolvesPassword(screen.WindowTitle, screen.Elements, [.. screen.Texts]);
     }
 
     // A password field, a password word anywhere, or a sign-in title. Better to lose harmless text than to guess which word is the password.

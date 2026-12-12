@@ -162,6 +162,30 @@ public sealed class ScreenTextReadingTests
         screen.Elements.Where(TextLines.Is).Select(e => e.Name).ShouldBe(["Your verification code", "[code]", "1299 lei"]);
     }
 
+    // Every line here is a button's own label, so none is listed: that isn't text kept back for a password.
+    [Fact]
+    public async Task Text_that_only_repeats_labels_is_not_called_kept_back()
+    {
+        ReaderSees(new ScreenText("Log in", new ScreenRect(30, 25, 40, 14), 0.9));
+
+        var screen = await ScreenTextReading.AddAsync(_reader, Screen(400), Ct);
+
+        screen.Elements.ShouldNotContain(e => TextLines.Is(e));
+        ScreenTextReading.KeptBack(screen).ShouldBeFalse();
+    }
+
+    // Adapters may skip numbers; a text line must never take one an element already has.
+    [Fact]
+    public async Task Text_lines_get_numbers_after_the_highest_one()
+    {
+        ReaderSees(Line("Item added to cart.", 200));
+        var far = LogIn with { Id = 9 };
+
+        var screen = await ScreenTextReading.AddAsync(_reader, Screen(400) with { Elements = [Window, far] }, Ct);
+
+        screen.Elements[^1].Id.ShouldBe(10);
+    }
+
     private static ScreenText Line(string text, int y) => new(text, new ScreenRect(20, y, 120, 20), 1);
 
     private void ReaderSees(params ScreenText[] lines) =>

@@ -38,8 +38,8 @@ public sealed class FindElementServiceTests : IDisposable
         var reader = Substitute.For<ITextReader>();
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Item added to cart", new ScreenRect(10, 70, 120, 14), 0.9)]);
 
-        // After the window (0) and Log in (7), the text is element 2.
-        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "The message"));
+        // After the window (0) and Log in (7), the text is element 8.
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(8), null, "The message"));
         var result = await NewService(reader).FindAsync(1234, "App", "cart message", Ct);
 
         result.Found.ShouldBeTrue();

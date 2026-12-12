@@ -10,16 +10,22 @@ public static class FoundStep
 {
     /// <param name="what">What the tester asked Find for, e.g. <c>the search button</c>.</param>
     /// <returns>Null when neither the element's name nor the tester's words can be written as a step.</returns>
-    public static StepCommand? Click(FindResult found, string what) => Write(found, what, target => new ClickStep(target));
+    /// <remarks>Null for text VERA read (<see cref="TextLines"/>): it can't be clicked or typed into.</remarks>
+    public static StepCommand? Click(FindResult found, string what) => IsText(found) ? null : Write(found, what, target => new ClickStep(target));
 
     /// <inheritdoc cref="Click"/>
-    public static StepCommand? Expect(FindResult found, string what) => Write(found, what, target => new ExpectShownStep(target));
+    /// <remarks>For text VERA read, the exact words in quotes: checked on this computer, without the model.</remarks>
+    public static StepCommand? Expect(FindResult found, string what) => IsText(found) && found.Element is { } text
+        ? ReadsBack(new ExpectShownStep(text.Name, Exact: true))
+        : Write(found, what, target => new ExpectShownStep(target));
+
+    private static bool IsText(FindResult found) => found?.Element is { } element && TextLines.Is(element);
 
     /// <inheritdoc cref="Click"/>
     public static StepCommand? Type(FindResult found, string what, string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return Write(found, what, target => new TypeStep(text, target));
+        return IsText(found) ? null : Write(found, what, target => new TypeStep(text, target));
     }
 
     private static StepCommand? Write(FindResult found, string what, Func<string, StepCommand> step)

@@ -996,6 +996,20 @@ public sealed class StepRunnerTests : IDisposable
         await ModelWasAsked(0);
     }
 
+    // Apps and text recognition write ’ and …; testers type ' and ...; and a line may have two spaces where the tester types one.
+    [Theory]
+    [InlineData("Couldn’t save the note…", "expect \"couldn't save the note...\"")]
+    [InlineData("Couldn't  save", "expect \"Couldn’t save\"")]
+    [InlineData("\"Draft\" saved", "expect \"“Draft” saved\"")]
+    public async Task Exact_text_ignores_how_quotes_dots_and_spaces_are_typed(string onScreen, string line)
+    {
+        ScreenHasText(onScreen);
+
+        var result = await RunAsync(line);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+    }
+
     [Fact]
     public async Task Exact_text_that_shows_up_while_waiting_is_found()
     {

@@ -71,19 +71,24 @@ internal static class FindInSteps
         AppSettings settings, RunningApp app, FindElementService service, FindResult result, UiElement found, string what)
     {
         var acceptsText = FindElementService.AcceptsText(found);
-        List<FoundAction> choices = [FoundAction.AddClick];
+
+        // Text VERA read can only be expected: the adapters can't click it.
+        List<FoundAction> choices = TextLines.Is(found) ? [FoundAction.AddExpect, FoundAction.Nothing] : [FoundAction.AddClick];
         if (acceptsText)
         {
             choices.Add(FoundAction.AddType);
         }
 
-        choices.AddRange([FoundAction.AddExpect, FoundAction.ClickNow]);
-        if (acceptsText)
+        if (!TextLines.Is(found))
         {
-            choices.Add(FoundAction.TypeNow);
-        }
+            choices.AddRange([FoundAction.AddExpect, FoundAction.ClickNow]);
+            if (acceptsText)
+            {
+                choices.Add(FoundAction.TypeNow);
+            }
 
-        choices.Add(FoundAction.Nothing);
+            choices.Add(FoundAction.Nothing);
+        }
         var action = AnsiConsole.Prompt(
             new SelectionPrompt<FoundAction>()
                 .Title("What should VERA do with it?")
