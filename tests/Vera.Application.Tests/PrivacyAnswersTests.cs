@@ -67,3 +67,35 @@ public sealed class PrivacyAnswersTests
     public void What_was_found_is_said_in_plain_words() =>
         PrivacyAnswers.Describe([PrivateKind.Code, PrivateKind.Iban, PrivateKind.HideWord]).ShouldBe("an account number (IBAN), a code and words from your hide list");
 }
+
+/// <summary>Review findings: a changed answer reaches every page of the site; a window that couldn't be read sends nothing.</summary>
+public sealed class PrivacyAnswersReviewTests
+{
+    private readonly PrivacyChoice _choice = new();
+
+    private static ChatAppContext Read(string title, params PrivateKind[] found) => new(1, "Opera", title, [], Found: found.ToHashSet());
+
+    [Fact]
+    public void A_new_answer_reaches_every_page_of_the_site_read_before()
+    {
+        var answers = new PrivacyAnswers(_choice);
+        answers.Answer(Read("Inbox - Gmail", PrivateKind.Email), Enum.GetValues<PrivateKind>().ToHashSet());
+        answers.Apply(Read("Sent - Gmail", PrivateKind.Email));
+
+        answers.Answer(Read("Sent - Gmail", PrivateKind.Email), new HashSet<PrivateKind>());
+
+        _choice.SendFor("Inbox - Gmail").ShouldBeEmpty();
+        _choice.SendFor(null).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_window_that_could_not_be_read_sends_nothing_after_an_earlier_send()
+    {
+        var answers = new PrivacyAnswers(_choice);
+        answers.Answer(Read("Cart - eMAG.ro", PrivateKind.Email), Enum.GetValues<PrivateKind>().ToHashSet());
+
+        answers.Apply(new ChatAppContext(1, "Opera", "Inbox - bob@corp.com - Gmail", [], Problem: "The window is minimized."));
+
+        _choice.SendFor(null).ShouldBeEmpty();
+    }
+}

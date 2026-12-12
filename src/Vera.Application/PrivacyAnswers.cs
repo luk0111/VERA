@@ -16,11 +16,15 @@ public sealed class PrivacyAnswers(PrivacyChoice choice)
 
     private readonly ConcurrentDictionary<string, IReadOnlySet<PrivateKind>> _answers = new(StringComparer.Ordinal);
 
+    // The titles read for each app or site, so a new answer reaches the pages read before too.
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _titles = new(StringComparer.Ordinal);
+
     /// <summary>Gives the window its app's or site's answer.</summary>
     /// <returns>True when the window has private things and nobody answered for its app or site yet: ask, then call <see cref="Answer"/>.</returns>
     public bool Apply(ChatAppContext app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        Seen(app);
         if (_answers.TryGetValue(Key(app), out var send))
         {
             choice.Remember(app.WindowTitle, send);
@@ -37,6 +41,12 @@ public sealed class PrivacyAnswers(PrivacyChoice choice)
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(send);
         _answers[Key(app)] = send;
+        foreach (var title in Seen(app).Keys.Where(t => t != app.WindowTitle))
+        {
+            choice.Remember(title, send);
+        }
+
+        // Last, so the chat's own text follows this window.
         choice.Remember(app.WindowTitle, send);
     }
 
@@ -68,6 +78,13 @@ public sealed class PrivacyAnswers(PrivacyChoice choice)
         PrivateKind.HideWord => "words from your hide list",
         _ => kind.ToString(),
     };
+
+    private ConcurrentDictionary<string, byte> Seen(ChatAppContext app)
+    {
+        var titles = _titles.GetOrAdd(Key(app), _ => new(StringComparer.Ordinal));
+        titles[app.WindowTitle] = 0;
+        return titles;
+    }
 
     // A browser window whose title names no site is answered for by its title alone.
     private static string Key(ChatAppContext app) => AppMemory.Key(app.Name, app.WindowTitle) ?? $"{app.Name} - {app.WindowTitle}";

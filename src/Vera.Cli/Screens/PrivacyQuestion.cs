@@ -18,7 +18,8 @@ internal static class PrivacyQuestion
     /// <summary>After the chat read the window: gives it its app's or site's answer, and asks when nobody answered yet.</summary>
     public static void AfterRead(PrivacyAnswers answers, ChatSession session)
     {
-        if (session.HidesPersonalData && session.App is { Problem: null } app && answers.Apply(app))
+        // Also a window that couldn't be read: its title still goes to the model, under its own answer, not the last window's.
+        if (session.HidesPersonalData && session.App is { } app && answers.Apply(app) && app.Problem is null)
         {
             Ask(answers, session, app);
         }

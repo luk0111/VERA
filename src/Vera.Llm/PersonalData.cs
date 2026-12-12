@@ -40,8 +40,12 @@ public static partial class PersonalData
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(hideWords);
 
+        // A hide word inside an email is found on its own too: when the email is hidden whole, the word inside it goes with it.
+        var hiding = Find(text, hideWords).Where(m => !Sends(send, m.Kind)).ToList();
+        hiding = [.. hiding.Where((m, i) => !hiding.Where((o, j) => j != i && Contains(o.Span, m.Span) && (o.Span != m.Span || j < i)).Any())];
+
         var hidden = text;
-        foreach (var (span, label, _) in Find(text, hideWords).Where(m => !Sends(send, m.Kind)).OrderByDescending(m => m.Span.Start))
+        foreach (var (span, label, _) in hiding.OrderByDescending(m => m.Span.Start))
         {
             hidden = string.Concat(hidden.AsSpan(0, span.Start), label, hidden.AsSpan(span.Start + span.Length));
         }
@@ -70,6 +74,9 @@ public static partial class PersonalData
     }
 
     private static bool Sends(IReadOnlySet<PrivateKind>? send, PrivateKind kind) => send?.Contains(kind) == true;
+
+    private static bool Contains(TextSpan outer, TextSpan inner) =>
+        outer.Start <= inner.Start && inner.Start + inner.Length <= outer.Start + outer.Length;
 
     // What the rules find, and the placeholders VERA already put in the text.
     private static IEnumerable<(TextSpan Span, PrivateKind Kind)> All(string text, IReadOnlyCollection<string> hideWords) =>
@@ -135,11 +142,23 @@ public static partial class PersonalData
             Apply(ShortCodeShape(), Code, PrivateKind.Code);
         }
 
+        var shapes = found.ToList();
         foreach (var word in hideWords.Where(w => !string.IsNullOrWhiteSpace(w)))
         {
             // OCR can put a space inside a word ("janed 123"), so one is allowed between any two letters.
             var letters = string.Join(" ?", word.Where(c => !char.IsWhiteSpace(c)).Select(c => Regex.Escape(c.ToString())));
-            Apply(new Regex($@"(?<!\w){letters}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), Hidden, PrivateKind.HideWord);
+            var rule = new Regex($@"(?<!\w){letters}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            // Inside what another rule found, e.g. "alex" in alex.croitoru@gmail.com: still hidden when the tester sends emails.
+            foreach (var (span, _, _) in shapes)
+            {
+                foreach (Match m in rule.Matches(text.Substring(span.Start, span.Length)))
+                {
+                    found.Add((new TextSpan(span.Start + m.Index, m.Length), Hidden, PrivateKind.HideWord));
+                }
+            }
+
+            Apply(rule, Hidden, PrivateKind.HideWord);
         }
 
         return found;
