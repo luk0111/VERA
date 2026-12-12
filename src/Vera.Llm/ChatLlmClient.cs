@@ -13,7 +13,9 @@ namespace Vera.Llm;
 /// <summary>Asks any <see cref="IChatClient"/> model for the next action on a numbered screen (Set-of-Marks).</summary>
 /// <param name="pipeline">The image steps the screenshot goes through before the marks; <see cref="ImagePipeline.Default"/> when null.</param>
 /// <param name="frames">Where each image sent is saved, with the answer (#104); nowhere when null.</param>
-internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null) : ILlmClient
+/// <param name="hideWords">For a model that doesn't run on this computer: private things on the picture are covered (#31), also these words. Null sends it as it is.</param>
+internal sealed class ChatLlmClient(
+    IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null) : ILlmClient
 {
     private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
     private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
@@ -48,7 +50,7 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
             Elements = [.. screen.Elements.Where(e => !TextLines.Is(e)).Take(maxElements + 1), .. screen.Elements.Where(TextLines.Is).Take(MaxTextLines)],
         };
 
-        var image = ModelImage.Build(screen, _pipeline);
+        var image = ModelImage.Build(screen, _pipeline, hideWords);
         var frame = SaveFrame(() => _frames.Write(ModelImage.ToDraft(image, FrameSources.Model, screen.WindowTitle)));
 
         ChatMessage[] messages =

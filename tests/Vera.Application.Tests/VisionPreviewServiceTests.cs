@@ -114,6 +114,21 @@ public sealed class VisionPreviewServiceTests
         original.GetPixel(20, 20).ShouldBe(SKColors.Black);
     }
 
+    // For a model that doesn't run on this computer, the preview is covered as the model call would be (#31).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_preview_is_covered_only_for_a_model_elsewhere(bool hosted)
+    {
+        ScreenShows(Window, Password, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: hosted ? [] : null).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(20, 20).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);
 
     private void ScreenShows(params UiElement[] elements)
