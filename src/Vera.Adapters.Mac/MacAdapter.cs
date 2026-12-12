@@ -41,7 +41,7 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
 
     private const int PageRetries = 2;
 
-    /// <summary>Apps whose page stayed empty after waiting and that never showed one (e.g. Opera, which hides it), so later reads don't wait for nothing.</summary>
+    /// <summary>Apps whose page stayed empty after waiting and that never showed one (e.g. an app that keeps its pages hidden even when asked), so later reads don't wait for nothing.</summary>
     private static readonly HashSet<int> PagesStayEmpty = [];
 
     /// <summary>Apps that have shown page content at least once (e.g. Safari). A blank tab there is just blank, not a reason to stop waiting.</summary>
@@ -84,8 +84,18 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         _processId = processId;
         _app = MacNative.AXUIElementCreateApplication(processId);
         _ = MacNative.AXUIElementSetMessagingTimeout(_app, AppTimeoutSeconds);
+        var app = _app;
+        AskToShowWebPages(attribute => MacNative.AXUIElementSetAttributeValue(app, MacNative.Key(attribute), MacNative.CfTrue()));
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Chromium browsers (Chrome, Opera, Edge, Brave, Arc) and Electron apps show a page's contents only to a program that asks;
+    /// without it VERA saw only the browser's own buttons. Other apps don't know the request and ignore it.
+    /// The page is built after the request, which the wait for an empty page covers (<see cref="HasEmptyWebPage"/>).
+    /// </summary>
+    /// <param name="set">Sets a true attribute on the app; returns the Accessibility error code, which isn't needed.</param>
+    internal static void AskToShowWebPages(Func<string, int> set) => _ = set("AXManualAccessibility");
 
     /// <exception cref="InvalidOperationException">The window is gone or minimized, or the screen can't be seen.</exception>
     public Task<ScreenState> GetScreenStateAsync(CancellationToken ct)
