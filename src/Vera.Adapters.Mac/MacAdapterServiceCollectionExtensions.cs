@@ -20,6 +20,9 @@ public static class MacAdapterServiceCollectionExtensions
         services.AddSingleton<MacPickedWindows>();
         services.AddSingleton<IRunningAppSource, MacRunningApps>();
         services.AddSingleton<IFrontWindow, MacFrontWindow>();
+
+        // Reads the text in screenshots on this Mac.
+        services.AddSingleton<ITextReader, MacTextReader>();
         services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

@@ -45,6 +45,14 @@ public sealed class ApplicationServiceCollectionExtensionsTests
     }
 
     [Fact]
+    public void This_system_reads_text_in_screenshots()
+    {
+        using var provider = Build(ValidConfig);
+
+        provider.GetRequiredService<ITextReader>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
+    }
+
+    [Fact]
     public void The_Files_section_sets_the_limits_of_the_file_reader()
     {
         var config = new Dictionary<string, string?>(ValidConfig) { ["Files:MaxCharsPerRead"] = "9000", ["Files:MaxFileSizeMb"] = "7" };
