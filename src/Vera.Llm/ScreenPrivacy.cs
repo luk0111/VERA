@@ -64,6 +64,29 @@ public static partial class ScreenPrivacy
         return covered with { Texts = screen.Texts };
     }
 
+    /// <summary><see cref="Found"/>, after reading the picture's text when none was read yet, as <see cref="CoverAsync"/> does.</summary>
+    public static async Task<IReadOnlySet<PrivateKind>> FoundAsync(ScreenState screen, IReadOnlyCollection<string> hideWords, ITextReader? reader, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(hideWords);
+        if (reader is null || screen.Texts.Count > 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
+        {
+            return Found(screen, hideWords);
+        }
+
+        try
+        {
+            var read = await reader.ReadAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
+            return Found(screen with { Texts = InScreenSpace(read, screen) }, hideWords);
+        }
+#pragma warning disable CA1031 // Text that can't be read leaves what the elements show.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return Found(screen, hideWords);
+        }
+    }
+
     /// <summary>What to cover, in screen pixels.</summary>
     /// <inheritdoc cref="Cover" path="/param[@name='send']"/>
     public static IReadOnlyList<ScreenRect> Areas(ScreenState screen, IReadOnlyCollection<string> hideWords, IReadOnlySet<PrivateKind>? send = null)

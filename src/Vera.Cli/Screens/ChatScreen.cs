@@ -51,6 +51,8 @@ internal static class ChatScreen
         AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store,
         PrivacyAnswers privacy)
     {
+        PrivacyQuestion.UseIn(privacy, session);
+
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
@@ -633,7 +635,7 @@ internal static class ChatScreen
             .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, CancellationToken.None, app.Window));
         session.SetApp(context);
 
-        // For a model elsewhere: ask what to cover the first time VERA finds private things on this app or site.
+        // For a model elsewhere: the window gets its app's or site's answer; the tester is asked after a step of a run.
         PrivacyQuestion.AfterRead(privacy, session);
     }
 

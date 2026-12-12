@@ -56,6 +56,7 @@ public sealed class StepRunner(
     /// the verdict is <see cref="Verdict.Inconclusive"/>, and <see cref="StepRunResult.StoppedBy"/> holds the error.
     /// A stop by the tester works the same way, without an error.
     /// </remarks>
+    /// <param name="askPrivacy">For a model elsewhere: after a step whose screen shows private things, gets the window's title and the kinds found, so the tester can choose what the model may see. Null asks nothing.</param>
     public async Task<StepRunResult> RunAsync(
         int processId,
         string windowTitle,
@@ -67,7 +68,8 @@ public sealed class StepRunner(
         nint window = 0,
         bool proposedByVera = false,
         string? appName = null,
-        ReplaySource? replay = null)
+        ReplaySource? replay = null,
+        Func<string, IReadOnlySet<PrivateKind>, Task>? askPrivacy = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -105,7 +107,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, askPrivacy, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -239,7 +241,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, Memories? memory, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, Func<string, IReadOnlySet<PrivateKind>, Task>? askPrivacy, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -280,6 +282,7 @@ public sealed class StepRunner(
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
             }
 
+            await AskPrivacyAsync().ConfigureAwait(false);
             var screenshot = await SaveAsync().ConfigureAwait(false);
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found]);
         }
@@ -822,6 +825,21 @@ public sealed class StepRunner(
         }
 
         private int ProcessId => target.ProcessId ?? 0;
+
+        // For a model elsewhere: after the step, the tester is told what private things its screen shows and chooses what the model may see from now on.
+        private async Task AskPrivacyAsync()
+        {
+            if (askPrivacy is null || runner.HideWords is null || _screen is null || _screen.ScreenshotPng.IsEmpty)
+            {
+                return;
+            }
+
+            var found = await ScreenPrivacy.FoundAsync(_screen, runner.HideWords, runner.TextReader, ct).ConfigureAwait(false);
+            if (found.Count > 0)
+            {
+                await askPrivacy(_screen.WindowTitle, found).ConfigureAwait(false);
+            }
+        }
 
         // The screen the step saw, with its element boxed when there is one.
         private async Task<string?> SaveAsync()

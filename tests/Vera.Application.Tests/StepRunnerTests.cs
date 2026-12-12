@@ -1153,6 +1153,52 @@ public sealed class StepRunnerTests : IDisposable
         saved.GetPixel(60, 257).ShouldBe(SKColors.White);
     }
 
+    // The tester wants the question after a step, when its screen shows private things; the answer counts from that step's screenshot on.
+    [Fact]
+    public async Task After_a_step_with_private_things_the_tester_is_asked()
+    {
+        ScreenHasText("Write to ana@example.com");
+        var choice = new PrivacyChoice();
+        var asked = new List<(string Title, IReadOnlySet<PrivateKind> Found)>();
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], privacy: choice);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct, askPrivacy: (title, found) =>
+        {
+            asked.Add((title, found));
+            choice.Remember(title, found);
+            return Task.CompletedTask;
+        });
+
+        asked.ShouldHaveSingleItem().Title.ShouldBe("Shop - cats");
+        asked[0].Found.ShouldBe([PrivateKind.Email]);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task A_step_with_nothing_private_asks_nothing()
+    {
+        var asked = 0;
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, hideWords: []);
+
+        await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct, askPrivacy: (_, _) => { asked++; return Task.CompletedTask; });
+
+        asked.ShouldBe(0);
+    }
+
+    // A model on this computer gets everything: nothing to ask.
+    [Fact]
+    public async Task A_model_on_this_computer_is_never_asked_about()
+    {
+        ScreenHasText("Write to ana@example.com");
+        var asked = 0;
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader);
+
+        await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct, askPrivacy: (_, _) => { asked++; return Task.CompletedTask; });
+
+        asked.ShouldBe(0);
+    }
+
     [Fact]
     public async Task Each_step_saves_a_screenshot_in_the_runs_folder()
     {

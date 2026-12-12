@@ -15,14 +15,46 @@ internal static class PrivacyQuestion
         Choose,
     }
 
-    /// <summary>After the chat read the window: gives it its app's or site's answer, and asks when nobody answered yet.</summary>
+    // The chat that runs steps now: its answers and its model. Set when a chat opens, so a steps run started from it can ask.
+    private static (PrivacyAnswers Answers, ChatSession Session)? _chat;
+
+    /// <summary>The chat opened: steps runs from it ask with these answers.</summary>
+    public static void UseIn(PrivacyAnswers answers, ChatSession session) => _chat = (answers, session);
+
+    /// <summary>
+    /// After the chat read the window: gives it its app's or site's answer, without asking (the tester is asked after a step of a run).
+    /// Also a window that couldn't be read: its title still goes to the model, under its own answer, not the last window's.
+    /// </summary>
     public static void AfterRead(PrivacyAnswers answers, ChatSession session)
     {
-        // Also a window that couldn't be read: its title still goes to the model, under its own answer, not the last window's.
-        if (session.HidesPersonalData && session.App is { } app && answers.Apply(app) && app.Problem is null)
+        if (session.HidesPersonalData && session.App is { } app)
         {
-            Ask(answers, session, app);
+            answers.Apply(app);
         }
+    }
+
+    /// <summary>
+    /// For a steps run with a model elsewhere: after a step whose screen shows private things, asks when nobody answered for its app or site yet.
+    /// <paramref name="beforeAsking"/> clears the run's status line first. Null when there is nothing to ask.
+    /// </summary>
+    public static Func<string, IReadOnlySet<PrivateKind>, Task>? ForRun(RunningApp app, Action beforeAsking)
+    {
+        if (_chat is not { } chat || !chat.Session.HidesPersonalData)
+        {
+            return null;
+        }
+
+        return (title, found) =>
+        {
+            var window = new ChatAppContext(app.Id, app.Name, title, [], Found: found);
+            if (chat.Answers.Apply(window))
+            {
+                beforeAsking();
+                Ask(chat.Answers, chat.Session, window);
+            }
+
+            return Task.CompletedTask;
+        };
     }
 
     /// <summary>/privacy: says what was chosen for this window and asks again.</summary>
@@ -76,7 +108,7 @@ internal static class PrivacyQuestion
     {
         var found = app.PrivateFound;
         var provider = Markup.Escape(session.ProviderLabel);
-        AnsiConsole.MarkupLine($"[yellow]VERA sees private things in this window:[/] {Markup.Escape(PrivacyAnswers.Describe(found))}.");
+        AnsiConsole.MarkupLine($"[yellow]VERA sees private things in this window[/] [grey]({Markup.Escape(app.WindowTitle)})[/][yellow]:[/] {Markup.Escape(PrivacyAnswers.Describe(found))}.");
         var pick = AnsiConsole.Prompt(
             new SelectionPrompt<Pick>()
                 .Title($"Cover them before {provider} sees the page?")
