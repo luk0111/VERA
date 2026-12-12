@@ -691,10 +691,15 @@ public sealed class StepRunner(
         }
 
         // Every reading goes through here: a secret typed earlier in the run is taken out before the model, a message or a screenshot sees it.
+        // Text is read only for checks, which may be about plain text: clicking, typing and keys don't need it, and reading takes about 0.2 s.
+        private bool ReadsText => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
+
         // The text is read after the secrets are painted over, so they can't be read back.
-        private async Task<ScreenState> ReadAsync() =>
-            await ScreenTextReading.AddAsync(
-                runner.TextReader, runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
+        private async Task<ScreenState> ReadAsync()
+        {
+            var screen = runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct).ConfigureAwait(false) : screen;
+        }
 
         private int ProcessId => target.ProcessId ?? 0;
 

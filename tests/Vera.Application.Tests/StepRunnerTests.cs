@@ -1025,17 +1025,77 @@ public sealed class StepRunnerTests : IDisposable
         (await waiting).Steps[0].Outcome.ShouldBe(StepOutcome.Done);
     }
 
+    // Text is read only for checks: clicking, typing and keys don't need it, and the AI can't click text anyway.
     [Fact]
-    public async Task Text_VERA_read_is_not_clicked()
+    public async Task Steps_that_act_do_not_read_text()
     {
         ScreenHasText("Item added to cart.");
-        ModelPointsWhenShown("the cart message", TextLine("Item added to cart."));
 
-        var result = await RunAsync("click the cart message");
+        await RunAsync("click the search button", "press enter");
 
-        result.Verdict.ShouldBe(Verdict.Inconclusive);
-        result.Steps[0].Message.ShouldBe("text \"Item added to cart.\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
-        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+        await _reader!.DidNotReceiveWithAnyArgs().ReadAsync(default, Ct);
+        await _llm.Received(1).DecideNextActionAsync(
+            Arg.Any<TestTask>(), Arg.Is<ScreenState>(s => !s.Elements.Any(TextLines.Is)), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    // A clock or a percentage changes on every reading; asking the AI again each time would use up its quota.
+    [Fact]
+    public async Task Numbers_that_tick_do_not_make_VERA_ask_again()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => [new ScreenText($"Updated {++reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9)]);
+
+        var result = await RunWaitingAsync("expect the saved message");
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.CheckFailed);
+        reads.ShouldBeGreaterThan(2);
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task New_text_makes_VERA_ask_again()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++reads < 3
+                ? [new ScreenText($"Updated {reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9)]
+                : (IReadOnlyList<ScreenText>)[new ScreenText($"Updated {reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9), new ScreenText("Saved", new ScreenRect(10, 200, 60, 16), 0.9)]);
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the saved message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<ScreenState>(1).Elements.FirstOrDefault(e => e.Name == "Saved") is { } saved
+                ? new AgentAction(AgentActionType.Click, ActionTarget.Element(saved.Id), null, "Found it")
+                : new AgentAction(AgentActionType.Fail, null, null, "Not there"));
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect the saved message"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        await ModelWasAsked(2);
+    }
+
+    // The line it waits on changes its number, then goes: "Uploading 10%", "Uploading 50%", nothing. Gone only at the end.
+    [Fact]
+    public async Task Text_whose_number_changes_is_gone_only_when_it_goes()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++reads switch
+            {
+                1 => [new ScreenText("Uploading 10%", new ScreenRect(10, 250, 150, 16), 0.9)],
+                2 => [new ScreenText("Uploading 50%", new ScreenRect(10, 250, 150, 16), 0.9)],
+                _ => (IReadOnlyList<ScreenText>)[],
+            });
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the uploading message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<ScreenState>(1).Elements.FirstOrDefault(e => e.Name.StartsWith("Uploading", StringComparison.Ordinal)) is { } line
+                ? new AgentAction(AgentActionType.Click, ActionTarget.Element(line.Id), null, "Found it")
+                : new AgentAction(AgentActionType.Fail, null, null, "Gone"));
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect no uploading message"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        reads.ShouldBeGreaterThanOrEqualTo(3);
     }
 
     [Fact]
