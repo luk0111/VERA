@@ -845,7 +845,7 @@ internal static class StepsScreen
         };
         AnsiConsole.MarkupLine($"[{color}]{mark}[/] {step.Number}. {Markup.Escape(step.Step.ToString())}");
         AnsiConsole.MarkupLine(
-            $"    [{(step.Outcome == StepOutcome.Done ? "grey" : color)}]{Markup.Escape(step.Message)}[/] [grey]· {StepStatusLine.Seconds(step.Duration)}[/]");
+            $"    [{(step.Outcome == StepOutcome.Done ? "grey" : color)}]{Markup.Escape(step.Message)}[/] [grey]·{(step.Found?.Any(f => f.FromMemory) == true ? " found from memory ·" : "")} {StepStatusLine.Seconds(step.Duration)}[/]");
     }
 
     // Asked before a risky click, drop or key. The run brings this window to the front first, and the app back after the answer.

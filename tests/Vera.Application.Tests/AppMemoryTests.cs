@@ -1,0 +1,147 @@
+using SkiaSharp;
+
+using Vera.Core;
+using Vera.Replay;
+
+namespace Vera.Application.Tests;
+
+/// <summary>After a run passes, VERA remembers which element each step used, and tries it before asking the AI the next time (#37).</summary>
+public sealed class AppMemoryTests : IDisposable
+{
+    private static readonly UiElement Window = new(0, "Window", "Shop - cats", new ScreenRect(100, 100, 400, 300), true, "window");
+    private static readonly UiElement SearchBox = new(1, "Edit", "Search", new ScreenRect(110, 110, 200, 20), true, "q", "");
+    private static readonly UiElement SearchButton = new(2, "Button", "Search", new ScreenRect(320, 110, 60, 20), true, "go");
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "vera-memory-tests", Guid.NewGuid().ToString("N"));
+    private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
+    private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
+    private readonly ISecretStore _secrets = Substitute.For<ISecretStore>();
+
+    public AppMemoryTests()
+    {
+        ScreenShows(Window, SearchBox, SearchButton);
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Fail, null, null, "There is no such element."));
+        ModelPoints("the search button", 2);
+        _secrets.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns((string?)null);
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private string Memory => Path.Combine(_root, "memory");
+
+    [Theory]
+    [InlineData("Notes", "Shopping list", "Notes")]
+    [InlineData("Opera", "Inbox (3) - Gmail - Opera", "Opera - Gmail")]
+    [InlineData("Google Chrome", "Inbox (12) - someone@example.com - Gmail - Google Chrome", "Google Chrome - Gmail")]
+    [InlineData("Google Chrome", "Pull requests · luk0111/VERA · GitHub - Google Chrome", "Google Chrome - GitHub")]
+    [InlineData("msedge", "Inbox (3) - Gmail - Microsoft\u200b Edge", "msedge - Gmail")]
+    [InlineData("Safari", "Wikipedia, the free encyclopedia", "Safari - Wikipedia, the free encyclopedia")]
+    [InlineData("Firefox", "Mozilla Firefox", null)]
+    [InlineData("Safari", "", null)]
+    public void Memory_is_kept_per_app_and_per_site_in_browsers(string app, string title, string? key) =>
+        AppMemory.Key(app, title).ShouldBe(key);
+
+    [Fact]
+    public async Task A_passed_run_is_remembered_and_the_next_run_does_not_ask_the_AI()
+    {
+        await RunAsync("click the search button");
+        _llm.ClearReceivedCalls();
+
+        var again = await RunAsync("click  The Search Button");
+
+        again.Verdict.ShouldBe(Verdict.Passed);
+        await ModelWasAsked(0);
+        again.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeTrue();
+        await _adapter.Received(2).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_run_that_did_not_pass_is_not_remembered()
+    {
+        await RunAsync("click the search button", "expect the saved message");
+        _llm.ClearReceivedCalls();
+
+        await RunAsync("click the search button");
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task When_the_remembered_element_is_gone_the_AI_is_asked_and_its_pick_remembered()
+    {
+        await RunAsync("click the search button");
+        var other = new UiElement(4, "Button", "Find", new ScreenRect(320, 140, 60, 20), true, "find");
+        ScreenShows(Window, SearchBox, other);
+        ModelPoints("the search button", 4);
+        _llm.ClearReceivedCalls();
+
+        var moved = await RunAsync("click the search button");
+        await RunAsync("click the search button");
+
+        moved.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeFalse();
+        await ModelWasAsked(1);
+        await _adapter.Received(2).ClickAsync(ActionTarget.Element(4), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Text_VERA_read_on_the_screen_is_never_remembered()
+    {
+        var line = new UiElement(9, TextLines.Role, "Item added to cart.", new ScreenRect(110, 200, 200, 20), true, "text:1", Source: ElementSource.Vision);
+        ScreenShows(Window, SearchBox, SearchButton, line);
+        ModelPoints("the cart message", 9);
+
+        await RunAsync("expect the cart message");
+
+        File.Exists(Path.Combine(Memory, "Shop.json")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_browser_window_without_a_site_name_is_not_remembered()
+    {
+        await RunAsync("click the search button", app: "Safari", title: "");
+
+        Directory.Exists(Memory).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_replay_neither_uses_nor_fills_the_memory()
+    {
+        var first = await RunAsync("click the search button");
+        Directory.Delete(Memory, recursive: true);
+
+        var source = ReplaySource.Load(first.Folder);
+        await NewRunner().RunAsync(1234, "Shop - cats", source.Steps, null, null, null, Ct, appName: "Shop", replay: source);
+
+        Directory.Exists(Memory).ShouldBeFalse();
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private StepRunner NewRunner() => new(_ => _adapter, _llm, _secrets, Path.Combine(_root, "runs"), TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Memory);
+
+    private Task<StepRunResult> RunAsync(string line, string? line2 = null, string app = "Shop", string title = "Shop - cats") =>
+        NewRunner().RunAsync(1234, title, [.. new[] { line, line2 }.OfType<string>().Select(l => StepParser.Parse(l)!)], null, null, null, Ct, appName: app);
+
+    private Task<AgentAction> ModelWasAsked(int times) =>
+        _llm.Received(times).DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+
+    private void ModelPoints(string description, int id) =>
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
+
+    private void ScreenShows(params UiElement[] elements)
+    {
+        using var bitmap = new SKBitmap(400, 300);
+        bitmap.Erase(SKColors.White);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(elements[0].Name, elements, png.ToArray(), []));
+    }
+}

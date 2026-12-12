@@ -487,6 +487,8 @@ artifacts/
 runs/
 # Steps each tester saved in VERA
 /steps/
+# Where VERA remembers elements per app, learned from runs that passed
+memory/
 *.db
 *.db-shm
 *.db-wal

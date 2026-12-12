@@ -26,7 +26,7 @@ namespace Vera.Application;
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
-    ITextReader? textReader = null)
+    ITextReader? textReader = null, string? memoryDirectory = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -69,6 +69,9 @@ public sealed class StepRunner(
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
+
+        // A replay goes by its record alone, and nothing it does is learned (#37).
+        var memory = replay is null && memoryDirectory is not null && appName is not null ? AppMemory.Open(memoryDirectory, appName, windowTitle) : null;
         var folder = Path.GetFullPath(Path.Combine(outputDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
         var results = new List<StepResult>();
@@ -100,7 +103,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -149,7 +152,38 @@ public sealed class StepRunner(
         };
         var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
         Record(runResult, steps, appName ?? windowTitle, windowTitle, started, replay?.Name, proposedByVera);
+        if (memory is not null && verdict == Verdict.Passed)
+        {
+            Learn(memory, results);
+        }
+
         return runResult;
+    }
+
+    // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
+    private static void Learn(AppMemory memory, IReadOnlyList<StepResult> results)
+    {
+        var learned = false;
+        foreach (var found in results.SelectMany(r => r.Found ?? []))
+        {
+            if (found.Element is { } element && !TextLines.Is(element))
+            {
+                memory.Remember(found.Description, Recorded(element));
+                learned = true;
+            }
+        }
+
+        try
+        {
+            if (learned)
+            {
+                memory.Save();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nothing learned this time; the AI is asked again next time, as before.
+        }
     }
 
     // run.json next to the screenshots, so the run can be replayed without the AI (#36). A run that can't be saved still reports its result.
@@ -176,10 +210,9 @@ public sealed class StepRunner(
         }
     }
 
-    private static FoundRecord Recorded(ElementLookup found) => new(
-        found.Description,
-        found.Element is { } e ? new ElementRecord(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height) : null,
-        found.Reason);
+    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e) : null, found.Reason);
+
+    private static ElementRecord Recorded(UiElement e) => new(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height);
 
     private Task PauseAsync(CancellationToken ct) => pause > TimeSpan.Zero ? Task.Delay(pause, ct) : Task.CompletedTask;
 
@@ -190,7 +223,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, AppMemory? memory, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -723,6 +756,7 @@ public sealed class StepRunner(
         {
             UiElement? element;
             string reason;
+            var fromMemory = false;
             if (recorded?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
             {
                 var known = ReplaySource.Element(used);
@@ -733,13 +767,18 @@ public sealed class StepRunner(
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
+            else if (memory?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            {
+                // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
+                (element, reason, fromMemory) = (again, "Found from memory.", true);
+            }
             else
             {
                 (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
             }
 
             _found.RemoveAll(f => f.Description == description);
-            _found.Add(new ElementLookup(description, element, reason));
+            _found.Add(new ElementLookup(description, element, reason, fromMemory));
             return (element, reason);
         }
 
