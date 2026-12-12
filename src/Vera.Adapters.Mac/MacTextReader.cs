@@ -105,7 +105,8 @@ public sealed partial class MacTextReader : ITextReader
                 }
 
                 var box = BoundingBox(observation);
-                lines.Add(new ScreenText(text, ToPixels(box.X, box.Y, box.Width, box.Height, width, height), SendConfidence(observation, Sel("confidence"))));
+                lines.Add(new ScreenText(
+                    text, ToPixels(box.X, box.Y, box.Width, box.Height, width, height), SendConfidence(observation, Sel("confidence")), Words(best, text, width, height)));
             }
 
             // Top to bottom, then left to right, as a person reads.
@@ -116,6 +117,45 @@ public sealed partial class MacTextReader : ITextReader
             Release(handler);
             Release(request);
             objc_autoreleasePoolPop(pool);
+        }
+    }
+
+    /// <summary>Where each word is (#31), so a picture can cover one word instead of its line; null if Vision can't place one of them.</summary>
+    private static List<TextPiece>? Words(IntPtr recognized, string text, int width, int height)
+    {
+        var words = new List<TextPiece>();
+        foreach (var (start, length) in WordRanges(text))
+        {
+            // NSString counts UTF-16 units, as .NET strings do.
+            var place = SendRange(recognized, Sel("boundingBoxForRange:error:"), new NSRange((nuint)start, (nuint)length), IntPtr.Zero);
+            if (place == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var box = BoundingBox(place);
+            words.Add(new TextPiece(start, length, ToPixels(box.X, box.Y, box.Width, box.Height, width, height)));
+        }
+
+        return words;
+    }
+
+    /// <summary>The words of a line: what is between spaces.</summary>
+    internal static IEnumerable<(int Start, int Length)> WordRanges(string text)
+    {
+        var start = -1;
+        for (var i = 0; i <= text.Length; i++)
+        {
+            var space = i == text.Length || char.IsWhiteSpace(text[i]);
+            if (!space && start < 0)
+            {
+                start = i;
+            }
+            else if (space && start >= 0)
+            {
+                yield return (start, i - start);
+                start = -1;
+            }
         }
     }
 
@@ -142,6 +182,9 @@ public sealed partial class MacTextReader : ITextReader
     private static IntPtr Class(string name) => objc_getClass(name);
 
     private static IntPtr Sel(string name) => sel_registerName(name);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly record struct NSRange(nuint Location, nuint Length);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct CGRect
@@ -200,6 +243,9 @@ public sealed partial class MacTextReader : ITextReader
 
     [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
     private static partial CGRect SendRect(IntPtr receiver, IntPtr selector);
+
+    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
+    private static partial IntPtr SendRange(IntPtr receiver, IntPtr selector, NSRange range, IntPtr error);
 
     [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend_stret")]
     private static partial void SendRectStret(out CGRect rect, IntPtr receiver, IntPtr selector);

@@ -70,13 +70,42 @@ public static partial class ScreenPrivacy
         // Never the window itself, nor an area as big as a panel: that would black out the picture. The lines inside it are covered one by one.
         var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
         var elements = screen.Elements
-            .Where(e => e.Id >= 1 && (IsPassword(e) || (!IsBig(e.Bounds, window) && (IsTypedLogin(e) || Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
+            .Where(e => e.Id >= 1 && !CoveredByWords(e, screen.Texts)
+                && (IsPassword(e) || (!IsBig(e.Bounds, window) && (IsTypedLogin(e) || Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
             .Select(e => e.Bounds);
 
-        // Text read but not listed, e.g. in a window about a password.
-        var lines = screen.Texts.Where(t => Has(t.Text, hideWords)).Select(t => t.Bounds);
+        // Text read, listed or not (in a window about a password it isn't): only its private words when the reader placed them.
+        var lines = screen.Texts.Where(t => Has(t.Text, hideWords)).SelectMany(t => PrivateWords(t, hideWords) ?? [t.Bounds]);
         return [.. elements.Concat(lines).Distinct()];
     }
+
+    /// <summary>The words of <paramref name="line"/> that hold its private parts; null when one part isn't in any word, so the whole line is covered.</summary>
+    private static List<ScreenRect>? PrivateWords(ScreenText line, IReadOnlyCollection<string> hideWords)
+    {
+        if (line.Words is not { Count: > 0 } words)
+        {
+            return null;
+        }
+
+        var covered = new List<ScreenRect>();
+        foreach (var span in PersonalData.Spans(line.Text, hideWords))
+        {
+            var touched = words.Where(w => w.Start < span.Start + span.Length && span.Start < w.Start + w.Length).ToList();
+            if (touched.Count == 0)
+            {
+                return null;
+            }
+
+            covered.AddRange(touched.Select(w => w.Bounds));
+        }
+
+        return covered.Count == 0 ? null : covered;
+    }
+
+    // A line text reading listed as an element, whose own line with the same text and place has word places: the line covers only its words.
+    // Not when text reading put a placeholder in it (a login value, a code on its own line): that copy is covered whole.
+    private static bool CoveredByWords(UiElement e, IReadOnlyList<ScreenText> texts) =>
+        TextLines.Is(e) && texts.Any(t => t.Words is { Count: > 0 } && t.Bounds == e.Bounds && string.Equals(t.Text, e.Name, StringComparison.Ordinal));
 
     // A password field, whatever is in it.
     private static bool IsPassword(UiElement e) => IsField(e) && PasswordWords.Mentions(e.Name);
@@ -105,12 +134,9 @@ public static partial class ScreenPrivacy
         var window = screen.Elements[0].Bounds;
         using var codec = SKCodec.Create(new MemoryStream(screen.ScreenshotPng.ToArray()));
         var scale = codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
-        return [.. read.Select(t => t with
-        {
-            Bounds = new ScreenRect(
-                window.X + (int)Math.Round(t.Bounds.X * scale), window.Y + (int)Math.Round(t.Bounds.Y * scale),
-                (int)Math.Ceiling(t.Bounds.Width * scale), (int)Math.Ceiling(t.Bounds.Height * scale)),
-        })];
+        return [.. read.Select(t => t.Moved(b => new ScreenRect(
+            window.X + (int)Math.Round(b.X * scale), window.Y + (int)Math.Round(b.Y * scale),
+            (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale))))];
     }
 
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).

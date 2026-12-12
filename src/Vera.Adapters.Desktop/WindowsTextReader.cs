@@ -41,7 +41,10 @@ public sealed class WindowsTextReader : ITextReader
             var right = line.Words.Max(w => w.BoundingRect.X + w.BoundingRect.Width);
             var bottom = line.Words.Max(w => w.BoundingRect.Y + w.BoundingRect.Height);
             var bounds = new ScreenRect((int)Math.Round(left), (int)Math.Round(top), (int)Math.Round(right - left), (int)Math.Round(bottom - top));
-            lines.Add(new ScreenText(line.Text, bounds, 1));
+            // Each word's place too, so a picture can cover one word instead of its line (#31).
+            var words = TextPiece.Locate(line.Text, line.Words.Select(w => (w.Text, new ScreenRect(
+                (int)Math.Round(w.BoundingRect.X), (int)Math.Round(w.BoundingRect.Y), (int)Math.Round(w.BoundingRect.Width), (int)Math.Round(w.BoundingRect.Height)))));
+            lines.Add(new ScreenText(line.Text, bounds, 1, words));
         }
 
         // Top to bottom, then left to right, as a person reads.

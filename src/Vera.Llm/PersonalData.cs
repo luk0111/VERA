@@ -38,33 +38,87 @@ public static partial class PersonalData
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(hideWords);
 
-        // Checked before hiding, so the "[code]" label itself doesn't count as a code word.
+        var hidden = text;
+        foreach (var (span, label) in Find(text, hideWords).OrderByDescending(m => m.Span.Start))
+        {
+            hidden = string.Concat(hidden.AsSpan(0, span.Start), label, hidden.AsSpan(span.Start + span.Length));
+        }
+
+        return hidden;
+    }
+
+    /// <summary>
+    /// Where the private parts of <paramref name="text"/> are, left to right: what <see cref="Hide"/> hides, and placeholders already in it
+    /// (text reading puts one where a login value or a code was). A picture covers only these, not the words around them (#31).
+    /// </summary>
+    public static IReadOnlyList<TextSpan> Spans(string text, IReadOnlyCollection<string> hideWords)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(hideWords);
+        var placeholders = Placeholder().Matches(text).Select(m => new TextSpan(m.Index, m.Length));
+        return [.. Find(text, hideWords).Select(m => m.Span).Concat(placeholders).Distinct().OrderBy(s => s.Start)];
+    }
+
+    /// <summary>One rule after another, as people would read the text; each found part is blanked out so a later rule can't find a piece of it.</summary>
+    private static List<(TextSpan Span, string Label)> Find(string text, IReadOnlyCollection<string> hideWords)
+    {
+        var found = new List<(TextSpan, string)>();
+        var work = text.ToCharArray();
+
+        void Apply(Regex rule, string label, string? keep = null)
+        {
+            foreach (Match m in rule.Matches(new string(work)))
+            {
+                var start = keep is null ? m.Index : m.Groups[keep].Index + m.Groups[keep].Length;
+                var length = m.Index + m.Length - start;
+                if (length <= 0)
+                {
+                    continue;
+                }
+
+                found.Add((new TextSpan(start, length), label));
+                Array.Fill(work, Blank, start, length);
+            }
+        }
+
+        // Checked before anything is found, so a found part doesn't count as a code word.
         var mentionsCode = CodeWord().IsMatch(text);
+        var mentionsIban = IbanWord().IsMatch(text);
 
         // Longest shapes first, so a card number isn't cut up into a phone number and a code.
-        text = StatedPassword().Replace(text, m => m.Groups["says"].Value + Password);
-        text = EmailShape().Replace(text, Email);
-        text = IbanShape().Replace(text, Iban);
-        text = CardShape().Replace(text, CardNumber);
-        text = PhoneShape().Replace(text, Phone);
-        text = CodeShape().Replace(text, Code);
+        Apply(StatedPassword(), Password, keep: "says");
+        Apply(EmailShape(), Email);
+        Apply(IbanShape(), Iban);
+
+        // "iban 347828428": an account number without the IBAN shape, said to be one.
+        if (mentionsIban)
+        {
+            Apply(AccountNumber(), Iban);
+        }
+
+        Apply(CardShape(), CardNumber);
+        Apply(PhoneShape(), Phone);
+        Apply(CodeShape(), Code);
 
         // Shorter codes look like years or prices, so they are hidden only next to a word that says they are a code.
         if (mentionsCode)
         {
-            text = SplitCodeShape().Replace(text, Code);
-            text = ShortCodeShape().Replace(text, Code);
+            Apply(SplitCodeShape(), Code);
+            Apply(ShortCodeShape(), Code);
         }
 
         foreach (var word in hideWords.Where(w => !string.IsNullOrWhiteSpace(w)))
         {
             // OCR can put a space inside a word ("janed 123"), so one is allowed between any two letters.
             var letters = string.Join(" ?", word.Where(c => !char.IsWhiteSpace(c)).Select(c => Regex.Escape(c.ToString())));
-            text = Regex.Replace(text, $@"(?<!\w){letters}(?!\w)", Hidden, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            Apply(new Regex($@"(?<!\w){letters}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), Hidden);
         }
 
-        return text;
+        return found;
     }
+
+    // Takes a found part's place while the other rules run: not a letter, digit or space, so no rule matches it or across it.
+    private const char Blank = '\u25A0';
 
     // The blocks hold JSON. Walking it keeps it valid and lets the value of a login field be hidden as a whole.
     private static string HideInJson(string json, IReadOnlyCollection<string> hideWords)
@@ -167,6 +221,17 @@ public static partial class PersonalData
     // 4 or 5 digits on their own. Used only when the same text has a code word.
     [GeneratedRegex(@"(?<![\w.,:/-])\d{4,5}(?![\w.,:/-])")]
     private static partial Regex ShortCodeShape();
+
+    // 6 or more digits, whole or in groups. Used only when the same text says "IBAN".
+    [GeneratedRegex(@"(?<![\w-])\d(?:[ -]?\d){5,}(?![\w-])")]
+    private static partial Regex AccountNumber();
+
+    [GeneratedRegex(@"\biban\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex IbanWord();
+
+    // A placeholder VERA put in the text itself.
+    [GeneratedRegex(@"\[(email|phone|card number|IBAN|code|hidden|password)\]")]
+    private static partial Regex Placeholder();
 
     // English and Romanian, the languages the team's apps and mail use.
     [GeneratedRegex(@"\b(code|codes|cod|codul|otp|pin|passcode|verification|verify|verificare|confirmation|confirmare|2fa|one-time|security\s+code)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

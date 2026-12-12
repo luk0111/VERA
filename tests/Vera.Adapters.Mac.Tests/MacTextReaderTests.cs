@@ -24,6 +24,24 @@ public sealed class MacTextReaderTests
         login.Bounds.Y.ShouldBeGreaterThan(250);   // near the bottom
     }
 
+    // #31: a picture covers one private word, so each word's place is read too.
+    [Fact]
+    public async Task Each_word_is_read_with_its_own_position()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Apple Vision only exists on macOS.");
+        var png = Picture(900, 200, ("Contul de iban 347828428 fa fii emis", 40, 100));
+
+        var line = (await new MacTextReader().ReadAsync(png, Ct)).ShouldHaveSingleItem();
+
+        var words = line.Words.ShouldNotBeNull();
+        words.Select(w => line.Text.Substring(w.Start, w.Length)).ShouldBe(line.Text.Split(' '));
+        var iban = words.Single(w => line.Text.Substring(w.Start, w.Length) == "iban").Bounds;
+        var number = words.Single(w => line.Text.Substring(w.Start, w.Length) == "347828428").Bounds;
+        number.X.ShouldBeGreaterThanOrEqualTo(iban.X + iban.Width);
+        number.Width.ShouldBeLessThan(line.Bounds.Width / 2);
+        number.Y.ShouldBeInRange(line.Bounds.Y - 5, line.Bounds.Y + 5);
+    }
+
     [Fact]
     public async Task A_picture_without_text_gives_no_lines()
     {

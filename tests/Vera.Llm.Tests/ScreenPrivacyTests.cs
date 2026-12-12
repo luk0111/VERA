@@ -257,6 +257,81 @@ public sealed class ScreenPrivacyTests
         IsBlack(picture, name).ShouldBeTrue();
     }
 
+    // The tester asked for it: "Contul de iban" and "codul" stay readable, only the numbers are covered.
+    [Fact]
+    public void Only_the_private_words_of_a_line_are_covered()
+    {
+        var line = IbanLine();
+        var screen = Screen(Window, SignIn) with { Texts = [line] };
+
+        var areas = ScreenPrivacy.Areas(screen, []);
+
+        areas.ShouldBe([Word(line, "347828428"), Word(line, "3723")]);
+    }
+
+    // Text reading lists the line as an element too; that copy doesn't cover the whole line again.
+    [Fact]
+    public void A_listed_line_with_word_places_is_covered_by_its_words()
+    {
+        var line = IbanLine();
+        var listed = new UiElement(5, TextLines.Role, line.Text, line.Bounds, true, $"Text:{line.Text}", line.Text, ElementSource.Vision);
+
+        var areas = ScreenPrivacy.Areas(Screen(Window, SignIn, listed) with { Texts = [line] }, []);
+
+        areas.ShouldBe([Word(line, "347828428"), Word(line, "3723")]);
+    }
+
+    [Fact]
+    public void A_line_without_word_places_is_covered_whole()
+    {
+        var line = IbanLine() with { Words = null };
+
+        ScreenPrivacy.Areas(Screen(Window, SignIn) with { Texts = [line] }, []).ShouldBe([line.Bounds]);
+    }
+
+    // An email the reader split around its @ ("ana @example.com") is covered across both words.
+    [Fact]
+    public void A_private_part_over_two_words_covers_both()
+    {
+        const string text = "Write to ana @example.com today";
+        var line = WithWords(text, 150, 250);
+
+        var areas = ScreenPrivacy.Areas(Screen(Window, SignIn) with { Texts = [line] }, []);
+
+        areas.ShouldBe([Word(line, "ana"), Word(line, "@example.com")]);
+    }
+
+    [Fact]
+    public void A_picture_covers_the_number_and_leaves_the_words_around_it()
+    {
+        var line = IbanLine();
+        using var picture = Covered(Screen(Window, SignIn) with { Texts = [line] });
+
+        var iban = Word(line, "iban");
+        var number = Word(line, "347828428");
+        picture.GetPixel(iban.X + (iban.Width / 2) - Window.Bounds.X, iban.Y + (iban.Height / 2) - Window.Bounds.Y).ShouldNotBe(SKColors.Black);
+        picture.GetPixel(number.X + (number.Width / 2) - Window.Bounds.X, number.Y + (number.Height / 2) - Window.Bounds.Y).ShouldBe(SKColors.Black);
+    }
+
+    private static ScreenText IbanLine() => WithWords("Contul de iban 347828428 fa fii emis cu codul 3723", 110, 250);
+
+    // Each character 6 pixels wide, words separated by one space.
+    private static ScreenText WithWords(string text, int x, int y)
+    {
+        var words = new List<TextPiece>();
+        var start = 0;
+        foreach (var word in text.Split(' '))
+        {
+            words.Add(new TextPiece(start, word.Length, new ScreenRect(x + (start * 6), y, word.Length * 6, 14)));
+            start += word.Length + 1;
+        }
+
+        return new ScreenText(text, new ScreenRect(x, y, text.Length * 6, 14), 1, words);
+    }
+
+    private static ScreenRect Word(ScreenText line, string word) =>
+        line.Words!.Single(w => line.Text.Substring(w.Start, w.Length) == word).Bounds;
+
     private static byte[] Sent(RecordingChatClient chat) => chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray();
 
     private static ScreenState Screen(params UiElement[] elements) => new(elements[0].Name, elements, SetOfMarksTests.WhitePng(400, 300), []);

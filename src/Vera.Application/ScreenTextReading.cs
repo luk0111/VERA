@@ -49,12 +49,8 @@ internal static partial class ScreenTextReading
         var scale = window.Width > 0 ? (double)window.Width / pictureWidth : 1;
         var texts = read
             .Where(t => !string.IsNullOrWhiteSpace(t.Text))
-            .Select(t => t with
-            {
-                Text = t.Text.Trim(),
-                Bounds = new ScreenRect(
-                    window.X + Scaled(t.Bounds.X, scale), window.Y + Scaled(t.Bounds.Y, scale), Scaled(t.Bounds.Width, scale), Scaled(t.Bounds.Height, scale)),
-            })
+            .Select(t => t.Trimmed().Moved(b => new ScreenRect(
+                window.X + Scaled(b.X, scale), window.Y + Scaled(b.Y, scale), Scaled(b.Width, scale), Scaled(b.Height, scale))))
             .ToList();
 
         if (InvolvesPassword(screen.WindowTitle, screen.Elements, texts))
@@ -103,11 +99,11 @@ internal static partial class ScreenTextReading
             sinceCodeWord = CodeWord().IsMatch(line.Text) ? 0 : sinceCodeWord == int.MaxValue ? sinceCodeWord : sinceCodeWord + 1;
             if (!labels.Contains(line) && (loginFields.Exists(f => CentreIsInside(line.Bounds, f)) || labels.Exists(l => IsValueOf(l.Bounds, line.Bounds))))
             {
-                cleaned.Add(line with { Text = Hidden });
+                cleaned.Add(line with { Text = Hidden, Words = null });
             }
             else if (sinceCodeWord is > 0 and <= LinesAfterCodeWord && BareNumber().IsMatch(line.Text))
             {
-                cleaned.Add(line with { Text = Code });
+                cleaned.Add(line with { Text = Code, Words = null });
             }
             else
             {
