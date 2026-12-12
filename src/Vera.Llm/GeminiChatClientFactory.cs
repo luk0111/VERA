@@ -44,6 +44,7 @@ internal static class GeminiChatClientFactory
         // Gemini 3 models can't turn thinking off ("none" is 2.5-only), so Think=false asks for the lowest effort.
         return new ChatClientBuilder(chat)
             .Use(inner => new RateLimitChatClient(inner, time))
+            .Use(inner => new ToolCallRetryChatClient(inner))
             .ConfigureOptions(o =>
             {
                 if (!profile.Think)

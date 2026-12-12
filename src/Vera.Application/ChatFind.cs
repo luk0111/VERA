@@ -21,7 +21,10 @@ public static partial class ChatFind
             : null;
     }
 
-    [GeneratedRegex(@"^\s*find\s+(?<what>(the|a|an)\s+\S.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // "find the search button", or without "the" when it ends in a kind of element: "find promotions button".
+    [GeneratedRegex(
+        @"^\s*find\s+(?<what>(the|a|an)\s+\S.*|\S.*\b(button|link|field|tab|menu|icon|box|checkbox|dropdown|toggle|switch|label|image|logo|bar)s?)\s*[.!]?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Find();
 
     // "and send me a screenshot", "then take a screenshot of it", "and screenshot it", at the end.
