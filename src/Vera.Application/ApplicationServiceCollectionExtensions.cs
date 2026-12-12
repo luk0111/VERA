@@ -46,6 +46,7 @@ public static class ApplicationServiceCollectionExtensions
 
         // What the tester chose to send for each window; the chat asks, everything that covers or hides follows it.
         services.AddSingleton<PrivacyChoice>();
+        services.AddSingleton<PrivacyAnswers>();
 
 #if WINDOWS
         services.AddVeraSecrets();
@@ -99,7 +100,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords));
+            sp.GetService<ITextReader>(), hideWords));
         services.AddTransient(sp => new VisionPreviewService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
