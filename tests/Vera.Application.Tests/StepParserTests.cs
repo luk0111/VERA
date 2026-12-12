@@ -48,10 +48,23 @@ public sealed class StepParserTests
         StepParser.Parse("expect title bar").ShouldBe(new ExpectShownStep("title bar"));
 
     [Theory]
-    [InlineData("expect the \"Contains\" checkbox", "the \"Contains\" checkbox")]
-    [InlineData("expect \"Contains text\"", "Contains text")]
-    public void Contains_in_quotes_is_part_of_a_name(string line, string target) =>
-        StepParser.Parse(line).ShouldBe(new ExpectShownStep(target));
+    [InlineData("expect the \"Contains\" checkbox", "the \"Contains\" checkbox", false)]
+    [InlineData("expect \"Contains text\"", "Contains text", true)]
+    public void Contains_in_quotes_is_part_of_a_name(string line, string target, bool exact) =>
+        StepParser.Parse(line).ShouldBe(new ExpectShownStep(target, exact));
+
+    // Exact text in quotes is checked on the computer, without asking Gemini (#139).
+    [Theory]
+    [InlineData("expect \"Wrong password\"", "expect \"Wrong password\"")]
+    [InlineData("expect no \"Wrong password\"", "expect no \"Wrong password\"")]
+    public void Exact_text_in_quotes_is_remembered_and_saved_with_its_quotes(string line, string saved)
+    {
+        var step = StepParser.Parse(line);
+
+        (step switch { ExpectShownStep shown => shown.Exact, ExpectGoneStep gone => gone.Exact, _ => false }).ShouldBeTrue();
+        step!.ToString().ShouldBe(saved);
+        StepParser.Parse(saved).ShouldBe(step);
+    }
 
     [Fact]
     public void Commands_and_into_ignore_case() =>
@@ -132,7 +145,7 @@ public sealed class StepParserTests
     {
         var step = StepParser.Parse("expect \"No results\"");
 
-        step.ShouldBe(new ExpectShownStep("No results"));
+        step.ShouldBe(new ExpectShownStep("No results", Exact: true));
         StepParser.Parse(step!.ToString()!).ShouldBe(step);
     }
 

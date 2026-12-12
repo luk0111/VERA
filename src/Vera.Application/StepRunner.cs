@@ -339,13 +339,20 @@ public sealed class StepRunner(
                         throw new StepNotDoneException(problem);
                     }
 
+                    if (shown.Exact)
+                    {
+                        return await ExactTextShownAsync(shown.Target).ConfigureAwait(false);
+                    }
+
                     var (seen, notSeen) = await WaitForAsync(shown.Target, _ => true, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     return seen is null
                         ? (StepOutcome.CheckFailed, notSeen)
                         : (StepOutcome.Done, $"{ElementFinder.Describe(seen)} is shown");
 
                 case ExpectGoneStep gone:
-                    return await IsGoneAsync(gone.Target).ConfigureAwait(false);
+                    return gone.Exact
+                        ? await ExactTextGoneAsync(gone.Target).ConfigureAwait(false)
+                        : await IsGoneAsync(gone.Target).ConfigureAwait(false);
 
                 case ExpectContainsStep contains:
                     // Text that can't be read won't become readable by waiting.
@@ -455,6 +462,43 @@ public sealed class StepRunner(
         }
 
         // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed.
+        // Exact text is looked for in what VERA read and in the elements' names and values, on the computer: nothing is sent,
+        // and it still works for text the model never sees (#139).
+        private async Task<(StepOutcome, string)> ExactTextShownAsync(string text)
+        {
+            do
+            {
+                if (ExactText.IsOn(_screen!, text))
+                {
+                    return (StepOutcome.Done, $"{StepCommand.Quote(text)} is shown");
+                }
+            }
+            while (await ReadAgainAsync().ConfigureAwait(false));
+
+            return (StepOutcome.CheckFailed, $"I can't find {StepCommand.Quote(text)} on this screen.");
+        }
+
+        private async Task<(StepOutcome, string)> ExactTextGoneAsync(string text)
+        {
+            // On a page that is still opening, nothing is there yet: that isn't gone.
+            await SettleAsync().ConfigureAwait(false);
+            do
+            {
+                if (_screen!.Elements.Count <= 1)
+                {
+                    throw new StepNotDoneException(ElementFinder.NoElementsReason);
+                }
+
+                if (!ExactText.IsOn(_screen, text))
+                {
+                    return (StepOutcome.Done, $"VERA sees no {StepCommand.Quote(text)} on this screen");
+                }
+            }
+            while (await ReadAgainAsync().ConfigureAwait(false));
+
+            return (StepOutcome.CheckFailed, $"{StepCommand.Quote(text)} is still shown.");
+        }
+
         private async Task<(StepOutcome, string)> IsGoneAsync(string description)
         {
             // On a page that is still opening, nothing is there yet: that isn't gone.

@@ -238,7 +238,8 @@ public static partial class StepParser
         var gone = NoWord().Match(rest);
         if (gone.Success)
         {
-            return new ExpectGoneStep(Describe(rest[gone.Length..]) ?? throw new FormatException("Say what should be gone, e.g. expect no delete button."));
+            var what = rest[gone.Length..];
+            return new ExpectGoneStep(Describe(what) ?? throw new FormatException("Say what should be gone, e.g. expect no delete button."), IsQuoted(what));
         }
 
         // "contains" with text that isn't quoted, or nothing after it. In quotes it's part of a name: the "Contains" checkbox.
@@ -247,7 +248,14 @@ public static partial class StepParser
             throw new FormatException($"Put the text in quotes, e.g. {ContainsExample}.");
         }
 
-        return new ExpectShownStep(Describe(rest) ?? throw new FormatException("Say what should be on the screen, e.g. expect the results list."));
+        return new ExpectShownStep(Describe(rest) ?? throw new FormatException("Say what should be on the screen, e.g. expect the results list."), IsQuoted(rest));
+    }
+
+    // The whole description is in quotes: exact text, checked without the model.
+    private static bool IsQuoted(string text)
+    {
+        var description = text.Trim();
+        return description.StartsWith('"') && ReadQuoted(description, 0) is var (value, end) && end == description.Length && value.Trim().Length > 0;
     }
 
     // The element description, trimmed; a description in quotes loses them. Null when empty.

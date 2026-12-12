@@ -977,6 +977,40 @@ public sealed class StepRunnerTests : IDisposable
         await ModelWasAsked(2);
     }
 
+    // Exact text in quotes is checked on the computer: no Gemini call, and it works on text Gemini never sees, like an email (#139).
+    [Theory]
+    [InlineData("expect \"wrong password\"", StepOutcome.Done, "\"wrong password\" is shown")]
+    [InlineData("expect \"Results for cats\"", StepOutcome.Done, "\"Results for cats\" is shown")]
+    [InlineData("expect \"ana@example.com\"", StepOutcome.Done, "\"ana@example.com\" is shown")]
+    [InlineData("expect \"Welcome back\"", StepOutcome.CheckFailed, "I can't find \"Welcome back\" on this screen.")]
+    [InlineData("expect no \"Welcome back\"", StepOutcome.Done, "VERA sees no \"Welcome back\" on this screen")]
+    [InlineData("expect no \"Results for cats\"", StepOutcome.CheckFailed, "\"Results for cats\" is still shown.")]
+    public async Task Exact_text_is_checked_without_asking_Gemini(string line, StepOutcome outcome, string message)
+    {
+        ScreenHasText("Wrong password. Signed in as ana@example.com");
+
+        var result = await RunAsync(line);
+
+        result.Steps[0].Outcome.ShouldBe(outcome);
+        result.Steps[0].Message.ShouldBe(message);
+        await ModelWasAsked(0);
+    }
+
+    [Fact]
+    public async Task Exact_text_that_shows_up_while_waiting_is_found()
+    {
+        var shown = false;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? [new ScreenText("Saved", new ScreenRect(10, 250, 100, 16), 0.9)] : (IReadOnlyList<ScreenText>)[]);
+
+        var waiting = NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect \"Saved\""), null, null, null, Ct);
+        await Task.Delay(200, Ct);
+        shown = true;
+
+        (await waiting).Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+    }
+
     [Fact]
     public async Task Text_VERA_read_is_not_clicked()
     {
