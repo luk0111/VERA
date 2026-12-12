@@ -64,7 +64,8 @@ public sealed class StepRunner(
         CancellationToken ct,
         nint window = 0,
         bool proposedByVera = false,
-        string? appName = null)
+        string? appName = null,
+        ReplaySource? replay = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -98,7 +99,8 @@ public sealed class StepRunner(
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, ct);
+                    var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -146,12 +148,12 @@ public sealed class StepRunner(
             _ => Verdict.Passed,
         };
         var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
-        Record(runResult, steps, appName ?? windowTitle, windowTitle, started);
+        Record(runResult, steps, appName ?? windowTitle, windowTitle, started, replay?.Name, proposedByVera);
         return runResult;
     }
 
     // run.json next to the screenshots, so the run can be replayed without the AI (#36). A run that can't be saved still reports its result.
-    private static void Record(StepRunResult result, IReadOnlyList<StepCommand> steps, string app, string windowTitle, DateTimeOffset started)
+    private static void Record(StepRunResult result, IReadOnlyList<StepCommand> steps, string app, string windowTitle, DateTimeOffset started, string? replayOf, bool proposedByVera)
     {
         var done = result.Steps.ToDictionary(s => s.Number);
         var record = new RunRecord(
@@ -161,7 +163,9 @@ public sealed class StepRunner(
             result.Verdict.ToString(),
             [.. steps.Select((step, i) => done.TryGetValue(i + 1, out var r)
                 ? new StepRecord(r.Number, step.ToString(), r.Outcome.ToString(), r.Message, [.. (r.Found ?? []).Select(Recorded)], r.ScreenshotPath is { } path ? Path.GetFileName(path) : null)
-                : new StepRecord(i + 1, step.ToString(), null, null, [], null))]);
+                : new StepRecord(i + 1, step.ToString(), null, null, [], null))],
+            replayOf,
+            proposedByVera);
         try
         {
             RunRecordFile.Save(result.Folder, record);
@@ -185,7 +189,8 @@ public sealed class StepRunner(
     // One step: read, find with the model, act or check, save the screenshot.
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
-        Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity, CancellationToken ct)
+        Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
+        IReadOnlyList<FoundRecord>? recorded, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -713,9 +718,26 @@ public sealed class StepRunner(
 
         // Every question to the model about an element goes through here, so the run records what it picked (#36).
         // Asked again for the same thing, e.g. after the window changed, the latest answer counts.
+        // In a replay (recorded isn't null), the element the first run used is found again without the model; only a check with nothing recorded asks it.
         private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care)
         {
-            var (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
+            UiElement? element;
+            string reason;
+            if (recorded?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+            {
+                var known = ReplaySource.Element(used);
+                element = ElementFinder.Same(screen.Elements, known);
+                reason = element is null ? $"The {ElementFinder.Describe(known)} the first run used isn't there." : "The element the first run used.";
+            }
+            else if (recorded is not null && step is not (ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep))
+            {
+                throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
+            }
+            else
+            {
+                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
+            }
+
             _found.RemoveAll(f => f.Description == description);
             _found.Add(new ElementLookup(description, element, reason));
             return (element, reason);
@@ -763,6 +785,9 @@ public sealed class StepRunner(
             return path;
         }
     }
+
+    /// <summary>Where runs are saved, one folder each.</summary>
+    public string OutputDirectory => outputDirectory;
 
     private ILlmClient Llm => llm;
 

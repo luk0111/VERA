@@ -735,10 +735,12 @@ internal static class StepsScreen
 
     /// <returns>How it went; null when the run couldn't start.</returns>
     /// <param name="proposed">The AI proposed the steps and the tester didn't change them: VERA won't do what <see cref="RiskRules.NeverDo"/> lists.</param>
-    public static async Task<StepRunResult?> RunAsync(AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false)
+    /// <param name="replay">A saved run to play again without the AI; null for a run with it.</param>
+    public static async Task<StepRunResult?> RunAsync(
+        AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, ReplaySource? replay = null)
     {
-        AnsiConsole.MarkupLine($"[grey]Running {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
-        if (settings.IsLocalModel)
+        AnsiConsole.MarkupLine($"[grey]{(replay is null ? "Running" : "Replaying")} {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
+        if (settings.IsLocalModel && replay is null)
         {
             AnsiConsole.MarkupLine("[grey]With a local model, finding each element can take a few minutes.[/]");
         }
@@ -766,7 +768,7 @@ internal static class StepsScreen
         StepRunResult result;
         try
         {
-            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed, appName: app.Name);
+            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed, appName: app.Name, replay: replay);
         }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is shown on screen; the screen itself must stay open.
         catch (Exception e)

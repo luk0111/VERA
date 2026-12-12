@@ -8,13 +8,15 @@ namespace Vera.Replay;
 /// <param name="Verdict">Passed, Failed or Inconclusive.</param>
 /// <param name="ReplayOf">The folder name of the run this one replayed; null for a run with the AI.</param>
 /// <param name="Steps">Every step of the run, also those it never reached (their <see cref="StepRecord.Outcome"/> is null).</param>
+/// <param name="ProposedByVera">The AI proposed the steps: VERA's never-do rules apply, in replays too.</param>
 public sealed record RunRecord(
     string App,
     string WindowTitle,
     DateTimeOffset Started,
     string Verdict,
     IReadOnlyList<StepRecord> Steps,
-    string? ReplayOf = null);
+    string? ReplayOf = null,
+    bool ProposedByVera = false);
 
 /// <param name="Step">The step as written, e.g. <c>click the search button</c>.</param>
 /// <param name="Outcome">Done, CheckFailed or NotDone; null when the run stopped before it.</param>

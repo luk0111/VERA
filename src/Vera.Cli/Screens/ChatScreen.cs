@@ -24,6 +24,7 @@ internal static class ChatScreen
     private const string ElementsCommand = "/elements";
     private const string TextCommand = "/text";
     private const string StepsCommand = "/steps";
+    private const string ReplayCommand = "/replay";
     private const string FindCommand = "/find";
     private const string PreviewCommand = "/preview";
 
@@ -56,7 +57,7 @@ internal static class ChatScreen
         Ui.Title(Title);
         AnsiConsole.Write(SessionPanel(settings, app, session));
         AnsiConsole.MarkupLine(
-            $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps.[/]");
+            $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps, [teal]{ReplayCommand}[/] plays a saved run again without the AI.[/]");
         AnsiConsole.MarkupLine(
             $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
         AnsiConsole.MarkupLine($"[grey]Attach a text or PDF file: [teal]{Markup.Escape(FileCommand.Usage)}[/][/]");
@@ -128,6 +129,13 @@ internal static class ChatScreen
 
                 // Finding there can click or type too.
                 acted = true;
+                ShowSessionAgain(settings, app, session);
+                continue;
+            }
+
+            if (Is(message, ReplayCommand))
+            {
+                await ReplayScreen.ShowAsync(settings, app, runner, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; });
                 ShowSessionAgain(settings, app, session);
                 continue;
             }
