@@ -111,6 +111,10 @@ internal static class StepsScreen
                 if (await RunAsync(settings, app, runner, chain.Steps, proposed: !chain.Own) is { } result)
                 {
                     ran([.. chain.Steps], result);
+                    if (result.Verdict == Verdict.Failed)
+                    {
+                        await ReplayScreen.OfferAsync(settings, app, runner, result, ran);
+                    }
                 }
 
                 next = AfterRun(store, opened, chain);

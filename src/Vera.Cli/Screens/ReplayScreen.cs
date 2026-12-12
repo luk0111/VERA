@@ -12,11 +12,8 @@ namespace Vera.Cli.Screens;
 /// </summary>
 internal static class ReplayScreen
 {
-    private enum After
-    {
-        Again,
-        Back,
-    }
+    // Replays offered after a failed run: enough to tell flaky from reproducible without keeping the tester long.
+    private const int MostOffered = 3;
 
     /// <summary>Lets the tester pick one of the app's saved runs and replay it, as often as they like.</summary>
     /// <param name="ran">Told about every replay, with the steps it played.</param>
@@ -38,48 +35,63 @@ internal static class ReplayScreen
                 .PageSize(12)
                 .AddChoices([.. Enumerable.Range(0, runs.Count), -1])
                 .UseConverter(i => i < 0 ? "Back" : Markup.Escape(Label(runs[i]))));
-        if (picked < 0)
+        if (picked >= 0)
         {
+            await RepeatAsync(settings, app, runner, runs[picked], ran, "Put the app back where that run started, then choose Replay.", int.MaxValue);
+        }
+    }
+
+    /// <summary>After a failed run: offers to replay it without the AI, up to 3 times, to see if the failure repeats.</summary>
+    public static async Task OfferAsync(AppSettings settings, RunningApp app, StepRunner runner, StepRunResult failed, Action<IReadOnlyList<StepCommand>, StepRunResult> ran)
+    {
+        ReplaySource run;
+        try
+        {
+            run = ReplaySource.Load(failed.Folder);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or FormatException)
+        {
+            // The run couldn't be saved: there is nothing to replay.
             return;
         }
 
-        do
+        await RepeatAsync(settings, app, runner, run, ran, "Replay without the AI to see if the failure repeats? Put the app back where the run started first.", MostOffered);
+    }
+
+    // Each replay needs the tester to put the app back first, so VERA asks before every one; the verdict so far follows each.
+    private static async Task RepeatAsync(
+        AppSettings settings, RunningApp app, StepRunner runner, ReplaySource run, Action<IReadOnlyList<StepCommand>, StepRunResult> ran, string firstQuestion, int most)
+    {
+        List<StepRunResult> replays = [];
+        while (replays.Count < most && Ready(replays.Count == 0 ? firstQuestion : "Replay it again? Put the app back where the run started first."))
         {
-            if (await ReplayAsync(settings, app, runner, runs[picked]) is { } result)
+            AnsiConsole.MarkupLine($"[grey]Replaying the run of {Markup.Escape(When(run))} without the AI: each action goes to the element that run used.[/]");
+            if (run.Steps.Count < run.Record.Steps.Count)
             {
-                ran(runs[picked].Steps, result);
+                AnsiConsole.MarkupLine($"[grey]It stops after step {run.Steps.Count}, where that run ended.[/]");
+            }
+
+            if (await StepsScreen.RunAsync(settings, app, runner, run.Steps, proposed: run.Record.ProposedByVera, replay: run) is not { } result)
+            {
+                return;
+            }
+
+            ran(run.Steps, result);
+            replays.Add(result);
+            if (ReplayVerdict.Of(run.Record, replays) is { } verdict)
+            {
+                AnsiConsole.MarkupLine($"[bold]{Markup.Escape(verdict)}[/]");
+                AnsiConsole.WriteLine();
             }
         }
-        while (Next() == After.Again);
     }
 
-    /// <summary>Asks the tester to put the app back, then replays <paramref name="run"/>.</summary>
-    /// <returns>How the replay went; null when the tester went back or it couldn't start.</returns>
-    public static async Task<StepRunResult?> ReplayAsync(AppSettings settings, RunningApp app, StepRunner runner, ReplaySource run)
-    {
-        AnsiConsole.MarkupLine($"[grey]Replaying the run of {Markup.Escape(When(run))} without the AI: each action goes to the element that run used.[/]");
-        if (run.Steps.Count < run.Record.Steps.Count)
-        {
-            AnsiConsole.MarkupLine($"[grey]It stops after step {run.Steps.Count}, where that run ended.[/]");
-        }
-
-        var ready = AnsiConsole.Prompt(
-            new SelectionPrompt<bool>()
-                .Title("Put the app back where that run started, then choose Replay.")
-                .HighlightStyle(Ui.Highlight)
-                .AddChoices(true, false)
-                .UseConverter(r => r ? "Replay" : "Back"));
-        return ready
-            ? await StepsScreen.RunAsync(settings, app, runner, run.Steps, proposed: run.Record.ProposedByVera, replay: run)
-            : null;
-    }
-
-    private static After Next() => AnsiConsole.Prompt(
-        new SelectionPrompt<After>()
-            .Title("What next?")
+    private static bool Ready(string question) => AnsiConsole.Prompt(
+        new SelectionPrompt<bool>()
+            .Title(Markup.Escape(question))
             .HighlightStyle(Ui.Highlight)
-            .AddChoices(After.Again, After.Back)
-            .UseConverter(a => a == After.Again ? "Replay it again" : "Back"));
+            .AddChoices(true, false)
+            .UseConverter(r => r ? "Replay" : "No, go on"));
 
     // e.g. 12 Dec 10:15  Failed  3 steps: click the search button, ...
     private static string Label(ReplaySource run)
