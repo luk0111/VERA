@@ -12,12 +12,16 @@ public static class DesktopAdapterServiceCollectionExtensions
     /// Registers a <see cref="Func{IAppAdapter}"/> that makes a new <see cref="DesktopAdapter"/> each time. Needs an <see cref="IScreen"/> registered (<c>AddVeraInput</c> does it).
     /// The caller disposes each adapter; the container never holds one, since it can't dispose an only-async-disposable service when disposed synchronously.
     /// </summary>
-    public static IServiceCollection AddVeraDesktopAdapter(this IServiceCollection services) =>
-        services.AddSingleton<Func<IAppAdapter>>(sp =>
+    public static IServiceCollection AddVeraDesktopAdapter(this IServiceCollection services)
+    {
+        // Reads the text in screenshots on this PC.
+        services.AddSingleton<ITextReader, WindowsTextReader>();
+        return services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
             return () => new DesktopAdapter(screen);
         });
+    }
 
     /// <summary>
     /// Registers a <see cref="Func{IElementDetector, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector and reuse threshold,
