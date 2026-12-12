@@ -70,7 +70,7 @@ public static partial class ScreenPrivacy
         // Never the window itself, nor an area as big as a panel: that would black out the picture. The lines inside it are covered one by one.
         var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
         var elements = screen.Elements
-            .Where(e => e.Id >= 1 && (IsLoginOrPassword(e) || (!IsBig(e.Bounds, window) && (Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
+            .Where(e => e.Id >= 1 && (IsPassword(e) || (!IsBig(e.Bounds, window) && (IsTypedLogin(e) || Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
             .Select(e => e.Bounds);
 
         // Text read but not listed, e.g. in a window about a password.
@@ -78,9 +78,11 @@ public static partial class ScreenPrivacy
         return [.. elements.Concat(lines).Distinct()];
     }
 
-    // A password field, whatever is in it; a login field once something is typed in it.
-    private static bool IsLoginOrPassword(UiElement e) =>
-        IsField(e) && (PasswordWords.Mentions(e.Name) || (LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value)));
+    // A password field, whatever is in it.
+    private static bool IsPassword(UiElement e) => IsField(e) && PasswordWords.Mentions(e.Name);
+
+    // A login field once something is typed in it. Not a big text area named like one ("Email message"): that is checked for its size first.
+    private static bool IsTypedLogin(UiElement e) => IsField(e) && LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value);
 
     // Personal data by the text rules, or a placeholder text reading put where a login value or a code was.
     private static bool Has(string? text, IReadOnlyCollection<string> hideWords) =>

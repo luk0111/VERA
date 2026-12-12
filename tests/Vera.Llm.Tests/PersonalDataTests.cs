@@ -222,6 +222,8 @@ public sealed class PersonalDataTests
     [InlineData("IBAN: RO49AAAA1B31007593840000", "IBAN: [IBAN]")]
     [InlineData("DE89 3704 0044 0532 0130 00 (Commerzbank)", "[IBAN] (Commerzbank)")]
     [InlineData("GB29NWBK60161331926819", "[IBAN]")]
+    [InlineData("IBAN RO49 AAAA 1B31 0075 9384 0000, BIC BTRLRO22", "IBAN [IBAN], BIC BTRLRO22")]
+    [InlineData("Cont: RO49AAAA1B31007593840000 (lei)", "Cont: [IBAN] (lei)")]
     public void Bank_account_numbers_are_hidden(string text, string hidden) =>
         PersonalData.Hide(text, []).ShouldBe(hidden);
 
@@ -230,6 +232,8 @@ public sealed class PersonalDataTests
     [InlineData("Order AB12 shipped")]
     [InlineData("Version RC12 BETA build")]
     [InlineData("Model XC90 2026")]
+    [InlineData("Build RC12 BETA TEST")]
+    [InlineData("Release v2 on 12 Dec 2026")]
     public void Things_that_only_look_like_an_IBAN_stay(string text) =>
         PersonalData.Hide(text, []).ShouldBe(text);
 }

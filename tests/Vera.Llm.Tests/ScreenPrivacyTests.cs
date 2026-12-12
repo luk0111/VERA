@@ -222,6 +222,41 @@ public sealed class ScreenPrivacyTests
         IsBlack(sent, Password).ShouldBeTrue();
     }
 
+    // A message box named like a login field ("Email message") isn't a login field: blacking it out whole would hide the page.
+    // Lines in it with personal data are still covered one by one.
+    [Fact]
+    public void A_big_text_area_is_not_covered_whole_for_a_login_like_name()
+    {
+        var body = new UiElement(5, "Edit", "Email message", new ScreenRect(100, 130, 400, 270), true, "body", "Hi team, the release is on Friday.");
+
+        using var picture = Covered(Screen(Window, body));
+
+        IsBlack(picture, body).ShouldBeFalse();
+    }
+
+    // Windows at 150%: the picture has 1.5 pixels per screen pixel.
+    [Fact]
+    public void The_box_lands_on_the_field_at_150_percent()
+    {
+        using var picture = Covered(Screen(Window, Password) with { ScreenshotPng = SetOfMarksTests.WhitePng(600, 450) });
+
+        picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (165 - 100))).ShouldBe(SKColors.Black);
+        picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (215 - 100))).ShouldBe(SKColors.White);
+    }
+
+    // A hide word is a whole word: "Ana" is hidden, "Banana" isn't.
+    [Fact]
+    public void A_hide_word_inside_another_word_is_not_covered()
+    {
+        var fruit = TextLine(5, "Banana bread", 150, 250);
+        var name = TextLine(6, "Signed in as Ana", 150, 300);
+
+        using var picture = Covered(Screen(Window, fruit, name), hideWords: ["Ana"]);
+
+        IsBlack(picture, fruit).ShouldBeFalse();
+        IsBlack(picture, name).ShouldBeTrue();
+    }
+
     private static byte[] Sent(RecordingChatClient chat) => chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray();
 
     private static ScreenState Screen(params UiElement[] elements) => new(elements[0].Name, elements, SetOfMarksTests.WhitePng(400, 300), []);
