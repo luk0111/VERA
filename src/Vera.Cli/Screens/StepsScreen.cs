@@ -766,7 +766,7 @@ internal static class StepsScreen
         StepRunResult result;
         try
         {
-            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed);
+            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed, appName: app.Name);
         }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is shown on screen; the screen itself must stay open.
         catch (Exception e)

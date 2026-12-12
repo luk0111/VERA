@@ -4,6 +4,7 @@ using System.Globalization;
 using Vera.Core;
 using Vera.Input;
 using Vera.Llm;
+using Vera.Replay;
 using Vera.Reporting;
 
 namespace Vera.Application;
@@ -62,9 +63,11 @@ public sealed class StepRunner(
         IProgress<StepActivity>? activity,
         CancellationToken ct,
         nint window = 0,
-        bool proposedByVera = false)
+        bool proposedByVera = false,
+        string? appName = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
+        var started = DateTimeOffset.Now;
         var folder = Path.GetFullPath(Path.Combine(outputDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
         var results = new List<StepResult>();
@@ -142,8 +145,37 @@ public sealed class StepRunner(
             StepOutcome.NotDone => Verdict.Inconclusive,
             _ => Verdict.Passed,
         };
-        return new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
+        var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
+        Record(runResult, steps, appName ?? windowTitle, windowTitle, started);
+        return runResult;
     }
+
+    // run.json next to the screenshots, so the run can be replayed without the AI (#36). A run that can't be saved still reports its result.
+    private static void Record(StepRunResult result, IReadOnlyList<StepCommand> steps, string app, string windowTitle, DateTimeOffset started)
+    {
+        var done = result.Steps.ToDictionary(s => s.Number);
+        var record = new RunRecord(
+            app,
+            windowTitle,
+            started,
+            result.Verdict.ToString(),
+            [.. steps.Select((step, i) => done.TryGetValue(i + 1, out var r)
+                ? new StepRecord(r.Number, step.ToString(), r.Outcome.ToString(), r.Message, [.. (r.Found ?? []).Select(Recorded)], r.ScreenshotPath is { } path ? Path.GetFileName(path) : null)
+                : new StepRecord(i + 1, step.ToString(), null, null, [], null))]);
+        try
+        {
+            RunRecordFile.Save(result.Folder, record);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nothing to replay later; the run itself went as reported.
+        }
+    }
+
+    private static FoundRecord Recorded(ElementLookup found) => new(
+        found.Description,
+        found.Element is { } e ? new ElementRecord(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height) : null,
+        found.Reason);
 
     private Task PauseAsync(CancellationToken ct) => pause > TimeSpan.Zero ? Task.Delay(pause, ct) : Task.CompletedTask;
 
@@ -158,6 +190,7 @@ public sealed class StepRunner(
         private StepCommand Step => step;
 
         private readonly Stopwatch _clock = new();
+        private readonly List<ElementLookup> _found = [];
         private ScreenState? _screen;
         private UiElement? _element;
 
@@ -194,7 +227,7 @@ public sealed class StepRunner(
             }
 
             var screenshot = await SaveAsync().ConfigureAwait(false);
-            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed);
+            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found]);
         }
 
         private void Tell(StepPhase phase) => activity?.Report(new StepActivity(number, step, phase));
@@ -516,7 +549,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (_element, _) = await ElementFinder.FindAsync(runner.Llm, _screen, target, description, ct, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
+                    (_element, _) = await AskAsync(_screen, description, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
                     if (_element is null)
                     {
                         return (StepOutcome.Done, $"VERA sees no {description} on this screen");
@@ -552,7 +585,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (_element, reason) = await ElementFinder.FindAsync(runner.Llm, before, target, until.Target, ct, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
+                    (_element, reason) = await AskAsync(before, until.Target, ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     if (_element is not null)
                     {
                         var times = scrolls == 0 ? "without scrolling" : $"after scrolling {direction} {Times(scrolls)}";
@@ -630,7 +663,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (element, reason) = await ElementFinder.FindAsync(runner.Llm, _screen, target, description, ct, care).ConfigureAwait(false);
+                    (element, reason) = await AskAsync(_screen, description, care).ConfigureAwait(false);
                 }
 
                 if (element is not null && ready(element))
@@ -677,6 +710,16 @@ public sealed class StepRunner(
         private static UiElement NotText(UiElement element) => TextLines.Is(element)
             ? throw new StepNotDoneException(ScreenTextReading.CantActOn(element))
             : element;
+
+        // Every question to the model about an element goes through here, so the run records what it picked (#36).
+        // Asked again for the same thing, e.g. after the window changed, the latest answer counts.
+        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care)
+        {
+            var (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
+            _found.RemoveAll(f => f.Description == description);
+            _found.Add(new ElementLookup(description, element, reason));
+            return (element, reason);
+        }
 
         // The element to click or type into: found, and enabled.
         private async Task<UiElement> UsableAsync(string description)
