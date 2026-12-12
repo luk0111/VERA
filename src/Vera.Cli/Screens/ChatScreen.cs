@@ -599,7 +599,7 @@ internal static class ChatScreen
             grid.AddRow(
                 "[grey]Privacy[/]",
                 $"[teal]Emails, phone and card numbers, codes, login fields and your hide list are hidden from {Markup.Escape(session.ProviderLabel)}.[/] "
-                + "[yellow]Screenshots are sent as they are.[/]");
+                + "[teal]On screenshots, private things are covered with black boxes.[/]");
         }
 
         return new Panel(grid)

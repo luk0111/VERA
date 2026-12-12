@@ -4,6 +4,10 @@ public sealed class ChatFindTests
 {
     [Theory]
     [InlineData("find the search button", "the search button")]
+    [InlineData("find the promotions button and send me a screenshot", "the promotions button")]
+    [InlineData("find the cart and show me a screenshot of it", "the cart")]
+    [InlineData("Find the login link, then take a screenshot.", "the login link")]
+    [InlineData("find the menu and screenshot it", "the menu")]
     [InlineData("Find the cat.", "the cat")]
     [InlineData("find a \"Save\" button", "a \"Save\" button")]
     [InlineData("find the text field", "the text field")]

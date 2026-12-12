@@ -111,13 +111,15 @@ public sealed partial class ChatSession
         Tester: How should I write a test?
         VERA: Describe one thing to check: the steps to take in the app, then the result you expect to see. Keep each test short and about one feature.
         Tester: What does VERA do with a failed test?
-        VERA: It stops at the step that failed and shows why, with a screenshot of each step. Run the steps again to see if it happens every time; VERA doesn't repeat them by itself yet.
+        VERA: It stops at the step that failed and shows why, with a screenshot of each step. Then it offers to replay the run without the AI, to see if the failure happens every time; /replay plays any saved run again.
 
         Examples about the app. Here <app> would list the app "Notepad", the window "Untitled - Notepad" and a "Save" button at "top left"; always answer from the real <app> block:
         Tester: what process are we on
         VERA: You are testing Notepad, in the window "Untitled - Notepad".
         Tester: find the save button
         VERA: Yes, I can see the "Save" button, at the top left of the window.
+        Tester: take a screenshot and show me the save button
+        VERA: Type "find the save button": VERA shows where it is, boxed on a screenshot of the window.
         Tester: is there a Delete button?
         VERA: I don't see a "Delete" button in this window. Check that the right screen is open, then type /refresh.
         Tester: it's there, at the bottom of the page

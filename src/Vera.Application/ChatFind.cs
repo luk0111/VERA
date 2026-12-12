@@ -12,6 +12,9 @@ public static partial class ChatFind
     public static string? Asked(string message)
     {
         ArgumentNullException.ThrowIfNull(message);
+
+        // Find already saves and opens a screenshot with the element boxed: "and send me a screenshot" asks for nothing more.
+        message = Screenshot().Replace(message, "");
         var find = Find().Match(message);
         return find.Success && !More().IsMatch(message) && !NotAnElement().IsMatch(message)
             ? find.Groups["what"].Value.Trim().TrimEnd('.', '!').Trim('"').Trim()
@@ -20,6 +23,12 @@ public static partial class ChatFind
 
     [GeneratedRegex(@"^\s*find\s+(?<what>(the|a|an)\s+\S.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Find();
+
+    // "and send me a screenshot", "then take a screenshot of it", "and screenshot it", at the end.
+    [GeneratedRegex(
+        @"\s*(,\s*)?\b(and|then)\s+(then\s+)?(please\s+)?((send|show|give|take|save|make|get)(\s+me)?\s+(a|the)\s+(screenshot|screen\s+shot|picture|pic|image)(\s+of\s+(it|that|this|them))?|screenshot\s+(it|that|this|them))\s*[.!]?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Screenshot();
 
     // More than showing it: something to do or check, or a condition.
     [GeneratedRegex(
