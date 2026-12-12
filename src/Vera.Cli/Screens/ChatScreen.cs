@@ -22,6 +22,7 @@ internal static class ChatScreen
     private const string ClearCommand = "/clear";
     private const string RefreshCommand = "/refresh";
     private const string ElementsCommand = "/elements";
+    private const string TextCommand = "/text";
     private const string StepsCommand = "/steps";
     private const string FindCommand = "/find";
     private const string PreviewCommand = "/preview";
@@ -57,7 +58,7 @@ internal static class ChatScreen
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps.[/]");
         AnsiConsole.MarkupLine(
-            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
+            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
         AnsiConsole.MarkupLine($"[grey]Attach a text or PDF file: [teal]{Markup.Escape(FileCommand.Usage)}[/][/]");
         AnsiConsole.WriteLine();
 
@@ -95,6 +96,13 @@ internal static class ChatScreen
             if (Is(message, ElementsCommand))
             {
                 ShowElements(session.App, session.ElementLimit);
+                AnsiConsole.WriteLine();
+                continue;
+            }
+
+            if (Is(message, TextCommand))
+            {
+                ShowText(session.App, session.HidesPersonalData);
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -161,7 +169,7 @@ internal static class ChatScreen
             if (message.StartsWith('/') && !message.Contains(' ', StringComparison.Ordinal))
             {
                 AnsiConsole.MarkupLine(
-                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{PreviewCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
+                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{TextCommand}[/], [teal]{PreviewCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -613,7 +621,8 @@ internal static class ChatScreen
         null => "[grey]not read[/]",
         { Problem: { } problem } => $"[yellow]{Markup.Escape(problem)}[/]",
         { ElementCount: 0 } => $"[yellow]No buttons or fields found. Type {RefreshCommand} to read it again.[/]",
-        _ => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements seen[/]",
+        { TextLineCount: 0 } => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements seen[/]",
+        _ => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements and {app.TextLineCount.ToString(CultureInfo.InvariantCulture)} lines of text seen[/]",
     };
 
     // Every element VERA read, so the tester can check what the model can know about. The model gets at most `limit` of them.
@@ -627,7 +636,7 @@ internal static class ChatScreen
 
         var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey)
             .AddColumn("[grey]#[/]").AddColumn("[grey]Role[/]").AddColumn("[grey]Name[/]");
-        foreach (var e in app.Elements.Where(e => e.Id > 0))
+        foreach (var e in app.Elements.Where(e => e.Id > 0 && !TextLines.Is(e)))
         {
             table.AddRow(
                 e.Id.ToString(CultureInfo.InvariantCulture),
@@ -638,6 +647,26 @@ internal static class ChatScreen
         AnsiConsole.Write(table);
         AnsiConsole.MarkupLine(
             $"[grey]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements. The model gets the named ones, up to {limit.ToString(CultureInfo.InvariantCulture)}.[/]");
+    }
+
+    // The text VERA read in the window, top to bottom, as the model gets it (after the privacy rules). Nothing is sent.
+    private static void ShowText(ChatAppContext? app, bool hidesPersonalData)
+    {
+        if (app is null || app.TextLineCount == 0)
+        {
+            AnsiConsole.MarkupLine($"[yellow]VERA has read no text in this window.[/] [grey]This computer may not read text in screenshots. Type {RefreshCommand} to read it again.[/]");
+            return;
+        }
+
+        var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey).AddColumn("[grey]Text[/]");
+        foreach (var line in app.Elements.Where(TextLines.Is))
+        {
+            table.AddRow(Markup.Escape(line.Name));
+        }
+
+        AnsiConsole.Write(table);
+        AnsiConsole.MarkupLine(
+            $"[grey]{app.TextLineCount.ToString(CultureInfo.InvariantCulture)} lines. The model gets up to {ChatSession.MaxTextLines.ToString(CultureInfo.InvariantCulture)}{(hidesPersonalData ? ", with emails, phone numbers and codes hidden" : "")}.[/]");
     }
 
     // Returns the trimmed message, or null when the tester just pressed Enter.

@@ -21,6 +21,9 @@ public sealed record ChatAppContext(
     string? ListedTitle = null,
     nint Window = 0)
 {
-    /// <summary>The elements the model can see, without the window itself.</summary>
-    public int ElementCount => Elements.Count(e => e.Id > 0);
+    /// <summary>The elements the model can see, without the window itself and the text VERA read.</summary>
+    public int ElementCount => Elements.Count(e => e.Id > 0 && !TextLines.Is(e));
+
+    /// <summary>The lines of text VERA read in the window (<see cref="TextLines"/>).</summary>
+    public int TextLineCount => Elements.Count(TextLines.Is);
 }
