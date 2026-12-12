@@ -46,6 +46,13 @@ internal sealed class ChatLlmClient(
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(history);
 
+        // Covered before the image steps, so the saved frames show exactly what was sent, and before the share is taken,
+        // so a password field past the model's share is covered too.
+        if (hideWords is not null)
+        {
+            screen = await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false);
+        }
+
         // The model's share of the elements, top to bottom; element 0 is the window. Numbers stay as the adapter gave them,
         // so the caller can still find the chosen element in the full list. Text VERA read has its own share, so a page full of buttons doesn't push it out.
         screen = screen with
@@ -53,8 +60,7 @@ internal sealed class ChatLlmClient(
             Elements = [.. screen.Elements.Where(e => !TextLines.Is(e)).Take(maxElements + 1), .. screen.Elements.Where(TextLines.Is).Take(MaxTextLines)],
         };
 
-        // Covered before the image steps, so the saved frames show exactly what was sent.
-        var image = ModelImage.Build(hideWords is null ? screen : await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false), _pipeline);
+        var image = ModelImage.Build(screen, _pipeline);
         var frame = SaveFrame(() => _frames.Write(ModelImage.ToDraft(image, FrameSources.Model, screen.WindowTitle)));
 
         ChatMessage[] messages =

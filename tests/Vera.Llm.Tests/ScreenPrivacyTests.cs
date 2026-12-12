@@ -197,6 +197,31 @@ public sealed class ScreenPrivacyTests
         await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
     }
 
+    // Text recognition boxes hug the letters: the edges of the first letter and of low letters showed past them.
+    [Fact]
+    public void A_box_reaches_a_little_past_what_it_covers()
+    {
+        var text = TextLine(5, "jane.doe@example.com", 150, 250);
+
+        using var picture = Covered(Screen(Window, text));
+
+        picture.GetPixel(150 - 100 - 2, 250 - 100 - 2).ShouldBe(SKColors.Black);
+        picture.GetPixel(150 + 200 - 100 + 1, 250 + 30 - 100 + 1).ShouldBe(SKColors.Black);
+        picture.GetPixel(150 - 100 - 6, 265 - 100).ShouldBe(SKColors.White);
+    }
+
+    // The model gets only its share of the elements, but a password field past that share is still on the picture.
+    [Fact]
+    public async Task Fields_past_the_models_share_of_elements_are_covered_too()
+    {
+        var chat = new RecordingChatClient("""{"action":"click","target":1,"reason":"r"}""");
+
+        await new ChatLlmClient(chat, maxElements: 1, hideWords: []).DecideNextActionAsync(SignInTask, Screen(Window, SignIn with { Id = 1 }, Password with { Id = 2 }), [], Ct);
+
+        using var sent = SKBitmap.Decode(Sent(chat));
+        IsBlack(sent, Password).ShouldBeTrue();
+    }
+
     private static byte[] Sent(RecordingChatClient chat) => chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray();
 
     private static ScreenState Screen(params UiElement[] elements) => new(elements[0].Name, elements, SetOfMarksTests.WhitePng(400, 300), []);

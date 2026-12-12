@@ -56,12 +56,13 @@ public sealed class VisionPreviewService(
         }
 
         // The same share and the same builder as a model call (ChatLlmClient), so the preview is what the model would get.
-        screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
+        // Covered before the share is taken, as in a model call.
         if (hideWords is not null)
         {
             screen = await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false);
         }
 
+        screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
         ModelImageResult image;
         try
         {

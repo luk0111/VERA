@@ -13,6 +13,9 @@ namespace Vera.Llm;
 /// </summary>
 public static partial class ScreenPrivacy
 {
+    // Screen pixels each box reaches past what it covers: text recognition's boxes hug the letters, and their edges showed.
+    private const int Margin = 3;
+
     /// <summary>The screen with its screenshot covered; the same screen when nothing on it is private.</summary>
     /// <param name="hideWords">The tester's own words to hide, as for <see cref="PersonalData.Hide"/>.</param>
     public static ScreenState Cover(ScreenState screen, IReadOnlyCollection<string> hideWords)
@@ -119,7 +122,8 @@ public static partial class ScreenPrivacy
         {
             foreach (var area in areas)
             {
-                canvas.DrawRect((area.X - window.X) * scaleX, (area.Y - window.Y) * scaleY, area.Width * scaleX, area.Height * scaleY, black);
+                canvas.DrawRect(
+                    (area.X - window.X - Margin) * scaleX, (area.Y - window.Y - Margin) * scaleY, (area.Width + (2 * Margin)) * scaleX, (area.Height + (2 * Margin)) * scaleY, black);
             }
         }
 
