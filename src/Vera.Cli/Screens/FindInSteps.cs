@@ -64,11 +64,12 @@ internal static class FindInSteps
 
         AnsiConsole.MarkupLine($"[grey]Saved: {Markup.Escape(result.ImagePath)}[/]");
 
-        // This copy is for the tester and never leaves the computer, so it isn't covered (#31); people took it for what the model saw.
+        // People looked here for the black boxes (#31): say that this picture is covered like the model's.
         if (!settings.IsLocalModel)
         {
-            AnsiConsole.MarkupLine("[grey]This picture stays on your computer, so nothing on it is covered. The copy the AI got has private things blacked out; it is saved in runs/vision (open it with Vision Lab).[/]");
+            AnsiConsole.MarkupLine("[grey]Private things are blacked out on this picture, as on the one the AI got.[/]");
         }
+
         Open(result.ImagePath);
         return result.Element is { } found ? await ChooseAsync(settings, app, service, result, found, what) : (null, false);
     }

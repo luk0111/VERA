@@ -23,10 +23,11 @@ namespace Vera.Application;
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
 /// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
+/// <param name="hideWords">For a model that doesn't run on this computer: the saved screenshots are covered like the model's (#31). Null covers nothing.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
-    ITextReader? textReader = null, string? memoryDirectory = null)
+    ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -829,9 +830,11 @@ public sealed class StepRunner(
                 return null;
             }
 
+            // For a model elsewhere the picture is covered like the model's (#31): the tester looks here for the black boxes.
+            var shown = runner.HideWords is null ? _screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(_screen, runner.HideWords, runner.TextReader, ct).ConfigureAwait(false)).ScreenshotPng;
             var png = _element is not null && _screen.Elements.Count > 0
-                ? ElementHighlight.DrawBox(_screen.ScreenshotPng, _screen.Elements[0].Bounds, _element.Bounds)
-                : _screen.ScreenshotPng.ToArray();
+                ? ElementHighlight.DrawBox(shown, _screen.Elements[0].Bounds, _element.Bounds)
+                : shown.ToArray();
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, $"{number:00}.png");
             await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
@@ -875,6 +878,8 @@ public sealed class StepRunner(
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
 
     private ITextReader? TextReader => textReader;
+
+    private IReadOnlyCollection<string>? HideWords => hideWords;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore

@@ -47,6 +47,23 @@ public sealed class FindElementServiceTests : IDisposable
         TextLines.Is(result.Element).ShouldBeTrue();
     }
 
+    // #31: the tester took Find's picture for what the model saw; for a model elsewhere it is covered the same way.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_saved_picture_is_covered_only_for_a_model_elsewhere(bool hosted)
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Write to ana@example.com", new ScreenRect(10, 70, 120, 14), 0.9)]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var service = new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: hosted ? [] : null);
+        var result = await service.FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(60, 77).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
     [Fact]
     public async Task Found_text_is_not_clicked()
     {

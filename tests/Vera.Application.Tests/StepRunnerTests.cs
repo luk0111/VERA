@@ -1123,6 +1123,21 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Message.ShouldBe("Unknown key \"entr\". To press something on the screen, write click entr.");
     }
 
+    // #31: the tester looks at these pictures for the black boxes; for a model elsewhere they are covered like the model's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Saved_screenshots_are_covered_only_for_a_model_elsewhere(bool hosted)
+    {
+        ScreenHasText("Write to ana@example.com");
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: hosted ? [] : null);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
+
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
     [Fact]
     public async Task Each_step_saves_a_screenshot_in_the_runs_folder()
     {
