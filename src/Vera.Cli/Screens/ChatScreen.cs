@@ -289,6 +289,10 @@ internal static class ChatScreen
                     if (await StepsScreen.RunAsync(settings, app, runner, steps, proposed: true) is { } result)
                     {
                         session.AddRun(steps, result);
+                        if (result.Verdict == Verdict.Failed)
+                        {
+                            await ReplayScreen.OfferAsync(settings, app, runner, result, session.AddRun);
+                        }
                     }
 
                     break;

@@ -119,7 +119,6 @@ public sealed class ReplayTests : IDisposable
     public async Task A_replay_saves_its_own_record_that_points_at_the_first_run()
     {
         var first = await RunAsync("click the search button");
-        await Task.Delay(1100, Ct); // Run folders are named by the second.
 
         var replay = await ReplayAsync(first);
 

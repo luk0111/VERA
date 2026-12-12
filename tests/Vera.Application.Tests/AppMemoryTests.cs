@@ -99,9 +99,49 @@ public sealed class AppMemoryTests : IDisposable
     [Fact]
     public async Task A_browser_window_without_a_site_name_is_not_remembered()
     {
-        await RunAsync("click the search button", app: "Safari", title: "");
+        ScreenShows(Window with { Name = "Safari" }, SearchBox, SearchButton);
+
+        await RunAsync("click the search button", app: "Safari", title: "Safari");
 
         Directory.Exists(Memory).ShouldBeFalse();
+    }
+
+    // The browser was picked on one page; the steps ran on another site. Memory goes by the page each element was found on.
+    [Fact]
+    public async Task In_a_browser_memory_goes_by_the_site_the_step_was_on_not_the_one_picked()
+    {
+        ScreenShows(Window with { Name = "Inbox (3) - Gmail - Opera" }, SearchBox, SearchButton);
+        await RunAsync("click the search button", app: "Opera", title: "Start - Opera");
+        ScreenShows(Window with { Name = "Cats - Shop - Opera" }, SearchBox, SearchButton);
+        _llm.ClearReceivedCalls();
+
+        await RunAsync("click the search button", app: "Opera", title: "Start - Opera");
+
+        await ModelWasAsked(1);
+        File.Exists(Path.Combine(Memory, "Opera - Gmail.json")).ShouldBeTrue();
+        File.Exists(Path.Combine(Memory, "Opera - Start.json")).ShouldBeFalse();
+    }
+
+    // After a password is typed, the app may show it in a name or the title; it must not reach the run record or a memory file.
+    [Fact]
+    public async Task A_typed_secret_reaches_neither_the_record_nor_the_memory()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("hunterSecret");
+        ModelPoints("the search box", 1);
+        ScreenShows(Window with { Name = "Start - Opera" }, SearchBox, SearchButton);
+        _adapter.When(a => a.TypeAsync(Arg.Any<ActionTarget>(), Arg.Any<string>(), Arg.Any<CancellationToken>()))
+            .Do(_ => ScreenShows(Window with { Name = "Results for hunterSecret - Opera" }, SearchBox, SearchButton with { Name = "Search hunterSecret" }));
+
+        var result = await RunAsync("type \"{{secret:pw}}\" into the search box", "click the search button", app: "Opera", title: "Start - Opera");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        (await File.ReadAllTextAsync(Path.Combine(result.Folder, RunRecordFile.Name), Ct)).ShouldNotContain("hunterSecret");
+        Directory.GetFiles(Memory).ShouldNotBeEmpty();
+        foreach (var file in Directory.GetFiles(Memory))
+        {
+            file.ShouldNotContain("hunterSecret");
+            (await File.ReadAllTextAsync(file, Ct)).ShouldNotContain("hunterSecret");
+        }
     }
 
     [Fact]

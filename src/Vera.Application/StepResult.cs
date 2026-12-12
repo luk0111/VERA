@@ -30,7 +30,8 @@ public sealed record StepResult(
 /// <param name="Element">The element it picked; null when it found none.</param>
 /// <param name="Reason">The AI's reason.</param>
 /// <param name="FromMemory">The element was remembered from an earlier run that passed (#37); the AI wasn't asked.</param>
-public sealed record ElementLookup(string Description, UiElement? Element, string Reason, bool FromMemory = false);
+/// <param name="WindowTitle">The window's title when it was looked for: in a browser, the site it is remembered for.</param>
+public sealed record ElementLookup(string Description, UiElement? Element, string Reason, bool FromMemory = false, string WindowTitle = "");
 
 /// <summary>A whole run: the steps up to the first one that wasn't done, and the verdict.</summary>
 /// <param name="Verdict"><see cref="Verdict.Passed"/> when every step was done, <see cref="Verdict.Failed"/> when a check didn't hold,

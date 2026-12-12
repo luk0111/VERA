@@ -71,8 +71,8 @@ public sealed class StepRunner(
         var started = DateTimeOffset.Now;
 
         // A replay goes by its record alone, and nothing it does is learned (#37).
-        var memory = replay is null && memoryDirectory is not null && appName is not null ? AppMemory.Open(memoryDirectory, appName, windowTitle) : null;
-        var folder = Path.GetFullPath(Path.Combine(outputDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)));
+        var memory = replay is null && memoryDirectory is not null && appName is not null ? new Memories(memoryDirectory, appName) : null;
+        var folder = NewFolder();
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
@@ -160,22 +160,36 @@ public sealed class StepRunner(
         return runResult;
     }
 
-    // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
-    private static void Learn(AppMemory memory, IReadOnlyList<StepResult> results)
+    // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
+    private string NewFolder()
     {
-        var learned = false;
+        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var folder = Path.GetFullPath(Path.Combine(outputDirectory, name));
+        for (var n = 2; Directory.Exists(folder); n++)
+        {
+            folder = Path.GetFullPath(Path.Combine(outputDirectory, $"{name}-{n}"));
+        }
+
+        Directory.CreateDirectory(folder);
+        return folder;
+    }
+
+    // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
+    private static void Learn(Memories memories, IReadOnlyList<StepResult> results)
+    {
+        var learned = new HashSet<AppMemory>();
         foreach (var found in results.SelectMany(r => r.Found ?? []))
         {
-            if (found.Element is { } element && !TextLines.Is(element))
+            if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
             {
                 memory.Remember(found.Description, Recorded(element));
-                learned = true;
+                learned.Add(memory);
             }
         }
 
         try
         {
-            if (learned)
+            foreach (var memory in learned)
             {
                 memory.Save();
             }
@@ -223,7 +237,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, AppMemory? memory, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -767,7 +781,7 @@ public sealed class StepRunner(
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
-            else if (memory?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
             {
                 // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
@@ -778,7 +792,7 @@ public sealed class StepRunner(
             }
 
             _found.RemoveAll(f => f.Description == description);
-            _found.Add(new ElementLookup(description, element, reason, fromMemory));
+            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
             return (element, reason);
         }
 
@@ -822,6 +836,28 @@ public sealed class StepRunner(
             var path = Path.Combine(folder, $"{number:00}.png");
             await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
             return path;
+        }
+    }
+
+    // What a run remembers, by the window's title when each element is looked for: in a browser every site has its own memory,
+    // whichever page the tester picked the browser on (#37). Titles that come to the same memory ("Inbox (3)", "Inbox (4)") share one.
+    private sealed class Memories(string directory, string app)
+    {
+        private readonly Dictionary<string, AppMemory> _open = new(StringComparer.Ordinal);
+
+        public AppMemory? For(string windowTitle)
+        {
+            if (AppMemory.Key(app, windowTitle) is not { } key)
+            {
+                return null;
+            }
+
+            if (!_open.TryGetValue(key, out var memory))
+            {
+                _open[key] = memory = AppMemory.Open(directory, app, windowTitle)!;
+            }
+
+            return memory;
         }
     }
 

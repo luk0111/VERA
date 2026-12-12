@@ -78,6 +78,20 @@ public sealed class RunRecordTests : IDisposable
         RunRecordFile.Load(result.Folder).Steps[0].Step.ShouldBe("type \"{{secret:pw}}\" into the search box");
     }
 
+    // Folders are named by the second: runs close together, like a replay right after its run, must not share one.
+    [Fact]
+    public async Task Runs_started_in_the_same_second_get_their_own_folders()
+    {
+        var folders = new List<string>();
+        for (var i = 0; i < 4; i++)
+        {
+            folders.Add((await RunAsync("click the search button")).Folder);
+        }
+
+        folders.Distinct().Count().ShouldBe(4);
+        folders.ShouldAllBe(f => File.Exists(Path.Combine(f, RunRecordFile.Name)));
+    }
+
     [Fact]
     public void A_record_reads_back_as_it_was_saved()
     {
