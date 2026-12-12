@@ -215,4 +215,21 @@ public sealed class PersonalDataTests
         var end = message.IndexOf($"</{tag}>", StringComparison.Ordinal);
         return JsonDocument.Parse(message[start..end]).RootElement;
     }
+
+    // #143: bank account numbers have letters in them, so the card number rule never caught them.
+    [Theory]
+    [InlineData("Pay to RO49 AAAA 1B31 0075 9384 0000.", "Pay to [IBAN].")]
+    [InlineData("IBAN: RO49AAAA1B31007593840000", "IBAN: [IBAN]")]
+    [InlineData("DE89 3704 0044 0532 0130 00 (Commerzbank)", "[IBAN] (Commerzbank)")]
+    [InlineData("GB29NWBK60161331926819", "[IBAN]")]
+    public void Bank_account_numbers_are_hidden(string text, string hidden) =>
+        PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // Codes of letters and digits that only look a bit like one stay.
+    [Theory]
+    [InlineData("Order AB12 shipped")]
+    [InlineData("Version RC12 BETA build")]
+    [InlineData("Model XC90 2026")]
+    public void Things_that_only_look_like_an_IBAN_stay(string text) =>
+        PersonalData.Hide(text, []).ShouldBe(text);
 }

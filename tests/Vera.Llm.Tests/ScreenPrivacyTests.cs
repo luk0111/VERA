@@ -79,6 +79,7 @@ public sealed class ScreenPrivacyTests
     [InlineData("Call us on 0722 123 456")]
     [InlineData("Card 4111 1111 1111 1111")]
     [InlineData("Your verification code is 482913")]
+    [InlineData("IBAN RO49 AAAA 1B31 0075 9384 0000")]
     [InlineData("Signed in as Alexandra Pop")]
     public void A_text_line_with_personal_data_is_covered_whole(string line)
     {

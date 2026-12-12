@@ -85,7 +85,7 @@ public static partial class ScreenPrivacy
         && (Placeholders.Any(p => text.Contains(p, StringComparison.Ordinal)) || !string.Equals(PersonalData.Hide(text, hideWords), text, StringComparison.Ordinal));
 
     private static readonly string[] Placeholders =
-        [PersonalData.Hidden, PersonalData.Code, PersonalData.Email, PersonalData.Phone, PersonalData.CardNumber, PersonalData.Password];
+        [PersonalData.Hidden, PersonalData.Code, PersonalData.Email, PersonalData.Phone, PersonalData.CardNumber, PersonalData.Iban, PersonalData.Password];
 
     // More than a quarter of the window.
     private static bool IsBig(ScreenRect area, ScreenRect? window) =>
