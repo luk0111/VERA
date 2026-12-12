@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Llm;
 
 namespace Vera.Application;
 
@@ -9,8 +10,10 @@ namespace Vera.Application;
 /// <param name="front">Gives VERA's window the front back after each read (#58); null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
 /// <param name="textReader">Reads the text in the window, e.g. prices and messages, so the chat can answer about it (#140); null reads only the elements.</param>
+/// <param name="hideWords">For a model that doesn't run on this computer: the private things in the window are named, so the chat can ask what to send. Null looks for none.</param>
 public sealed class ChatAppContextReader(
-    Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null)
+    Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
+    IReadOnlyCollection<string>? hideWords = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -45,7 +48,8 @@ public sealed class ChatAppContextReader(
             // The title read now is fresher than the one from the picker, e.g. after a file was opened.
             var title = string.IsNullOrWhiteSpace(screen.WindowTitle) ? windowTitle : screen.WindowTitle;
             return new ChatAppContext(
-                processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen));
+                processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen),
+                Found: hideWords is null ? null : ScreenPrivacy.Found(screen, hideWords));
         }
         catch (InvalidOperationException e)
         {

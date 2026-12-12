@@ -313,6 +313,37 @@ public sealed class ScreenPrivacyTests
         picture.GetPixel(number.X + (number.Width / 2) - Window.Bounds.X, number.Y + (number.Height / 2) - Window.Bounds.Y).ShouldBe(SKColors.Black);
     }
 
+    [Fact]
+    public void What_was_found_is_named_by_kind()
+    {
+        var screen = Screen(Window, Password, User, SignIn) with { Texts = [IbanLine()] };
+
+        ScreenPrivacy.Found(screen, []).ShouldBe(new HashSet<PrivateKind> { PrivateKind.Iban, PrivateKind.Code, PrivateKind.LoginValue }, ignoreOrder: true);
+    }
+
+    [Fact]
+    public void A_window_with_nothing_private_finds_nothing() => ScreenPrivacy.Found(Screen(Window, Search, SignIn), []).ShouldBeEmpty();
+
+    // "No, send them as they are" never sends a password field.
+    [Fact]
+    public void Sending_everything_still_covers_password_fields()
+    {
+        var line = IbanLine();
+        var all = Enum.GetValues<PrivateKind>().ToHashSet();
+
+        ScreenPrivacy.Areas(Screen(Window, Password, User, SignIn) with { Texts = [line] }, [], all).ShouldBe([Password.Bounds]);
+    }
+
+    [Fact]
+    public void Only_the_kinds_not_sent_are_covered()
+    {
+        var line = IbanLine();
+
+        var areas = ScreenPrivacy.Areas(Screen(Window, SignIn) with { Texts = [line] }, [], new HashSet<PrivateKind> { PrivateKind.Code });
+
+        areas.ShouldBe([Word(line, "347828428")]);
+    }
+
     private static ScreenText IbanLine() => WithWords("Contul de iban 347828428 fa fii emis cu codul 3723", 110, 250);
 
     // Each character 6 pixels wide, words separated by one space.

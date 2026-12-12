@@ -1138,6 +1138,21 @@ public sealed class StepRunnerTests : IDisposable
         saved.GetPixel(60, 257).ShouldBe(hosted ? SKColors.Black : SKColors.White);
     }
 
+    // The tester chose to send emails for this window: the saved picture shows what the model got.
+    [Fact]
+    public async Task Saved_screenshots_follow_what_the_tester_chose_to_send()
+    {
+        ScreenHasText("Write to ana@example.com");
+        var choice = new PrivacyChoice();
+        choice.Remember("Shop - cats", new HashSet<PrivateKind> { PrivateKind.Email });
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], privacy: choice);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
+
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.White);
+    }
+
     [Fact]
     public async Task Each_step_saves_a_screenshot_in_the_runs_folder()
     {

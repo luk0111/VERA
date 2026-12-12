@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Llm;
 
 namespace Vera.Application;
 
@@ -12,6 +13,7 @@ namespace Vera.Application;
 /// The title the system's app list showed when the window was read. It is compared with the list later to notice a change,
 /// e.g. another browser tab. It can differ from <see cref="WindowTitle"/>, which the adapter reads another way.
 /// </param>
+/// <param name="Found">The kinds of private things in the window, for a model that doesn't run on this computer; null when none or not looked for.</param>
 /// <param name="Window">The picked window's handle (<see cref="RunningAppInfo.Window"/>); 0 when the system has none.</param>
 public sealed record ChatAppContext(
     int ProcessId,
@@ -21,10 +23,14 @@ public sealed record ChatAppContext(
     string? Problem = null,
     string? ListedTitle = null,
     nint Window = 0,
-    bool ScreenTextKeptBack = false)
+    bool ScreenTextKeptBack = false,
+    IReadOnlySet<PrivateKind>? Found = null)
 {
     /// <summary>The elements the model can see, without the window itself and the text VERA read.</summary>
     public int ElementCount => Elements.Count(e => e.Id > 0 && !TextLines.Is(e));
+
+    /// <summary>The kinds of private things found in the window; empty for a model on this computer, which gets everything.</summary>
+    public IReadOnlySet<PrivateKind> PrivateFound => Found ?? new HashSet<PrivateKind>();
 
     /// <summary>The lines of text VERA read in the window (<see cref="TextLines"/>).</summary>
     public int TextLineCount => Elements.Count(TextLines.Is);

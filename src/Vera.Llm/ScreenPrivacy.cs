@@ -18,11 +18,12 @@ public static partial class ScreenPrivacy
 
     /// <summary>The screen with its screenshot covered; the same screen when nothing on it is private.</summary>
     /// <param name="hideWords">The tester's own words to hide, as for <see cref="PersonalData.Hide"/>.</param>
-    public static ScreenState Cover(ScreenState screen, IReadOnlyCollection<string> hideWords)
+    /// <param name="send">Kinds the tester chose to send as they are; null sends none. Password fields are covered whatever it holds.</param>
+    public static ScreenState Cover(ScreenState screen, IReadOnlyCollection<string> hideWords, IReadOnlySet<PrivateKind>? send = null)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
-        var areas = Areas(screen, hideWords);
+        var areas = Areas(screen, hideWords, send);
         if (areas.Count == 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
         {
             return screen;
@@ -36,13 +37,15 @@ public static partial class ScreenPrivacy
     /// so a line with personal data is covered in every picture. What is read is used only to cover; the screen's <see cref="ScreenState.Texts"/> stay as they were.
     /// Text that can't be read leaves what is known covered.
     /// </summary>
-    public static async Task<ScreenState> CoverAsync(ScreenState screen, IReadOnlyCollection<string> hideWords, ITextReader? reader, CancellationToken ct)
+    /// <inheritdoc cref="Cover" path="/param[@name='send']"/>
+    public static async Task<ScreenState> CoverAsync(
+        ScreenState screen, IReadOnlyCollection<string> hideWords, ITextReader? reader, CancellationToken ct, IReadOnlySet<PrivateKind>? send = null)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
         if (reader is null || screen.Texts.Count > 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
         {
-            return Cover(screen, hideWords);
+            return Cover(screen, hideWords, send);
         }
 
         IReadOnlyList<ScreenText> read;
@@ -54,15 +57,16 @@ public static partial class ScreenPrivacy
         catch (Exception e) when (e is not OperationCanceledException)
 #pragma warning restore CA1031
         {
-            return Cover(screen, hideWords);
+            return Cover(screen, hideWords, send);
         }
 
-        var covered = Cover(screen with { Texts = InScreenSpace(read, screen) }, hideWords);
+        var covered = Cover(screen with { Texts = InScreenSpace(read, screen) }, hideWords, send);
         return covered with { Texts = screen.Texts };
     }
 
     /// <summary>What to cover, in screen pixels.</summary>
-    public static IReadOnlyList<ScreenRect> Areas(ScreenState screen, IReadOnlyCollection<string> hideWords)
+    /// <inheritdoc cref="Cover" path="/param[@name='send']"/>
+    public static IReadOnlyList<ScreenRect> Areas(ScreenState screen, IReadOnlyCollection<string> hideWords, IReadOnlySet<PrivateKind>? send = null)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
@@ -71,16 +75,43 @@ public static partial class ScreenPrivacy
         var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
         var elements = screen.Elements
             .Where(e => e.Id >= 1 && !CoveredByWords(e, screen.Texts)
-                && (IsPassword(e) || (!IsBig(e.Bounds, window) && (IsTypedLogin(e) || Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
+                && (IsPassword(e) || (!IsBig(e.Bounds, window)
+                    && ((IsTypedLogin(e) && send?.Contains(PrivateKind.LoginValue) != true) || Has(e.Name, hideWords, send) || Has(e.Value, hideWords, send)))))
             .Select(e => e.Bounds);
 
         // Text read, listed or not (in a window about a password it isn't): only its private words when the reader placed them.
-        var lines = screen.Texts.Where(t => Has(t.Text, hideWords)).SelectMany(t => PrivateWords(t, hideWords) ?? [t.Bounds]);
+        var lines = screen.Texts.Where(t => Has(t.Text, hideWords, send)).SelectMany(t => PrivateWords(t, hideWords, send) ?? [t.Bounds]);
         return [.. elements.Concat(lines).Distinct()];
     }
 
+    /// <summary>The kinds of private things on the screen, to tell the tester. Password fields aren't listed: they are always covered.</summary>
+    public static IReadOnlySet<PrivateKind> Found(ScreenState screen, IReadOnlyCollection<string> hideWords)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(hideWords);
+        var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
+        var found = new HashSet<PrivateKind>();
+        foreach (var e in screen.Elements.Where(e => e.Id >= 1 && !IsPassword(e) && !IsBig(e.Bounds, window)))
+        {
+            if (IsTypedLogin(e))
+            {
+                found.Add(PrivateKind.LoginValue);
+            }
+
+            found.UnionWith(PersonalData.Kinds(e.Name, hideWords));
+            found.UnionWith(PersonalData.Kinds(e.Value ?? "", hideWords));
+        }
+
+        foreach (var line in screen.Texts)
+        {
+            found.UnionWith(PersonalData.Kinds(line.Text, hideWords));
+        }
+
+        return found;
+    }
+
     /// <summary>The words of <paramref name="line"/> that hold its private parts; null when one part isn't in any word, so the whole line is covered.</summary>
-    private static List<ScreenRect>? PrivateWords(ScreenText line, IReadOnlyCollection<string> hideWords)
+    private static List<ScreenRect>? PrivateWords(ScreenText line, IReadOnlyCollection<string> hideWords, IReadOnlySet<PrivateKind>? send)
     {
         if (line.Words is not { Count: > 0 } words)
         {
@@ -88,7 +119,7 @@ public static partial class ScreenPrivacy
         }
 
         var covered = new List<ScreenRect>();
-        foreach (var span in PersonalData.Spans(line.Text, hideWords))
+        foreach (var span in PersonalData.Spans(line.Text, hideWords, send))
         {
             var touched = words.Where(w => w.Start < span.Start + span.Length && span.Start < w.Start + w.Length).ToList();
             if (touched.Count == 0)
@@ -113,13 +144,9 @@ public static partial class ScreenPrivacy
     // A login field once something is typed in it. Not a big text area named like one ("Email message"): that is checked for its size first.
     private static bool IsTypedLogin(UiElement e) => IsField(e) && LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value);
 
-    // Personal data by the text rules, or a placeholder text reading put where a login value or a code was.
-    private static bool Has(string? text, IReadOnlyCollection<string> hideWords) =>
-        !string.IsNullOrEmpty(text)
-        && (Placeholders.Any(p => text.Contains(p, StringComparison.Ordinal)) || !string.Equals(PersonalData.Hide(text, hideWords), text, StringComparison.Ordinal));
-
-    private static readonly string[] Placeholders =
-        [PersonalData.Hidden, PersonalData.Code, PersonalData.Email, PersonalData.Phone, PersonalData.CardNumber, PersonalData.Iban, PersonalData.Password];
+    // Personal data by the text rules, or a placeholder text reading put where a login value or a code was; not of a kind the tester sends.
+    private static bool Has(string? text, IReadOnlyCollection<string> hideWords, IReadOnlySet<PrivateKind>? send) =>
+        !string.IsNullOrEmpty(text) && PersonalData.Spans(text, hideWords, send).Count > 0;
 
     // More than a quarter of the window.
     private static bool IsBig(ScreenRect area, ScreenRect? window) =>

@@ -24,10 +24,11 @@ namespace Vera.Application;
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
 /// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved screenshots are covered like the model's (#31). Null covers nothing.</param>
+/// <param name="privacy">What the tester chose to send for each window, so the screenshots match what the model got; null covers everything private.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
-    ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null)
+    ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, PrivacyChoice? privacy = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -831,7 +832,7 @@ public sealed class StepRunner(
             }
 
             // For a model elsewhere the picture is covered like the model's (#31): the tester looks here for the black boxes.
-            var shown = runner.HideWords is null ? _screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(_screen, runner.HideWords, runner.TextReader, ct).ConfigureAwait(false)).ScreenshotPng;
+            var shown = runner.HideWords is null ? _screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(_screen, runner.HideWords, runner.TextReader, ct, runner.Privacy?.SendFor(_screen.WindowTitle)).ConfigureAwait(false)).ScreenshotPng;
             var png = _element is not null && _screen.Elements.Count > 0
                 ? ElementHighlight.DrawBox(shown, _screen.Elements[0].Bounds, _element.Bounds)
                 : shown.ToArray();
@@ -880,6 +881,8 @@ public sealed class StepRunner(
     private ITextReader? TextReader => textReader;
 
     private IReadOnlyCollection<string>? HideWords => hideWords;
+
+    private PrivacyChoice? Privacy => privacy;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore
