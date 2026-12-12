@@ -587,6 +587,16 @@ public sealed class ChatSessionTests
     }
 
     [Fact]
+    public void The_model_is_told_when_the_text_was_kept_back()
+    {
+        var app = App("App", "Sign in") with { ScreenTextKeptBack = true };
+
+        ChatSession.DescribeApp(app, isWindows: true).ShouldContain("\"screenTextHidden\":true");
+        ChatSession.DescribeApp(App("App", "Shop"), isWindows: true).ShouldNotContain("screenTextHidden");
+        ChatSession.SystemPrompt.ShouldContain("If <app> has \"screenTextHidden\"");
+    }
+
+    [Fact]
     public void The_system_prompt_says_what_screen_text_is()
     {
         ChatSession.SystemPrompt.ShouldContain("\"screenText\" is the text VERA read in a screenshot of the window");

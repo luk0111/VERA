@@ -6,6 +6,7 @@ namespace Vera.Application;
 /// <param name="Name">The process name, e.g. <c>Notepad</c>.</param>
 /// <param name="WindowTitle">Empty when the system doesn't share it.</param>
 /// <param name="Elements">The window's elements when it was read; empty when it couldn't be read.</param>
+/// <param name="ScreenTextKeptBack">VERA read text in the window but keeps it from the model, because the window involves a password.</param>
 /// <param name="Problem">Why the window couldn't be read, e.g. it is minimized; null when it was read.</param>
 /// <param name="ListedTitle">
 /// The title the system's app list showed when the window was read. It is compared with the list later to notice a change,
@@ -19,7 +20,8 @@ public sealed record ChatAppContext(
     IReadOnlyList<UiElement> Elements,
     string? Problem = null,
     string? ListedTitle = null,
-    nint Window = 0)
+    nint Window = 0,
+    bool ScreenTextKeptBack = false)
 {
     /// <summary>The elements the model can see, without the window itself and the text VERA read.</summary>
     public int ElementCount => Elements.Count(e => e.Id > 0 && !TextLines.Is(e));

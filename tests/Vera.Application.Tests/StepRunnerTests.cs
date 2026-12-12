@@ -940,13 +940,13 @@ public sealed class StepRunnerTests : IDisposable
     [Fact]
     public async Task Plain_text_on_the_screen_can_be_expected()
     {
-        ScreenHasText("Wrong password. Try again.");
-        ModelPointsWhenShown("the error message", TextLine("Wrong password. Try again."));
+        ScreenHasText("Item added to cart.");
+        ModelPointsWhenShown("the cart message", TextLine("Item added to cart."));
 
-        var result = await RunAsync("expect the error message");
+        var result = await RunAsync("expect the cart message");
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        result.Steps[0].Message.ShouldBe("text \"Wrong password. Try again.\" is shown");
+        result.Steps[0].Message.ShouldBe("text \"Item added to cart.\" is shown");
     }
 
     [Fact]
@@ -1014,13 +1014,13 @@ public sealed class StepRunnerTests : IDisposable
     [Fact]
     public async Task Text_VERA_read_is_not_clicked()
     {
-        ScreenHasText("Wrong password. Try again.");
-        ModelPointsWhenShown("the error message", TextLine("Wrong password. Try again."));
+        ScreenHasText("Item added to cart.");
+        ModelPointsWhenShown("the cart message", TextLine("Item added to cart."));
 
-        var result = await RunAsync("click the error message");
+        var result = await RunAsync("click the cart message");
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
-        result.Steps[0].Message.ShouldBe("text \"Wrong password. Try again.\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
+        result.Steps[0].Message.ShouldBe("text \"Item added to cart.\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
         await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 

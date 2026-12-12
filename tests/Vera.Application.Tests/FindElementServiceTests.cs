@@ -36,25 +36,25 @@ public sealed class FindElementServiceTests : IDisposable
     public async Task Plain_text_can_be_found()
     {
         var reader = Substitute.For<ITextReader>();
-        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Wrong password", new ScreenRect(10, 70, 120, 14), 0.9)]);
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Item added to cart", new ScreenRect(10, 70, 120, 14), 0.9)]);
 
         // After the window (0) and Log in (7), the text is element 2.
-        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "The error"));
-        var result = await NewService(reader).FindAsync(1234, "App", "error message", Ct);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "The message"));
+        var result = await NewService(reader).FindAsync(1234, "App", "cart message", Ct);
 
         result.Found.ShouldBeTrue();
-        result.Element.ShouldNotBeNull().Name.ShouldBe("Wrong password");
+        result.Element.ShouldNotBeNull().Name.ShouldBe("Item added to cart");
         TextLines.Is(result.Element).ShouldBeTrue();
     }
 
     [Fact]
     public async Task Found_text_is_not_clicked()
     {
-        var text = new UiElement(2, TextLines.Role, "Wrong password", new ScreenRect(110, 170, 120, 14), true, "Text:Wrong password", "Wrong password", ElementSource.Vision);
+        var text = new UiElement(2, TextLines.Role, "Item added to cart", new ScreenRect(110, 170, 120, 14), true, "Text:Item added to cart", "Item added to cart", ElementSource.Vision);
 
         var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", text, Ct));
 
-        error.Message.ShouldBe("text \"Wrong password\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
+        error.Message.ShouldBe("text \"Item added to cart\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
         await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 

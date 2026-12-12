@@ -621,6 +621,7 @@ internal static class ChatScreen
         null => "[grey]not read[/]",
         { Problem: { } problem } => $"[yellow]{Markup.Escape(problem)}[/]",
         { ElementCount: 0 } => $"[yellow]No buttons or fields found. Type {RefreshCommand} to read it again.[/]",
+        { ScreenTextKeptBack: true } => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements seen[/][grey], text not sent: this window involves a password[/]",
         { TextLineCount: 0 } => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements seen[/]",
         _ => $"[teal]{app.ElementCount.ToString(CultureInfo.InvariantCulture)} elements and {app.TextLineCount.ToString(CultureInfo.InvariantCulture)} lines of text seen[/]",
     };
@@ -652,6 +653,12 @@ internal static class ChatScreen
     // The text VERA read in the window, top to bottom, as the model gets it (after the privacy rules). Nothing is sent.
     private static void ShowText(ChatAppContext? app, bool hidesPersonalData)
     {
+        if (app is { ScreenTextKeptBack: true })
+        {
+            AnsiConsole.MarkupLine("[yellow]VERA read text in this window but keeps it from the model, because the window involves a password.[/] [grey]Checks with text in quotes, like expect \"Wrong password\", still work: they run on this computer.[/]");
+            return;
+        }
+
         if (app is null || app.TextLineCount == 0)
         {
             AnsiConsole.MarkupLine($"[yellow]VERA has read no text in this window.[/] [grey]This computer may not read text in screenshots. Type {RefreshCommand} to read it again.[/]");

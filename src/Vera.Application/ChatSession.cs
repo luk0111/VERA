@@ -45,6 +45,7 @@ public sealed partial class ChatSession
         If <app> has "elementsNotShown", the list was cut: that many more elements exist that you were not given. When something isn't in the list, say it may be among those or off the screen, and don't say it isn't there.
         You only see what is visible in the window. Something further down the page that needs scrolling is not in <app>.
         If <app> has "screenTextNotShown", the text was cut the same way.
+        If <app> has "screenTextHidden", VERA kept the window's text to itself because the window involves a password. Say so if the tester asks about that text, and never ask for or guess a password.
         Each element and each line of screenText has "where": its rough place in the window, like "top left" or "bottom center". Both lists go from the top of the window to the bottom, so the items before and after one are its neighbours. Use both to say where something is, and don't describe more than that.
         If the tester says something is there but it isn't in <app>, don't agree and don't describe it. Say you still don't see it in what VERA read, and ask them to scroll it into view and type /refresh.
 
@@ -248,6 +249,7 @@ public sealed partial class ChatSession
                 shown.Count > maxElements ? shown.Count - maxElements : null,
                 screenText.Count > 0 ? screenText : null,
                 lines.Count > MaxTextLines ? lines.Count - MaxTextLines : null,
+                app.ScreenTextKeptBack ? true : null,
                 app.Problem),
             JsonOptions);
 
@@ -291,6 +293,7 @@ public sealed partial class ChatSession
         int? ElementsNotShown,
         IReadOnlyList<TextJson>? ScreenText,
         int? ScreenTextNotShown,
+        bool? ScreenTextHidden,
         string? ReadProblem);
 
     /// <summary>Stats of the last reply that finished normally; null before the first one and after a failed or stopped reply.</summary>

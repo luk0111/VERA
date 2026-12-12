@@ -1,6 +1,8 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+using Vera.Core;
+
 namespace Vera.Llm;
 
 /// <summary>
@@ -15,6 +17,7 @@ public static partial class PersonalData
     public const string CardNumber = "[card number]";
     public const string Code = "[code]";
     public const string Hidden = "[hidden]";
+    public const string Password = "[password]";
 
     /// <summary>
     /// Hides personal data inside the app's data blocks of <paramref name="message"/>: <c>&lt;app&gt;</c> (chat), <c>&lt;run&gt;</c> (how a run of steps went, in the chat) and <c>&lt;elements&gt;</c> (Find, steps, the agent).
@@ -38,6 +41,7 @@ public static partial class PersonalData
         var mentionsCode = CodeWord().IsMatch(text);
 
         // Longest shapes first, so a card number isn't cut up into a phone number and a code.
+        text = StatedPassword().Replace(text, m => m.Groups["says"].Value + Password);
         text = EmailShape().Replace(text, Email);
         text = CardShape().Replace(text, CardNumber);
         text = PhoneShape().Replace(text, Phone);
@@ -46,11 +50,15 @@ public static partial class PersonalData
         // Shorter codes look like years or prices, so they are hidden only next to a word that says they are a code.
         if (mentionsCode)
         {
+            text = SplitCodeShape().Replace(text, Code);
             text = ShortCodeShape().Replace(text, Code);
         }
+
         foreach (var word in hideWords.Where(w => !string.IsNullOrWhiteSpace(w)))
         {
-            text = Regex.Replace(text, $@"(?<!\w){Regex.Escape(word.Trim())}(?!\w)", Hidden, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            // OCR can put a space inside a word ("janed 123"), so one is allowed between any two letters.
+            var letters = string.Join(" ?", word.Where(c => !char.IsWhiteSpace(c)).Select(c => Regex.Escape(c.ToString())));
+            text = Regex.Replace(text, $@"(?<!\w){letters}(?!\w)", Hidden, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         return text;
@@ -84,7 +92,7 @@ public static partial class PersonalData
         {
             case JsonObject obj:
                 // What is typed in a field named like "Username" is the user's name, whatever its shape.
-                if (obj["name"] is JsonValue name && name.TryGetValue<string>(out var label) && LoginField().IsMatch(label)
+                if (obj["name"] is JsonValue name && name.TryGetValue<string>(out var label) && (LoginField().IsMatch(label) || PasswordWords.Mentions(label))
                     && obj["value"] is JsonValue value && value.TryGetValue<string>(out var typed) && typed.Length > 0)
                 {
                     obj["value"] = Hidden;
@@ -125,7 +133,8 @@ public static partial class PersonalData
     [GeneratedRegex(@"(?<open><(?<tag>app|elements|run)>\s*)(?<json>\{.*?\})(?<close>\s*</\k<tag>>)", RegexOptions.Singleline)]
     private static partial Regex DataBlock();
 
-    [GeneratedRegex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")]
+    // OCR can add a space around the @ or a dot, and long text is cut with "…" in the middle of an address.
+    [GeneratedRegex(@"[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9-]+(?:(?:\.| \.|\. (?=[a-z]))[A-Za-z0-9-]+)+|[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9.-]*(?:…|\.\.\.)")]
     private static partial Regex EmailShape();
 
     // 13 to 19 digits, optionally in groups split by spaces or dashes.
@@ -139,6 +148,14 @@ public static partial class PersonalData
     // Verification codes: 6 to 8 digits on their own.
     [GeneratedRegex(@"(?<![\w.,-])\d{6,8}(?![\w.,-])")]
     private static partial Regex CodeShape();
+
+    // "Your new password is Summer2026!", "Parola: …".
+    [GeneratedRegex(@"(?<says>\b(?:pass\s?word|pass\s?code|parola|parol[ăa]|PIN)\b[^.:=\n]{0,20}?(?:\s(?:is|este|e)\s*:?|[:=])\s*)\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StatedPassword();
+
+    // "482 913" or "482-913". Used only when the same text has a code word.
+    [GeneratedRegex(@"(?<![\w.,-])\d{3}[ -]\d{3}(?![\w.,-])")]
+    private static partial Regex SplitCodeShape();
 
     // 4 or 5 digits on their own. Used only when the same text has a code word.
     [GeneratedRegex(@"(?<![\w.,:/-])\d{4,5}(?![\w.,:/-])")]

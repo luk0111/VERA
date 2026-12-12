@@ -45,6 +45,20 @@ public sealed class ChatAppContextReaderTests
         app.Elements.Where(TextLines.Is).Select(e => e.Name).ShouldBe(["Total: 42 lei"]);
         app.ElementCount.ShouldBe(1);
         app.TextLineCount.ShouldBe(1);
+        app.ScreenTextKeptBack.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Text_kept_back_for_a_password_is_said()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Fresh title", [Window, Save], Png(200, 100), []));
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Password", new ScreenRect(10, 60, 90, 14), 0.9)]);
+
+        var app = await NewReader(reader).ReadAsync(1234, "Shop", "Picker title", Ct);
+
+        app.TextLineCount.ShouldBe(0);
+        app.ScreenTextKeptBack.ShouldBeTrue();
     }
 
     private static byte[] Png(int width, int height)
