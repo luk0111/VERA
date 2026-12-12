@@ -18,6 +18,7 @@ public sealed class StepRunnerTests : IDisposable
     private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
     private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
     private readonly ISecretStore _secrets = Substitute.For<ISecretStore>();
+    private ITextReader? _reader;
 
     public StepRunnerTests()
     {
@@ -935,6 +936,60 @@ public sealed class StepRunnerTests : IDisposable
         await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 
+    // Plain text isn't in the system's list; with text reading it is, after the elements (#60).
+    [Fact]
+    public async Task Plain_text_on_the_screen_can_be_expected()
+    {
+        ScreenHasText("Wrong password. Try again.");
+        ModelPointsWhenShown("the error message", TextLine("Wrong password. Try again."));
+
+        var result = await RunAsync("expect the error message");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps[0].Message.ShouldBe("text \"Wrong password. Try again.\" is shown");
+    }
+
+    [Fact]
+    public async Task Text_that_went_away_is_gone()
+    {
+        var shown = true;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? [new ScreenText("Saving…", new ScreenRect(10, 250, 100, 16), 0.9)] : (IReadOnlyList<ScreenText>)[]);
+
+        // The model sees the text once; then it goes away.
+        var line = TextLine("Saving…", 100);
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the saving message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (!call.ArgAt<ScreenState>(1).Elements.Contains(line))
+                {
+                    return new AgentAction(AgentActionType.Fail, null, null, "Gone");
+                }
+
+                shown = false;
+                return new AgentAction(AgentActionType.Click, ActionTarget.Element(line.Id), null, "Found it");
+            });
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect no saving message"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await ModelWasAsked(2);
+    }
+
+    [Fact]
+    public async Task Text_VERA_read_is_not_clicked()
+    {
+        ScreenHasText("Wrong password. Try again.");
+        ModelPointsWhenShown("the error message", TextLine("Wrong password. Try again."));
+
+        var result = await RunAsync("click the error message");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps[0].Message.ShouldBe("text \"Wrong password. Try again.\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task An_action_that_fails_is_a_step_not_done_and_not_a_stopped_run()
     {
@@ -1044,7 +1099,7 @@ public sealed class StepRunnerTests : IDisposable
 
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private StepRunner NewRunner(TimeSpan? wait = null, TimeSpan? pause = null) =>
-        new(_ => _adapter, _llm, _secrets, _output, pause ?? TimeSpan.Zero, wait ?? TimeSpan.Zero);
+        new(_ => _adapter, _llm, _secrets, _output, pause ?? TimeSpan.Zero, wait ?? TimeSpan.Zero, textReader: _reader);
 
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
 
@@ -1080,6 +1135,16 @@ public sealed class StepRunnerTests : IDisposable
             .Returns(call => call.ArgAt<ScreenState>(1).Elements.Contains(element)
                 ? new AgentAction(AgentActionType.Click, ActionTarget.Element(element.Id), null, "Found it")
                 : new AgentAction(AgentActionType.Fail, null, null, "Gone"));
+
+    // The text reader sees one line near the bottom of the window; it becomes element 5, after the four elements.
+    private void ScreenHasText(string text)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText(text, new ScreenRect(10, 250, 200, 16), 0.9)]);
+    }
+
+    private static UiElement TextLine(string text, int width = 200) =>
+        new(5, TextLines.Role, text, new ScreenRect(110, 350, width, 16), true, $"Text:{text}", text, ElementSource.Vision);
 
     private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
 

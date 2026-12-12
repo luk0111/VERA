@@ -12,7 +12,9 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Brings VERA's window back after the app was brought to the front; null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of every reading; a new, empty one when null.</param>
-public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null)
+/// <param name="textReader">Reads the text in the screenshot, so plain text can be found too (#60); null finds only elements.</param>
+public sealed class FindElementService(
+    Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -31,6 +33,9 @@ public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, 
                 return Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
             }
         }).ConfigureAwait(false);
+
+        // Read after the secrets are painted over, so they can't be read back.
+        screen = await ScreenTextReading.AddAsync(textReader, screen, ct).ConfigureAwait(false);
 
         UiElement? element;
         string reason;
@@ -99,6 +104,11 @@ public sealed class FindElementService(Func<AppTarget, IAppAdapter> newAdapter, 
     private Task<UiElement> ActOnAsync(AppTarget target, UiElement found, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(found);
+        if (TextLines.Is(found))
+        {
+            throw new InvalidOperationException(ScreenTextReading.CantActOn(found));
+        }
+
         return FocusReturn.AroundAsync(front, () => ActOnSameAsync(target, found, act, ct));
     }
 

@@ -21,9 +21,11 @@ namespace Vera.Application;
 /// <param name="apiKeyNames">The secrets that hold VERA's own model API keys. A <c>type</c> step that names one is not done: they never go into the app.</param>
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
+/// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
-    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null)
+    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
+    ITextReader? textReader = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -624,8 +626,13 @@ public sealed class StepRunner(
         private async Task<UiElement> FoundAsync(string description)
         {
             var (element, notFound) = await WaitForAsync(description, _ => true).ConfigureAwait(false);
-            return element ?? throw new StepNotDoneException(notFound);
+            return NotText(element ?? throw new StepNotDoneException(notFound));
         }
+
+        // The Windows and Mac adapters act only on what the system listed, not on a line of text VERA read.
+        private static UiElement NotText(UiElement element) => TextLines.Is(element)
+            ? throw new StepNotDoneException(ScreenTextReading.CantActOn(element))
+            : element;
 
         // The element to click or type into: found, and enabled.
         private async Task<UiElement> UsableAsync(string description)
@@ -636,11 +643,14 @@ public sealed class StepRunner(
                 throw new StepNotDoneException(notFound);
             }
 
-            return element.IsEnabled ? element : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
+            return element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
         }
 
         // Every reading goes through here: a secret typed earlier in the run is taken out before the model, a message or a screenshot sees it.
-        private async Task<ScreenState> ReadAsync() => runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+        // The text is read after the secrets are painted over, so they can't be read back.
+        private async Task<ScreenState> ReadAsync() =>
+            await ScreenTextReading.AddAsync(
+                runner.TextReader, runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
 
         private int ProcessId => target.ProcessId ?? 0;
 
@@ -671,6 +681,8 @@ public sealed class StepRunner(
     private IReadOnlyCollection<string> ApiKeyNames => apiKeyNames ?? [];
 
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
+
+    private ITextReader? TextReader => textReader;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore

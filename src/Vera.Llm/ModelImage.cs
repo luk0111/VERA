@@ -23,15 +23,17 @@ public static class ModelImage
         ArgumentNullException.ThrowIfNull(pipeline);
         SetOfMarks.CheckWindowFirst(screen.Elements);
 
+        // Lines of text VERA read get no mark: the box and number would cover the words the model has to read.
+        var marked = screen.Elements.Where(e => !TextLines.Is(e)).ToList();
         var result = pipeline.Run(screen.ScreenshotPng);
         byte[] sent;
         using (var final = SKBitmap.Decode(result.Final.Png))
         {
-            sent = SetOfMarks.Draw(final, screen.Elements, result.Map);
+            sent = SetOfMarks.Draw(final, marked, result.Map);
         }
 
         var window = screen.Elements[0].Bounds;
-        var boundaries = screen.Elements.Skip(1)
+        var boundaries = marked.Skip(1)
             .Select(e => new FrameBoundary(
                 e.Id,
                 e.Role,

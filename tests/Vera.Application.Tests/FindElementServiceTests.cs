@@ -32,6 +32,32 @@ public sealed class FindElementServiceTests : IDisposable
         File.Exists(result.ImagePath).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Plain_text_can_be_found()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Wrong password", new ScreenRect(10, 70, 120, 14), 0.9)]);
+
+        // After the window (0) and Log in (7), the text is element 2.
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "The error"));
+        var result = await NewService(reader).FindAsync(1234, "App", "error message", Ct);
+
+        result.Found.ShouldBeTrue();
+        result.Element.ShouldNotBeNull().Name.ShouldBe("Wrong password");
+        TextLines.Is(result.Element).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Found_text_is_not_clicked()
+    {
+        var text = new UiElement(2, TextLines.Role, "Wrong password", new ScreenRect(110, 170, 120, 14), true, "Text:Wrong password", "Wrong password", ElementSource.Vision);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", text, Ct));
+
+        error.Message.ShouldBe("text \"Wrong password\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
     // #58: VERA's window comes back right after the reading, before the model is asked, and again after an action.
     [Fact]
     public async Task VERAs_window_comes_back_after_reading_and_after_acting()
@@ -274,7 +300,7 @@ public sealed class FindElementServiceTests : IDisposable
         }
     }
 
-    private FindElementService NewService() => new(_ => _adapter, _llm, _output);
+    private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);
 
     private void ModelAnswers(AgentAction action) =>
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>()).Returns(action);
