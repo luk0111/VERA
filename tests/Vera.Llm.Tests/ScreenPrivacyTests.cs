@@ -2,6 +2,8 @@ using Microsoft.Extensions.AI;
 
 using SkiaSharp;
 
+using NSubstitute.ExceptionExtensions;
+
 using Vera.Core;
 
 namespace Vera.Llm.Tests;
@@ -71,11 +73,137 @@ public sealed class ScreenPrivacyTests
         Sent(hosted).ShouldBe(ModelImage.Build(ScreenPrivacy.Cover(screen, []), Vision.ImagePipeline.Default).SentPng);
     }
 
+    // #142: the same rules that hide personal data in the text cover it on the picture.
+    [Theory]
+    [InlineData("Order sent to jane.doe@example.com")]
+    [InlineData("Call us on 0722 123 456")]
+    [InlineData("Card 4111 1111 1111 1111")]
+    [InlineData("Your verification code is 482913")]
+    [InlineData("Signed in as Alexandra Pop")]
+    public void A_text_line_with_personal_data_is_covered_whole(string line)
+    {
+        var text = TextLine(5, line, 150, 250);
+        var plain = TextLine(6, "Item added to cart.", 150, 300);
+
+        using var picture = Covered(Screen(Window, text, plain), hideWords: ["Alexandra"]);
+
+        IsBlack(picture, text).ShouldBeTrue();
+        IsBlack(picture, plain).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void An_element_with_personal_data_in_its_name_or_value_is_covered()
+    {
+        var sender = new UiElement(5, "ListItem", "From jane.doe@example.com", new ScreenRect(150, 250, 200, 30), true, "row");
+        var phone = new UiElement(6, "Edit", "Phone", new ScreenRect(150, 300, 200, 30), true, "tel", "+40 722 123 456");
+
+        using var picture = Covered(Screen(Window, sender, phone, SignIn));
+
+        IsBlack(picture, sender).ShouldBeTrue();
+        IsBlack(picture, phone).ShouldBeTrue();
+        IsBlack(picture, SignIn).ShouldBeFalse();
+    }
+
+    // Text reading already put "[hidden]" or "[code]" in place of a login value or a code: what was there is still on the picture.
+    [Theory]
+    [InlineData(PersonalData.Hidden)]
+    [InlineData(PersonalData.Code)]
+    public void A_text_line_that_text_reading_hid_is_covered(string placeholder)
+    {
+        var text = TextLine(5, placeholder, 150, 250);
+
+        using var picture = Covered(Screen(Window, text));
+
+        IsBlack(picture, text).ShouldBeTrue();
+    }
+
+    // In a window about a password, the text isn't listed as elements; the lines read are still covered.
+    [Fact]
+    public void Text_read_but_not_listed_is_covered_too()
+    {
+        var screen = Screen(Window, Password) with { Texts = [new ScreenText("Your new password is Summer2026!", new ScreenRect(150, 250, 200, 30), 1)] };
+
+        using var picture = Covered(screen);
+
+        picture.GetPixel(250 - 100, 265 - 100).ShouldBe(SKColors.Black);
+    }
+
+    // A panel whose name has an email would black out half the window; the lines inside it are covered one by one instead.
+    [Fact]
+    public void A_big_area_is_not_covered_for_its_name()
+    {
+        var panel = new UiElement(5, "Pane", "Inbox - jane.doe@example.com", new ScreenRect(100, 130, 400, 270), true, "inbox");
+
+        using var picture = Covered(Screen(Window, panel));
+
+        IsBlack(picture, panel).ShouldBeFalse();
+    }
+
+    // In steps that act, VERA reads no text; for a model elsewhere the picture's text is read anyway, only to find what to cover.
+    [Fact]
+    public async Task Text_not_read_yet_is_read_to_find_what_to_cover()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns([new ScreenText("Mail from jane.doe@example.com", new ScreenRect(100, 300, 400, 60), 1), new ScreenText("Inbox", new ScreenRect(100, 400, 100, 40), 1)]);
+        var screen = Screen(Window, SignIn) with { ScreenshotPng = SetOfMarksTests.WhitePng(800, 600) };
+
+        var covered = await ScreenPrivacy.CoverAsync(screen, [], reader, Ct);
+
+        // The line is at (100, 300) in the Retina picture: (150, 250) on the screen.
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(300, 330).ShouldBe(SKColors.Black);
+        picture.GetPixel(150, 420).ShouldBe(SKColors.White);
+        covered.Texts.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Text_read_already_is_not_read_again()
+    {
+        var reader = Substitute.For<ITextReader>();
+        var screen = Screen(Window, SignIn) with { Texts = [new ScreenText("Item added to cart.", new ScreenRect(150, 250, 200, 30), 1)] };
+
+        await ScreenPrivacy.CoverAsync(screen, [], reader, Ct);
+
+        await reader.DidNotReceive().ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    // Covering what is known is better than nothing: the fields are still covered.
+    [Fact]
+    public async Task Text_that_cant_be_read_still_leaves_the_fields_covered()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("No OCR language."));
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, Password).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Only_a_model_elsewhere_has_the_text_read()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+
+        await new ChatLlmClient(new RecordingChatClient("""{"action":"click","target":4,"reason":"r"}"""), textReader: reader)
+            .DecideNextActionAsync(SignInTask, Screen(Window, SignIn), [], Ct);
+        await reader.DidNotReceive().ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+
+        await new ChatLlmClient(new RecordingChatClient("""{"action":"click","target":4,"reason":"r"}"""), hideWords: [], textReader: reader)
+            .DecideNextActionAsync(SignInTask, Screen(Window, SignIn), [], Ct);
+        await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
     private static byte[] Sent(RecordingChatClient chat) => chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray();
 
     private static ScreenState Screen(params UiElement[] elements) => new(elements[0].Name, elements, SetOfMarksTests.WhitePng(400, 300), []);
 
-    private static SKBitmap Covered(ScreenState screen) => SKBitmap.Decode(ScreenPrivacy.Cover(screen, []).ScreenshotPng.ToArray());
+    private static SKBitmap Covered(ScreenState screen, string[]? hideWords = null) => SKBitmap.Decode(ScreenPrivacy.Cover(screen, hideWords ?? []).ScreenshotPng.ToArray());
+
+    private static UiElement TextLine(int id, string text, int x, int y) =>
+        new(id, TextLines.Role, text, new ScreenRect(x, y, 200, 30), true, $"Text:{text}", text, ElementSource.Vision);
 
     // The centre of the element, in the picture of the window.
     private static bool IsBlack(SKBitmap picture, UiElement e) =>

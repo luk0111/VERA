@@ -16,17 +16,12 @@ public sealed record ModelImageResult(PipelineResult Pipeline, byte[] SentPng, I
 public static class ModelImage
 {
     /// <param name="screen">Element 0 must be the window; the others are marked. Pass only the model's share of the elements.</param>
-    /// <param name="hideWords">For a model that doesn't run on this computer: private things are covered first (<see cref="ScreenPrivacy"/>), also these words. Null covers nothing.</param>
     /// <exception cref="ArgumentException">The first element is not the window, or the screenshot is not an image.</exception>
-    public static ModelImageResult Build(ScreenState screen, ImagePipeline pipeline, IReadOnlyCollection<string>? hideWords = null)
+    public static ModelImageResult Build(ScreenState screen, ImagePipeline pipeline)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(pipeline);
         SetOfMarks.CheckWindowFirst(screen.Elements);
-        if (hideWords is not null)
-        {
-            screen = ScreenPrivacy.Cover(screen, hideWords);
-        }
 
         // Lines of text VERA read get no mark: the box and number would cover the words the model has to read.
         var marked = screen.Elements.Where(e => !TextLines.Is(e)).ToList();

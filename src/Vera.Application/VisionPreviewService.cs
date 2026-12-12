@@ -18,9 +18,10 @@ public sealed record PreviewResult(string? FrameFolder, string? Problem);
 /// <param name="front">Gives VERA's window the front back after the read; null leaves the app in front.</param>
 /// <param name="trail">Keeps typed secrets hidden, as in what the model is sent.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the preview is covered like its pictures (#31). Null covers nothing.</param>
+/// <param name="textReader">Reads the picture's text to find what to cover, as a model call does.</param>
 public sealed class VisionPreviewService(
     Func<AppTarget, IAppAdapter> newAdapter, ImagePipeline pipeline, IFrameSink frames, int maxElements, IFrontWindow? front = null, SecretTrail? trail = null,
-    IReadOnlyCollection<string>? hideWords = null)
+    IReadOnlyCollection<string>? hideWords = null, ITextReader? textReader = null)
 {
     internal const string SavingOff = "Saving frames is off (Vision:Frames:Save in appsettings).";
     internal const string NoElements = "VERA can't see any buttons or fields in this window. Is it minimized?";
@@ -56,10 +57,15 @@ public sealed class VisionPreviewService(
 
         // The same share and the same builder as a model call (ChatLlmClient), so the preview is what the model would get.
         screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
+        if (hideWords is not null)
+        {
+            screen = await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false);
+        }
+
         ModelImageResult image;
         try
         {
-            image = ModelImage.Build(screen, pipeline, hideWords);
+            image = ModelImage.Build(screen, pipeline);
         }
         catch (ArgumentException e)
         {

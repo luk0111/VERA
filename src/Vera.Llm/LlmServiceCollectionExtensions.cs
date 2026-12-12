@@ -50,7 +50,7 @@ public static class LlmServiceCollectionExtensions
         services.AddKeyedSingleton(key, profile);
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
             sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
-            profile.RunsOnThisComputer ? null : words));
+            profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>()));
 
         if (asDefault)
         {

@@ -28,22 +28,85 @@ public static partial class ScreenPrivacy
         return screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, areas) };
     }
 
+    /// <summary>
+    /// <see cref="Cover"/>, after reading the picture's text with <paramref name="reader"/> when no text was read yet (in steps that act, VERA reads none),
+    /// so a line with personal data is covered in every picture. What is read is used only to cover; the screen's <see cref="ScreenState.Texts"/> stay as they were.
+    /// Text that can't be read leaves what is known covered.
+    /// </summary>
+    public static async Task<ScreenState> CoverAsync(ScreenState screen, IReadOnlyCollection<string> hideWords, ITextReader? reader, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(hideWords);
+        if (reader is null || screen.Texts.Count > 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
+        {
+            return Cover(screen, hideWords);
+        }
+
+        IReadOnlyList<ScreenText> read;
+        try
+        {
+            read = await reader.ReadAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // Covering what is known is better than sending nothing: the fields are still covered.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return Cover(screen, hideWords);
+        }
+
+        var covered = Cover(screen with { Texts = InScreenSpace(read, screen) }, hideWords);
+        return covered with { Texts = screen.Texts };
+    }
+
     /// <summary>What to cover, in screen pixels.</summary>
     public static IReadOnlyList<ScreenRect> Areas(ScreenState screen, IReadOnlyCollection<string> hideWords)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
 
-        // Never the window itself: that would black out the whole picture.
-        return [.. screen.Elements.Where(e => e.Id >= 1 && IsPrivate(e)).Select(e => e.Bounds)];
+        // Never the window itself, nor an area as big as a panel: that would black out the picture. The lines inside it are covered one by one.
+        var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
+        var elements = screen.Elements
+            .Where(e => e.Id >= 1 && (IsLoginOrPassword(e) || (!IsBig(e.Bounds, window) && (Has(e.Name, hideWords) || Has(e.Value, hideWords)))))
+            .Select(e => e.Bounds);
+
+        // Text read but not listed, e.g. in a window about a password.
+        var lines = screen.Texts.Where(t => Has(t.Text, hideWords)).Select(t => t.Bounds);
+        return [.. elements.Concat(lines).Distinct()];
     }
 
     // A password field, whatever is in it; a login field once something is typed in it.
-    private static bool IsPrivate(UiElement e) =>
+    private static bool IsLoginOrPassword(UiElement e) =>
         IsField(e) && (PasswordWords.Mentions(e.Name) || (LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value)));
+
+    // Personal data by the text rules, or a placeholder text reading put where a login value or a code was.
+    private static bool Has(string? text, IReadOnlyCollection<string> hideWords) =>
+        !string.IsNullOrEmpty(text)
+        && (Placeholders.Any(p => text.Contains(p, StringComparison.Ordinal)) || !string.Equals(PersonalData.Hide(text, hideWords), text, StringComparison.Ordinal));
+
+    private static readonly string[] Placeholders =
+        [PersonalData.Hidden, PersonalData.Code, PersonalData.Email, PersonalData.Phone, PersonalData.CardNumber, PersonalData.Password];
+
+    // More than a quarter of the window.
+    private static bool IsBig(ScreenRect area, ScreenRect? window) =>
+        window is not null && (long)area.Width * area.Height * 4 > (long)window.Width * window.Height;
 
     // Not "Document": a web page is one, and covering it would black out the page.
     private static bool IsField(UiElement e) => e.Role is "Edit" or "ComboBox";
+
+    // From the picture's pixels to the screen's, as the element bounds are.
+    private static List<ScreenText> InScreenSpace(IReadOnlyList<ScreenText> read, ScreenState screen)
+    {
+        var window = screen.Elements[0].Bounds;
+        using var codec = SKCodec.Create(new MemoryStream(screen.ScreenshotPng.ToArray()));
+        var scale = codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
+        return [.. read.Select(t => t with
+        {
+            Bounds = new ScreenRect(
+                window.X + (int)Math.Round(t.Bounds.X * scale), window.Y + (int)Math.Round(t.Bounds.Y * scale),
+                (int)Math.Ceiling(t.Bounds.Width * scale), (int)Math.Ceiling(t.Bounds.Height * scale)),
+        })];
+    }
 
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).
     private static byte[] Paint(ReadOnlyMemory<byte> png, ScreenRect window, IReadOnlyList<ScreenRect> areas)

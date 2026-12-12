@@ -129,6 +129,21 @@ public sealed class VisionPreviewServiceTests
         original.GetPixel(20, 20).ShouldBe(hosted ? SKColors.Black : SKColors.White);
     }
 
+    [Fact]
+    public async Task The_preview_covers_text_with_personal_data_like_a_model_call()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns([new ScreenText("jane.doe@example.com", new ScreenRect(10, 100, 200, 20), 1)]);
+        ScreenShows(Window, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: [], textReader: reader).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(100, 110).ShouldBe(SKColors.Black);
+    }
+
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);
 
     private void ScreenShows(params UiElement[] elements)

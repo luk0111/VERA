@@ -14,8 +14,10 @@ namespace Vera.Llm;
 /// <param name="pipeline">The image steps the screenshot goes through before the marks; <see cref="ImagePipeline.Default"/> when null.</param>
 /// <param name="frames">Where each image sent is saved, with the answer (#104); nowhere when null.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: private things on the picture are covered (#31), also these words. Null sends it as it is.</param>
+/// <param name="textReader">Reads the picture's text to find what to cover when none was read yet; only with <paramref name="hideWords"/>.</param>
 internal sealed class ChatLlmClient(
-    IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null) : ILlmClient
+    IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null,
+    ITextReader? textReader = null) : ILlmClient
 {
     private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
     private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
@@ -50,7 +52,8 @@ internal sealed class ChatLlmClient(
             Elements = [.. screen.Elements.Where(e => !TextLines.Is(e)).Take(maxElements + 1), .. screen.Elements.Where(TextLines.Is).Take(MaxTextLines)],
         };
 
-        var image = ModelImage.Build(screen, _pipeline, hideWords);
+        // Covered before the image steps, so the saved frames show exactly what was sent.
+        var image = ModelImage.Build(hideWords is null ? screen : await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false), _pipeline);
         var frame = SaveFrame(() => _frames.Write(ModelImage.ToDraft(image, FrameSources.Model, screen.WindowTitle)));
 
         ChatMessage[] messages =
