@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>$(VeraHostTfm)</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Per-Monitor V2 DPI awareness on Windows, so the steps tests read real pixels in Character Map. -->
+    <ApplicationManifest Condition="'$(VeraHostTfm)' == '$(VeraWindowsTfm)'">app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+    <Using Include="NSubstitute" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vera.Application/Vera.Application.csproj" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="NSubstitute" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+</Project>

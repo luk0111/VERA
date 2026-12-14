@@ -1,0 +1,151 @@
+using System.Text.RegularExpressions;
+
+using Vera.Core;
+using Vera.Llm;
+
+namespace Vera.Application;
+
+/// <summary>
+/// Asks the model which element of a reading the tester means, e.g. <c>the search button</c>. Shared by Find and the steps runner,
+/// so both find elements the same way. The model only points at an element; what to do with it is decided elsewhere.
+/// </summary>
+internal static partial class ElementFinder
+{
+    /// <summary>What a wrong answer costs, so what the model is warned about.</summary>
+    public enum Care
+    {
+        /// <summary>To act on it: the closest thing is usually what the tester means.</summary>
+        Act,
+
+        /// <summary>To check that it's there: the closest thing would pass a test that failed.</summary>
+        MustMatch,
+
+        /// <summary>To check that it's gone: overlooking it would pass a test that failed.</summary>
+        MustBeGone,
+    }
+
+    // Asked to click something, a model tends to pick the closest thing, e.g. a grey cat for "the picture with an orange cat".
+    private const string MustMatch =
+        ". Answer fail if it isn't on the screen, which is fine: don't pick the closest thing. Before answering click, check in the screenshot that the element really is what is asked for, its picture and its colour too";
+
+    private const string MustBeGone =
+        ". Answer fail only if it isn't anywhere on the screen. Look at the whole screenshot, also at the text inside rows and items: if it is still there, click it or the row or item that shows it";
+
+    internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
+
+    /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
+    /// <exception cref="ModelGaveUpException">The model said the task can't be done here, e.g. the page never loaded, or pointed at a spot instead of an element.</exception>
+    /// <exception cref="UnreadableAnswerException">The model answered twice without a valid action.</exception>
+    public static async Task<(UiElement? Element, string Reason)> FindAsync(ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act)
+    {
+        if (screen.Elements.Count <= 1)
+        {
+            return (null, NoElementsReason);
+        }
+
+        // "Has been clicked", not "is found": the model answers "done" once the expected result is on screen, and a visible element is already found.
+        var element = Article().IsMatch(what) ? what : $"the {what}";
+        var warning = care switch { Care.MustMatch => MustMatch, Care.MustBeGone => MustBeGone, _ => "" };
+        var task = new TestTask($"Click {element}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target);
+        var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
+
+        // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
+        if (action.Type is not (AgentActionType.Click or AgentActionType.Type or AgentActionType.Fail or AgentActionType.GiveUp))
+        {
+            task = task with
+            {
+                Description = $"Click {element}, even if it is already selected or focused",
+                ExpectedResult = $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked one more time{warning}",
+            };
+            action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
+        }
+
+        // Giving up isn't "not there": a check must not fail, nor "is gone" pass, on it.
+        if (action.Type == AgentActionType.GiveUp)
+        {
+            throw new ModelGaveUpException(action.Reason);
+        }
+
+        // A spot isn't "not there" either: the model saw something, but VERA can't tell which element it is.
+        if (action.Type is AgentActionType.Click or AgentActionType.Type && action.Target is not ElementTarget)
+        {
+            throw ModelGaveUpException.PointedAtSpot(action.Reason);
+        }
+
+        var found = action.Type is AgentActionType.Click or AgentActionType.Type
+            && action.Target is ElementTarget { Id: var id }
+            ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == id)
+            : null;
+        return (found, action.Reason);
+    }
+
+    /// <summary>Whether the description means the whole window, e.g. <c>the page</c>. The model can't point at it: it has no number. Only a scroll uses it.</summary>
+    public static bool MeansWindow(string description) => WholeWindow().IsMatch(description);
+
+    [GeneratedRegex(@"^\s*(the\s+)?(whole\s+|main\s+|app\s+|browser\s+)?(window|page|web\s?page|screen)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WholeWindow();
+
+    /// <summary>
+    /// The element found in an earlier reading, in a new one: same role, name and locator (without its count, see <see cref="Locators"/>), the nearest to its old place. No model call.
+    /// Null when it's gone.
+    /// </summary>
+    public static UiElement? Same(IReadOnlyList<UiElement> elements, UiElement found) =>
+        elements
+            .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e) == Locators.WithoutCount(found))
+            .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
+
+    /// <summary>What the model would see in a reading, without the text inside fields: when it's the same, the model would answer the same.</summary>
+    public static string Seen(ScreenState screen) =>
+        string.Join('\n', screen.Elements.Where(e => e.Id >= 1).Select(e => $"{e.Role}|{e.Name}|{e.Bounds}|{e.IsEnabled}"));
+
+    // Between the centres of two rectangles; long, so huge screens can't overflow.
+    private static long DistanceSquared(ScreenRect a, ScreenRect b)
+    {
+        long dx = (a.X + (a.Width / 2)) - (b.X + (b.Width / 2));
+        long dy = (a.Y + (a.Height / 2)) - (b.Y + (b.Height / 2));
+        return (dx * dx) + (dy * dy);
+    }
+
+    // The description already starts with "the", "a" or "an", e.g. "the search button".
+    [GeneratedRegex(@"^(the|a|an)\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Article();
+
+    /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
+    public static string Describe(UiElement element)
+    {
+        var role = element.Role switch
+        {
+            "Edit" => "field",
+            "Document" => "text area",
+            "Hyperlink" => "link",
+            "MenuItem" => "menu",
+            "TabItem" => "tab",
+            "ListItem" => "item",
+            "ComboBox" => "combo",
+            "RadioButton" => "radio",
+            "SplitButton" => "button",
+            _ => element.Role.ToLowerInvariant(),
+        };
+        return $"{role} {StepCommand.Quote(element.Name)}";
+    }
+}
+
+/// <summary>
+/// The model gave up instead of answering, e.g. because the page never loaded, or answered with a spot instead of a numbered element.
+/// A step it happens in is not done: Inconclusive, never Failed or Passed.
+/// </summary>
+internal sealed class ModelGaveUpException : Exception
+{
+    public ModelGaveUpException(string reason)
+        : base($"The AI gave up: {reason}")
+    {
+    }
+
+    private ModelGaveUpException(string message, Exception? inner)
+        : base(message, inner)
+    {
+    }
+
+    public static ModelGaveUpException PointedAtSpot(string reason) =>
+        new($"The AI pointed at a spot, not at one of the numbered elements, so VERA can't tell which it is. {reason}".TrimEnd(), null);
+}

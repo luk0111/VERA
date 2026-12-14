@@ -485,6 +485,8 @@ $RECYCLE.BIN/
 # Run output: screenshots, videos, reports, local databases
 artifacts/
 runs/
+# Steps each tester saved in VERA
+/steps/
 *.db
 *.db-shm
 *.db-wal
@@ -493,8 +495,11 @@ runs/
 # Restricted project documents
 VERA*.pdf
 
-# Claude Code context (local only)
-CLAUDE.md
+# Personal app settings (appsettings.json is shared)
+appsettings.Local.json
+
+# Personal Claude Code notes (CLAUDE.md is shared)
+CLAUDE.local.md
 
 # Planning docs (local only)
 docs/

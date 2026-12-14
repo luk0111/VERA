@@ -1,8 +1,54 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
+using Vera.Application;
 using Vera.Cli;
 using Vera.Cli.Screens;
+using Vera.Core;
 
-var settings = new AppSettings();
+ServiceProvider provider;
+try
+{
+    var config = new ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: false)
+        // Each tester's own overrides (e.g. another local model). Ignored by git.
+        .AddJsonFile("appsettings.Local.json", optional: true)
+        .Build();
+    provider = new ServiceCollection().AddVeraApplication(config).BuildServiceProvider();
+}
+catch (Exception e) when (e is VeraConfigurationException or FileNotFoundException or InvalidDataException)
+{
+    var message = e switch
+    {
+        FileNotFoundException => $"appsettings.json was not found in {AppContext.BaseDirectory}",
+        // The message names the file (appsettings.json or appsettings.Local.json); the inner one says what is wrong.
+        InvalidDataException => $"{e.Message} {e.InnerException?.Message}".TrimEnd(),
+        _ => e.Message,
+    };
+    AnsiConsole.MarkupLine($"[red]Configuration error:[/] {Markup.Escape(message)}");
+    return 1;
+}
+
+await using var services = provider;
+var models = services.GetRequiredService<IReadOnlyList<ConfiguredModel>>();
+var savedProfile = await UserSettingsStore.LoadSelectedProfileAsync(CancellationToken.None);
+var settings = new AppSettings
+{
+    ConfiguredModels = models,
+    Rules = services.GetRequiredService<RiskRules>(),
+    SelectedModel = models.FirstOrDefault(m => m.ProfileName == savedProfile) ?? models[0],
+};
+var secrets = services.GetRequiredService<ISecretStore>();
+var keys = services.GetRequiredService<IApiKeyStore>();
+var newChat = services.GetRequiredService<Func<string, ChatSession>>();
+var newFind = services.GetRequiredService<Func<string, FindElementService>>();
+var newPreview = services.GetRequiredService<Func<string, VisionPreviewService>>();
+var newSteps = services.GetRequiredService<Func<string, StepRunner>>();
+var runningApps = services.GetRequiredService<IRunningAppSource>();
+var stepFiles = services.GetRequiredService<StepFileStore>();
+await SettingsScreen.RefreshApiKeyStateAsync(settings, keys);
+await Ui.CheckModelAsync(settings, newChat(settings.SelectedModel.ProfileName));
 
 while (true)
 {
@@ -21,17 +67,31 @@ while (true)
                 _ => option.ToString(),
             }));
 
+    // Every app option needs the model; check it first so a broken setup never switches to the app's window.
+    var title = choice switch
+    {
+        MainMenuOption.StartTesting => "Start testing an app",
+        _ => null,
+    };
+    if (title is not null && !await Ui.EnsureModelReadyAsync(settings, () => newChat(settings.SelectedModel!.ProfileName), title))
+    {
+        continue;
+    }
+
     switch (choice)
     {
         case MainMenuOption.StartTesting:
-            StartTestScreen.Show(settings);
+            await StartTestScreen.ShowAsync(
+                settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), services.GetRequiredService<ChatAppContextReader>(),
+                () => newFind(settings.SelectedModel!.ProfileName), () => newSteps(settings.SelectedModel!.ProfileName),
+                () => newPreview(settings.SelectedModel!.ProfileName), stepFiles);
             break;
         case MainMenuOption.Settings:
-            SettingsScreen.Show(settings);
+            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);
             break;
         case MainMenuOption.Exit:
             AnsiConsole.MarkupLine("[grey]Booted off.[/]");
-            return;
+            return 0;
     }
 }
 

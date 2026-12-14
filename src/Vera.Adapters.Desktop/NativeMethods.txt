@@ -1,0 +1,37 @@
+// Win32 APIs that CsWin32 generates P/Invoke code for (internal, in Windows.Win32.PInvoke).
+
+// Whether the app is in front
+GetForegroundWindow
+GetWindowThreadProcessId
+
+// The window's monitor, to keep screenshots and clicks on the screen
+MonitorFromWindow
+GetMonitorInfo
+
+// Bringing the app to the front
+SetForegroundWindow
+BringWindowToTop
+AttachThreadInput
+GetCurrentThreadId
+SendInput
+
+// Watching the tester's mouse and keyboard while recording steps
+SetWindowsHookEx
+UnhookWindowsHookEx
+CallNextHookEx
+GetModuleHandle
+GetMessage
+PeekMessage
+PostThreadMessage
+MSLLHOOKSTRUCT
+KBDLLHOOKSTRUCT
+GetDoubleClickTime
+
+// Telling an app's windows apart (#44)
+EnumWindows
+IsWindowVisible
+GetWindowText
+GetWindowTextLength
+GetAncestor
+IsWindow
+DwmGetWindowAttribute

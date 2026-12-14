@@ -1,0 +1,182 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Vision.Viewer.ViewModels"
+             xmlns:views="using:Vera.Vision.Viewer.Views"
+             xmlns:c="using:Vera.Vision.Viewer.Converters"
+             x:Class="Vera.Vision.Viewer.Views.FrameBrowserView"
+             x:DataType="vm:FrameBrowserViewModel">
+  <UserControl.Resources>
+    <c:PathToBitmapConverter x:Key="Bitmap" />
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.dim">
+      <Setter Property="Opacity" Value="0.65" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Opacity" Value="0.6" />
+      <Setter Property="LetterSpacing" Value="1" />
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#99161B22" />
+      <Setter Property="BorderBrush" Value="#30363D" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12" />
+    </Style>
+    <!-- Square labels. Palette: Prussian Blue #14213D, Orange #FCA311, Alabaster #E5E5E5, White -->
+    <Style Selector="Border.pill">
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="Padding" Value="0,3" />
+      <Setter Property="Width" Value="62" />
+      <Setter Property="Background" Value="#14213D" />
+      <Setter Property="BorderBrush" Value="#E5E5E5" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.pill.model">
+      <Setter Property="Background" Value="#FCA311" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="Border.pill > TextBlock">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+      <Setter Property="FontSize" Value="10" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="LetterSpacing" Value="1" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.pill.model > TextBlock">
+      <Setter Property="Foreground" Value="#14213D" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem">
+      <Setter Property="Padding" Value="12,8" />
+      <Setter Property="Margin" Value="6,2" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="ListBox.stages > ListBoxItem">
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="Margin" Value="0,0,0,8" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <!-- Selection in the palette: Prussian Blue with an orange line on the left -->
+    <Style Selector="ListBox.frames > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="BorderThickness" Value="3,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1A1F2B" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#14213D" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#1B2B4F" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#14213D" />
+      <Setter Property="BorderBrush" Value="#FCA311" />
+    </Style>
+    <Style Selector="ListBox.frames > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.stages > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Foreground" Value="#FFFFFF" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid ColumnDefinitions="300,1,*" RowDefinitions="*,Auto">
+    <!-- Frames, newest first -->
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Top" Margin="18,16,18,8" Spacing="2">
+        <TextBlock Classes="section" Text="FRAMES" />
+        <TextBlock Classes="dim" Text="Newest first. Updates while VERA runs." />
+      </StackPanel>
+      <ListBox Classes="frames" ItemsSource="{Binding Frames}" SelectedItem="{Binding Selected}" Background="Transparent">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:FrameViewModel">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <Border Classes="pill" Classes.model="{Binding IsModel}" Margin="0,0,10,0">
+                <TextBlock Text="{Binding Source}" />
+              </Border>
+              <StackPanel Grid.Column="1" Spacing="1">
+                <TextBlock Text="{Binding Time}" FontWeight="SemiBold" />
+                <TextBlock Classes="dim" Text="{Binding WindowTitle}" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <TextBlock Grid.Column="2" Text="✓" Foreground="#3FB950" FontWeight="Bold" VerticalAlignment="Center"
+                         IsVisible="{Binding HasAnswer}" ToolTip.Tip="The model answered" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </DockPanel>
+
+    <Border Grid.Column="1" Background="#30363D" />
+
+    <Panel Grid.Column="2">
+      <!-- No frames yet -->
+      <StackPanel IsVisible="{Binding IsEmpty}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="420">
+        <TextBlock Text="No frames yet" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <TextBlock Classes="dim" TextWrapping="Wrap" TextAlignment="Center"
+                   Text="In VERA, type /preview in the chat, or run a Find or a step. Each image sent to the model shows up here within a second." />
+      </StackPanel>
+
+      <!-- The selected frame -->
+      <DockPanel IsVisible="{Binding !IsEmpty}" Margin="20,16,20,12">
+        <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,12">
+          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Text="{Binding Selected.WindowTitle, FallbackValue=''}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Row="1" Classes="dim" Margin="0,2,0,0" Text="{Binding Selected.ChainText, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="16" Margin="0,8,0,0">
+              <TextBlock Classes="dim" Text="{Binding Selected.BoundariesText, FallbackValue=''}" />
+              <TextBlock FontSize="12" Foreground="#3FB950" IsVisible="{Binding Selected.HasAnswer, FallbackValue=False}"
+                         Text="{Binding Selected.AnswerText, StringFormat='Model: {0}', FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Classes="dim" IsVisible="{Binding !Selected.IsModel, FallbackValue=False}" Text="Preview: not sent to the model" />
+            </StackPanel>
+            <TabStrip Grid.Column="1" Grid.RowSpan="3" VerticalAlignment="Center" SelectedIndex="{Binding ModeIndex}">
+              <TabStripItem Content="Stages" />
+              <TabStripItem Content="Compare" />
+            </TabStrip>
+          </Grid>
+        </Border>
+
+        <Panel>
+          <!-- Stages: a column of steps, the selected one large next to it -->
+          <Panel IsVisible="{Binding IsStages}">
+            <Grid DataContext="{Binding Selected}" x:DataType="vm:FrameViewModel" ColumnDefinitions="180,*">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,0,12,0">
+                <ListBox Classes="stages" ItemsSource="{Binding Stages}" SelectedItem="{Binding SelectedStage}" Background="Transparent">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StageViewModel">
+                      <StackPanel Spacing="6">
+                        <Border CornerRadius="4" ClipToBounds="True" Background="#0D1117" BorderBrush="#30363D" BorderThickness="1" Height="90">
+                          <Image Stretch="Uniform" Source="{Binding ImagePath, Converter={StaticResource Bitmap}}" />
+                        </Border>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </ScrollViewer>
+              <DockPanel Grid.Column="1">
+                <TextBlock DockPanel.Dock="Bottom" Classes="dim" Margin="0,8,0,0" Text="{Binding SelectedStage.Description, FallbackValue=''}" />
+                <Border Classes="card" Padding="8">
+                  <Image Stretch="Uniform" Source="{Binding SelectedStage.ImagePath, Converter={StaticResource Bitmap}, FallbackValue={x:Null}}" />
+                </Border>
+              </DockPanel>
+            </Grid>
+          </Panel>
+
+          <!-- Compare: the processed image, with and without boundaries -->
+          <Panel IsVisible="{Binding IsCompare}">
+            <views:CompareView DataContext="{Binding Selected}" />
+          </Panel>
+        </Panel>
+      </DockPanel>
+    </Panel>
+
+    <Border Grid.Row="1" Grid.ColumnSpan="3" Background="#090D13" BorderBrush="#30363D" BorderThickness="0,1,0,0" Padding="18,6">
+      <TextBlock Classes="dim" Text="{Binding Status}" />
+    </Border>
+  </Grid>
+</UserControl>

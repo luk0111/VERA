@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>$(VeraTfm)</TargetFramework>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vera.Vision.Viewer/Vera.Vision.Viewer.csproj" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <!-- Avalonia 12.2 is built on SkiaSharp 3.119, VERA uses 4.153. Naming it here keeps one SkiaSharp, the newer one, in the app. -->
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+
+</Project>
