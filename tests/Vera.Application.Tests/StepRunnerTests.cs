@@ -902,6 +902,66 @@ public sealed class StepRunnerTests : IDisposable
         await front.Received(1).BringBackAsync(window, CancellationToken.None);
     }
 
+    // #105: between two batches of steps a menu the first batch opened must stay open, so VERA's window doesn't take the front.
+    [Fact]
+    public async Task The_app_stays_in_front_after_a_batch_that_went_through()
+    {
+        var front = FrontWithAppInFront();
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct, askIn: new FrontWindow(77), leaveAppInFrontIfDone: true);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await front.DidNotReceive().BringBackAsync(Arg.Any<FrontWindow>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task VERAs_window_comes_back_after_a_batch_that_failed()
+    {
+        var front = FrontWithAppInFront();
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the missing button"), null, null, null, Ct, askIn: new FrontWindow(77), leaveAppInFrontIfDone: true);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        await front.Received(1).BringBackAsync(new FrontWindow(77), CancellationToken.None);
+    }
+
+    // A later batch starts with the app in front, but the question still belongs in VERA's window.
+    [Fact]
+    public async Task A_risky_question_comes_up_in_the_window_given()
+    {
+        var front = FrontWithAppInFront();
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+
+        await runner.RunAsync(1234, "Shop", Steps("click the delete button"), _ => Task.FromResult(true), null, null, Ct, askIn: new FrontWindow(77));
+
+        await front.Received().BringBackAsync(new FrontWindow(77), Arg.Any<CancellationToken>());
+        await front.DidNotReceive().BringBackAsync(new FrontWindow(88), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task The_chat_can_note_VERAs_window_and_bring_it_back_after_the_batches()
+    {
+        var front = FrontWithAppInFront();
+        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+
+        var noted = runner.FrontNow();
+        await runner.BringBackAsync(noted);
+
+        noted.ShouldBe(new FrontWindow(88));
+        await front.Received(1).BringBackAsync(new FrontWindow(88), CancellationToken.None);
+    }
+
+    // The app's window (88) is in front, as after a batch that left it there.
+    private static IFrontWindow FrontWithAppInFront()
+    {
+        var front = Substitute.For<IFrontWindow>();
+        front.Current().Returns(new FrontWindow(88));
+        front.BringBackAsync(Arg.Any<FrontWindow>(), Arg.Any<CancellationToken>()).Returns(true);
+        return front;
+    }
+
     [Fact]
     public async Task A_never_do_click_in_steps_the_AI_proposed_is_not_done_even_when_approved()
     {

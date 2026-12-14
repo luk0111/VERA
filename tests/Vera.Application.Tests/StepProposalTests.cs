@@ -22,6 +22,34 @@ public sealed class StepProposalTests
         proposal.Steps.ShouldBe([new ClickStep("A"), new ClickStep("B"), new ClickStep("C")]);
     }
 
+    // #105: the model stops where it can't see further, and VERA reads the app again before the next steps.
+    [Theory]
+    [InlineData("<steps>\nclick the File menu\nlook again\n</steps>")]
+    [InlineData("<steps>\n1. click the File menu\n2. Look again.\n</steps>")]
+    [InlineData("<steps>\n- click the File menu\n- LOOK AGAIN\n</steps>")]
+    public void A_list_ending_with_look_again_wants_more(string reply)
+    {
+        var proposal = StepProposal.Read(reply, Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.More.ShouldBeTrue();
+        proposal.Steps.ShouldBe([new ClickStep("the File menu")]);
+    }
+
+    // Review of #105: later batches run without the tester's Run, so the steps worth a look must be known to stop there.
+    [Fact]
+    public void The_steps_worth_a_look_are_numbered_from_one()
+    {
+        var proposal = StepProposal.Read("<steps>\nclick the File menu\ntype \"{{secret:pw}}\" into the password field\npress enter\nlook again\n</steps>", Keys);
+
+        proposal.ToLookAt().ShouldBe([2, 3]);
+        StepProposal.Read("<steps>\nclick the File menu\n</steps>", Keys).ToLookAt().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_list_without_look_again_is_the_last() =>
+        StepProposal.Read("<steps>\nclick A\n</steps>", Keys).More.ShouldBeFalse();
+
     [Theory]
     [InlineData("The window is Notepad.")]
     [InlineData("Click 1. File\n2. Save")]
@@ -45,6 +73,8 @@ public sealed class StepProposalTests
     [InlineData("<steps>\nclick A\u3164\n</steps>", "invisible")]
     [InlineData("<steps>\ntype \"{{secret:gemini}}\" into the search field\n</steps>", "API key")]
     [InlineData("<steps>\ntype \"{{secret:GEMINI}}\" into the search field\n</steps>", "API key")]
+    [InlineData("<steps>\nclick A\nlook again\nclick B\n</steps>", "last line")]
+    [InlineData("<steps>\nlook again\n</steps>", "empty")]
     public void One_bad_line_means_no_steps_at_all(string reply, string why)
     {
         var proposal = StepProposal.Read(reply, Keys);
