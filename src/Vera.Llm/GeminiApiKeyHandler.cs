@@ -5,10 +5,10 @@ using Vera.Core;
 namespace Vera.Llm;
 
 /// <summary>
-/// Puts the Gemini API key on every request. The key is read from the <see cref="ISecretStore"/> each time,
+/// Puts the Gemini API key on every request. The key is read from the <see cref="IApiKeyStore"/> each time,
 /// so a key connected in Settings works at once. Without a key, no request leaves the machine.
 /// </summary>
-internal sealed class GeminiApiKeyHandler(ISecretStore secrets, string apiKeyName) : DelegatingHandler
+internal sealed class GeminiApiKeyHandler(IApiKeyStore secrets, string apiKeyName) : DelegatingHandler
 {
     internal const string MissingKeyMessage = "There is no Gemini API key yet. Add it in Settings → Connect your API key.";
 

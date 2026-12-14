@@ -68,13 +68,13 @@ public sealed class StepRunnerIntegrationTests : IDisposable
         }
     }
 
-    private static Func<IAppAdapter> RealAdapters() =>
-        new ServiceCollection()
+    private static Func<AppTarget, IAppAdapter> RealAdapters() =>
+        AdapterChooser.Create(new ServiceCollection()
             .AddLogging()
             .AddVeraInput(new ConfigurationBuilder().Build())
             .AddVeraDesktopAdapter()
             .BuildServiceProvider()
-            .GetRequiredService<Func<IAppAdapter>>();
+            .GetRequiredService<Func<IAppAdapter>>());
 
     private Task<StepRunResult> RunAsync(Process charmap, params string[] lines) =>
         new StepRunner(RealAdapters(), new NameModel(), Substitute.For<ISecretStore>(), _output, TimeSpan.FromMilliseconds(300))
@@ -83,8 +83,9 @@ public sealed class StepRunnerIntegrationTests : IDisposable
     // The field's text, read with a fresh adapter. The RichEdit field ends with an end-of-text "\r" while it has the focus.
     private static async Task<string> FieldTextAsync(Process charmap)
     {
-        await using var adapter = RealAdapters()();
-        await adapter.StartAsync(new AppTarget("Character Map", AppPlatform.Desktop, "", ProcessId: charmap.Id), Ct);
+        var target = new AppTarget("Character Map", AppPlatform.Desktop, "", ProcessId: charmap.Id);
+        await using var adapter = RealAdapters()(target);
+        await adapter.StartAsync(target, Ct);
         var screen = await adapter.GetScreenStateAsync(Ct);
         return (screen.Elements.Single(e => e.Role == "Edit" && e.Name.StartsWith("Characters to copy", StringComparison.Ordinal)).Value ?? "").TrimEnd('\r');
     }
@@ -120,6 +121,9 @@ public sealed class StepRunnerIntegrationTests : IDisposable
             ["the select button"] = ("Button", "Select"),
         };
 
+        public Task<Judgement> JudgeAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct) =>
+            throw new NotSupportedException("Steps don't ask for a verdict.");
+
         public Task<AgentAction> DecideNextActionAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct)
         {
             var what = task.Description["Click ".Length..];
@@ -128,7 +132,7 @@ public sealed class StepRunnerIntegrationTests : IDisposable
                 : null;
             return Task.FromResult(element is null
                 ? new AgentAction(AgentActionType.Fail, null, null, "It isn't on this screen.")
-                : new AgentAction(AgentActionType.Click, element.Id, null, $"It's \"{element.Name}\"."));
+                : new AgentAction(AgentActionType.Click, ActionTarget.Element(element.Id), null, $"It's \"{element.Name}\"."));
         }
     }
 }

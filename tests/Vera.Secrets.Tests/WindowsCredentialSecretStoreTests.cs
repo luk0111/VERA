@@ -24,6 +24,26 @@ public sealed class WindowsCredentialSecretStoreIntegrationTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task A_saved_secret_is_listed_until_it_is_deleted()
+    {
+        var store = new WindowsCredentialSecretStore();
+        var name = "test-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await store.SetAsync(name, "made-up-value", Ct);
+            (await store.ListAsync(Ct)).ShouldContain(name);
+
+            await store.DeleteAsync(name, Ct);
+            (await store.ListAsync(Ct)).ShouldNotContain(name);
+            (await store.GetAsync(name, Ct)).ShouldBeNull();
+        }
+        finally
+        {
+            CredentialManager.TryDeleteCredential(WindowsCredentialSecretStore.TargetName(name));
+        }
+    }
+
+    [Fact]
     public async Task A_saved_secret_can_be_read_back_and_replaced()
     {
         var store = new WindowsCredentialSecretStore();

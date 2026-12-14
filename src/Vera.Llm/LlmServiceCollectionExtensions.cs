@@ -12,7 +12,7 @@ public static class LlmServiceCollectionExtensions
     /// <summary>
     /// Registers the profile, its <see cref="IChatClient"/>, the <see cref="ILlmClient"/> on top of it (with the <see cref="ImagePipeline"/> and <see cref="IFrameSink"/> from the container, if any) and its <see cref="IConnectionChecker"/>, keyed by <see cref="LlmProfile.Name"/>.
     /// With <paramref name="asDefault"/>, also registers them without a key.
-    /// Supported providers: <c>Ollama</c> and <c>Gemini</c>. <c>Gemini</c> needs an <see cref="ISecretStore"/> in the container.
+    /// Supported providers: <c>Ollama</c> and <c>Gemini</c>. <c>Gemini</c> needs an <see cref="IApiKeyStore"/> in the container.
     /// </summary>
     /// <exception cref="NotSupportedException">The provider is not implemented.</exception>
     /// <exception cref="ArgumentException">The profile is missing a setting its provider needs.</exception>
@@ -38,9 +38,9 @@ public static class LlmServiceCollectionExtensions
                 throw new ArgumentException("Provider 'Gemini' needs an 'ApiKeyName' (the name of the secret that holds the key, e.g. gemini).");
             }
 
-            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<ISecretStore>()), profile, words));
+            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<IApiKeyStore>()), profile, words));
             services.AddKeyedSingleton<IConnectionChecker>(key, (sp, _) =>
-                new GeminiConnectionChecker(new HttpClient { BaseAddress = BaseAddress(profile.Endpoint) }, sp.GetRequiredService<ISecretStore>()));
+                new GeminiConnectionChecker(new HttpClient { BaseAddress = BaseAddress(profile.Endpoint) }, sp.GetRequiredService<IApiKeyStore>()));
         }
         else
         {

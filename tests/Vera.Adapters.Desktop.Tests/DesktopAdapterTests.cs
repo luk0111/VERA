@@ -42,12 +42,12 @@ public sealed class DesktopAdapterTests
         var screen = Substitute.For<IScreen>();
         await using var adapter = new DesktopAdapter(screen);
 
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(1, Ct))).Message.ShouldBe("Read the screen first.");
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAsync(1, "hi", Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAsync(ActionTarget.Element(1), "hi", Ct))).Message.ShouldBe("Read the screen first.");
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.PressKeyAsync("enter", Ct))).Message.ShouldBe("Read the screen first.");
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ScrollAsync(1, 3, 0, Ct))).Message.ShouldBe("Read the screen first.");
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.DragAsync(1, 2, Ct))).Message.ShouldBe("Read the screen first.");
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.HoverAsync(1, Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ScrollAsync(ActionTarget.Element(1), 3, 0, Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.HoverAsync(ActionTarget.Element(1), Ct))).Message.ShouldBe("Read the screen first.");
         screen.ReceivedCalls().ShouldBeEmpty();
     }
 
@@ -310,10 +310,10 @@ public sealed class DesktopAdapterActingTests
     [Fact]
     public Task Typing_replaces_the_text_in_a_field() => WithCharacterMapAsync(async (adapter, _) =>
     {
-        await adapter.TypeAsync(await IdAsync(adapter, "Edit", Field), "hello", Ct);
+        await adapter.TypeAsync(ActionTarget.Element(await IdAsync(adapter, "Edit", Field)), "hello", Ct);
         (await FieldTextAsync(adapter)).ShouldBe("hello");
 
-        await adapter.TypeAsync(await IdAsync(adapter, "Edit", Field), "bye", Ct);
+        await adapter.TypeAsync(ActionTarget.Element(await IdAsync(adapter, "Edit", Field)), "bye", Ct);
         (await FieldTextAsync(adapter)).ShouldBe("bye");
     });
 
@@ -322,7 +322,7 @@ public sealed class DesktopAdapterActingTests
     {
         var before = await FieldTextAsync(adapter) ?? "";
 
-        await adapter.ClickAsync(await IdAsync(adapter, "Button", "Select"), Ct);
+        await adapter.ClickAsync(ActionTarget.Element(await IdAsync(adapter, "Button", "Select")), ClickKind.Left, Ct);
 
         (await FieldTextAsync(adapter) ?? "").Length.ShouldBe(before.Length + 1);
     });
@@ -330,7 +330,7 @@ public sealed class DesktopAdapterActingTests
     [Fact]
     public Task A_key_is_pressed_in_the_app() => WithCharacterMapAsync(async (adapter, _) =>
     {
-        await adapter.TypeAsync(await IdAsync(adapter, "Edit", Field), "abc", Ct);
+        await adapter.TypeAsync(ActionTarget.Element(await IdAsync(adapter, "Edit", Field)), "abc", Ct);
 
         await adapter.PressKeyAsync("Backspace", Ct);
 
@@ -357,8 +357,8 @@ public sealed class DesktopAdapterActingTests
     {
         await adapter.GetScreenStateAsync(Ct);
 
-        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => adapter.ClickAsync(9999, Ct));
-        await Should.ThrowAsync<ArgumentOutOfRangeException>(() => adapter.ClickAsync(0, Ct)); // 0 is the window itself
+        await Should.ThrowAsync<ActionFailedException>(() => adapter.ClickAsync(ActionTarget.Element(9999), ClickKind.Left, Ct));
+        await Should.ThrowAsync<ActionFailedException>(() => adapter.ClickAsync(ActionTarget.Element(0), ClickKind.Left, Ct)); // 0 is the window itself
     });
 
     [Fact]
@@ -370,7 +370,7 @@ public sealed class DesktopAdapterActingTests
         var r = window.BoundingRectangle;
         window.Patterns.Transform.Pattern.Move(r.X + 40, r.Y + 40);
 
-        var error = await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(select, Ct));
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(ActionTarget.Element(select), ClickKind.Left, Ct));
 
         error.Message.ShouldBe("The window moved since VERA last looked at it. Read it again.");
     });

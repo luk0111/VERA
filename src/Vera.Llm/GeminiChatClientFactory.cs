@@ -20,10 +20,10 @@ internal static class GeminiChatClientFactory
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
 
-    public static IChatClient Create(LlmProfile profile, ISecretStore secrets) =>
+    public static IChatClient Create(LlmProfile profile, IApiKeyStore secrets) =>
         Create(profile, secrets, new HttpClientHandler(), TimeProvider.System);
 
-    internal static IChatClient Create(LlmProfile profile, ISecretStore secrets, HttpMessageHandler innerHandler, TimeProvider time)
+    internal static IChatClient Create(LlmProfile profile, IApiKeyStore secrets, HttpMessageHandler innerHandler, TimeProvider time)
     {
         var handler = new GeminiApiKeyHandler(secrets, profile.ApiKeyName)
         {

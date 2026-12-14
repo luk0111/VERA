@@ -8,7 +8,7 @@ namespace Vera.Application;
 /// </summary>
 /// <param name="front">Gives VERA's window the front back after each read (#58); null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
-public sealed class ChatAppContextReader(Func<IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null)
+public sealed class ChatAppContextReader(Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -30,7 +30,7 @@ public sealed class ChatAppContextReader(Func<IAppAdapter> newAdapter, IRunningA
         try
         {
             ScreenState screen;
-            var adapter = newAdapter();
+            var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);

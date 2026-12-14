@@ -34,6 +34,7 @@ internal static partial class ElementFinder
     internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
 
     /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
+    /// <exception cref="ModelGaveUpException">The model said the task can't be done here, e.g. the page never loaded, or pointed at a spot instead of an element.</exception>
     /// <exception cref="UnreadableAnswerException">The model answered twice without a valid action.</exception>
     public static async Task<(UiElement? Element, string Reason)> FindAsync(ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act)
     {
@@ -49,7 +50,7 @@ internal static partial class ElementFinder
         var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
 
         // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
-        if (action.Type is not (AgentActionType.Click or AgentActionType.Type or AgentActionType.Fail))
+        if (action.Type is not (AgentActionType.Click or AgentActionType.Type or AgentActionType.Fail or AgentActionType.GiveUp))
         {
             task = task with
             {
@@ -59,8 +60,21 @@ internal static partial class ElementFinder
             action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
         }
 
+        // Giving up isn't "not there": a check must not fail, nor "is gone" pass, on it.
+        if (action.Type == AgentActionType.GiveUp)
+        {
+            throw new ModelGaveUpException(action.Reason);
+        }
+
+        // A spot isn't "not there" either: the model saw something, but VERA can't tell which element it is.
+        if (action.Type is AgentActionType.Click or AgentActionType.Type && action.Target is not ElementTarget)
+        {
+            throw ModelGaveUpException.PointedAtSpot(action.Reason);
+        }
+
         var found = action.Type is AgentActionType.Click or AgentActionType.Type
-            ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == action.TargetId)
+            && action.Target is ElementTarget { Id: var id }
+            ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == id)
             : null;
         return (found, action.Reason);
     }
@@ -72,12 +86,12 @@ internal static partial class ElementFinder
     private static partial Regex WholeWindow();
 
     /// <summary>
-    /// The element found in an earlier reading, in a new one: same role, name and locator, the nearest to its old place. No model call.
+    /// The element found in an earlier reading, in a new one: same role, name and locator (without its count, see <see cref="Locators"/>), the nearest to its old place. No model call.
     /// Null when it's gone.
     /// </summary>
     public static UiElement? Same(IReadOnlyList<UiElement> elements, UiElement found) =>
         elements
-            .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && e.Locator == found.Locator)
+            .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e) == Locators.WithoutCount(found))
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
 
     /// <summary>What the model would see in a reading, without the text inside fields: when it's the same, the model would answer the same.</summary>
@@ -114,4 +128,24 @@ internal static partial class ElementFinder
         };
         return $"{role} {StepCommand.Quote(element.Name)}";
     }
+}
+
+/// <summary>
+/// The model gave up instead of answering, e.g. because the page never loaded, or answered with a spot instead of a numbered element.
+/// A step it happens in is not done: Inconclusive, never Failed or Passed.
+/// </summary>
+internal sealed class ModelGaveUpException : Exception
+{
+    public ModelGaveUpException(string reason)
+        : base($"The AI gave up: {reason}")
+    {
+    }
+
+    private ModelGaveUpException(string message, Exception? inner)
+        : base(message, inner)
+    {
+    }
+
+    public static ModelGaveUpException PointedAtSpot(string reason) =>
+        new($"The AI pointed at a spot, not at one of the numbered elements, so VERA can't tell which it is. {reason}".TrimEnd(), null);
 }

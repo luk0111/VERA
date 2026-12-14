@@ -85,23 +85,18 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
         return Task.Run(() => ReadWindowAsync(ct), ct);
     }
 
-    /// <summary>Clicks the centre of the element's visible part, after bringing the window to the front.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">The id is not an element of the latest reading.</exception>
-    /// <exception cref="InvalidOperationException">No reading yet, or the window is gone, minimized or moved, or the screen can't be controlled.</exception>
-    public Task ClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Left, 1, ct);
+    /// <summary>Clicks the centre of the element's visible part, after bringing the app to the front.</summary>
+    public Task ClickAsync(ActionTarget target, ClickKind kind, CancellationToken ct) => kind switch
+    {
+        ClickKind.Right => ClickAsync(target, MouseButton.Right, 1, ct),
+        ClickKind.DoubleClick => ClickAsync(target, MouseButton.Left, 2, ct),
+        _ => ClickAsync(target, MouseButton.Left, 1, ct),
+    };
 
-    /// <summary>Like <see cref="ClickAsync(int, CancellationToken)"/>, with the right button.</summary>
-    /// <inheritdoc cref="ClickAsync(int, CancellationToken)" path="/exception"/>
-    public Task RightClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Right, 1, ct);
-
-    /// <summary>Like <see cref="ClickAsync(int, CancellationToken)"/>, twice.</summary>
-    /// <inheritdoc cref="ClickAsync(int, CancellationToken)" path="/exception"/>
-    public Task DoubleClickAsync(int elementId, CancellationToken ct) => ClickAsync(elementId, MouseButton.Left, 2, ct);
-
-    private async Task ClickAsync(int elementId, MouseButton button, int clicks, CancellationToken ct)
+    private async Task ClickAsync(ActionTarget target, MouseButton button, int clicks, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = PointOf(state, window, elementId);
+        var point = PointOf(state, window, target);
 
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
         await ActAsync(() => screen.ClickAsync(point.X, point.Y, button, clicks, ct)).ConfigureAwait(false);
@@ -109,10 +104,10 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
     /// <summary>Scrolls the wheel over the centre of the element's visible part, after bringing the window to the front.</summary>
     /// <inheritdoc cref="ClickAsync" path="/exception"/>
-    public async Task ScrollAsync(int elementId, int deltaY, int deltaX, CancellationToken ct)
+    public async Task ScrollAsync(ActionTarget target, int deltaY, int deltaX, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = PointOf(state, window, elementId, orWindow: true);
+        var point = PointOf(state, window, target, orWindow: true);
 
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
         await ActAsync(() => screen.ScrollAsync(point.X, point.Y, deltaY, deltaX, ct)).ConfigureAwait(false);
@@ -120,22 +115,22 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
     /// <summary>Drags from the centre of one element's visible part to the other's, after bringing the window to the front.</summary>
     /// <inheritdoc cref="ClickAsync" path="/exception"/>
-    public async Task DragAsync(int fromElementId, int toElementId, CancellationToken ct)
+    public async Task DragAsync(ActionTarget source, ActionTarget destination, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var from = PointOf(state, window, fromElementId);
-        var to = PointOf(state, window, toElementId);
+        var start = PointOf(state, window, source);
+        var end = PointOf(state, window, destination);
 
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
-        await ActAsync(() => screen.DragAsync(from.X, from.Y, to.X, to.Y, ct: ct)).ConfigureAwait(false);
+        await ActAsync(() => screen.DragAsync(start.X, start.Y, end.X, end.Y, ct: ct)).ConfigureAwait(false);
     }
 
     /// <summary>Glides the pointer onto the centre of the element's visible part and rests there, after bringing the window to the front.</summary>
     /// <inheritdoc cref="ClickAsync" path="/exception"/>
-    public async Task HoverAsync(int elementId, CancellationToken ct)
+    public async Task HoverAsync(ActionTarget target, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = PointOf(state, window, elementId);
+        var point = PointOf(state, window, target);
 
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
         await ActAsync(() => screen.MoveAsync(point.X, point.Y, ct)).ConfigureAwait(false);
@@ -143,12 +138,18 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
     // The point to act on for an element of the latest reading, in its screenshot's pixels.
     // Element 0, the window, only to scroll in: a click in its middle would hit whatever happens to be there.
-    private static (int X, int Y) PointOf(ScreenState state, ScreenRect window, int elementId, bool orWindow = false)
+    internal static (int X, int Y) PointOf(ScreenState state, ScreenRect window, ActionTarget target, bool orWindow = false)
     {
+        // Pixel targets come with the Screen adapter; this one acts on the elements it read.
+        if (target is not ElementTarget { Id: var elementId })
+        {
+            throw new ActionFailedException("This adapter acts on numbered elements, not on a point of the screenshot.");
+        }
+
         var element = state.Elements.FirstOrDefault(e => e.Id >= (orWindow ? 0 : 1) && e.Id == elementId)
-            ?? throw new ArgumentOutOfRangeException(nameof(elementId), elementId, $"Element {elementId} is not on the latest screen.");
+            ?? throw new ActionFailedException($"Element {elementId} is not on the latest screen.");
         return ClickPoint.Of(element.Bounds, window)
-            ?? throw new InvalidOperationException($"Element {elementId} is outside the window or off the screen. Move the window fully onto the screen.");
+            ?? throw new ActionFailedException($"Element {elementId} is outside the window or off the screen. Move the window fully onto the screen.");
     }
 
     /// <summary>The part of <paramref name="window"/> inside <paramref name="desktop"/>; null when none of it is.</summary>
@@ -180,10 +181,10 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
     /// <summary>Replaces the element's text: clicks it, selects all with Ctrl+A, then types. Empty text clears it. The text is never logged.</summary>
     /// <inheritdoc cref="ClickAsync" path="/exception"/>
-    public async Task TypeAsync(int elementId, string text, CancellationToken ct)
+    public async Task TypeAsync(ActionTarget target, string text, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(text);
-        await ClickAsync(elementId, ct).ConfigureAwait(false);
+        await ClickAsync(target, ClickKind.Left, ct).ConfigureAwait(false);
         await ActAsync(async () =>
         {
             await screen.KeyAsync("ctrl+a", ct: ct).ConfigureAwait(false);
@@ -208,6 +209,9 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
         await BeforeActingAsync(window, ct).ConfigureAwait(false);
         await ActAsync(() => screen.KeyAsync(keys, ct: ct)).ConfigureAwait(false);
     }
+
+    /// <summary>VERA attaches to running apps; starting one comes with replay.</summary>
+    public Task RestartAsync(CancellationToken ct) => throw new NotSupportedException("Restarting the app isn't supported yet.");
 
     public ValueTask DisposeAsync()
     {

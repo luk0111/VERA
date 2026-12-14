@@ -43,4 +43,46 @@ public sealed class EnvironmentSecretStoreTests
         error.Message.ShouldContain("VERA_GEMINI_API_KEY");
         error.Message.ShouldNotContain("secret-value");
     }
+
+    [Fact]
+    public async Task List_gives_the_names_of_the_secrets_that_are_set()
+    {
+        var name = "list-test-" + Guid.NewGuid().ToString("N")[..8];
+        var variable = EnvironmentSecretStore.VariableName(name);
+        Environment.SetEnvironmentVariable(variable, "made-up-value");
+        try
+        {
+            (await new EnvironmentSecretStore().ListAsync(Ct)).ShouldContain(name.Replace('-', '_'));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public async Task Delete_is_not_supported_and_names_the_variable()
+    {
+        var error = await Should.ThrowAsync<NotSupportedException>(() => new EnvironmentSecretStore().DeleteAsync("gemini", Ct));
+
+        error.Message.ShouldContain("VERA_GEMINI_API_KEY");
+    }
+
+    [Fact]
+    public async Task The_same_store_holds_model_keys_until_test_secrets_move()
+    {
+        var name = "key-test-" + Guid.NewGuid().ToString("N")[..8];
+        var variable = EnvironmentSecretStore.VariableName(name);
+        Environment.SetEnvironmentVariable(variable, "made-up-key");
+        try
+        {
+            var keys = new EnvironmentSecretStore().ShouldBeAssignableTo<IApiKeyStore>();
+
+            (await keys!.GetAsync(name, Ct)).ShouldBe("made-up-key");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
 }

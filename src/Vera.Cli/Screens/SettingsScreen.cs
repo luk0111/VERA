@@ -22,7 +22,7 @@ internal static partial class SettingsScreen
         Back,
     }
 
-    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, Func<string, ChatSession> newChat)
+    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, IApiKeyStore keys, Func<string, ChatSession> newChat)
     {
         while (true)
         {
@@ -51,10 +51,10 @@ internal static partial class SettingsScreen
             switch (option)
             {
                 case Option.ChooseModel:
-                    await ChooseModelAsync(settings, secrets, newChat);
+                    await ChooseModelAsync(settings, keys, newChat);
                     break;
                 case Option.ConnectApi:
-                    await ConnectApiAsync(settings, secrets, newChat);
+                    await ConnectApiAsync(settings, keys, newChat);
                     break;
                 case Option.SaveSecret:
                     await SaveSecretAsync(settings, secrets);
@@ -82,7 +82,7 @@ internal static partial class SettingsScreen
     }
 
     /// <summary>Looks up whether the selected model's key is in the store. Reads only whether it exists; the key is not kept.</summary>
-    public static async Task RefreshApiKeyStateAsync(AppSettings settings, ISecretStore secrets)
+    public static async Task RefreshApiKeyStateAsync(AppSettings settings, IApiKeyStore keys)
     {
         if (settings.SelectedModel is not { NeedsApiKey: true } model)
         {
@@ -92,7 +92,7 @@ internal static partial class SettingsScreen
 
         try
         {
-            settings.IsApiKeyConnected = !string.IsNullOrWhiteSpace(await secrets.GetAsync(model.ApiKeyName, CancellationToken.None));
+            settings.IsApiKeyConnected = !string.IsNullOrWhiteSpace(await keys.GetAsync(model.ApiKeyName, CancellationToken.None));
         }
 #pragma warning disable CA1031 // A store that can't be read just means "not connected"; the chat explains when it is used.
         catch (Exception)
@@ -119,7 +119,7 @@ internal static partial class SettingsScreen
             // .AddRow("Save screenshots", YesNo(settings.SaveScreenshots));
     }
 
-    private static async Task ChooseModelAsync(AppSettings settings, ISecretStore secrets, Func<string, ChatSession> newChat)
+    private static async Task ChooseModelAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat)
     {
         var choices = settings.ConfiguredModels.Select(m => new ModelChoice(m, null))
             .Concat(AppSettings.UpcomingModels.Select(name => new ModelChoice(null, name)))
@@ -153,12 +153,12 @@ internal static partial class SettingsScreen
         }
 
         settings.SelectedModel = chosen;
-        await RefreshApiKeyStateAsync(settings, secrets);
+        await RefreshApiKeyStateAsync(settings, keys);
         await UserSettingsStore.SaveSelectedProfileAsync(chosen.ProfileName, CancellationToken.None);
         await Ui.CheckModelAsync(settings, newChat(chosen.ProfileName));
     }
 
-    private static async Task ConnectApiAsync(AppSettings settings, ISecretStore secrets, Func<string, ChatSession> newChat)
+    private static async Task ConnectApiAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat)
     {
         if (settings.SelectedModel is not { NeedsApiKey: true } model)
         {
@@ -183,7 +183,7 @@ internal static partial class SettingsScreen
 
         try
         {
-            await secrets.SetAsync(model.ApiKeyName, key.Trim(), CancellationToken.None);
+            await keys.SetAsync(model.ApiKeyName, key.Trim(), CancellationToken.None);
         }
         catch (NotSupportedException e)
         {

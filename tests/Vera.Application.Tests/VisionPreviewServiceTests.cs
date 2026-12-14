@@ -95,7 +95,7 @@ public sealed class VisionPreviewServiceTests
     {
         ScreenShows(Window, Password, Save);
 
-        var result = await new VisionPreviewService(() => _adapter, ImagePipeline.Default, NullFrameSink.Instance, 80).PreviewAsync(App, "Shop", 0, Ct);
+        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, NullFrameSink.Instance, 80).PreviewAsync(App, "Shop", 0, Ct);
 
         result.ShouldBe(new PreviewResult(null, VisionPreviewService.SavingOff));
     }
@@ -107,14 +107,14 @@ public sealed class VisionPreviewServiceTests
         trail.Typed(App, Password, ["s3cret"]);
         ScreenShows(Window, Password, Save);
 
-        await new VisionPreviewService(() => _adapter, ImagePipeline.Default, _frames, 80, trail: trail).PreviewAsync(App, "Shop", 0, Ct);
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, trail: trail).PreviewAsync(App, "Shop", 0, Ct);
 
         var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
         using var original = SKBitmap.Decode(draft.Stages[0].Png);
         original.GetPixel(20, 20).ShouldBe(SKColors.Black);
     }
 
-    private VisionPreviewService Service(int maxElements = 80) => new(() => _adapter, ImagePipeline.Default, _frames, maxElements);
+    private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);
 
     private void ScreenShows(params UiElement[] elements)
     {

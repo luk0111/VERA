@@ -69,7 +69,7 @@ public sealed class LlmServiceCollectionExtensionsTests
 
     private static ServiceProvider Build() =>
         new ServiceCollection()
-            .AddSingleton<ISecretStore>(new FakeSecretStore())
+            .AddSingleton<IApiKeyStore>(new FakeSecretStore())
             .AddVeraLlm(Local, asDefault: true)
             .AddVeraLlm(Gemini, asDefault: false)
             .BuildServiceProvider();
