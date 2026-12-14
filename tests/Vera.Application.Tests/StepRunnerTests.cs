@@ -358,7 +358,7 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunAsync(["drag the results to the delete button"], _ => Task.FromResult(true));
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
-        await _adapter.Received(1).DragAsync(3, 4, Arg.Any<CancellationToken>());
+        await _adapter.Received(1).DragAsync(ActionTarget.Element(3), ActionTarget.Element(4), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -371,7 +371,7 @@ public sealed class StepRunnerTests : IDisposable
         });
 
         result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
-        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default, default, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().DragAsync(default!, default!, Ct);
     }
 
     [Fact]
@@ -489,25 +489,25 @@ public sealed class StepRunnerTests : IDisposable
     {
         // The secret store reads gemini-key and gemini_key as the same secret.
         _secrets.GetAsync("gemini_key", Arg.Any<CancellationToken>()).Returns("AIza-key");
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini-key"]);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini-key"]);
 
         var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini_key}}\" into the search box"), null, null, null, Ct);
 
         result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
         result.Steps[0].Message.ShouldBe("\"gemini_key\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
     public async Task A_secret_with_a_similar_but_different_name_is_typed()
     {
         _secrets.GetAsync("gemini2", Arg.Any<CancellationToken>()).Returns("app-pw");
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini"]);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, apiKeyNames: ["gemini"]);
 
         var result = await runner.RunAsync(1234, "Shop", Steps("type \"{{secret:gemini2}}\" into the search box"), null, null, null, Ct);
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[0].Message);
-        await _adapter.Received(1).TypeAsync(1, "app-pw", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "app-pw", Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -907,7 +907,7 @@ public sealed class StepRunnerTests : IDisposable
     public async Task The_app_stays_in_front_after_a_batch_that_went_through()
     {
         var front = FrontWithAppInFront();
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
 
         var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct, askIn: new FrontWindow(77), leaveAppInFrontIfDone: true);
 
@@ -919,7 +919,7 @@ public sealed class StepRunnerTests : IDisposable
     public async Task VERAs_window_comes_back_after_a_batch_that_failed()
     {
         var front = FrontWithAppInFront();
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
 
         var result = await runner.RunAsync(1234, "Shop", Steps("click the missing button"), null, null, null, Ct, askIn: new FrontWindow(77), leaveAppInFrontIfDone: true);
 
@@ -932,7 +932,7 @@ public sealed class StepRunnerTests : IDisposable
     public async Task A_risky_question_comes_up_in_the_window_given()
     {
         var front = FrontWithAppInFront();
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
 
         await runner.RunAsync(1234, "Shop", Steps("click the delete button"), _ => Task.FromResult(true), null, null, Ct, askIn: new FrontWindow(77));
 
@@ -944,7 +944,7 @@ public sealed class StepRunnerTests : IDisposable
     public async Task The_chat_can_note_VERAs_window_and_bring_it_back_after_the_batches()
     {
         var front = FrontWithAppInFront();
-        var runner = new StepRunner(() => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, front);
 
         var noted = runner.FrontNow();
         await runner.BringBackAsync(noted);
