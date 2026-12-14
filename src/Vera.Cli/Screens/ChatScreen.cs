@@ -27,7 +27,6 @@ internal static class ChatScreen
     private const string ReplayCommand = "/replay";
     private const string FindCommand = "/find";
     private const string PreviewCommand = "/preview";
-    private const string PrivacyCommand = "/privacy";
 
     private enum Proposed
     {
@@ -47,24 +46,20 @@ internal static class ChatScreen
     // From here on the wait is longer than usual, so it says what may be going on and how to stop.
     private static readonly TimeSpan SlowAfter = TimeSpan.FromSeconds(10);
 
-    public static async Task ShowAsync(
-        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store,
-        PrivacyAnswers privacy)
+    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store)
     {
-        PrivacyQuestion.UseIn(privacy, session);
-
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
-        await ReadAppAsync(app, session, appReader, privacy);
+        await ReadAppAsync(app, session, appReader);
 
         Ui.ShowHeader(settings);
         Ui.Title(Title);
-        AnsiConsole.Write(SessionPanel(settings, app, session, privacy));
+        AnsiConsole.Write(SessionPanel(settings, app, session));
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps, [teal]{ReplayCommand}[/] plays a saved run again without the AI.[/]");
         AnsiConsole.MarkupLine(
-            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{PrivacyCommand}[/] to choose what it may see, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
+            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
         AnsiConsole.MarkupLine($"[grey]Attach a text or PDF file: [teal]{Markup.Escape(FileCommand.Usage)}[/][/]");
         AnsiConsole.WriteLine();
 
@@ -120,17 +115,10 @@ internal static class ChatScreen
                 continue;
             }
 
-            if (Is(message, PrivacyCommand))
-            {
-                PrivacyQuestion.AskAgain(privacy, session);
-                AnsiConsole.WriteLine();
-                continue;
-            }
-
             if (Is(message, RefreshCommand))
             {
-                await ReadAppAsync(app, session, appReader, privacy);
-                AnsiConsole.Write(SessionPanel(settings, app, session, privacy));
+                await ReadAppAsync(app, session, appReader);
+                AnsiConsole.Write(SessionPanel(settings, app, session));
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -141,14 +129,14 @@ internal static class ChatScreen
 
                 // Finding there can click or type too.
                 acted = true;
-                ShowSessionAgain(settings, app, session, privacy);
+                ShowSessionAgain(settings, app, session);
                 continue;
             }
 
             if (Is(message, ReplayCommand))
             {
                 await ReplayScreen.ShowAsync(settings, app, runner, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; });
-                ShowSessionAgain(settings, app, session, privacy);
+                ShowSessionAgain(settings, app, session);
                 continue;
             }
 
@@ -189,7 +177,7 @@ internal static class ChatScreen
             if (message.StartsWith('/') && !message.Contains(' ', StringComparison.Ordinal))
             {
                 AnsiConsole.MarkupLine(
-                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{TextCommand}[/], [teal]{PreviewCommand}[/], [teal]{PrivacyCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
+                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{TextCommand}[/], [teal]{PreviewCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -197,7 +185,7 @@ internal static class ChatScreen
             // E.g. the tester switched to another browser tab: read the window again so the model answers about the new page.
             if (session.App is { } last && appReader.TitleChanged(last))
             {
-                await ReadAppAsync(app, session, appReader, privacy);
+                await ReadAppAsync(app, session, appReader);
                 AnsiConsole.MarkupLine(
                     $"[grey]The window changed to[/] [teal]{Markup.Escape(session.App?.WindowTitle ?? "")}[/][grey], VERA read it again:[/] {WindowSummary(session.App)}");
             }
@@ -205,7 +193,7 @@ internal static class ChatScreen
             // The title is often the same after VERA clicked or typed.
             else if (acted && session.App is not null)
             {
-                await ReadAppAsync(app, session, appReader, privacy);
+                await ReadAppAsync(app, session, appReader);
             }
 
             acted = false;
@@ -237,14 +225,14 @@ internal static class ChatScreen
                 proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
             }
 
-            acted = await OfferStepsAsync(settings, app, session, find, runner, store, draft, proposal, privacy);
+            acted = await OfferStepsAsync(settings, app, session, find, runner, store, draft, proposal);
         }
     }
 
     // Shows the steps the model proposed; only the tester can run them. True when VERA acted in the app.
     // The proposal becomes the steps /steps opens, unless the tester has steps of their own there.
     private static async Task<bool> OfferStepsAsync(
-        AppSettings settings, RunningApp app, ChatSession session, FindElementService find, StepRunner runner, StepFileStore store, Draft draft, StepProposal proposal, PrivacyAnswers privacy)
+        AppSettings settings, RunningApp app, ChatSession session, FindElementService find, StepRunner runner, StepFileStore store, Draft draft, StepProposal proposal)
     {
         if (proposal.Problem is { } problem)
         {
@@ -316,7 +304,7 @@ internal static class ChatScreen
                     }
 
                     draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun);
-                    ShowSessionAgain(settings, app, session, privacy);
+                    ShowSessionAgain(settings, app, session);
 
                     // Finding there can click or type too, not only a run.
                     return true;
@@ -335,11 +323,11 @@ internal static class ChatScreen
         }
     }
 
-    private static void ShowSessionAgain(AppSettings settings, RunningApp app, ChatSession session, PrivacyAnswers privacy)
+    private static void ShowSessionAgain(AppSettings settings, RunningApp app, ChatSession session)
     {
         Ui.ShowHeader(settings);
         Ui.Title(Title);
-        AnsiConsole.Write(SessionPanel(settings, app, session, privacy));
+        AnsiConsole.Write(SessionPanel(settings, app, session));
         AnsiConsole.MarkupLine("[grey]The conversation goes on: VERA remembers what was said.[/]");
         AnsiConsole.WriteLine();
     }
@@ -585,7 +573,7 @@ internal static class ChatScreen
             : $"[grey]thinking… {seconds} s[/]\n[yellow]{Markup.Escape(provider)} is slow or busy. VERA tries again by itself for a while. Press Ctrl+C to stop waiting.[/]";
     }
 
-    private static Panel SessionPanel(AppSettings settings, RunningApp app, ChatSession session, PrivacyAnswers? privacy = null)
+    private static Panel SessionPanel(AppSettings settings, RunningApp app, ChatSession session)
     {
         var connectedTo = settings.ConnectionState switch
         {
@@ -606,9 +594,12 @@ internal static class ChatScreen
             .AddRow("[grey]Window[/]", WindowSummary(session.App));
 
         // The model runs elsewhere, e.g. Gemini: say what is hidden from it and what isn't (#30, #31).
-        if (PrivacyQuestion.Summary(privacy, session) is { } privacyLine)
+        if (session.HidesPersonalData)
         {
-            grid.AddRow("[grey]Privacy[/]", $"[teal]{Markup.Escape(privacyLine)}[/] [grey]Type {PrivacyCommand} to change it.[/]");
+            grid.AddRow(
+                "[grey]Privacy[/]",
+                $"[teal]Emails, phone and card numbers, codes, login fields and your hide list are hidden from {Markup.Escape(session.ProviderLabel)}.[/] "
+                + "[teal]On screenshots, private things are covered with black boxes.[/]");
         }
 
         return new Panel(grid)
@@ -629,14 +620,11 @@ internal static class ChatScreen
             : $"[yellow]{Markup.Escape(result.Problem ?? "Nothing was saved.")}[/]");
     }
 
-    private static async Task ReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, PrivacyAnswers privacy)
+    private static async Task ReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader)
     {
         var context = await AnsiConsole.Status()
             .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, CancellationToken.None, app.Window));
         session.SetApp(context);
-
-        // For a model elsewhere: the window gets its app's or site's answer; the tester is asked after a step of a run.
-        PrivacyQuestion.AfterRead(privacy, session);
     }
 
     // e.g. "23 elements seen", or why the window couldn't be read.

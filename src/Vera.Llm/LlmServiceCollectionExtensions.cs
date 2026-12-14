@@ -27,7 +27,7 @@ public static class LlmServiceCollectionExtensions
         var key = profile.Name;
         if (IsProvider(profile, "Ollama"))
         {
-            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(OllamaChatClientFactory.Create(profile), profile, words, sp.GetService<PrivacyChoice>()));
+            services.AddKeyedSingleton(key, (_, _) => ProtectIfHosted(OllamaChatClientFactory.Create(profile), profile, words));
             services.AddKeyedSingleton<IConnectionChecker>(key, (_, _) =>
                 new OllamaConnectionChecker(new HttpClient { BaseAddress = BaseAddress(profile.Endpoint) }));
         }
@@ -38,7 +38,7 @@ public static class LlmServiceCollectionExtensions
                 throw new ArgumentException("Provider 'Gemini' needs an 'ApiKeyName' (the name of the secret that holds the key, e.g. gemini).");
             }
 
-            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<IApiKeyStore>()), profile, words, sp.GetService<PrivacyChoice>()));
+            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<IApiKeyStore>()), profile, words));
             services.AddKeyedSingleton<IConnectionChecker>(key, (sp, _) =>
                 new GeminiConnectionChecker(new HttpClient { BaseAddress = BaseAddress(profile.Endpoint) }, sp.GetRequiredService<IApiKeyStore>()));
         }
@@ -50,7 +50,7 @@ public static class LlmServiceCollectionExtensions
         services.AddKeyedSingleton(key, profile);
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
             sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
-            profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>(), sp.GetService<PrivacyChoice>()));
+            profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>()));
 
         if (asDefault)
         {
@@ -64,8 +64,8 @@ public static class LlmServiceCollectionExtensions
     }
 
     // A model on another computer (Gemini, or Ollama on a server) gets the app's text only after personal data is hidden in it.
-    private static IChatClient ProtectIfHosted(IChatClient client, LlmProfile profile, IReadOnlyCollection<string> hideWords, PrivacyChoice? choice) =>
-        profile.RunsOnThisComputer ? client : new PersonalDataChatClient(client, hideWords, choice);
+    private static IChatClient ProtectIfHosted(IChatClient client, LlmProfile profile, IReadOnlyCollection<string> hideWords) =>
+        profile.RunsOnThisComputer ? client : new PersonalDataChatClient(client, hideWords);
 
     private static bool IsProvider(LlmProfile profile, string provider) =>
         string.Equals(profile.Provider, provider, StringComparison.OrdinalIgnoreCase);

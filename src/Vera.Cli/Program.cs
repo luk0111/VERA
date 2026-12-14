@@ -84,7 +84,7 @@ while (true)
             await StartTestScreen.ShowAsync(
                 settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), services.GetRequiredService<ChatAppContextReader>(),
                 () => newFind(settings.SelectedModel!.ProfileName), () => newSteps(settings.SelectedModel!.ProfileName),
-                () => newPreview(settings.SelectedModel!.ProfileName), stepFiles, services.GetRequiredService<PrivacyAnswers>());
+                () => newPreview(settings.SelectedModel!.ProfileName), stepFiles);
             break;
         case MainMenuOption.Settings:
             await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);

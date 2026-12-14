@@ -1,5 +1,4 @@
 using Vera.Core;
-using Vera.Llm;
 
 namespace Vera.Application.Tests;
 
@@ -47,21 +46,6 @@ public sealed class ChatAppContextReaderTests
         app.ElementCount.ShouldBe(1);
         app.TextLineCount.ShouldBe(1);
         app.ScreenTextKeptBack.ShouldBeFalse();
-    }
-
-    // The chat tells the tester what private things it found, so they can choose what Gemini gets.
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Private_things_found_are_said_for_a_model_elsewhere(bool hosted)
-    {
-        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Inbox", [Window, Save], Png(200, 100), []));
-        var reader = Substitute.For<ITextReader>();
-        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Write to ana@example.com", new ScreenRect(10, 60, 150, 14), 0.9)]);
-
-        var app = await new ChatAppContextReader(_ => _adapter, _runningApps, textReader: reader, hideWords: hosted ? [] : null).ReadAsync(1234, "Mail", "Inbox", Ct);
-
-        app.PrivateFound.ShouldBe(hosted ? [PrivateKind.Email] : []);
     }
 
     [Fact]

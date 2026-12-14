@@ -15,10 +15,9 @@ namespace Vera.Llm;
 /// <param name="frames">Where each image sent is saved, with the answer (#104); nowhere when null.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: private things on the picture are covered (#31), also these words. Null sends it as it is.</param>
 /// <param name="textReader">Reads the picture's text to find what to cover when none was read yet; only with <paramref name="hideWords"/>.</param>
-/// <param name="choice">What the tester chose to send for each window; null covers everything private. Only with <paramref name="hideWords"/>.</param>
 internal sealed class ChatLlmClient(
     IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null,
-    ITextReader? textReader = null, PrivacyChoice? choice = null) : ILlmClient
+    ITextReader? textReader = null) : ILlmClient
 {
     private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
     private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
@@ -51,12 +50,8 @@ internal sealed class ChatLlmClient(
         // so a password field past the model's share is covered too.
         if (hideWords is not null)
         {
-            screen = await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct, choice?.SendFor(screen.WindowTitle)).ConfigureAwait(false);
+            screen = await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false);
         }
-
-        // The text is cleaned on its way out (PersonalDataChatClient) by the same window's answer.
-        var options = Options.Clone();
-        options.AdditionalProperties = new AdditionalPropertiesDictionary { [PrivacyChoice.WindowKey] = screen.WindowTitle };
 
         // The model's share of the elements, top to bottom; element 0 is the window. Numbers stay as the adapter gave them,
         // so the caller can still find the chosen element in the full list. Text VERA read has its own share, so a page full of buttons doesn't push it out.
@@ -81,7 +76,7 @@ internal sealed class ChatLlmClient(
         // One retry: a small model sometimes answers in prose or picks a number that is not on the screen.
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var response = await chat.GetResponseAsync(messages, options, ct).ConfigureAwait(false);
+            var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
             if (AgentAnswerParser.Parse(response.Text, screen.Elements, image.Pipeline.Map.ToOriginal) is { } action)
             {
                 if (frame is not null)
