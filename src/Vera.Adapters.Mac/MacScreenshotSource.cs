@@ -83,23 +83,40 @@ public sealed class MacScreenshotSource : IScreenshotSource
         }
 
         var path = Path.Combine(Path.GetTempPath(), $"vera-{Guid.NewGuid():N}.png");
+        var start = new ProcessStartInfo(Tool) { UseShellExecute = false, RedirectStandardError = true };
+        start.ArgumentList.Add("-x"); // No shutter sound.
+        start.ArgumentList.Add("-t");
+        start.ArgumentList.Add("png");
+        if (area is not null)
+        {
+            start.ArgumentList.Add(area);
+        }
+
+        start.ArgumentList.Add(path);
+        return await RunAsync(start, path, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs the capture tool and returns the file it wrote to <paramref name="path"/>. The file never stays behind: it holds the raw screen.</summary>
+    internal static async Task<byte[]> RunAsync(ProcessStartInfo start, string path, CancellationToken ct)
+    {
         try
         {
-            var start = new ProcessStartInfo(Tool) { UseShellExecute = false, RedirectStandardError = true };
-            start.ArgumentList.Add("-x"); // No shutter sound.
-            start.ArgumentList.Add("-t");
-            start.ArgumentList.Add("png");
-            if (area is not null)
-            {
-                start.ArgumentList.Add(area);
-            }
-
-            start.ArgumentList.Add(path);
-
             using var process = Process.Start(start)
                 ?? throw new ScreenUnavailableException(ScreenUnavailableReason.BlackFrame, "screencapture did not start.");
-            var error = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
-            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            string error;
+            try
+            {
+                error = await process.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+                await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // Left running, the tool would write the file after it was deleted below.
+                process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+
             if (process.ExitCode != 0 || !File.Exists(path))
             {
                 throw new ScreenUnavailableException(ScreenUnavailableReason.BlackFrame, $"screencapture failed: {error.Trim()}");
