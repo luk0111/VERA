@@ -17,9 +17,13 @@ internal static class OllamaChatClientFactory
     /// </summary>
     private const float LocalTemperature = 0.2f;
 
-    public static IChatClient Create(LlmProfile profile)
+    public static IChatClient Create(LlmProfile profile) => Create(profile, new HttpClientHandler());
+
+    /// <summary>Tests pass their own handler, so no request leaves the machine.</summary>
+    internal static IChatClient Create(LlmProfile profile, HttpMessageHandler handler)
     {
-        var http = new HttpClient { BaseAddress = new Uri(profile.Endpoint), Timeout = RequestTimeout };
+        // OllamaSharp asks for "api/chat", relative to this address: without the trailing slash a path like /ollama would be dropped.
+        var http = new HttpClient(handler) { BaseAddress = LlmServiceCollectionExtensions.BaseAddress(profile.Endpoint), Timeout = RequestTimeout };
         var ollama = new OllamaApiClient(http, profile.Model);
 
         // Apply the profile's options to every request, so callers stay provider-agnostic and pass no Ollama options.

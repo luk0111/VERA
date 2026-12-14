@@ -14,6 +14,17 @@ public sealed class SecretPlaceholderTests
         names.ShouldBe(["user", "pw"]);
     }
 
+    [Theory]
+    [InlineData("gemini-key", "gemini_key", true)]
+    [InlineData("Gemini", "gemini", true)]
+    [InlineData(" gemini ", "GEMINI", true)]
+    [InlineData("gemini", "gemini2", false)]
+    [InlineData("a.b", "a_b", false)]
+    public void SameSecret_matches_names_the_store_reads_as_one(string a, string b, bool same)
+    {
+        SecretPlaceholder.SameSecret(a, b).ShouldBe(same);
+    }
+
     [Fact]
     public void FindNames_ignores_text_that_is_not_a_placeholder()
     {

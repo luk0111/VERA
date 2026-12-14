@@ -32,6 +32,19 @@ public sealed class FindElementServiceTests : IDisposable
         File.Exists(result.ImagePath).ShouldBeTrue();
     }
 
+    [Fact]
+    public async Task Two_finds_in_the_same_second_keep_both_screenshots()
+    {
+        ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, "It says Log in"));
+
+        var first = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+        var second = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+
+        second.ImagePath.ShouldNotBe(first.ImagePath);
+        File.Exists(first.ImagePath).ShouldBeTrue();
+        File.Exists(second.ImagePath).ShouldBeTrue();
+    }
+
     // #58: VERA's window comes back right after the reading, before the model is asked, and again after an action.
     [Fact]
     public async Task VERAs_window_comes_back_after_reading_and_after_acting()
