@@ -1,5 +1,3 @@
-using System.Globalization;
-
 using Vera.Core;
 using Vera.Reporting;
 
@@ -133,9 +131,8 @@ public sealed class FindElementService(
 
     private async Task<string> SaveAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
     {
-        var folder = Path.GetFullPath(outputDirectory);
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, $"find-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.png");
+        // Its own file, even for a second Find in the same second (#128).
+        var path = OutputNames.NewFindFile(outputDirectory, DateTime.Now);
         await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
         return path;
     }

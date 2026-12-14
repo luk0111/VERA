@@ -509,7 +509,10 @@ internal static partial class StepRecording
                 return;
             }
 
-            Write(twice ? new RecordedDoubleClick(role, name) : new RecordedClick(role, name));
+            // In a text field a double click selects a word; replaying it on the field would hit whatever is in its middle (#94).
+            Write(!twice ? new RecordedClick(role, name)
+                : TextRoles.Contains(role) ? new RecordedSkip($"Skipped a double click in the {role} \"{name}\": VERA can't record which word it selected yet.")
+                : new RecordedDoubleClick(role, name));
 
             // A password field's text is never read (#30).
             if (elements.IsPassword(element))
