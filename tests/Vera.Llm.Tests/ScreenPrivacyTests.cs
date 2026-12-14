@@ -158,15 +158,88 @@ public sealed class ScreenPrivacyTests
         covered.Texts.ShouldBeEmpty();
     }
 
+    // Text read already is used to cover; only the covered picture is read, by the check before it is sent.
     [Fact]
-    public async Task Text_read_already_is_not_read_again()
+    public async Task Text_read_already_is_read_only_on_the_covered_picture()
     {
         var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
         var screen = Screen(Window, SignIn) with { Texts = [new ScreenText("Item added to cart.", new ScreenRect(150, 250, 200, 30), 1)] };
 
         await ScreenPrivacy.CoverAsync(screen, [], reader, Ct);
 
-        await reader.DidNotReceive().ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+        await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    // The check: the covered picture is read once more before it is sent, and what is still private is covered (#31).
+    [Fact]
+    public async Task A_private_word_the_first_covering_missed_is_covered_by_the_check()
+    {
+        var reader = Reads([new ScreenText("Mail", new ScreenRect(50, 150, 40, 20), 1)], [MailLine(words: true)]);
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), [], reader, Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(195, 160).ShouldBe(SKColors.Black);
+        picture.GetPixel(70, 160).ShouldBe(SKColors.White);
+        await reader.Received(2).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_clean_covered_picture_is_sent_as_it_is()
+    {
+        var screen = Screen(Window, Password);
+
+        var covered = await ScreenPrivacy.CoverAsync(screen, [], Reads([], []), Ct);
+
+        covered.ScreenshotPng.ToArray().ShouldBe(ScreenPrivacy.Cover(screen, []).ScreenshotPng.ToArray());
+    }
+
+    [Fact]
+    public async Task A_check_that_cant_read_keeps_the_first_covering()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<IReadOnlyList<ScreenText>>([]), _ => throw new InvalidOperationException("No OCR language."));
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, Password).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_check_still_stops()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => Task.FromResult<IReadOnlyList<ScreenText>>([]), _ => throw new OperationCanceledException());
+
+        await Should.ThrowAsync<OperationCanceledException>(() => ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct));
+    }
+
+    [Fact]
+    public async Task A_line_the_check_finds_without_words_is_covered_whole()
+    {
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), [], Reads([], [MailLine(words: false)]), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(55, 160).ShouldBe(SKColors.Black);
+    }
+
+    // "Mail ana@example.com" at (50, 150) in the picture: (150, 250) on the screen.
+    private static ScreenText MailLine(bool words) => new(
+        "Mail ana@example.com",
+        new ScreenRect(50, 150, 300, 20),
+        1,
+        words ? [new TextPiece(0, 4, new ScreenRect(50, 150, 40, 20)), new TextPiece(5, 15, new ScreenRect(95, 150, 200, 20))] : null);
+
+    // The first read is of the window's picture, the second of the covered copy.
+    private static ITextReader Reads(IReadOnlyList<ScreenText> first, IReadOnlyList<ScreenText> covered)
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(first, covered);
+        return reader;
     }
 
     // Covering what is known is better than nothing: the fields are still covered.
@@ -194,7 +267,9 @@ public sealed class ScreenPrivacyTests
 
         await new ChatLlmClient(new RecordingChatClient("""{"action":"click","target":4,"reason":"r"}"""), hideWords: [], textReader: reader)
             .DecideNextActionAsync(SignInTask, Screen(Window, SignIn), [], Ct);
-        await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+
+        // The window's picture, then the covered copy before it is sent.
+        await reader.Received(2).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
     }
 
     // Text recognition boxes hug the letters: the edges of the first letter and of low letters showed past them.

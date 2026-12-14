@@ -33,32 +33,25 @@ public static partial class ScreenPrivacy
 
     /// <summary>
     /// <see cref="Cover"/>, after reading the picture's text with <paramref name="reader"/> when no text was read yet (in steps that act, VERA reads none),
-    /// so a line with personal data is covered in every picture. What is read is used only to cover; the screen's <see cref="ScreenState.Texts"/> stay as they were.
+    /// so a line with personal data is covered in every picture. Then the check: the covered picture is read once more, as it is about to be sent,
+    /// and what is still private on it is covered too. What is read is used only to cover; the screen's <see cref="ScreenState.Texts"/> stay as they were.
     /// Text that can't be read leaves what is known covered.
     /// </summary>
     public static async Task<ScreenState> CoverAsync(ScreenState screen, IReadOnlyCollection<string> hideWords, ITextReader? reader, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
-        if (reader is null || screen.Texts.Count > 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
+        if (reader is null || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
         {
             return Cover(screen, hideWords);
         }
 
-        IReadOnlyList<ScreenText> read;
-        try
-        {
-            read = await reader.ReadAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
-        }
-#pragma warning disable CA1031 // Covering what is known is better than sending nothing: the fields are still covered.
-        catch (Exception e) when (e is not OperationCanceledException)
-#pragma warning restore CA1031
-        {
-            return Cover(screen, hideWords);
-        }
-
-        var covered = Cover(screen with { Texts = InScreenSpace(read, screen) }, hideWords);
-        return covered with { Texts = screen.Texts };
+        var covered = screen.Texts.Count > 0
+            ? Cover(screen, hideWords)
+            : await ReadAsync(screen, reader, ct).ConfigureAwait(false) is { } read
+                ? Cover(screen with { Texts = InScreenSpace(read, screen) }, hideWords) with { Texts = screen.Texts }
+                : Cover(screen, hideWords);
+        return await CheckAsync(covered, hideWords, reader, ct).ConfigureAwait(false);
     }
 
     /// <summary>What to cover, in screen pixels.</summary>
@@ -127,6 +120,36 @@ public static partial class ScreenPrivacy
 
     // Not "Document": a web page is one, and covering it would black out the page.
     private static bool IsField(UiElement e) => e.Role is "Edit" or "ComboBox";
+
+    // The covered copy, read as it is about to be sent: a line still private gets its private words covered, or all of it when they can't be placed.
+    private static async Task<ScreenState> CheckAsync(ScreenState covered, IReadOnlyCollection<string> hideWords, ITextReader reader, CancellationToken ct)
+    {
+        if (await ReadAsync(covered, reader, ct).ConfigureAwait(false) is not { } read)
+        {
+            return covered;
+        }
+
+        var areas = InScreenSpace(read, covered)
+            .Where(line => PersonalData.Spans(line.Text, hideWords).Count > 0)
+            .SelectMany(line => PrivateWords(line, hideWords) ?? [line.Bounds])
+            .ToList();
+        return areas.Count == 0 ? covered : covered with { ScreenshotPng = Paint(covered.ScreenshotPng, covered.Elements[0].Bounds, areas) };
+    }
+
+    // Null when the text can't be read: covering what is known is better than sending nothing.
+    private static async Task<IReadOnlyList<ScreenText>?> ReadAsync(ScreenState screen, ITextReader reader, CancellationToken ct)
+    {
+        try
+        {
+            return await reader.ReadAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // The fields are still covered.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return null;
+        }
+    }
 
     // From the picture's pixels to the screen's, as the element bounds are.
     private static List<ScreenText> InScreenSpace(IReadOnlyList<ScreenText> read, ScreenState screen)
