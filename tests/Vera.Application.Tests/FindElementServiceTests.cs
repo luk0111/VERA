@@ -64,6 +64,22 @@ public sealed class FindElementServiceTests : IDisposable
         saved.GetPixel(60, 77).ShouldBe(hosted ? SKColors.Black : SKColors.White);
     }
 
+    // The picture is read once more as it is about to be saved and sent: what the first covering missed is covered too (#31).
+    [Fact]
+    public async Task Finds_picture_is_checked_before_it_is_saved()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(
+            [new ScreenText("Item added to cart", new ScreenRect(10, 70, 120, 14), 0.9)],
+            [new ScreenText("Write to ana@example.com", new ScreenRect(10, 100, 150, 14), 0.9)]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var result = await new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: []).FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(60, 107).ShouldBe(SKColors.Black);
+    }
+
     [Fact]
     public async Task Found_text_is_not_clicked()
     {

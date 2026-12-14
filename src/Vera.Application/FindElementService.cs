@@ -53,7 +53,7 @@ public sealed class FindElementService(
         }
 
         // The model covers its own copy; this one is for the tester.
-        var shown = hideWords is null ? screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(screen, hideWords, null, ct).ConfigureAwait(false)).ScreenshotPng;
+        var shown = hideWords is null ? screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(screen, hideWords, textReader, ct).ConfigureAwait(false)).ScreenshotPng;
         var image = element is null ? shown : ElementHighlight.DrawBox(shown, screen.Elements[0].Bounds, element.Bounds);
         var sameNameElsewhere = element is not null && screen.Elements.Count(e => e.Id >= 1 && e.Role == element.Role && e.Name == element.Name) > 1;
         return new FindResult(element is not null, element, reason, await SaveAsync(image, ct).ConfigureAwait(false), sameNameElsewhere);
