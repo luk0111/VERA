@@ -125,6 +125,24 @@ public sealed class TextFileReaderTests : FileTestBase
     }
 
     [Fact]
+    public async Task A_link_to_a_file_above_the_size_limit_is_refused()
+    {
+        var big = CreateBytes("big.txt", new byte[(1024 * 1024) + 1]);
+        var link = PathOf("small.txt");
+        try
+        {
+            File.CreateSymbolicLink(link, big);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Windows lets only administrators and Developer Mode make symbolic links.
+            Assert.Skip($"Could not make a symbolic link here: {e.Message}");
+        }
+
+        (await ErrorOf(Read(NewReader(maxFileSizeMb: 1), link))).ShouldBe(FileAccessError.TooLarge);
+    }
+
+    [Fact]
     public async Task A_file_exactly_at_the_size_limit_is_read()
     {
         var path = CreateText("limit.txt", new string('a', 1024 * 1024));

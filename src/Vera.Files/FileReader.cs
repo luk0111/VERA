@@ -30,7 +30,12 @@ internal sealed partial class FileReader(IOptions<FileAccessOptions> options, IL
                 throw new FileAccessException(FileAccessError.BadPages, "Pages can only be chosen for PDF files.");
             }
 
-            var size = new FileInfo(fullPath).Length;
+            // From the opened file, not the path: a symbolic link's own size is 0, whatever it leads to.
+            long size;
+            await using (var stream = FileOpener.OpenRead(fullPath))
+            {
+                size = stream.Length;
+            }
             if (size > _options.MaxFileSizeBytes)
             {
                 throw new FileAccessException(
