@@ -11,6 +11,7 @@
     <Authors>VERA team</Authors>
     <Company>Siemens</Company>
     <Product>VERA - Verified Execution &amp; Replay Agent</Product>
+    <Version>27.0.0</Version>
   </PropertyGroup>
 
   <PropertyGroup>

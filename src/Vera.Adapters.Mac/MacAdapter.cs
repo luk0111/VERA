@@ -309,8 +309,20 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         return x >= area.X && x < area.X + area.Width && y >= area.Y && y < area.Y + area.Height;
     }
 
-    // The picked window, the app's main window when there is none.
+    // The timeout set on the app covers only that element: the window and its children would wait macOS's default (about 6 s) each.
     private IntPtr CopyWindow()
+    {
+        var window = CopyPickedWindow();
+        if (window != IntPtr.Zero)
+        {
+            _ = MacNative.AXUIElementSetMessagingTimeout(window, AppTimeoutSeconds);
+        }
+
+        return window;
+    }
+
+    // The picked window, the app's main window when there is none.
+    private IntPtr CopyPickedWindow()
     {
         var main = CopyMainWindow();
         if (picked is null)
@@ -418,6 +430,7 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
                 ct.ThrowIfCancellationRequested();
                 visited++;
                 var child = MacNative.CFArrayGetValueAtIndex(children, i);
+                _ = MacNative.AXUIElementSetMessagingTimeout(child, AppTimeoutSeconds);
                 if (TryRead(child) is { } raw)
                 {
                     found.Add(raw);

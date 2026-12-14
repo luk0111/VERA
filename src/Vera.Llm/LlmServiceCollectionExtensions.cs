@@ -70,6 +70,6 @@ public static class LlmServiceCollectionExtensions
         string.Equals(profile.Provider, provider, StringComparison.OrdinalIgnoreCase);
 
     // A trailing slash keeps any path in the endpoint when relative URIs like "api/tags" are resolved.
-    private static Uri BaseAddress(string endpoint) =>
+    internal static Uri BaseAddress(string endpoint) =>
         new(endpoint.EndsWith('/') ? endpoint : endpoint + "/");
 }
