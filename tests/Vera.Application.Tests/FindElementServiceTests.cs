@@ -35,7 +35,7 @@ public sealed class FindElementServiceTests : IDisposable
     [Fact]
     public async Task Two_finds_in_the_same_second_keep_both_screenshots()
     {
-        ModelAnswers(new AgentAction(AgentActionType.Click, 7, null, "It says Log in"));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
 
         var first = await NewService().FindAsync(1234, "App", "Log in button", Ct);
         var second = await NewService().FindAsync(1234, "App", "Log in button", Ct);
