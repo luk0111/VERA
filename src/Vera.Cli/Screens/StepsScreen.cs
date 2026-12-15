@@ -522,6 +522,12 @@ internal static class StepsScreen
                 continue;
             }
 
+            if (line.Equals(PrivacyQuestion.Command, StringComparison.OrdinalIgnoreCase))
+            {
+                await PrivacyQuestion.ChangeAsync(settings, app);
+                continue;
+            }
+
             if (line.Length == 0)
             {
                 if (steps.Count > 0)
@@ -751,6 +757,11 @@ internal static class StepsScreen
         ReplaySource? replay = null, CancellationToken stopped = default)
     {
         AnsiConsole.MarkupLine($"[grey]{(replay is null ? "Running" : "Replaying")} {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
+        if (PrivacyQuestion.Line(settings) is { Length: > 0 } privacy)
+        {
+            AnsiConsole.MarkupLine(privacy);
+        }
+
         if (settings.IsLocalModel && replay is null)
         {
             AnsiConsole.MarkupLine("[grey]With a local model, finding each element can take a few minutes.[/]");
@@ -904,7 +915,7 @@ internal static class StepsScreen
         AnsiConsole.Write(table);
         AnsiConsole.MarkupLine(Markup.Escape("For a password, save it in Settings and type \"{{secret:name}}\"."));
         AnsiConsole.MarkupLine(
-            $"[grey]One step per line. An empty line ends the list, then you can run or save it. [teal]{ClearCommand}[/] starts over, [teal]{BackCommand}[/] goes back.[/]");
+            $"[grey]One step per line. An empty line ends the list, then you can run or save it. [teal]{ClearCommand}[/] starts over, [teal]{PrivacyQuestion.Command}[/] changes what is covered on pictures, [teal]{BackCommand}[/] goes back.[/]");
         AnsiConsole.WriteLine();
     }
 
