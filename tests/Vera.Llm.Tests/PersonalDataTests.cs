@@ -373,6 +373,25 @@ public sealed class PersonalDataTests
     [InlineData("Address: missing")]
     public void Ordinary_sentences_with_a_label_word_stay(string text) => PersonalData.Hide(text, []).ShouldBe(text);
 
+    // Seen in Word on 15 Dec: the CNP on an ID card said "[card number]", and a phone number with 8 digits "[code]". The word on the box is all the AI knows.
+    [Theory]
+    [InlineData("2961340123456", "[card number]")]
+    [InlineData("Nr telefon 08381239", "Nr telefon [phone]")]
+    [InlineData("Phone number 08381239", "Phone number [phone]")]
+    [InlineData("Tel. 838123", "Tel. [phone]")]
+    [InlineData("Your code is 08381239", "Your code is [code]")]
+    [InlineData("08381239", "[code]")]
+    [InlineData("Telefon 128 GB", "Telefon 128 GB")]
+    [InlineData("Phone 2026-12-15", "Phone 2026-12-15")]
+    [InlineData("4111111111111", "[card number]")]
+    public void The_word_put_in_place_says_what_it_was(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    [Theory]
+    [InlineData("2960114123456")]
+    [InlineData("CORINA 5011231123456 ROU")]
+    public void A_cnp_on_its_own_is_not_called_a_card_number(string text) =>
+        PersonalData.Hide(text, []).ShouldSatisfyAllConditions(h => h.ShouldContain(PersonalData.Id), h => h.ShouldNotContain(PersonalData.CardNumber), h => h.ShouldNotContain("123456"));
+
     // Apple's text recognition sometimes reads "@" as another sign: seen on 15 Dec at 110%, 125% and 200%.
     [Theory]
     [InlineData("ana¿example.com", "[email]")]

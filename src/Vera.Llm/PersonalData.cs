@@ -118,9 +118,11 @@ public static partial class PersonalData
             Apply(AccountNumber(), Iban);
         }
 
+        Apply(CnpShape(), Id);
         Apply(CardShape(), CardNumber);
         Apply(DottedCardShape(), CardNumber);
         Apply(PhoneShape(), Phone);
+        Apply(StatedPhone(), Phone, keep: "says");
         Apply(CodeShape(), Code);
 
         // Shorter codes look like years or prices, so they are hidden only next to a word that says they are a code.
@@ -240,6 +242,10 @@ public static partial class PersonalData
     [GeneratedRegex(@"[^\s\u25A0](?:[^\u25A0]*[^\s\u25A0])?")]
     private static partial Regex Unfound();
 
+    // A Romanian personal number: 13 digits, the 2nd to 7th a date of birth. One that starts with 4 is left to the cards: old 13-digit ones start so.
+    [GeneratedRegex(@"(?<![\d-])[1-35-9]\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{6}(?![\d-])")]
+    private static partial Regex CnpShape();
+
     // 13 to 19 digits, optionally in groups split by spaces or dashes. Not a row of a calendar ("1 2 3 4 …").
     [GeneratedRegex(@"(?<![\d-])(?!(?:\d{1,2}[ -]){3})(?:\d[ -]?){12,18}\d(?![\d-])")]
     private static partial Regex CardShape();
@@ -251,6 +257,10 @@ public static partial class PersonalData
     // International numbers start with +; national ones with 0 and have 9 or 10 digits. Dates such as 2026-11-11 match neither.
     [GeneratedRegex(@"(?<![\w+])(?<!\d[.,])(?:\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}|(?:0\d{2,3}|\(0\d{1,3}\))[ .-]?\d{3}[ .-]?\d{3,4})(?!\d)")]
     internal static partial Regex PhoneShape();
+
+    // "Nr telefon 08381239": without the word before it, a number this short is taken for a code. "Telefon 128 GB" is a product.
+    [GeneratedRegex(@"(?<says>\b(?:tele)?(?:phone|fon(?:ul)?|mobile?|tel)\b\.?(?:\s+(?:number|no|nr)\b\.?)?\s*[:=]?\s*)\d{6,12}(?![\w.,-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StatedPhone();
 
     // Verification codes: 6 to 8 digits on their own.
     [GeneratedRegex(@"(?<![\w.,-])\d{6,8}(?![\w.,-])")]

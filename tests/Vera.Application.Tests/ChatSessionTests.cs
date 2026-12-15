@@ -708,6 +708,19 @@ public sealed class ChatSessionTests
         session.History[^1].Text.ShouldContain("\"outcome\":\"not run\"");
     }
 
+    // A word the prompt doesn't explain is one the model may take for the app's own text.
+    [Theory]
+    [InlineData("[email]")]
+    [InlineData("[phone]")]
+    [InlineData("[card number]")]
+    [InlineData("[IBAN]")]
+    [InlineData("[ID]")]
+    [InlineData("[code]")]
+    [InlineData("[password]")]
+    [InlineData("[hidden]")]
+    public void The_prompt_explains_every_word_put_in_place_of_a_private_value(string word) =>
+        ChatSession.SystemPrompt.Split('\n').Single(l => l.Contains("hidden on purpose for privacy", StringComparison.Ordinal)).ShouldContain(word);
+
     [Fact]
     public void The_examples_in_the_prompt_are_steps_VERA_can_run()
     {
