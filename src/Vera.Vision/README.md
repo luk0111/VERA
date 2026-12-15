@@ -80,6 +80,10 @@ dotnet run --project tools/Vera.Vision.Lab -- C:\other\frames
 
 New frames show up within a second, newest first. **Stages** shows the image after each step. **Compare** shows the processed image with the boundaries on the left of the slider (the model's choice in green) and without them on the right.
 
-The views live in `src/Vera.Vision.Viewer` and know only the frame format, so another app can host `FrameBrowserView` as it is.
+The switch in the top right picks **System** (follow Windows or macOS), **Light** or **Dark**; the Lab remembers it in `vision-lab.json` under `%AppData%\VERA` (`~/.config/VERA` on Linux and macOS). Keys: Ctrl+O opens another folder, Ctrl+1 shows Stages, Ctrl+2 Compare. Drag the line next to the frame list to make it wider.
+
+The views live in `src/Vera.Vision.Viewer` and know only the frame format, so another app can host `FrameBrowserView` (or the whole `LabShellView`) as it is. All colours and shared styles are in `Themes/VisionTheme.axaml`, with a Dark and a Light set: add `<themes:VisionTheme />` to an app's styles to get the same look.
+
+The UI tests in `tests/Vera.Vision.Viewer.Tests/Ui` run the views headless. To get screenshots of both themes, set `VERA_LAB_SCREENSHOTS` to a folder and run the `Screenshots` test.
 
 Avalonia 12.2 is built on SkiaSharp 3.119 and VERA uses 4.153; the Lab keeps only the newer one. If Avalonia complains about SkiaSharp after an update, that is the first place to look.
