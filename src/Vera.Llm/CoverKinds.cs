@@ -40,4 +40,5 @@ public sealed class PrivacyChoice
 /// <summary>What covering a picture needs.</summary>
 /// <param name="HideWords">The tester's own words to hide, as for <see cref="PersonalData.Hide"/>.</param>
 /// <param name="Reader">Reads the picture's text on this computer.</param>
-public sealed record CoverTools(IReadOnlyCollection<string> HideWords, ITextReader? Reader = null);
+/// <param name="Pictures">Finds faces, documents and codes on this computer; null on a system that can't.</param>
+public sealed record CoverTools(IReadOnlyCollection<string> HideWords, ITextReader? Reader = null, IPictureFinder? Pictures = null);

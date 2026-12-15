@@ -59,7 +59,8 @@ public static partial class ScreenPrivacy
         var texts = screen.Texts.Count > 0 || !ReadsText(kinds)
             ? screen.Texts
             : await ReadAsync(screen, kinds, tools.Reader, ct).ConfigureAwait(false) is { } read ? InScreenSpace(read, screen) : [];
-        var covered = Cover(screen with { Texts = texts }, tools.HideWords, kinds) with { Texts = screen.Texts };
+        List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. await PicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false)];
+        var covered = boxes.Count == 0 ? screen : screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, boxes) };
         return MustRead(kinds) ? await CheckAsync(covered, kinds, tools, ct).ConfigureAwait(false) : covered;
     }
 
@@ -294,21 +295,56 @@ public static partial class ScreenPrivacy
         }
     }
 
+    // Faces, documents and codes, by the ticked kinds. Unlike for text, a failure doesn't stop the picture: they can be looked for, not promised.
+    private static async Task<List<Box>> PicturesAsync(ScreenState screen, CoverKinds kinds, IPictureFinder? finder, CancellationToken ct)
+    {
+        if (finder is null || (kinds & (CoverKinds.Faces | CoverKinds.Documents | CoverKinds.Codes)) == 0)
+        {
+            return [];
+        }
+
+        try
+        {
+            var found = await finder.FindAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
+            var move = ToScreenSpace(screen);
+            return [.. found.Select(f => (f.Bounds, Kind: KindOf(f.Kind))).Where(f => kinds.HasFlag(f.Kind.Ticked)).Select(f => new Box(move(f.Bounds), f.Kind.Label))];
+        }
+#pragma warning disable CA1031 // Whatever went wrong in the system's detectors, the text is still covered.
+        catch (Exception e) when (e is not OperationCanceledException)
+#pragma warning restore CA1031
+        {
+            return [];
+        }
+
+        static (CoverKinds Ticked, string Label) KindOf(PictureKind kind) => kind switch
+        {
+            PictureKind.Face => (CoverKinds.Faces, "[face]"),
+            PictureKind.Document => (CoverKinds.Documents, "[document]"),
+            PictureKind.Code => (CoverKinds.Codes, "[barcode]"),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+    }
+
     private static (int Width, int Height) Size(ReadOnlyMemory<byte> png)
     {
         using var codec = SKCodec.Create(new MemoryStream(png.ToArray())) ?? throw new ArgumentException("The screenshot is not an image.", nameof(png));
         return (codec.Info.Width, codec.Info.Height);
     }
 
-    // From the picture's pixels to the screen's, as the element bounds are.
     private static List<ScreenText> InScreenSpace(IReadOnlyList<ScreenText> read, ScreenState screen)
+    {
+        var move = ToScreenSpace(screen);
+        return [.. read.Select(t => t.Moved(move))];
+    }
+
+    // From the picture's pixels to the screen's, as the element bounds are.
+    private static Func<ScreenRect, ScreenRect> ToScreenSpace(ScreenState screen)
     {
         var window = screen.Elements[0].Bounds;
         using var codec = SKCodec.Create(new MemoryStream(screen.ScreenshotPng.ToArray()));
         var scale = codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
-        return [.. read.Select(t => t.Moved(b => new ScreenRect(
-            window.X + (int)Math.Round(b.X * scale), window.Y + (int)Math.Round(b.Y * scale),
-            (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale))))];
+        return b => new ScreenRect(
+            window.X + (int)Math.Round(b.X * scale), window.Y + (int)Math.Round(b.Y * scale), (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale));
     }
 
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).

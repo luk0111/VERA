@@ -371,6 +371,86 @@ public sealed class ScreenPrivacyTests
         picture.GetPixel(110, 227).ShouldBe(SKColors.White);
     }
 
+    [Fact]
+    public async Task A_face_is_covered_when_faces_are_ticked()
+    {
+        using var picture = await PictureWithFoundAsync(CoverKinds.Default, Finds(new FoundPicture(PictureKind.Face, new ScreenRect(20, 20, 40, 40))));
+
+        picture.GetPixel(40, 21).ShouldBe(SKColors.Black);
+        picture.GetPixel(100, 80).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task A_face_is_left_when_faces_are_unticked()
+    {
+        var finder = Finds(new FoundPicture(PictureKind.Face, new ScreenRect(20, 20, 40, 40)));
+
+        using var picture = await PictureWithFoundAsync(CoverKinds.PrivateText, finder);
+
+        picture.GetPixel(40, 21).ShouldBe(SKColors.White);
+        await finder.DidNotReceive().FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Only_the_ticked_picture_kinds_are_covered()
+    {
+        var finder = Finds(new FoundPicture(PictureKind.Face, new ScreenRect(20, 20, 40, 40)), new FoundPicture(PictureKind.Code, new ScreenRect(100, 20, 40, 40)),
+            new FoundPicture(PictureKind.Document, new ScreenRect(150, 20, 40, 40)));
+
+        using var picture = await PictureWithFoundAsync(CoverKinds.Codes, finder);
+
+        picture.GetPixel(40, 21).ShouldBe(SKColors.White);
+        picture.GetPixel(120, 21).ShouldBe(SKColors.Black);
+        picture.GetPixel(170, 21).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task A_finder_box_lands_right_on_a_retina_picture()
+    {
+        var window = Window with { Bounds = new ScreenRect(100, 100, 200, 100) };
+        var screen = new ScreenState("Shop", [window, SignIn], SetOfMarksTests.WhitePng(400, 200), []);
+        var finder = Finds(new FoundPicture(PictureKind.Face, new ScreenRect(80, 80, 40, 40)));
+
+        var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.Faces, new CoverTools([], Pictures: finder), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(82, 82).ShouldBe(SKColors.Black);
+        picture.GetPixel(118, 118).ShouldBe(SKColors.Black);
+        picture.GetPixel(60, 60).ShouldBe(SKColors.White);
+        picture.GetPixel(140, 140).ShouldBe(SKColors.White);
+    }
+
+    // Faces can't be promised, only looked for: the text is still covered, and the picture goes.
+    [Fact]
+    public async Task A_finder_that_fails_still_covers_the_text()
+    {
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<IReadOnlyList<FoundPicture>>(new InvalidOperationException("no face detector")));
+
+        using var picture = await PictureWithFoundAsync(CoverKinds.Default, finder, new ScreenText("ana@example.com", new ScreenRect(20, 60, 120, 16), 1));
+
+        picture.GetPixel(130, 61).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_finder_still_stops()
+    {
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<IReadOnlyList<FoundPicture>>(new OperationCanceledException()));
+
+        await Should.ThrowAsync<OperationCanceledException>(() => PictureWithFoundAsync(CoverKinds.Default, finder));
+    }
+
+    private static IPictureFinder Finds(params FoundPicture[] found)
+    {
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(found);
+        return finder;
+    }
+
+    private static async Task<SKBitmap> PictureWithFoundAsync(CoverKinds kinds, IPictureFinder finder, params ScreenText[] read) =>
+        SKBitmap.Decode((await ScreenPrivacy.CoverPictureAsync(SetOfMarksTests.WhitePng(200, 100), kinds, new CoverTools([], Reads(read, []), finder), Ct)).ToArray());
+
     // An empty password field reads as nothing: the next text is the button further down, or another label.
     [Fact]
     public async Task A_button_under_an_empty_field_stays_visible()
