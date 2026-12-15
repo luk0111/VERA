@@ -260,4 +260,42 @@ public sealed class PersonalDataTests
 
         hidden.Split("</app>").Length.ShouldBe(2);
     }
+
+    // #31: what has no shape of its own is private because of the word before it.
+    [Theory]
+    [InlineData("CNP: 1960101123456", "CNP: [ID]")]
+    [InlineData("CNP 1960101123456", "CNP [ID]")]
+    [InlineData("Address: Str. Lalelelor 5", "Address: [hidden]")]
+    [InlineData("Adresă: Str. Lalelelor 5", "Adresă: [hidden]")]
+    [InlineData("Parolă: abc123", "Parolă: [password]")]
+    [InlineData("Passwort: abc123", "Passwort: [password]")]
+    [InlineData("Serie buletin: XV 123456", "Serie buletin: [ID]")]
+    [InlineData("AWB 123 45 shipped", "AWB [hidden] shipped")]
+    [InlineData("CVV: 123", "CVV: [code]")]
+    [InlineData("PIN: 4821", "PIN: [password]")]
+    public void A_value_after_a_label_is_private(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // Windows' OCR in English reads "ă" as "ä".
+    [Fact]
+    public void Romanian_letters_read_wrong_still_count() => PersonalData.Hide("Parolä: abc123", []).ShouldBe("Parolä: [password]");
+
+    [Fact]
+    public void An_IBAN_with_letters_read_as_digits_is_private() => PersonalData.Hide("R049 AAAA 1B31 0075 9384 0000", []).ShouldBe("[IBAN]");
+
+    [Theory]
+    [InlineData("Forgot your password?")]
+    [InlineData("Enter your CNP")]
+    [InlineData("Email")]
+    [InlineData("pin this chat")]
+    [InlineData("Telefon 128 GB")]
+    [InlineData("1 2 3 4 5 6 7 8 9 10 11 12 13")]
+    public void A_label_alone_and_numbers_that_only_look_private_stay(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    [Fact]
+    public void Text_already_hidden_is_not_hidden_again() => PersonalData.Hide("Address: [hidden]", []).ShouldBe("Address: [hidden]");
+
+    // The company's own label words, e.g. a client code: the value after one is private, the word itself isn't.
+    [Fact]
+    public void A_company_label_word_counts() =>
+        PersonalData.Hide("Cod client: 88-1234", new HideWordCollection([], ["cod client"])).ShouldBe("Cod client: [hidden]");
 }

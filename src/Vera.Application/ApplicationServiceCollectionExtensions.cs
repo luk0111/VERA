@@ -43,7 +43,8 @@ public static class ApplicationServiceCollectionExtensions
         var (profiles, defaultName) = ReadProfiles(config);
 
         // Personal, so it belongs in the git-ignored appsettings.Local.json, e.g. { "Privacy": { "HideWords": [ "Alex", "alex123" ] } }.
-        var hideWords = config.GetSection("Privacy:HideWords").Get<string[]>() ?? [];
+        // Labels are the company's words before a private value, so they go in appsettings.json: { "Privacy": { "Labels": [ "cod client" ] } } (#31).
+        var hideWords = new HideWordCollection(config.GetSection("Privacy:HideWords").Get<string[]>() ?? [], config.GetSection("Privacy:Labels").Get<string[]>() ?? []);
 
 #if WINDOWS
         services.AddVeraSecrets();

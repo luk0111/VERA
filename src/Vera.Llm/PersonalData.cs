@@ -21,6 +21,7 @@ public static partial class PersonalData
     public const string Code = "[code]";
     public const string Hidden = "[hidden]";
     public const string Password = "[password]";
+    public const string Id = "[ID]";
 
     /// <summary>
     /// Hides personal data inside the app's data blocks of <paramref name="message"/>: <c>&lt;app&gt;</c> (chat), <c>&lt;run&gt;</c> (how a run of steps went, in the chat) and <c>&lt;elements&gt;</c> (Find, steps, the agent).
@@ -57,29 +58,40 @@ public static partial class PersonalData
     {
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(hideWords);
-        var placeholders = Placeholder().Matches(text).Select(m => new TextSpan(m.Index, m.Length));
-        return [.. Find(text, hideWords).Select(m => m.Span).Concat(placeholders).Distinct().OrderBy(s => s.Start)];
+        return [.. Parts(text, hideWords).Select(p => p.Span)];
+    }
+
+    /// <summary><see cref="Spans"/>, each with the word <see cref="Hide"/> puts in its place, e.g. <see cref="Email"/>.</summary>
+    internal static IReadOnlyList<(TextSpan Span, string Label)> Parts(string text, IReadOnlyCollection<string> hideWords)
+    {
+        var placeholders = Placeholder().Matches(text).Select(m => (new TextSpan(m.Index, m.Length), m.Value));
+        return [.. Find(text, hideWords).Concat(placeholders).Distinct().OrderBy(p => p.Item1.Start)];
     }
 
     /// <summary>One rule after another, as people would read the text; each found part is blanked out so a later rule can't find a piece of it.</summary>
     private static List<(TextSpan Span, string Label)> Find(string text, IReadOnlyCollection<string> hideWords)
     {
         var found = new List<(TextSpan, string)>();
-        var work = text.ToCharArray();
+        var work = PrivateLabels.Plain(text).ToCharArray();
+
+        // What is hidden already isn't hidden again: "Address: [hidden]".
+        foreach (Match m in Placeholder().Matches(text))
+        {
+            Array.Fill(work, Blank, m.Index, m.Length);
+        }
 
         void Apply(Regex rule, string label, string? keep = null)
         {
             foreach (Match m in rule.Matches(new string(work)))
             {
                 var start = keep is null ? m.Index : m.Groups[keep].Index + m.Groups[keep].Length;
-                var length = m.Index + m.Length - start;
-                if (length <= 0)
-                {
-                    continue;
-                }
 
-                found.Add((new TextSpan(start, length), label));
-                Array.Fill(work, Blank, start, length);
+                // What another rule found inside is left to it, so no two parts overlap.
+                foreach (Match part in Unfound().Matches(new string(work, start, m.Index + m.Length - start)))
+                {
+                    found.Add((new TextSpan(start + part.Index, part.Length), label));
+                    Array.Fill(work, Blank, start + part.Index, part.Length);
+                }
             }
         }
 
@@ -89,8 +101,14 @@ public static partial class PersonalData
 
         // Longest shapes first, so a card number isn't cut up into a phone number and a code.
         Apply(StatedPassword(), Password, keep: "says");
+        foreach (var (rule, label) in PrivateLabels.BeforeShapes)
+        {
+            Apply(rule, label, keep: "says");
+        }
+
         Apply(EmailShape(), Email);
         Apply(IbanShape(), Iban);
+        Apply(MisreadIbanShape(), Iban);
 
         // "iban 347828428": an account number without the IBAN shape, said to be one.
         if (mentionsIban)
@@ -109,10 +127,15 @@ public static partial class PersonalData
             Apply(ShortCodeShape(), Code);
         }
 
+        foreach (var (rule, label) in PrivateLabels.AfterShapes(hideWords))
+        {
+            Apply(rule, label, keep: "says");
+        }
+
         foreach (var word in hideWords.Where(w => !string.IsNullOrWhiteSpace(w)))
         {
             // OCR can put a space inside a word ("janed 123"), so one is allowed between any two letters.
-            var letters = string.Join(" ?", word.Where(c => !char.IsWhiteSpace(c)).Select(c => Regex.Escape(c.ToString())));
+            var letters = string.Join(" ?", PrivateLabels.Plain(word).Where(c => !char.IsWhiteSpace(c)).Select(c => Regex.Escape(c.ToString())));
             Apply(new Regex($@"(?<!\w){letters}(?!\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), Hidden);
         }
 
@@ -200,8 +223,16 @@ public static partial class PersonalData
     [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?=[A-Z0-9 ]*\d)(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])")]
     private static partial Regex IbanShape();
 
-    // 13 to 19 digits, optionally in groups split by spaces or dashes.
-    [GeneratedRegex(@"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")]
+    // The same in groups of four, where text recognition read a letter of the country as a digit or the other way round: "R049 AAAA …".
+    [GeneratedRegex(@"(?<![A-Za-z0-9])(?=[01]?[A-Z])[A-Z01]{2}[\dOIB]{2}(?=[A-Z0-9 ]*\d)(?: [A-Z0-9]{4}){3,7}(?: [A-Z0-9]{1,3})?(?![A-Za-z0-9])")]
+    private static partial Regex MisreadIbanShape();
+
+    // Between parts already found, without the spaces at the ends.
+    [GeneratedRegex(@"[^\s\u25A0](?:[^\u25A0]*[^\s\u25A0])?")]
+    private static partial Regex Unfound();
+
+    // 13 to 19 digits, optionally in groups split by spaces or dashes. Not a row of a calendar ("1 2 3 4 …").
+    [GeneratedRegex(@"(?<![\d-])(?!(?:\d{1,2}[ -]){3})(?:\d[ -]?){12,18}\d(?![\d-])")]
     private static partial Regex CardShape();
 
     // International numbers start with +; national ones with 0 and have 9 or 10 digits. Dates such as 2026-11-11 match neither.
@@ -232,7 +263,7 @@ public static partial class PersonalData
     private static partial Regex IbanWord();
 
     // A placeholder VERA put in the text itself.
-    [GeneratedRegex(@"\[(email|phone|card number|IBAN|code|hidden|password)\]")]
+    [GeneratedRegex(@"\[(email|phone|card number|IBAN|ID|code|hidden|password)\]")]
     private static partial Regex Placeholder();
 
     // English and Romanian, the languages the team's apps and mail use.

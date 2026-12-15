@@ -24,7 +24,18 @@ public sealed class WindowsTextReader : ITextReader
         await stream.WriteAsync(png.ToArray().AsBuffer()).AsTask(ct).ConfigureAwait(false);
         stream.Seek(0);
         var decoder = await BitmapDecoder.CreateAsync(stream).AsTask(ct).ConfigureAwait(false);
-        using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied).AsTask(ct).ConfigureAwait(false);
+
+        // Windows refuses a picture bigger than this, e.g. a window on a 4K screen: it is read smaller (#31).
+        var scale = ReadSize.Scale((int)decoder.PixelWidth, (int)decoder.PixelHeight, (int)OcrEngine.MaxImageDimension);
+        var transform = new BitmapTransform
+        {
+            ScaledWidth = Math.Max(1, (uint)(decoder.PixelWidth * scale)),
+            ScaledHeight = Math.Max(1, (uint)(decoder.PixelHeight * scale)),
+            InterpolationMode = BitmapInterpolationMode.Fant,
+        };
+        using var bitmap = await decoder.GetSoftwareBitmapAsync(
+            BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform, ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage)
+            .AsTask(ct).ConfigureAwait(false);
         var result = await engine.RecognizeAsync(bitmap).AsTask(ct).ConfigureAwait(false);
 
         var lines = new List<ScreenText>();
@@ -40,10 +51,10 @@ public sealed class WindowsTextReader : ITextReader
             var top = line.Words.Min(w => w.BoundingRect.Y);
             var right = line.Words.Max(w => w.BoundingRect.X + w.BoundingRect.Width);
             var bottom = line.Words.Max(w => w.BoundingRect.Y + w.BoundingRect.Height);
-            var bounds = new ScreenRect((int)Math.Round(left), (int)Math.Round(top), (int)Math.Round(right - left), (int)Math.Round(bottom - top));
+            var bounds = ReadSize.Back(left, top, right - left, bottom - top, scale);
             // Each word's place too, so a picture can cover one word instead of its line (#31).
-            var words = TextPiece.Locate(line.Text, line.Words.Select(w => (w.Text, new ScreenRect(
-                (int)Math.Round(w.BoundingRect.X), (int)Math.Round(w.BoundingRect.Y), (int)Math.Round(w.BoundingRect.Width), (int)Math.Round(w.BoundingRect.Height)))));
+            var words = TextPiece.Locate(line.Text, line.Words.Select(w => (w.Text, ReadSize.Back(
+                w.BoundingRect.X, w.BoundingRect.Y, w.BoundingRect.Width, w.BoundingRect.Height, scale))));
             lines.Add(new ScreenText(line.Text, bounds, 1, words));
         }
 

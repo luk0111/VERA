@@ -222,7 +222,7 @@ public sealed class ScreenPrivacyTests
         var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Default, new CoverTools([], Reads([], [MailLine(words: false)])), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        picture.GetPixel(55, 160).ShouldBe(SKColors.Black);
+        picture.GetPixel(55, 151).ShouldBe(SKColors.Black);
     }
 
     // "Mail ana@example.com" at (50, 150) in the picture: (150, 250) on the screen.
@@ -300,7 +300,7 @@ public sealed class ScreenPrivacyTests
         var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Numbers, new CoverTools([], Reads(read, [])), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        picture.GetPixel(70, 160).ShouldBe(SKColors.Black);
+        picture.GetPixel(70, 151).ShouldBe(SKColors.Black);
         picture.GetPixel(70, 210).ShouldBe(SKColors.White);
     }
 
@@ -324,8 +324,53 @@ public sealed class ScreenPrivacyTests
         var covered = await ScreenPrivacy.CoverAsync(Screen(Window, field), CoverKinds.Typed, new CoverTools([], Reads(read, [])), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        picture.GetPixel(80, 163).ShouldBe(SKColors.Black);
+        picture.GetPixel(80, 156).ShouldBe(SKColors.Black);
         picture.GetPixel(80, 28).ShouldBe(SKColors.White);
+    }
+
+    // Text recognition often reads a label and its value as two lines: beside each other, or one under the other.
+    [Theory]
+    [InlineData(150, 40)]
+    [InlineData(20, 64)]
+    public async Task A_value_read_as_its_own_line_is_private(int x, int y)
+    {
+        using var picture = await PictureWithAsync(("Address:", 20, 40), ("Str. Lalelelor 5", x, y));
+
+        picture.GetPixel(x + 90, y + 8).ShouldBe(SKColors.Black);
+        picture.GetPixel(60, 48).ShouldBe(SKColors.White);
+    }
+
+    // An empty password field reads as nothing: the next text is the button further down, or another label.
+    [Fact]
+    public async Task A_button_under_an_empty_field_stays_visible()
+    {
+        using var picture = await PictureWithAsync(("Email", 20, 10), ("Password", 20, 34), ("Log in now", 20, 120));
+
+        picture.GetPixel(110, 42).ShouldBe(SKColors.White);
+        picture.GetPixel(110, 128).ShouldBe(SKColors.White);
+    }
+
+    // The box says what it covers, so the model can speak of "the line with [email]"; a low one has no room for it.
+    [Theory]
+    [InlineData(14, true)]
+    [InlineData(2, false)]
+    public async Task A_box_says_what_it_covers(int height, bool labelled)
+    {
+        var read = new ScreenText("ana@example.com", new ScreenRect(10, 40, 150, height), 1);
+
+        var covered = await ScreenPrivacy.CoverPictureAsync(SetOfMarksTests.WhitePng(200, 100), CoverKinds.Default, new CoverTools([], Reads([read], [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ToArray());
+        var written = Enumerable.Range(10, 150).Any(x => Enumerable.Range(40, height).Any(y => picture.GetPixel(x, y) != SKColors.Black));
+        written.ShouldBe(labelled);
+    }
+
+    // Each line is 120 x 16, read without word places.
+    private static async Task<SKBitmap> PictureWithAsync(params (string Text, int X, int Y)[] lines)
+    {
+        IReadOnlyList<ScreenText> read = [.. lines.Select(l => new ScreenText(l.Text, new ScreenRect(l.X, l.Y, 120, 16), 1))];
+        var covered = await ScreenPrivacy.CoverPictureAsync(SetOfMarksTests.WhitePng(400, 200), CoverKinds.Default, new CoverTools([], Reads(read, [])), Ct);
+        return SKBitmap.Decode(covered.ToArray());
     }
 
     // Computer vision sends the window's picture before anything is known about it but its text.
@@ -497,7 +542,7 @@ public sealed class ScreenPrivacyTests
         var iban = Word(line, "iban");
         var number = Word(line, "347828428");
         picture.GetPixel(iban.X + (iban.Width / 2) - Window.Bounds.X, iban.Y + (iban.Height / 2) - Window.Bounds.Y).ShouldNotBe(SKColors.Black);
-        picture.GetPixel(number.X + (number.Width / 2) - Window.Bounds.X, number.Y + (number.Height / 2) - Window.Bounds.Y).ShouldBe(SKColors.Black);
+        picture.GetPixel(number.X + (number.Width / 2) - Window.Bounds.X, number.Y + 1 - Window.Bounds.Y).ShouldBe(SKColors.Black);
     }
 
     private static ScreenText IbanLine() => WithWords("Contul de iban 347828428 fa fii emis cu codul 3723", 110, 250);
@@ -529,6 +574,7 @@ public sealed class ScreenPrivacyTests
         new(id, TextLines.Role, text, new ScreenRect(x, y, 200, 30), true, $"Text:{text}", text, ElementSource.Vision);
 
     // The centre of the element, in the picture of the window.
+    // Near the bottom edge: the box's label is written in the middle.
     private static bool IsBlack(SKBitmap picture, UiElement e) =>
-        picture.GetPixel(e.Bounds.X + (e.Bounds.Width / 2) - Window.Bounds.X, e.Bounds.Y + (e.Bounds.Height / 2) - Window.Bounds.Y) == SKColors.Black;
+        picture.GetPixel(e.Bounds.X + (e.Bounds.Width / 2) - Window.Bounds.X, e.Bounds.Y + e.Bounds.Height - 4 - Window.Bounds.Y) == SKColors.Black;
 }

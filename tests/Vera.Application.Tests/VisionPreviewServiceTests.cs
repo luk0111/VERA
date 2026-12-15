@@ -136,7 +136,8 @@ public sealed class VisionPreviewServiceTests
 
         var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
         using var original = SKBitmap.Decode(draft.Stages[0].Png);
-        original.GetPixel(20, 20).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+        // Near the field's top edge: the box's label is written in the middle.
+        original.GetPixel(20, 11).ShouldBe(hosted ? SKColors.Black : SKColors.White);
     }
 
     // A picture the model wouldn't get has no preview either; the tester reads why (#31).

@@ -7,7 +7,7 @@ using Vera.Core;
 namespace Vera.Llm;
 
 /// <summary>
-/// Covers private things on the screenshot with plain black boxes, before it goes to a model that doesn't run on this computer (#31).
+/// Covers private things on the screenshot with black boxes that say what they cover, before it goes to a model that doesn't run on this computer (#31).
 /// It goes by what VERA read in the window: password fields, what is typed in login fields, and (#142) the elements and lines of text
 /// with personal data, by the same rules <see cref="PersonalData"/> hides them by in text, so the picture and the text match.
 /// </summary>
@@ -16,13 +16,17 @@ public static partial class ScreenPrivacy
     // Screen pixels each box reaches past what it covers: text recognition's boxes hug the letters, and their edges showed.
     private const int Margin = 3;
 
+    // Screen pixels: a lower box has no room for its label, and a bigger label helps nobody.
+    private const int MinLabelHeight = 10;
+    private const int MaxLabelSize = 12;
+
     /// <summary>The screen with its screenshot covered; the same screen when nothing on it is private.</summary>
     /// <param name="hideWords">The tester's own words to hide, as for <see cref="PersonalData.Hide"/>.</param>
     public static ScreenState Cover(ScreenState screen, IReadOnlyCollection<string> hideWords, CoverKinds kinds = CoverKinds.PrivateText)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
-        var areas = Areas(screen, hideWords, kinds);
+        var areas = Boxes(screen, hideWords, kinds);
         if (areas.Count == 0 || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty)
         {
             return screen;
@@ -88,34 +92,129 @@ public static partial class ScreenPrivacy
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(hideWords);
+        return [.. Boxes(screen, hideWords, kinds).Select(b => b.Area)];
+    }
 
+    /// <param name="Label">What is under it, e.g. <see cref="PersonalData.Email"/>; empty for another part of the same thing.</param>
+    private readonly record struct Box(ScreenRect Area, string Label);
+
+    private static List<Box> Boxes(ScreenState screen, IReadOnlyCollection<string> hideWords, CoverKinds kinds)
+    {
         // Never the window itself, nor an area as big as a panel: that would black out the picture. The lines inside it are covered one by one.
         var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
-        var elements = screen.Elements.Where(e => e.Id >= 1 && !CoveredByWords(e, screen.Texts) && IsCovered(e)).Select(e => e.Bounds);
+        var boxes = screen.Elements.Where(e => e.Id >= 1 && !CoveredByWords(e, screen.Texts))
+            .Select(e => (e.Bounds, Label: LabelFor(e)))
+            .Where(e => e.Label is not null)
+            .Select(e => new Box(e.Bounds, e.Label!));
 
         // Text read, listed or not (in a window about a password it isn't): only its private words when the reader placed them.
         var fields = kinds.HasFlag(CoverKinds.Typed) ? screen.Elements.Where(IsField).Select(e => e.Bounds).ToList() : [];
-        var lines = screen.Texts.SelectMany(t => PrivateParts(t, hideWords, kinds).Concat(fields.Any(f => Holds(f, t.Bounds)) ? [t.Bounds] : []));
-        return [.. elements.Concat(lines).Distinct()];
+        var lines = screen.Texts.SelectMany(t => PrivateParts(t, hideWords, kinds).Concat(fields.Any(f => Holds(f, t.Bounds)) ? [new Box(t.Bounds, PersonalData.Hidden)] : []));
+        var values = kinds.HasFlag(CoverKinds.PrivateText) ? ValuesBesideLabels(screen, hideWords) : [];
+        return [.. boxes.Concat(lines).Concat(values).DistinctBy(b => b.Area)];
 
-        bool IsCovered(UiElement e) =>
-            (kinds.HasFlag(CoverKinds.PrivateText) && IsPassword(e))
-            || (!IsBig(e.Bounds, window)
-                && ((kinds.HasFlag(CoverKinds.PrivateText) && (IsTypedLogin(e) || Has(e.Name, hideWords) || Has(e.Value, hideWords)))
-                    || (kinds.HasFlag(CoverKinds.Typed) && IsField(e) && !string.IsNullOrEmpty(e.Value))
-                    || (kinds.HasFlag(CoverKinds.Numbers) && (HasDigit(e.Value) || (TextLines.Is(e) && HasDigit(e.Name))))));
+        string? LabelFor(UiElement e)
+        {
+            var privateText = kinds.HasFlag(CoverKinds.PrivateText);
+            if (privateText && IsPassword(e))
+            {
+                return PersonalData.Password;
+            }
+
+            if (IsBig(e.Bounds, window))
+            {
+                return null;
+            }
+
+            if (privateText && (Has(e.Name, hideWords) || Has(e.Value, hideWords)))
+            {
+                return PersonalData.Parts(e.Name, hideWords).Concat(PersonalData.Parts(e.Value ?? "", hideWords)).First().Label;
+            }
+
+            return (privateText && IsTypedLogin(e))
+                || (kinds.HasFlag(CoverKinds.Typed) && IsField(e) && !string.IsNullOrEmpty(e.Value))
+                || (kinds.HasFlag(CoverKinds.Numbers) && (HasDigit(e.Value) || (TextLines.Is(e) && HasDigit(e.Name))))
+                    ? PersonalData.Hidden
+                    : null;
+        }
     }
 
     /// <summary>What to cover of a line of text, by the ticked kinds; nothing when none of it is private.</summary>
-    private static List<ScreenRect> PrivateParts(ScreenText line, IReadOnlyCollection<string> hideWords, CoverKinds kinds)
+    private static List<Box> PrivateParts(ScreenText line, IReadOnlyCollection<string> hideWords, CoverKinds kinds)
     {
+        var parts = kinds.HasFlag(CoverKinds.PrivateText) ? PersonalData.Parts(line.Text, hideWords) : [];
         if (kinds.HasFlag(CoverKinds.Numbers) && HasDigit(line.Text))
         {
-            return [line.Bounds];
+            return [new Box(line.Bounds, parts.Count > 0 ? parts[0].Label : PersonalData.Hidden)];
         }
 
-        return kinds.HasFlag(CoverKinds.PrivateText) && Has(line.Text, hideWords) ? PrivateWords(line, hideWords) ?? [line.Bounds] : [];
+        return parts.Count == 0 ? [] : PrivateWords(line, parts) ?? [new Box(line.Bounds, parts[0].Label)];
     }
+
+    /// <summary>The words of <paramref name="line"/> that hold its private parts; null when one part isn't in any word, so the whole line is covered.</summary>
+    private static List<Box>? PrivateWords(ScreenText line, IReadOnlyList<(TextSpan Span, string Label)> parts)
+    {
+        if (line.Words is not { Count: > 0 } words)
+        {
+            return null;
+        }
+
+        var covered = new List<Box>();
+        foreach (var (span, label) in parts)
+        {
+            var touched = words.Where(w => w.Start < span.Start + span.Length && span.Start < w.Start + w.Length).ToList();
+            if (touched.Count == 0)
+            {
+                return null;
+            }
+
+            covered.AddRange(touched.Select((w, i) => new Box(w.Bounds, i == 0 ? label : "")));
+        }
+
+        return covered;
+    }
+
+    // Longer text under a label is a sentence, not its value.
+    private const int MaxValueLength = 40;
+
+    // Text recognition often reads "IBAN" and the number as two lines: beside each other in one row, or one right under the other.
+    private static List<Box> ValuesBesideLabels(ScreenState screen, IReadOnlyCollection<string> hideWords)
+    {
+        var found = new List<Box>();
+        foreach (var line in screen.Texts)
+        {
+            if (PrivateLabels.Alone(line.Text, hideWords) is not { } label)
+            {
+                continue;
+            }
+
+            var at = line.Bounds;
+            var candidates = screen.Texts.Where(t => !ReferenceEquals(t, line)).ToList();
+            var value = candidates.Where(t => SameRow(t.Bounds, at) && t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
+            if (value is null || !IsValue(value))
+            {
+                // Right under it, at most a field's edge away: further down is the next button, not the value.
+                value = candidates
+                    .Where(t => t.Bounds.Y >= at.Y + (at.Height / 2) && !SameRow(t.Bounds, at) && t.Bounds.Y - (at.Y + at.Height) <= 2 * at.Height
+                        && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width)
+                    .MinBy(t => t.Bounds.Y);
+            }
+
+            if (value is not null && IsValue(value))
+            {
+                found.Add(new Box(value.Bounds, label.Label));
+            }
+
+            bool IsValue(ScreenText t) =>
+                t.Text.Length <= MaxValueLength && (!label.NeedsDigit || HasDigit(t.Text)) && PrivateLabels.Alone(t.Text, hideWords) is null
+                && PersonalData.Parts(t.Text, hideWords).Count == 0
+                && !screen.Elements.Any(e => e.Role is "Button" or "Hyperlink" or "MenuItem" or "TabItem" or "CheckBox" && Holds(e.Bounds, t.Bounds));
+        }
+
+        return found;
+    }
+
+    private static bool SameRow(ScreenRect a, ScreenRect b) => Math.Abs((a.Y + (a.Height / 2)) - (b.Y + (b.Height / 2))) * 2 < Math.Min(a.Height, b.Height);
 
     private static bool HasDigit(string? text) => text is not null && text.Any(char.IsDigit);
 
@@ -161,12 +260,7 @@ public static partial class ScreenPrivacy
     private static bool IsTypedLogin(UiElement e) => IsField(e) && LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value);
 
     // Personal data by the text rules, or a placeholder text reading put where a login value or a code was.
-    private static bool Has(string? text, IReadOnlyCollection<string> hideWords) =>
-        !string.IsNullOrEmpty(text)
-        && (Placeholders.Any(p => text.Contains(p, StringComparison.Ordinal)) || !string.Equals(PersonalData.Hide(text, hideWords), text, StringComparison.Ordinal));
-
-    private static readonly string[] Placeholders =
-        [PersonalData.Hidden, PersonalData.Code, PersonalData.Email, PersonalData.Phone, PersonalData.CardNumber, PersonalData.Iban, PersonalData.Password];
+    private static bool Has(string? text, IReadOnlyCollection<string> hideWords) => !string.IsNullOrEmpty(text) && PersonalData.Parts(text, hideWords).Count > 0;
 
     // More than a quarter of the window.
     private static bool IsBig(ScreenRect area, ScreenRect? window) =>
@@ -183,13 +277,14 @@ public static partial class ScreenPrivacy
             return covered;
         }
 
-        // A placeholder is VERA's own word for something already hidden, so only what the rules find counts here.
-        var areas = InScreenSpace(read, covered)
-            .Where(line => kinds.HasFlag(CoverKinds.Numbers) || PersonalData.Spans(line.Text, tools.HideWords).Count > 0)
-            .SelectMany(line => PrivateParts(line, tools.HideWords, kinds))
-            .ToList();
+        // By the same rules, so a value beside its label counts here too. VERA's own words on the boxes aren't private.
+        var lines = InScreenSpace(read, covered).Where(line => kinds.HasFlag(CoverKinds.Numbers) || !IsOwnLabel(line.Text, tools.HideWords)).ToList();
+        var areas = Boxes(covered with { Elements = [covered.Elements[0]], Texts = lines }, tools.HideWords, kinds & (CoverKinds.PrivateText | CoverKinds.Numbers));
         return areas.Count == 0 ? covered : covered with { ScreenshotPng = Paint(covered.ScreenshotPng, covered.Elements[0].Bounds, areas) };
     }
+
+    private static bool IsOwnLabel(string text, IReadOnlyCollection<string> hideWords) =>
+        PersonalData.Parts(text, hideWords) is { Count: > 0 } parts && parts.All(p => string.Equals(text.Substring(p.Span.Start, p.Span.Length), p.Label, StringComparison.Ordinal));
 
     // Null when the text can't be read and no ticked kind depends on all of it: covering what is known is better than sending nothing.
     private static async Task<IReadOnlyList<ScreenText>?> ReadAsync(ScreenState screen, CoverKinds kinds, ITextReader? reader, CancellationToken ct)
@@ -229,24 +324,38 @@ public static partial class ScreenPrivacy
     }
 
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).
-    private static byte[] Paint(ReadOnlyMemory<byte> png, ScreenRect window, IReadOnlyList<ScreenRect> areas)
+    private static byte[] Paint(ReadOnlyMemory<byte> png, ScreenRect window, List<Box> boxes)
     {
         using var bitmap = SKBitmap.Decode(png.ToArray()) ?? throw new ArgumentException("The screenshot is not an image.", nameof(png));
         var scaleX = window.Width > 0 ? (float)bitmap.Width / window.Width : 1f;
         var scaleY = window.Height > 0 ? (float)bitmap.Height / window.Height : 1f;
         using (var canvas = new SKCanvas(bitmap))
         using (var black = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Fill })
+        using (var white = new SKPaint { Color = SKColors.White, IsAntialias = true })
         {
-            foreach (var area in areas)
+            foreach (var (area, _) in boxes)
             {
-                canvas.DrawRect(
-                    (area.X - window.X - Margin) * scaleX, (area.Y - window.Y - Margin) * scaleY, (area.Width + (2 * Margin)) * scaleX, (area.Height + (2 * Margin)) * scaleY, black);
+                canvas.DrawRect(OnPicture(area), black);
+            }
+
+            // After all the boxes, so none paints over another's label. Kept inside its box, so it never hides the app's own text.
+            foreach (var (area, label) in boxes.Where(b => b.Label.Length > 0 && b.Area.Height >= MinLabelHeight))
+            {
+                var box = OnPicture(area);
+                using var font = new SKFont { Size = Math.Min(box.Height * 0.6f, MaxLabelSize * scaleY) };
+                canvas.Save();
+                canvas.ClipRect(box);
+                canvas.DrawText(label, box.Left + (Margin * scaleX), box.MidY + (font.Size / 3), SKTextAlign.Left, font, white);
+                canvas.Restore();
             }
         }
 
         using var image = SKImage.FromBitmap(bitmap);
         using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+
+        SKRect OnPicture(ScreenRect area) => SKRect.Create(
+            (area.X - window.X - Margin) * scaleX, (area.Y - window.Y - Margin) * scaleY, (area.Width + (2 * Margin)) * scaleX, (area.Height + (2 * Margin)) * scaleY);
     }
 
     [GeneratedRegex(@"\b(user\s*name|username|user|login|log\s*in|e-?mail|account|account\s*name|utilizator)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
