@@ -441,6 +441,32 @@ public sealed class ScreenPrivacyTests
         await Should.ThrowAsync<OperationCanceledException>(() => PictureWithFoundAsync(CoverKinds.Default, finder));
     }
 
+    // A photo the app draws itself isn't in its list, and one in the list can have few colours. A small image is an icon on a button.
+    [Fact]
+    public async Task Photos_covers_a_photo_and_image_elements()
+    {
+        using var bitmap = new SKBitmap(400, 300);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.White);
+            PhotoAreasTests.Noise(canvas, 200, 160, 100, 100);
+        }
+
+        using var image = SKImage.FromBitmap(bitmap);
+        var listed = new UiElement(7, "Image", "Avatar", new ScreenRect(120, 120, 60, 60), true, "img");
+        var icon = new UiElement(8, "Image", "Gear", new ScreenRect(250, 120, 20, 20), true, "icon");
+        var screen = Screen(Window, listed, icon) with { ScreenshotPng = image.Encode(SKEncodedImageFormat.Png, 100).ToArray() };
+
+        var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.Photos, new CoverTools([]), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, listed).ShouldBeTrue();
+        IsBlack(picture, icon).ShouldBeFalse();
+        picture.GetPixel(250, 170).ShouldBe(SKColors.Black);
+        picture.GetPixel(250, 250).ShouldBe(SKColors.Black);
+        picture.GetPixel(350, 200).ShouldBe(SKColors.White);
+    }
+
     private static IPictureFinder Finds(params FoundPicture[] found)
     {
         var finder = Substitute.For<IPictureFinder>();

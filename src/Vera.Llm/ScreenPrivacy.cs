@@ -59,7 +59,8 @@ public static partial class ScreenPrivacy
         var texts = screen.Texts.Count > 0 || !ReadsText(kinds)
             ? screen.Texts
             : await ReadAsync(screen, kinds, tools.Reader, ct).ConfigureAwait(false) is { } read ? InScreenSpace(read, screen) : [];
-        List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. await PicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false)];
+        List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. await PicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false),
+            .. kinds.HasFlag(CoverKinds.Photos) ? Photos(screen with { Texts = texts }) : []];
         var covered = boxes.Count == 0 ? screen : screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, boxes) };
         return MustRead(kinds) ? await CheckAsync(covered, kinds, tools, ct).ConfigureAwait(false) : covered;
     }
@@ -82,8 +83,8 @@ public static partial class ScreenPrivacy
         return (await CoverAsync(new ScreenState("", [window], png, []), kinds, tools, ct).ConfigureAwait(false)).ScreenshotPng;
     }
 
-    // Kinds that go by the text on the picture.
-    private static bool ReadsText(CoverKinds kinds) => (kinds & (CoverKinds.PrivateText | CoverKinds.Numbers | CoverKinds.Typed)) != 0;
+    // Kinds that go by the text on the picture. Photos need to know where it is, so as not to take it for one.
+    private static bool ReadsText(CoverKinds kinds) => (kinds & (CoverKinds.PrivateText | CoverKinds.Numbers | CoverKinds.Typed | CoverKinds.Photos)) != 0;
 
     // Kinds that promise something about all the text: without reading it the picture isn't sent. Typed fields are still known from the app's list.
     private static bool MustRead(CoverKinds kinds) => (kinds & (CoverKinds.PrivateText | CoverKinds.Numbers)) != 0;
@@ -121,6 +122,12 @@ public static partial class ScreenPrivacy
             if (privateText && IsPassword(e))
             {
                 return PersonalData.Password;
+            }
+
+            // Before the size check: a photo can fill the window. A small image is an icon, often the only sign of what a button does.
+            if (kinds.HasFlag(CoverKinds.Photos) && e.Role == "Image" && IsPhotoSize(e.Bounds))
+            {
+                return Photo;
             }
 
             if (IsBig(e.Bounds, window))
@@ -325,6 +332,17 @@ public static partial class ScreenPrivacy
         };
     }
 
+    private const string Photo = "[photo]";
+
+    private static bool IsPhotoSize(ScreenRect area) => area.Width >= PhotoAreas.MinSize && area.Height >= PhotoAreas.MinSize;
+
+    // Photos the app's list doesn't have. Their size counts on the screen too: on a Retina Mac an icon has twice the pixels.
+    private static IEnumerable<Box> Photos(ScreenState screen)
+    {
+        var lines = screen.Texts.Select(t => t.Bounds).Select(ToPicture(screen)).ToList();
+        return PhotoAreas.Find(screen.ScreenshotPng, lines).Select(ToScreenSpace(screen)).Where(IsPhotoSize).Select(area => new Box(area, Photo));
+    }
+
     private static (int Width, int Height) Size(ReadOnlyMemory<byte> png)
     {
         using var codec = SKCodec.Create(new MemoryStream(png.ToArray())) ?? throw new ArgumentException("The screenshot is not an image.", nameof(png));
@@ -340,11 +358,23 @@ public static partial class ScreenPrivacy
     // From the picture's pixels to the screen's, as the element bounds are.
     private static Func<ScreenRect, ScreenRect> ToScreenSpace(ScreenState screen)
     {
-        var window = screen.Elements[0].Bounds;
-        using var codec = SKCodec.Create(new MemoryStream(screen.ScreenshotPng.ToArray()));
-        var scale = codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
+        var (window, scale) = (screen.Elements[0].Bounds, ScreenPixelsPerPicturePixel(screen));
         return b => new ScreenRect(
             window.X + (int)Math.Round(b.X * scale), window.Y + (int)Math.Round(b.Y * scale), (int)Math.Ceiling(b.Width * scale), (int)Math.Ceiling(b.Height * scale));
+    }
+
+    private static Func<ScreenRect, ScreenRect> ToPicture(ScreenState screen)
+    {
+        var (window, scale) = (screen.Elements[0].Bounds, ScreenPixelsPerPicturePixel(screen));
+        return b => new ScreenRect(
+            (int)Math.Round((b.X - window.X) / scale), (int)Math.Round((b.Y - window.Y) / scale), (int)Math.Ceiling(b.Width / scale), (int)Math.Ceiling(b.Height / scale));
+    }
+
+    private static double ScreenPixelsPerPicturePixel(ScreenState screen)
+    {
+        var window = screen.Elements[0].Bounds;
+        using var codec = SKCodec.Create(new MemoryStream(screen.ScreenshotPng.ToArray()));
+        return codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
     }
 
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).
