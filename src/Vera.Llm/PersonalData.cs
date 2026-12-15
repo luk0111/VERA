@@ -128,7 +128,7 @@ public static partial class PersonalData
     private static partial Regex DataBlock();
 
     [GeneratedRegex(@"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")]
-    private static partial Regex EmailShape();
+    internal static partial Regex EmailShape();
 
     // 13 to 19 digits, optionally in groups split by spaces or dashes.
     [GeneratedRegex(@"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")]
@@ -136,7 +136,7 @@ public static partial class PersonalData
 
     // International numbers start with +; national ones with 0 and have 9 or 10 digits. Dates such as 2026-11-11 match neither.
     [GeneratedRegex(@"(?<![\w+])(?:\+\d{1,3}[ -]?\(?\d{1,4}\)?(?:[ -]?\d{2,4}){2,4}|0\d{2,3}[ -]?\d{3}[ -]?\d{3,4})(?!\d)")]
-    private static partial Regex PhoneShape();
+    internal static partial Regex PhoneShape();
 
     // Verification codes: 6 to 8 digits on their own.
     [GeneratedRegex(@"(?<![\w.,-])\d{6,8}(?![\w.,-])")]
