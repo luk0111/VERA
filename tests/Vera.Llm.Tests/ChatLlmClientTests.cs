@@ -201,6 +201,24 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task A_face_is_covered_on_the_picture_sent()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 10, 30, 30))]);
+        FrameDraft? sent = null;
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Do<FrameDraft>(d => sent = d)).Returns("f1");
+
+        await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames, hideWords: [], textReader: reader, pictures: finder)
+            .DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        using var picture = SkiaSharp.SKBitmap.Decode(sent.ShouldNotBeNull().Stages[0].Png);
+        picture.GetPixel(25, 11).ShouldBe(SkiaSharp.SKColors.Black);
+    }
+
+    [Fact]
     public async Task No_answer_is_set_when_the_model_answers_nonsense_twice()
     {
         var frames = Substitute.For<IFrameSink>();

@@ -54,6 +54,14 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<ITextReader>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
     }
 
+    [Fact]
+    public void This_system_finds_faces_in_screenshots()
+    {
+        using var provider = Build(ValidConfig);
+
+        provider.GetRequiredService<IPictureFinder>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsPictureFinder" : "MacPictureFinder");
+    }
+
     // The leak found on 24 Nov, with the real text recognition: once a password is shown, it is read. Names and passwords are made up.
     [Theory]
     [InlineData(false)]

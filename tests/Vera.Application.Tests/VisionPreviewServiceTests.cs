@@ -175,6 +175,20 @@ public sealed class VisionPreviewServiceTests
     }
 
     [Fact]
+    public async Task The_preview_covers_a_face_like_a_model_call()
+    {
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 100, 60, 60))]);
+        ScreenShows(Window, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: [], textReader: NothingToRead(), pictures: finder).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(40, 102).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
     public async Task A_preview_in_vision_mode_reads_with_a_vision_target()
     {
         ScreenShows(Window, Save);

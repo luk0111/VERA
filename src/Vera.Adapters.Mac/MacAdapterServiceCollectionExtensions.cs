@@ -23,6 +23,9 @@ public static class MacAdapterServiceCollectionExtensions
 
         // Reads the text in screenshots on this Mac.
         services.AddSingleton<ITextReader, MacTextReader>();
+
+        // Finds the faces, ID cards and codes to cover in them.
+        services.AddSingleton<IPictureFinder, MacPictureFinder>();
         services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

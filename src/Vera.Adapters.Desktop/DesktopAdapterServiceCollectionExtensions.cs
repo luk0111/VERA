@@ -16,6 +16,9 @@ public static class DesktopAdapterServiceCollectionExtensions
     {
         // Reads the text in screenshots on this PC.
         services.AddSingleton<ITextReader, WindowsTextReader>();
+
+        // Finds the faces to cover in them.
+        services.AddSingleton<IPictureFinder, WindowsPictureFinder>();
         return services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

@@ -3,22 +3,18 @@ using System.Runtime.InteropServices;
 
 using Vera.Core;
 
+using static Vera.Adapters.Mac.ObjC;
+
 namespace Vera.Adapters.Mac;
 
 /// <summary>
 /// Reads the text in a screenshot with Apple's Vision framework (<c>VNRecognizeTextRequest</c>), the OCR built into macOS.
 /// It runs on this Mac and needs no permission, because it only looks at the picture it is given.
 /// </summary>
-public sealed partial class MacTextReader : ITextReader
+public sealed class MacTextReader : ITextReader
 {
-    private const string ObjCLibrary = "/usr/lib/libobjc.A.dylib";
-    private const string VisionFramework = "/System/Library/Frameworks/Vision.framework/Vision";
-
     /// <summary><c>VNRequestTextRecognitionLevelAccurate</c>: slower than "fast", but it reads small and mixed text well.</summary>
     private const nint RecognitionLevelAccurate = 0;
-
-    // Vision registers its Objective-C classes when it is loaded; a .NET process doesn't load it on its own.
-    private static readonly Lazy<bool> VisionLoaded = new(() => NativeLibrary.TryLoad(VisionFramework, out _));
 
     public Task<IReadOnlyList<ScreenText>> ReadAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
     {
@@ -53,9 +49,9 @@ public sealed partial class MacTextReader : ITextReader
         return (BinaryPrimitives.ReadInt32BigEndian(png[16..20]), BinaryPrimitives.ReadInt32BigEndian(png[20..24]));
     }
 
-    private static unsafe IReadOnlyList<ScreenText> Read(ReadOnlyMemory<byte> png, int width, int height)
+    private static IReadOnlyList<ScreenText> Read(ReadOnlyMemory<byte> png, int width, int height)
     {
-        if (!VisionLoaded.Value)
+        if (!VisionLoaded)
         {
             throw new InvalidOperationException("macOS's text recognition (Vision) could not be loaded.");
         }
@@ -66,15 +62,7 @@ public sealed partial class MacTextReader : ITextReader
         var request = IntPtr.Zero;
         try
         {
-            var bytes = png.ToArray();
-            IntPtr data;
-            fixed (byte* start = bytes)
-            {
-                // dataWithBytes copies, so the array may move once this returns.
-                data = SendBytes(Class("NSData"), Sel("dataWithBytes:length:"), (IntPtr)start, bytes.Length);
-            }
-
-            handler = Send(Send(Class("VNImageRequestHandler"), Sel("alloc")), Sel("initWithData:options:"), data, Send(Class("NSDictionary"), Sel("dictionary")));
+            handler = NewImageHandler(png);
             request = Send(Send(Class("VNRecognizeTextRequest"), Sel("alloc")), Sel("init"));
             SendSetNumber(request, Sel("setRecognitionLevel:"), RecognitionLevelAccurate);
             SendSetFlag(request, Sel("setUsesLanguageCorrection:"), 1);
@@ -158,95 +146,4 @@ public sealed partial class MacTextReader : ITextReader
             }
         }
     }
-
-    // On Intel Macs a struct this size comes back through a hidden pointer (objc_msgSend_stret); on Apple silicon in registers.
-    private static CGRect BoundingBox(IntPtr observation)
-    {
-        if (RuntimeInformation.ProcessArchitecture == Architecture.X64)
-        {
-            SendRectStret(out var rect, observation, Sel("boundingBox"));
-            return rect;
-        }
-
-        return SendRect(observation, Sel("boundingBox"));
-    }
-
-    private static void Release(IntPtr obj)
-    {
-        if (obj != IntPtr.Zero)
-        {
-            SendVoid(obj, Sel("release"));
-        }
-    }
-
-    private static IntPtr Class(string name) => objc_getClass(name);
-
-    private static IntPtr Sel(string name) => sel_registerName(name);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct NSRange(nuint Location, nuint Length);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct CGRect
-    {
-        public double X;
-        public double Y;
-        public double Width;
-        public double Height;
-    }
-
-    [LibraryImport(ObjCLibrary, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial IntPtr objc_getClass(string name);
-
-    [LibraryImport(ObjCLibrary, StringMarshalling = StringMarshalling.Utf8)]
-    private static partial IntPtr sel_registerName(string name);
-
-    [LibraryImport(ObjCLibrary)]
-    private static partial IntPtr objc_autoreleasePoolPush();
-
-    [LibraryImport(ObjCLibrary)]
-    private static partial void objc_autoreleasePoolPop(IntPtr pool);
-
-    // objc_msgSend has no fixed signature: each shape of call needs its own declaration.
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr Send(IntPtr receiver, IntPtr selector);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr Send(IntPtr receiver, IntPtr selector, IntPtr argument);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr Send(IntPtr receiver, IntPtr selector, IntPtr first, IntPtr second);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr SendBytes(IntPtr receiver, IntPtr selector, IntPtr bytes, long length);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr SendIndex(IntPtr receiver, IntPtr selector, nint index);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial nint SendCount(IntPtr receiver, IntPtr selector);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial void SendVoid(IntPtr receiver, IntPtr selector);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial void SendSetNumber(IntPtr receiver, IntPtr selector, nint value);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial void SendSetFlag(IntPtr receiver, IntPtr selector, byte value);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial byte SendPerform(IntPtr receiver, IntPtr selector, IntPtr requests, IntPtr error);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial float SendConfidence(IntPtr receiver, IntPtr selector);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial CGRect SendRect(IntPtr receiver, IntPtr selector);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
-    private static partial IntPtr SendRange(IntPtr receiver, IntPtr selector, NSRange range, IntPtr error);
-
-    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend_stret")]
-    private static partial void SendRectStret(out CGRect rect, IntPtr receiver, IntPtr selector);
 }

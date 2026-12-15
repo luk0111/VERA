@@ -81,6 +81,21 @@ public sealed class FindElementServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_face_is_covered_on_the_saved_picture()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 40, 60, 30))]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var result = await new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: [], pictures: finder).FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(40, 42).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
     public async Task Found_text_is_not_clicked()
     {
         var text = new UiElement(2, TextLines.Role, "Item added to cart", new ScreenRect(110, 170, 120, 14), true, "Text:Item added to cart", "Item added to cart", ElementSource.Vision);

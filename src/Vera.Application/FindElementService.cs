@@ -15,9 +15,11 @@ namespace Vera.Application;
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved picture is covered like the model's (#31), so the tester sees what it saw. Null covers nothing.</param>
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
+/// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 public sealed class FindElementService(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
-    IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null)
+    IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null,
+    IPictureFinder? pictures = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -53,7 +55,7 @@ public sealed class FindElementService(
         }
 
         // The model covers its own copy; this one is for the tester.
-        var shown = hideWords is null ? screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader), ct).ConfigureAwait(false)).ScreenshotPng;
+        var shown = hideWords is null ? screen.ScreenshotPng : (await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader, pictures), ct).ConfigureAwait(false)).ScreenshotPng;
         var image = element is null ? shown : ElementHighlight.DrawBox(shown, screen.Elements[0].Bounds, element.Bounds);
         var sameNameElsewhere = element is not null && screen.Elements.Count(e => e.Id >= 1 && e.Role == element.Role && e.Name == element.Name) > 1;
         return new FindResult(element is not null, element, reason, await SaveAsync(image, ct).ConfigureAwait(false), sameNameElsewhere);

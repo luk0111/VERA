@@ -16,9 +16,10 @@ namespace Vera.Llm;
 /// <param name="hideWords">For a model that doesn't run on this computer: private things on the picture are covered (#31), also these words. Null sends it as it is.</param>
 /// <param name="textReader">Reads the picture's text to find what to cover when none was read yet; only with <paramref name="hideWords"/>.</param>
 /// <param name="privacy">What the tester ticked to cover for this app; <see cref="CoverKinds.Default"/> when null.</param>
+/// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 internal sealed class ChatLlmClient(
     IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null,
-    ITextReader? textReader = null, PrivacyChoice? privacy = null) : ILlmClient
+    ITextReader? textReader = null, PrivacyChoice? privacy = null, IPictureFinder? pictures = null) : ILlmClient
 {
     private static readonly JsonSerializerOptions ElementJson = new() { Encoder = ModelJson.Encoder };
 
@@ -53,7 +54,7 @@ internal sealed class ChatLlmClient(
         // so a password field past the model's share is covered too.
         if (hideWords is not null)
         {
-            screen = await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader), ct).ConfigureAwait(false);
+            screen = await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader, pictures), ct).ConfigureAwait(false);
         }
 
         // The model's share of the elements, top to bottom; element 0 is the window. Numbers stay as the adapter gave them,

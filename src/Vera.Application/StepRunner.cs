@@ -26,11 +26,12 @@ namespace Vera.Application;
 /// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved screenshots are covered like the model's (#31). Null covers nothing.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
+/// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
     ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree,
-    PrivacyChoice? privacy = null)
+    PrivacyChoice? privacy = null, IPictureFinder? pictures = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -852,7 +853,7 @@ public sealed class StepRunner(
             var kinds = runner.Privacy?.Kinds ?? CoverKinds.Default;
             try
             {
-                return (await ScreenPrivacy.CoverAsync(screen, kinds, new CoverTools(hideWords, runner.TextReader), ct).ConfigureAwait(false)).ScreenshotPng;
+                return (await ScreenPrivacy.CoverAsync(screen, kinds, new CoverTools(hideWords, runner.TextReader, runner.Pictures), ct).ConfigureAwait(false)).ScreenshotPng;
             }
             catch (PrivacyCheckUnavailableException)
             {
@@ -918,6 +919,8 @@ public sealed class StepRunner(
     private IReadOnlyCollection<string>? HideWords => hideWords;
 
     private PrivacyChoice? Privacy => privacy;
+
+    private IPictureFinder? Pictures => pictures;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore

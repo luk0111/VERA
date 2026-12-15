@@ -1265,6 +1265,20 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_face_is_covered_on_the_saved_screenshots()
+    {
+        ScreenHasText("Orders");
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(50, 200, 60, 60))]);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], pictures: finder);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
+
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(80, 202).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
     public async Task Each_step_saves_a_screenshot_in_the_runs_folder()
     {
         var result = await RunAsync("click the search button", "expect the results");

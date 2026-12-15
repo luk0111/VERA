@@ -21,9 +21,11 @@ public sealed record PreviewResult(string? FrameFolder, string? Problem);
 /// <param name="textReader">Reads the picture's text to find what to cover, as a model call does.</param>
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
+/// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 public sealed class VisionPreviewService(
     Func<AppTarget, IAppAdapter> newAdapter, ImagePipeline pipeline, IFrameSink frames, int maxElements, IFrontWindow? front = null, SecretTrail? trail = null,
-    IReadOnlyCollection<string>? hideWords = null, ITextReader? textReader = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null)
+    IReadOnlyCollection<string>? hideWords = null, ITextReader? textReader = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null,
+    IPictureFinder? pictures = null)
 {
     internal const string SavingOff = "Saving frames is off (Vision:Frames:Save in appsettings).";
     internal const string NoElements = "VERA can't see any buttons or fields in this window. Is it minimized?";
@@ -64,7 +66,7 @@ public sealed class VisionPreviewService(
         {
             try
             {
-                screen = await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader), ct).ConfigureAwait(false);
+                screen = await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader, pictures), ct).ConfigureAwait(false);
             }
             catch (PrivacyCheckUnavailableException e)
             {
