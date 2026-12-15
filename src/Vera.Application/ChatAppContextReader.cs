@@ -55,7 +55,7 @@ public sealed class ChatAppContextReader(
             // The title read now is fresher than the one from the picker, e.g. after a file was opened.
             var title = string.IsNullOrWhiteSpace(screen.WindowTitle) ? windowTitle : screen.WindowTitle;
             return new ChatAppContext(
-                processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen));
+                processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen)) { Texts = screen.Texts };
         }
         catch (InvalidOperationException e)
         {

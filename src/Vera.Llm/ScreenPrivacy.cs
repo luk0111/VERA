@@ -41,19 +41,23 @@ public static partial class ScreenPrivacy
     /// What is read is used only to cover; the screen's <see cref="ScreenState.Texts"/> stay as they were.
     /// </summary>
     /// <exception cref="PrivacyCheckUnavailableException">Private text or numbers must be covered, but the text can't be read: the picture must not be sent.</exception>
-    public static async Task<ScreenState> CoverAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct)
+    public static async Task<ScreenState> CoverAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct) =>
+        (await CoverAndReadAsync(screen, kinds, tools, ct).ConfigureAwait(false)).Covered;
+
+    /// <summary><see cref="CoverAsync"/>, with the text it went by, so what is sent as text can follow the picture (<see cref="HideValues"/>).</summary>
+    internal static async Task<(ScreenState Covered, IReadOnlyList<ScreenText> Texts)> CoverAndReadAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(tools);
         if (kinds == CoverKinds.None || screen.ScreenshotPng.IsEmpty)
         {
-            return screen;
+            return (screen, screen.Texts);
         }
 
         // No elements: computer vision before the model has found any, or a window that gave none. The picture itself is all there is.
         if (screen.Elements.Count == 0)
         {
-            return screen with { ScreenshotPng = await CoverPictureAsync(screen.ScreenshotPng, kinds, tools, ct).ConfigureAwait(false) };
+            return (screen with { ScreenshotPng = await CoverPictureAsync(screen.ScreenshotPng, kinds, tools, ct).ConfigureAwait(false) }, screen.Texts);
         }
 
         var texts = screen.Texts.Count > 0 || !ReadsText(kinds)
@@ -62,7 +66,7 @@ public static partial class ScreenPrivacy
         List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. await PicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false),
             .. kinds.HasFlag(CoverKinds.Photos) ? Photos(screen with { Texts = texts }) : []];
         var covered = boxes.Count == 0 ? screen : screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, boxes) };
-        return MustRead(kinds) ? await CheckAsync(covered, kinds, tools, ct).ConfigureAwait(false) : covered;
+        return (MustRead(kinds) ? await CheckAsync(covered, kinds, tools, ct).ConfigureAwait(false) : covered, texts);
     }
 
     /// <summary>
@@ -115,7 +119,7 @@ public static partial class ScreenPrivacy
         var named = kinds.HasFlag(CoverKinds.PrivateText) ? screen.Elements.Where(e => IsUnreadPrivateField(e, hideWords) && !IsBig(e.Bounds, window)).ToList() : [];
         var lines = screen.Texts.SelectMany(t => PrivateParts(t, hideWords, kinds)
             .Concat(fields.Any(f => Holds(f, t.Bounds)) || named.Any(f => Holds(f.Bounds, t.Bounds) && !IsPlaceholder(t.Text, f)) ? [new Box(t.Bounds, PersonalData.Hidden)] : []));
-        var values = kinds.HasFlag(CoverKinds.PrivateText) ? ValuesBesideLabels(screen, hideWords) : [];
+        var values = kinds.HasFlag(CoverKinds.PrivateText) ? PrivateValues(screen.Elements, screen.Texts, hideWords).Select(v => new Box(v.Value.Bounds, v.Label)) : [];
         return [.. boxes.Concat(lines).Concat(values).DistinctBy(b => b.Area)];
 
         string? LabelFor(UiElement e)
@@ -197,40 +201,115 @@ public static partial class ScreenPrivacy
     // Further to the right than this many line heights, text may belong to something else: what is right under the label is looked at first.
     private const int NearLines = 12;
 
-    // Text recognition often reads "IBAN" and the number as two lines: beside each other in one row, or one right under the other, also as a table's column.
-    private static List<Box> ValuesBesideLabels(ScreenState screen, IReadOnlyCollection<string> hideWords)
+    // The rows of a table can be this many line heights apart.
+    private const int TableRowLines = 6;
+
+    // Mail often puts a code on a line of its own, a few lines after the one that mentions it. The same number as in the text VERA lists.
+    private const int LinesAfterCodeWord = 3;
+
+    /// <summary>
+    /// The elements as a model elsewhere may read them: a value the picture has covered because of the label near it isn't in the text either (#31).
+    /// What is private by itself is hidden later, with all the text (<see cref="PersonalData"/>).
+    /// </summary>
+    /// <param name="elements">The window's elements, the text VERA read among them.</param>
+    /// <param name="texts">All the text read in the window, in the same space as the elements.</param>
+    public static IReadOnlyList<UiElement> HideValues(IReadOnlyList<UiElement> elements, IReadOnlyList<ScreenText> texts, IReadOnlyCollection<string> hideWords)
     {
-        var found = new List<Box>();
-        foreach (var line in screen.Texts)
+        ArgumentNullException.ThrowIfNull(elements);
+        ArgumentNullException.ThrowIfNull(texts);
+        ArgumentNullException.ThrowIfNull(hideWords);
+
+        // What the app's list has and the reader didn't read, such as pale text in a field, stands where its element does.
+        var unread = elements
+            .Where(e => e.Id >= 1 && !TextLines.Is(e) && (IsField(e) || e.Role == TextLines.Role) && !texts.Any(t => Holds(e.Bounds, t.Bounds)))
+            .Select(e => new ScreenText((IsField(e) ? e.Value : e.Name) ?? "", e.Bounds, 1))
+            .Where(t => !string.IsNullOrWhiteSpace(t.Text));
+        var hidden = PrivateValues(elements, [.. texts, .. unread], hideWords);
+        return hidden.Count == 0 ? elements : [.. elements.Select(e => e.Id < 1 ? e : Hide(e))];
+
+        UiElement Hide(UiElement e)
         {
-            if (PrivateLabels.Alone(line.Text, hideWords) is not { } label || IsChoice(screen, line))
+            if (TextLines.Is(e))
+            {
+                return hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() is { } label ? e with { Name = label, Value = label } : e;
+            }
+
+            foreach (var (value, label) in hidden.Where(h => Holds(e.Bounds, h.Value.Bounds)))
+            {
+                e = IsField(e) && !string.IsNullOrEmpty(e.Value)
+                    ? e with { Value = label }
+                    : e with { Name = e.Name.Replace(value.Text, label, StringComparison.OrdinalIgnoreCase), Value = e.Value?.Replace(value.Text, label, StringComparison.OrdinalIgnoreCase) };
+            }
+
+            return e;
+        }
+    }
+
+    // The lines that are private for what stands near them, each with the word that goes on its box.
+    private static List<(ScreenText Value, string Label)> PrivateValues(IReadOnlyList<UiElement> elements, IReadOnlyList<ScreenText> texts, IReadOnlyCollection<string> hideWords)
+    {
+        var found = ValuesNearLabels(elements, texts, hideWords);
+        var sinceCodeWord = int.MaxValue;
+        foreach (var line in texts)
+        {
+            sinceCodeWord = PrivateLabels.MentionsCode(line.Text) ? 0 : sinceCodeWord == int.MaxValue ? sinceCodeWord : sinceCodeWord + 1;
+            if (sinceCodeWord is > 0 and <= LinesAfterCodeWord && PrivateLabels.IsBareCode(line.Text))
+            {
+                found.Add((line, PersonalData.Code));
+            }
+        }
+
+        return found;
+    }
+
+    // Text recognition often reads "IBAN" and the number as two lines: beside each other in one row, or one right under the other, also as a table's column.
+    private static List<(ScreenText Value, string Label)> ValuesNearLabels(IReadOnlyList<UiElement> elements, IReadOnlyList<ScreenText> texts, IReadOnlyCollection<string> hideWords)
+    {
+        var found = new List<(ScreenText, string)>();
+        foreach (var line in texts)
+        {
+            if (PrivateLabels.Alone(line.Text, hideWords) is not { } label)
             {
                 continue;
             }
 
             var at = line.Bounds;
-            var candidates = screen.Texts.Where(t => !ReferenceEquals(t, line)).ToList();
-            var beside = candidates.Where(t => SameRow(t.Bounds, at) && t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
+            var candidates = texts.Where(t => !ReferenceEquals(t, line)).ToList();
+            var headers = candidates.Where(t => SameRow(t.Bounds, at)).ToList();
+
+            // Right under it, at most a field's edge away: further down is the next button, not the value. What the app says about the field can be between them.
+            // In a table the first row can be further down.
+            var under = candidates
+                .Where(t => t.Bounds.Y >= at.Y + (at.Height / 2) && !SameRow(t.Bounds, at) && t.Bounds.Y - (at.Y + at.Height) <= (InTable(t) ? TableRowLines : 2) * at.Height
+                    && SharesColumn(t.Bounds, at) && !PrivateLabels.IsMessage(t.Text))
+                .MinBy(t => t.Bounds.Y);
+            var table = under is not null && InTable(under);
+            if (IsChoice(elements, line, table))
+            {
+                continue;
+            }
+
+            var beside = headers.Where(t => t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
             var near = beside is not null && beside.Bounds.X - (at.X + at.Width) <= NearLines * at.Height;
 
             // Private by itself, so covered already (or VERA's own "[email]" on its box): then nothing under the label is its value.
             if (near && (Has(beside!.Text, hideWords) || (IsValue(beside, sameRow: true) && PrivateLabels.IsSureValue(beside.Text, label.Shape))))
             {
                 Cover(beside);
-                CoverBelow(beside);
-                continue;
+                CoverBelow(beside, inTable: false);
+
+                // Words without a number may be a table's next header: then the values are under the label.
+                if (!table || Has(beside.Text, hideWords) || HasDigit(beside.Text))
+                {
+                    continue;
+                }
             }
 
-            // Right under it, at most a field's edge away: further down is the next button, not the value. What the app says about the field can be between them.
-            var under = candidates
-                .Where(t => t.Bounds.Y >= at.Y + (at.Height / 2) && !SameRow(t.Bounds, at) && t.Bounds.Y - (at.Y + at.Height) <= 2 * at.Height
-                    && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width && !PrivateLabels.IsMessage(t.Text))
-                .MinBy(t => t.Bounds.Y);
             var hasUnder = under is not null && (Has(under.Text, hideWords) || IsValue(under, sameRow: false));
-            if (hasUnder)
+            if (hasUnder || (table && IsEmptyCell(under!)))
             {
                 Cover(under!);
-                CoverBelow(under!);
+                CoverBelow(under!, table);
             }
 
             // One word beside the label may be a link ("Reveal") or the value: both are covered. Far to the right only when nothing is under the label.
@@ -239,67 +318,75 @@ public static partial class ScreenPrivacy
                 Cover(beside);
             }
 
-            // What is private by itself is covered by its own words.
+            // What is private by itself is covered by its own words, but the rest of an address with a phone number in it is private too.
             void Cover(ScreenText value)
             {
-                if (!Has(value.Text, hideWords))
+                if (!IsEmptyCell(value) && (!Has(value.Text, hideWords) || (label.Shape is PrivateLabels.Shape.Text && !IsOwnLabel(value.Text, hideWords))))
                 {
-                    found.Add(new Box(value.Bounds, label.Label));
+                    found.Add((value, label.Label));
                 }
             }
 
-            // The next lines of an address, and the other rows of a table's column: close under each other, with the same left edge.
-            void CoverBelow(ScreenText value)
+            // The next lines of an address, and the other rows of a table's column: close under each other, with the same left edge (in a table also the right one).
+            void CoverBelow(ScreenText value, bool inTable)
             {
                 for (var last = value; ;)
                 {
                     var next = candidates
-                        .Where(t => t.Bounds.Y > last.Bounds.Y + (last.Bounds.Height / 2) && t.Bounds.Y - (last.Bounds.Y + last.Bounds.Height) <= last.Bounds.Height
-                            && Math.Abs(t.Bounds.X - last.Bounds.X) <= last.Bounds.Height)
+                        .Where(t => t.Bounds.Y > last.Bounds.Y + (last.Bounds.Height / 2) && !SameRow(t.Bounds, last.Bounds)
+                            && t.Bounds.Y - (last.Bounds.Y + last.Bounds.Height) <= (inTable && InTable(t) ? TableRowLines : 1) * last.Bounds.Height
+                            && (Math.Abs(t.Bounds.X - last.Bounds.X) <= last.Bounds.Height || (inTable && SharesColumn(t.Bounds, at))))
                         .MinBy(t => t.Bounds.Y);
 
                     // Another text under the label in the same row is the next label, and this is its value.
-                    if (next is null || candidates.Any(t => !ReferenceEquals(t, next) && SameRow(t.Bounds, next.Bounds) && t.Bounds.X < next.Bounds.X
-                            && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width))
+                    if (next is null || candidates.Any(t => !ReferenceEquals(t, next) && SameRow(t.Bounds, next.Bounds) && t.Bounds.X < next.Bounds.X && SharesColumn(t.Bounds, at)))
                     {
                         return;
                     }
 
-                    if (!Has(next.Text, hideWords))
+                    if (!Has(next.Text, hideWords) && !(inTable && IsEmptyCell(next)))
                     {
                         var more = label.Shape switch
                         {
                             PrivateLabels.Shape.Number => PrivateLabels.StartsWithNumber(next.Text),
-                            PrivateLabels.Shape.Word => PrivateLabels.IsSureValue(next.Text, label.Shape),
+                            PrivateLabels.Shape.Word or PrivateLabels.Shape.Password => PrivateLabels.IsSureValue(next.Text, label.Shape),
                             _ => true,
                         };
                         if (!more || !IsValue(next, sameRow: false))
                         {
                             return;
                         }
-
-                        Cover(next);
                     }
 
+                    Cover(next);
                     last = next;
                 }
             }
 
+            // In a row with another text that stands under another text of the label's row.
+            bool InTable(ScreenText t) =>
+                candidates.Any(o => !ReferenceEquals(o, t) && SameRow(o.Bounds, t.Bounds) && headers.Any(h => SharesColumn(o.Bounds, h.Bounds)));
+
             bool IsValue(ScreenText t, bool sameRow) =>
                 PrivateLabels.CanBeValue(t.Text, label.Shape, sameRow) && PrivateLabels.Alone(t.Text, hideWords) is null && PersonalData.Parts(t.Text, hideWords).Count == 0
-                && !screen.Elements.Any(e => e.Id >= 1 && IsControl(e) && Holds(e.Bounds, t.Bounds) && !Holds(e.Bounds, at));
+                && !elements.Any(e => e.Id >= 1 && IsControl(e) && !(table && e.Role == "ListItem") && Holds(e.Bounds, t.Bounds) && !Holds(e.Bounds, at));
         }
 
         return found;
+
+        // A dash, or a message, where a table has no value.
+        static bool IsEmptyCell(ScreenText t) => !t.Text.Any(char.IsLetterOrDigit) || PrivateLabels.IsMessage(t.Text);
     }
+
+    private static bool SharesColumn(ScreenRect a, ScreenRect b) => a.X < b.X + b.Width && b.X < a.X + a.Width;
 
     private static bool IsControl(UiElement e) => e.Role is "Button" or "SplitButton" or "Hyperlink" || IsChoice(e);
 
     private static bool IsChoice(UiElement e) => e.Role is "MenuItem" or "TabItem" or "RadioButton" or "CheckBox" or "ListItem" or "TreeItem";
 
-    // "Password" as a menu's or a list's item is something to pick, not the label of a value.
-    private static bool IsChoice(ScreenState screen, ScreenText line) =>
-        screen.Elements.Any(e => e.Id >= 1 && IsChoice(e) && Holds(e.Bounds, line.Bounds) && string.Equals(e.Name.Trim(), line.Text.Trim(), StringComparison.OrdinalIgnoreCase));
+    // "Password" as a menu's or a list's item is something to pick, not the label of a value. A table's cells are list items too.
+    private static bool IsChoice(IReadOnlyList<UiElement> elements, ScreenText line, bool inTable) =>
+        elements.Any(e => e.Id >= 1 && IsChoice(e) && !(inTable && e.Role == "ListItem") && Holds(e.Bounds, line.Bounds) && string.Equals(e.Name.Trim(), line.Text.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static bool SameRow(ScreenRect a, ScreenRect b) => Math.Abs((a.Y + (a.Height / 2)) - (b.Y + (b.Height / 2))) * 2 < Math.Min(a.Height, b.Height);
 

@@ -54,7 +54,10 @@ internal sealed class ChatLlmClient(
         // so a password field past the model's share is covered too.
         if (hideWords is not null)
         {
-            screen = await ScreenPrivacy.CoverAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader, pictures), ct).ConfigureAwait(false);
+            (screen, var texts) = await ScreenPrivacy.CoverAndReadAsync(screen, privacy?.Kinds ?? CoverKinds.Default, new CoverTools(hideWords, textReader, pictures), ct).ConfigureAwait(false);
+
+            // The list goes out as text beside the picture: what is covered there for the label near it must not be in it.
+            screen = screen with { Elements = ScreenPrivacy.HideValues(screen.Elements, texts, hideWords) };
         }
 
         // The model's share of the elements, top to bottom; element 0 is the window. Numbers stay as the adapter gave them,

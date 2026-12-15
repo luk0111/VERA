@@ -835,4 +835,27 @@ public sealed class ChatSessionTests
         ChatSession.SystemPrompt.ShouldContain("<find>the login button</find>");
         ChatSession.SystemPrompt.ShouldContain("in any language");
     }
+
+    // Found by the bug test of 15 Dec: the picture covers an address beside its label, and the chat must not get it as text.
+    [Theory]
+    [InlineData("https://generativelanguage.googleapis.com", false)]
+    [InlineData("http://localhost:11434", true)]
+    public void A_value_beside_its_label_reaches_only_a_model_on_this_computer(string endpoint, bool told)
+    {
+        var session = new ChatSession(new FakeChatClient(), Profile with { Endpoint = endpoint }, Substitute.For<IConnectionChecker>(), Substitute.For<IFileReader>());
+        var (label, value) = (new ScreenRect(20, 40, 60, 16), new ScreenRect(150, 40, 140, 16));
+
+        session.SetApp(new ChatAppContext(1, "Safari", "Shop",
+        [
+            new UiElement(0, "Window", "Shop", new ScreenRect(0, 0, 900, 600), true, "window"),
+            TextLine(1, "Address", label),
+            TextLine(2, "Strada Lalelelor 5", value),
+        ])
+        {
+            Texts = [new ScreenText("Address", label, 1), new ScreenText("Strada Lalelelor 5", value, 1)],
+        });
+
+        session.History[0].Text.Contains("Lalelelor", StringComparison.Ordinal).ShouldBe(told);
+        session.History[0].Text.ShouldContain("\"text\":\"Address\"");
+    }
 }

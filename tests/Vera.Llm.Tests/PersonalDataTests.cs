@@ -314,7 +314,7 @@ public sealed class PersonalDataTests
     [Theory]
     [InlineData("Passphrase: correct horse battery staple", "Passphrase: [password]")]
     [InlineData("Password: required123", "Password: [password]")]
-    [InlineData("Email: ana.popescu©example.com", "Email: [hidden]")]
+    [InlineData("Email: ana.popescu©example.com", "Email: [email]")]
     [InlineData("Address: Str. Lalelelor 5 (required)", "Address: [hidden]")]
     [InlineData("Address: Bucuresti", "Address: [hidden]")]
     public void A_value_that_looks_like_a_message_or_has_spaces_is_still_private(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
@@ -331,5 +331,66 @@ public sealed class PersonalDataTests
 
         sent.ShouldNotContain(value);
         sent.ShouldContain(name);
+    }
+
+    // Found by the bug test of 15 Dec: these stayed readable.
+    [Theory]
+    [InlineData("Username: anapop91", "Username: [hidden]")]
+    [InlineData("User: mariap88", "User: [hidden]")]
+    [InlineData("Utilizator: danp77", "Utilizator: [hidden]")]
+    [InlineData("Username anapop91", "Username [hidden]")]
+    [InlineData("Pass: abc123xyz", "Pass: [password]")]
+    [InlineData("Password abc123xyz", "Password [password]")]
+    [InlineData("API key sk-abcdef12345", "API key [hidden]")]
+    [InlineData("Salary 5200 lei", "Salary [hidden] lei")]
+    [InlineData("Salary €5,200", "Salary [hidden]")]
+    [InlineData("Salariu 5.200 lei", "Salariu [hidden] lei")]
+    [InlineData("Data nașterii 12.03.1990", "Data nașterii [hidden]")]
+    [InlineData("Date of birth 12 March 1990", "Date of birth [hidden]")]
+    [InlineData("Adresa mea este Strada Lalelelor 5", "Adresa mea este [hidden]")]
+    [InlineData("Call 021.315.2020", "Call [phone]")]
+    [InlineData("Call +40.722.123.456 today", "Call [phone] today")]
+    [InlineData("Call (021) 315 2020", "Call [phone]")]
+    [InlineData("Card 4111.1111.1111.1111", "Card [card number]")]
+    [InlineData("Password: correct horse battery staple", "Password: [password]")]
+    [InlineData("Password: too hot2handle", "Password: [password]")]
+    [InlineData("Address: Missing Street 4", "Address: [hidden]")]
+    public void Values_in_other_forms_are_hidden(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    [Theory]
+    [InlineData("Pass: 12, fail: 3")]
+    [InlineData("User: not found")]
+    [InlineData("Username is already taken")]
+    [InlineData("Username must have 3 letters")]
+    [InlineData("Password must contain a digit")]
+    [InlineData("Password too short")]
+    [InlineData("Salary report 2026")]
+    [InlineData("Salary 2026 report")]
+    [InlineData("This address is already in use")]
+    [InlineData("Total 1.299.000,00 lei")]
+    [InlineData("Version 10.0.403.1234")]
+    [InlineData("Password: too short")]
+    [InlineData("Address: missing")]
+    public void Ordinary_sentences_with_a_label_word_stay(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    // Apple's text recognition sometimes reads "@" as another sign: seen on 15 Dec at 110%, 125% and 200%.
+    [Theory]
+    [InlineData("ana¿example.com", "[email]")]
+    [InlineData("ana ¿example.com", "[email]")]
+    [InlineData("ana ‚¿example.com", "[email]")]
+    [InlineData("Write to ana.popescu©example.com today", "Write to [email] today")]
+    [InlineData("Shop © example.com", "Shop © example.com")]
+    [InlineData("© 2026 example.com", "© 2026 example.com")]
+    [InlineData("¿Necesita ayuda? example.com", "¿Necesita ayuda? example.com")]
+    [InlineData("Hola ¿todo bien?", "Hola ¿todo bien?")]
+    public void An_email_whose_at_sign_was_misread_is_hidden(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // A line VERA read is listed with its text as name and value: a label alone stays readable.
+    [Fact]
+    public void A_label_listed_as_a_line_of_text_stays()
+    {
+        var sent = PersonalData.HideInAppData("<app>{\"elements\":[{\"role\":\"Text\",\"name\":\"Address\",\"value\":\"Address\"}]}</app>", []);
+
+        sent.ShouldContain("\"value\":\"Address\"");
     }
 }

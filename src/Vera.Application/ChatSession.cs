@@ -184,14 +184,17 @@ public sealed partial class ChatSession
 
     private readonly IChatClient _chatClient;
     private readonly LlmProfile _profile;
+    private readonly HideWordCollection _hideWords;
     private readonly IConnectionChecker _connectionChecker;
     private readonly IFileReader _files;
     private readonly List<ChatMessage> _history = [new(ChatRole.System, SystemPrompt)];
 
-    public ChatSession(IChatClient chatClient, LlmProfile profile, IConnectionChecker connectionChecker, IFileReader files)
+    /// <param name="hideWords">The company's own label words count too when the app's text is hidden from a model elsewhere.</param>
+    public ChatSession(IChatClient chatClient, LlmProfile profile, IConnectionChecker connectionChecker, IFileReader files, HideWordCollection? hideWords = null)
     {
         _chatClient = chatClient;
         _profile = profile;
+        _hideWords = hideWords ?? new HideWordCollection([], []);
         _connectionChecker = connectionChecker;
         _files = files;
     }
@@ -224,7 +227,10 @@ public sealed partial class ChatSession
         ArgumentNullException.ThrowIfNull(app);
         var changed = App is not null && _history.Count > 1;
         App = app;
-        _history[0] = new ChatMessage(ChatRole.System, SystemPrompt + "\n\n" + DescribeApp(app, OperatingSystem.IsWindows(), ElementLimit));
+
+        // A value that is private for the label near it ("Address"): the client that hides personal data sees only the text, not where it stands.
+        var told = HidesPersonalData ? app with { Elements = ScreenPrivacy.HideValues(app.Elements, app.Texts, _hideWords) } : app;
+        _history[0] = new ChatMessage(ChatRole.System, SystemPrompt + "\n\n" + DescribeApp(told, OperatingSystem.IsWindows(), ElementLimit));
 
         // Without this, the model tends to repeat what it said about the old window, e.g. the previous browser tab.
         // One note says it all: Ollama keeps every system message when the context is full, so old ones would only take room.

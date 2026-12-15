@@ -86,7 +86,8 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredKeyedService<IChatClient>(name),
             sp.GetRequiredKeyedService<LlmProfile>(name),
             sp.GetRequiredKeyedService<IConnectionChecker>(name),
-            sp.GetRequiredService<IFileReader>()));
+            sp.GetRequiredService<IFileReader>(),
+            hideWords));
         services.AddLogging();
 #if WINDOWS
         services.AddVeraInput(config);

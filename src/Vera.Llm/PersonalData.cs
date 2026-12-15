@@ -100,13 +100,15 @@ public static partial class PersonalData
         var mentionsIban = IbanWord().IsMatch(text);
 
         // Longest shapes first, so a card number isn't cut up into a phone number and a code.
-        Apply(StatedPassword(), Password, keep: "says");
         foreach (var (rule, label) in PrivateLabels.BeforeShapes)
         {
             Apply(rule, label, keep: "says");
         }
 
+        Apply(StatedPassword(), Password, keep: "says");
+
         Apply(EmailShape(), Email);
+        Apply(MisreadEmailShape(), Email);
         Apply(IbanShape(), Iban);
         Apply(MisreadIbanShape(), Iban);
 
@@ -117,6 +119,7 @@ public static partial class PersonalData
         }
 
         Apply(CardShape(), CardNumber);
+        Apply(DottedCardShape(), CardNumber);
         Apply(PhoneShape(), Phone);
         Apply(CodeShape(), Code);
 
@@ -174,7 +177,9 @@ public static partial class PersonalData
             case JsonObject obj:
                 // What is typed in a field named like "Username" is the user's name, whatever its shape. The same for "CVV" or "Delivery address".
                 if (obj["name"] is JsonValue name && name.TryGetValue<string>(out var label) && (LoginField().IsMatch(label) || PasswordWords.Mentions(label) || PrivateLabels.Alone(label, hideWords) is not null)
-                    && obj["value"] is JsonValue value && value.TryGetValue<string>(out var typed) && typed.Length > 0)
+                    && obj["value"] is JsonValue value && value.TryGetValue<string>(out var typed) && typed.Length > 0
+                    // A label read off the screen is listed with its text as name and value.
+                    && !string.Equals(typed, label, StringComparison.Ordinal))
                 {
                     obj["value"] = Hidden;
                 }
@@ -218,6 +223,10 @@ public static partial class PersonalData
     [GeneratedRegex(@"[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9-]+(?:(?:\.| \.|\. (?=[a-z]))[A-Za-z0-9-]+)+|[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9.-]*(?:…|\.\.\.)")]
     internal static partial Regex EmailShape();
 
+    // Text recognition reads "@" as another sign at times: "ana ¿example.com". "Shop © example.com" isn't an address, so "©" only without spaces.
+    [GeneratedRegex(@"[A-Za-z0-9._%+-]+(?: ?[‚,]?[¿¡¢¤§°] ?|[©®])[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")]
+    private static partial Regex MisreadEmailShape();
+
     // A bank account number (#143): two capital letters, two check digits, then letters and digits, whole or in groups of four,
     // e.g. RO49 AAAA 1B31 0075 9384 0000. At least one more digit after the check digits, so "RC12 BETA TEST" isn't one.
     [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?=[A-Z0-9 ]*\d)(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])")]
@@ -235,8 +244,12 @@ public static partial class PersonalData
     [GeneratedRegex(@"(?<![\d-])(?!(?:\d{1,2}[ -]){3})(?:\d[ -]?){12,18}\d(?![\d-])")]
     private static partial Regex CardShape();
 
+    // "4111.1111.1111.1111". Groups of four, as an amount has groups of three.
+    [GeneratedRegex(@"(?<![\d.])\d{4}(?:\.\d{4}){3}(?![\d.]\d)")]
+    private static partial Regex DottedCardShape();
+
     // International numbers start with +; national ones with 0 and have 9 or 10 digits. Dates such as 2026-11-11 match neither.
-    [GeneratedRegex(@"(?<![\w+])(?:\+\d{1,3}[ -]?\(?\d{1,4}\)?(?:[ -]?\d{2,4}){2,4}|0\d{2,3}[ -]?\d{3}[ -]?\d{3,4})(?!\d)")]
+    [GeneratedRegex(@"(?<![\w+])(?<!\d[.,])(?:\+\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d{2,4}){2,4}|(?:0\d{2,3}|\(0\d{1,3}\))[ .-]?\d{3}[ .-]?\d{3,4})(?!\d)")]
     internal static partial Regex PhoneShape();
 
     // Verification codes: 6 to 8 digits on their own.
