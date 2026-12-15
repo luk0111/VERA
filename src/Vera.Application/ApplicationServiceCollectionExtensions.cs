@@ -45,6 +45,7 @@ public static class ApplicationServiceCollectionExtensions
         // Personal, so it belongs in the git-ignored appsettings.Local.json, e.g. { "Privacy": { "HideWords": [ "Alex", "alex123" ] } }.
         // Labels are the company's words before a private value, so they go in appsettings.json: { "Privacy": { "Labels": [ "cod client" ] } } (#31).
         var hideWords = new HideWordCollection(config.GetSection("Privacy:HideWords").Get<string[]>() ?? [], config.GetSection("Privacy:Labels").Get<string[]>() ?? []);
+        var allowUncovered = ReadAllowUncovered(config);
 
 #if WINDOWS
         services.AddVeraSecrets();
@@ -99,6 +100,8 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<SecretTrail>();
         services.AddSingleton<PrivacyChoice>();
         services.AddSingleton(hideWords);
+        services.AddSingleton(new PrivacyChoices(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VERA", "privacy.json"), allowUncovered));
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
@@ -173,6 +176,14 @@ public static class ApplicationServiceCollectionExtensions
                 new SecretCoveringDetector(DetectorFor(sp, profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
                 reuseThreshold))(target);
     }
+
+    // The company's lock: { "Privacy": { "AllowUncovered": false } } keeps private text covered, whatever a tester ticks.
+    private static bool ReadAllowUncovered(IConfiguration config) => config["Privacy:AllowUncovered"] switch
+    {
+        null or "" => true,
+        var text when bool.TryParse(text, out var allowed) => allowed,
+        var text => throw new VeraConfigurationException($"'Privacy:AllowUncovered' in appsettings.json must be true or false, not '{text}'."),
+    };
 
     // Typed secrets are painted over first, on every model's picture; what the tester ticked, only for a model that doesn't run on this computer.
     private static IElementDetector DetectorFor(IServiceProvider sp, string profile)

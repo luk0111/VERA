@@ -316,6 +316,29 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
     }
 
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void A_company_can_forbid_leaving_private_text_uncovered(string? setting, bool allowed)
+    {
+        var config = WithGemini(ValidConfig);
+        config["Privacy:AllowUncovered"] = setting;
+        using var provider = Build(config);
+
+        provider.GetRequiredService<PrivacyChoices>().AllowUncovered.ShouldBe(allowed);
+    }
+
+    // Read as "allowed", a mistake in the lock would leave private text uncovered without anyone knowing.
+    [Fact]
+    public void A_mistake_in_the_lock_is_a_clear_error()
+    {
+        var config = WithGemini(ValidConfig);
+        config["Privacy:AllowUncovered"] = "no";
+
+        Should.Throw<VeraConfigurationException>(() => Build(config)).Message.ShouldContain("Privacy:AllowUncovered");
+    }
+
     // Computer vision's own picture: covered for a model elsewhere, sent as it is to one on this computer (#31).
     [Theory]
     [InlineData("gemini", true)]
