@@ -53,6 +53,24 @@ public sealed class ElementFinderSameTests
     }
 
     [Fact]
+    public void A_text_line_is_not_matched_by_box_alone()
+    {
+        var before = new UiElement(1, TextLines.Role, "Saved", new ScreenRect(100, 100, 60, 20), true, "Text:Saved", Source: ElementSource.Vision);
+        var other = before with { Name = "Failed", Locator = "Text:Failed" };
+
+        ElementFinder.Same([Frame, other], before).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_vision_element_is_not_swapped_for_a_text_line_in_its_place()
+    {
+        var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+        var text = new UiElement(1, TextLines.Role, "Done", before.Bounds, true, "Text:Done", Source: ElementSource.Vision);
+
+        ElementFinder.Same([Frame, text], before).ShouldBeNull();
+    }
+
+    [Fact]
     public void A_ui_tree_element_is_not_matched_by_box_alone()
     {
         var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "Button:OK");

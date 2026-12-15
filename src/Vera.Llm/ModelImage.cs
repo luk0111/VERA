@@ -41,7 +41,7 @@ public static class ModelImage
                 e.Name,
                 result.Map.ToProcessed(new ScreenRect(e.Bounds.X - window.X, e.Bounds.Y - window.Y, e.Bounds.Width, e.Bounds.Height))))
             .ToList();
-        var origin = screen.Elements.Skip(1).Any(e => e.Source == ElementSource.Vision) ? BoundaryOrigins.Model : BoundaryOrigins.UiTree;
+        var origin = marked.Skip(1).Any(e => e.Source == ElementSource.Vision) ? BoundaryOrigins.Model : BoundaryOrigins.UiTree;
         return new ModelImageResult(result, sent, boundaries, origin);
     }
 
