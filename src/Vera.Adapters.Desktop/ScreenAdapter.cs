@@ -6,12 +6,21 @@ using Vera.Vision.Detection;
 namespace Vera.Adapters.Desktop;
 
 /// <summary>
-/// Sees a running Windows app's window only as a picture: a detector (a vision model) finds its elements in the screenshot,
-/// numbered like <see cref="DesktopAdapter"/> numbers UI Automation's. Acts with the mouse and keyboard at the elements' box centres.
-/// Uses no UI Automation, so it works on apps that have none, e.g. inside a remote desktop window.
+/// Sees a running app's window only as a picture: a detector (a vision model) finds its elements in the screenshot,
+/// numbered like the system adapters number theirs. Acts with the mouse and keyboard at the elements' box centres.
+/// Uses no UI Automation or Accessibility tree, so it works on apps that have none, e.g. inside a remote desktop window.
+/// The same code runs on Windows and macOS (the Mac project links this file); only <see cref="IWindowGeometry"/> differs.
 /// </summary>
-public sealed class ScreenAdapter : IAppAdapter
+/// <remarks>
+/// Units: the geometry's window bounds are in what <see cref="IScreen.ScreenshotAreaAsync"/> takes (Windows: pixels, macOS: points).
+/// Elements, and the points clicks are given in, are in the screenshot's pixels: on a Retina Mac two per point, on Windows the same.
+/// </remarks>
+public sealed partial class ScreenAdapter : IAppAdapter
 {
+    internal const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
+    internal const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
+    internal const string WindowOffScreen = "The window is off the screen. Move it fully onto the screen and try again.";
+
     /// <summary>How long the picture must stay the same before it counts as settled, e.g. after an animation.</summary>
     private static readonly TimeSpan SettleStep = TimeSpan.FromMilliseconds(300);
 
@@ -21,7 +30,7 @@ public sealed class ScreenAdapter : IAppAdapter
     /// <summary>The longest one model call may take to find a window's elements.</summary>
     internal static readonly TimeSpan ReadLimit = TimeSpan.FromSeconds(90);
 
-    /// <summary>How long Windows gets to redraw a window it just brought to the front.</summary>
+    /// <summary>How long the system gets to redraw a window it just brought to the front.</summary>
     private static readonly TimeSpan RedrawTime = TimeSpan.FromMilliseconds(200);
 
     private readonly IScreen _screen;
@@ -32,16 +41,12 @@ public sealed class ScreenAdapter : IAppAdapter
     private readonly TimeProvider _time;
     private nint _window;
 
-    // The latest reading. Its window bounds are also the latest screenshot's area, which clicks are mapped with.
+    // The latest reading: the window in its screenshot's pixels (clicks are mapped with it) and in the geometry's units ("the window moved" is checked with it).
     private ScreenState? _state;
+    private ScreenRect? _windowPixels;
     private ScreenRect? _windowBounds;
 
     /// <param name="reuseThreshold">How different a window's picture may be from the cached one and still reuse its elements, as in <see cref="ScreenSimilarity.AlmostSame"/>.</param>
-    public ScreenAdapter(IScreen screen, IElementDetector detector, VisionReadingCache cache, double reuseThreshold)
-        : this(screen, detector, cache, reuseThreshold, new Win32WindowGeometry(), TimeProvider.System)
-    {
-    }
-
     internal ScreenAdapter(IScreen screen, IElementDetector detector, VisionReadingCache cache, double reuseThreshold, IWindowGeometry geometry, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(screen);
@@ -57,11 +62,12 @@ public sealed class ScreenAdapter : IAppAdapter
         _time = time;
     }
 
-    /// <summary>Attaches to the window the process picker showed, like <see cref="DesktopAdapter.StartAsync"/>.</summary>
+    /// <summary>Attaches to the window the process picker showed, the same one the system adapter picks.</summary>
     /// <exception cref="NotSupportedException">The target has no process id.</exception>
     /// <exception cref="InvalidOperationException">The process is gone or has no window.</exception>
     public Task StartAsync(AppTarget target, CancellationToken ct)
     {
+        Release();
         _window = _geometry.Find(target);
         return Task.CompletedTask;
     }
@@ -82,13 +88,15 @@ public sealed class ScreenAdapter : IAppAdapter
         {
             // A screenshot copies what is on screen, so a window in front of the app would be sent to the model instead.
             await BringToFrontAsync(ct).ConfigureAwait(false);
-            var bounds = _geometry.VisibleBounds(_window) ?? throw new InvalidOperationException(DesktopAdapter.WindowOffScreen);
+            var bounds = _geometry.VisibleBounds(_window) ?? throw new InvalidOperationException(WindowOffScreen);
             var title = _geometry.Title(_window);
-            var png = await SettledScreenshotAsync(bounds, ct).ConfigureAwait(false);
+            var frame = await SettledScreenshotAsync(bounds, ct).ConfigureAwait(false);
+            var png = (ReadOnlyMemory<byte>)frame.Png;
+            var pixels = InImagePixels(bounds, frame);
 
             if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements))
             {
-                elements = await DetectAsync(title, bounds, png, ct).ConfigureAwait(false);
+                elements = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
                 if (elements.Count > 1)
@@ -99,6 +107,7 @@ public sealed class ScreenAdapter : IAppAdapter
 
             var state = new ScreenState(title, elements, png, []);
             _state = state;
+            _windowPixels = pixels;
             _windowBounds = bounds;
             return state;
         }
@@ -144,8 +153,8 @@ public sealed class ScreenAdapter : IAppAdapter
     /// <exception cref="InvalidOperationException">No reading yet, or the window is gone, minimized or moved, or the screen can't be controlled.</exception>
     public async Task PressKeyAsync(string keys, CancellationToken ct)
     {
-        var (_, window) = LatestReading();
-        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        _ = LatestReading();
+        await BeforeActingAsync(ct).ConfigureAwait(false);
         await ActAsync(() => _screen.KeyAsync(keys, ct: ct)).ConfigureAwait(false);
     }
 
@@ -154,9 +163,9 @@ public sealed class ScreenAdapter : IAppAdapter
     public async Task ScrollAsync(ActionTarget target, int deltaY, int deltaX, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = DesktopAdapter.PointOf(state, window, target, orWindow: true);
+        var point = ClickPoint.For(state, window, target, orWindow: true);
 
-        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        await BeforeActingAsync(ct).ConfigureAwait(false);
         await ActAsync(() => _screen.ScrollAsync(point.X, point.Y, deltaY, deltaX, ct)).ConfigureAwait(false);
     }
 
@@ -165,10 +174,10 @@ public sealed class ScreenAdapter : IAppAdapter
     public async Task DragAsync(ActionTarget source, ActionTarget destination, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var start = DesktopAdapter.PointOf(state, window, source);
-        var end = DesktopAdapter.PointOf(state, window, destination);
+        var start = ClickPoint.For(state, window, source);
+        var end = ClickPoint.For(state, window, destination);
 
-        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        await BeforeActingAsync(ct).ConfigureAwait(false);
         await ActAsync(() => _screen.DragAsync(start.X, start.Y, end.X, end.Y, ct: ct)).ConfigureAwait(false);
     }
 
@@ -177,28 +186,52 @@ public sealed class ScreenAdapter : IAppAdapter
     public async Task HoverAsync(ActionTarget target, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = DesktopAdapter.PointOf(state, window, target);
+        var point = ClickPoint.For(state, window, target);
 
-        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        await BeforeActingAsync(ct).ConfigureAwait(false);
         await ActAsync(() => _screen.MoveAsync(point.X, point.Y, ct)).ConfigureAwait(false);
     }
 
     /// <summary>VERA attaches to running apps; starting one comes with replay.</summary>
     public Task RestartAsync(CancellationToken ct) => throw new NotSupportedException("Restarting the app isn't supported yet.");
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync()
+    {
+        Release();
+        return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// The window in the screenshot's pixels, placed at its bounds scaled the same way, so elements found in the picture keep their place on the screen.
+    /// On Windows the screenshot is as big as the bounds (scale 1); on a Retina Mac twice as big as the bounds in points.
+    /// </summary>
+    internal static ScreenRect InImagePixels(ScreenRect bounds, ScreenFrame frame)
+    {
+        var scaleX = bounds.Width > 0 ? (double)frame.Width / bounds.Width : 1;
+        var scaleY = bounds.Height > 0 ? (double)frame.Height / bounds.Height : 1;
+        return new ScreenRect((int)Math.Round(bounds.X * scaleX), (int)Math.Round(bounds.Y * scaleY), frame.Width, frame.Height);
+    }
+
+    private void Release()
+    {
+        if (_window != 0)
+        {
+            _geometry.Release(_window);
+            _window = 0;
+        }
+    }
 
     private async Task ClickAsync(ActionTarget target, MouseButton button, int clicks, CancellationToken ct)
     {
         var (state, window) = LatestReading();
-        var point = DesktopAdapter.PointOf(state, window, target);
+        var point = ClickPoint.For(state, window, target);
 
-        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        await BeforeActingAsync(ct).ConfigureAwait(false);
         await ActAsync(() => _screen.ClickAsync(point.X, point.Y, button, clicks, ct)).ConfigureAwait(false);
     }
 
     // Screenshots every 300 ms until two in a row look the same, or 3 s have passed: the model should see the screen after it changed, not during.
-    private async Task<ReadOnlyMemory<byte>> SettledScreenshotAsync(ScreenRect bounds, CancellationToken ct)
+    private async Task<ScreenFrame> SettledScreenshotAsync(ScreenRect bounds, CancellationToken ct)
     {
         var started = _time.GetTimestamp();
         var latest = await ScreenshotAsync(bounds, ct).ConfigureAwait(false);
@@ -206,7 +239,7 @@ public sealed class ScreenAdapter : IAppAdapter
         {
             await Task.Delay(SettleStep, _time, ct).ConfigureAwait(false);
             var next = await ScreenshotAsync(bounds, ct).ConfigureAwait(false);
-            var settled = ScreenSimilarity.AlmostSame(latest, next, ScreenSimilarity.DefaultThreshold);
+            var settled = ScreenSimilarity.AlmostSame(latest.Png, next.Png, ScreenSimilarity.DefaultThreshold);
             latest = next;
             if (settled)
             {
@@ -217,10 +250,11 @@ public sealed class ScreenAdapter : IAppAdapter
         return latest;
     }
 
-    private async Task<ReadOnlyMemory<byte>> ScreenshotAsync(ScreenRect bounds, CancellationToken ct) =>
-        (await _screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height, ct).ConfigureAwait(false)).Png;
+    private Task<ScreenFrame> ScreenshotAsync(ScreenRect bounds, CancellationToken ct) =>
+        _screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height, ct);
 
-    private async Task<IReadOnlyList<UiElement>> DetectAsync(string title, ScreenRect bounds, ReadOnlyMemory<byte> png, CancellationToken ct)
+    // `window` is in the screenshot's pixels.
+    private async Task<IReadOnlyList<UiElement>> DetectAsync(string title, ScreenRect window, ReadOnlyMemory<byte> png, CancellationToken ct)
     {
         // One overall limit: retries and rate-limit waits inside the model client could otherwise hold the tester for many minutes.
         using var limit = new CancellationTokenSource(ReadLimit, _time);
@@ -236,27 +270,28 @@ public sealed class ScreenAdapter : IAppAdapter
                 $"The model took longer than {ReadLimit.TotalSeconds:0} s to find the elements. Try again, or pick a faster model in Settings.");
         }
 
-        // The detector's boxes are in the screenshot's pixels; elements are on the screen, like UI Automation's.
+        // The detector's boxes are in the screenshot's pixels; elements are placed where the window is, like the system adapters' elements.
         var raws = detected
-            .Select(d => new RawElement(d.Role, d.Name, d.Bounds with { X = d.Bounds.X + bounds.X, Y = d.Bounds.Y + bounds.Y }, true, false, "", null))
+            .Select(d => new RawElement(d.Role, d.Name, d.Bounds with { X = d.Bounds.X + window.X, Y = d.Bounds.Y + window.Y }, true, false, "", null))
             .ToList();
-        return ElementNumbering.Number(title, bounds, raws)
+        return ElementNumbering.Number(title, window, raws)
             .Select(e => e with { Source = ElementSource.Vision, Locator = "vision:" + e.Locator })
             .ToList();
     }
 
+    // The window in pixels is what points are mapped with.
     private (ScreenState State, ScreenRect Window) LatestReading() =>
-        _state is { } state && _windowBounds is { } window
+        _state is { } state && _windowPixels is { } window
             ? (state, window)
             : throw new InvalidOperationException("Read the screen first.");
 
     // Before each action: the window must still be where the latest reading saw it, since clicks are mapped with that reading's screenshot.
-    private async Task BeforeActingAsync(ScreenRect readBounds, CancellationToken ct)
+    private async Task BeforeActingAsync(CancellationToken ct)
     {
         await BringToFrontAsync(ct).ConfigureAwait(false);
-        if (_geometry.VisibleBounds(_window) != readBounds)
+        if (_geometry.VisibleBounds(_window) != _windowBounds)
         {
-            throw new InvalidOperationException(DesktopAdapter.WindowMoved);
+            throw new InvalidOperationException(WindowMoved);
         }
     }
 
@@ -265,7 +300,7 @@ public sealed class ScreenAdapter : IAppAdapter
     {
         if (_geometry.IsMinimized(_window))
         {
-            throw new InvalidOperationException(DesktopAdapter.WindowMinimized);
+            throw new InvalidOperationException(WindowMinimized);
         }
 
         if (await _geometry.BringToFrontAsync(_window, ct).ConfigureAwait(false))

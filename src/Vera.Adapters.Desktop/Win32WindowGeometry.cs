@@ -62,4 +62,9 @@ internal sealed unsafe class Win32WindowGeometry : IWindowGeometry
     public Task<bool> BringToFrontAsync(nint window, CancellationToken ct) => _foreground.BringToFrontAsync(window, ct);
 
     public string Title(nint window) => ProcessWindows.TitleOf(new HWND(window));
+
+    /// <summary>A window handle needs no letting go.</summary>
+    public void Release(nint window)
+    {
+    }
 }

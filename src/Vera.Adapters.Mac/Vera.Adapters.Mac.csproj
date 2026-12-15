@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../Vera.Core/Vera.Core.csproj" />
     <ProjectReference Include="../Vera.Input.Abstractions/Vera.Input.Abstractions.csproj" />
+    <ProjectReference Include="../Vera.Vision/Vera.Vision.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
@@ -19,6 +20,10 @@
     <Compile Include="../Vera.Adapters.Desktop/RawElement.cs" Link="Shared/RawElement.cs" />
     <Compile Include="../Vera.Adapters.Desktop/ClickPoint.cs" Link="Shared/ClickPoint.cs" />
     <Compile Include="../Vera.Adapters.Desktop/StepRecording.cs" Link="Shared/StepRecording.cs" />
+    <!-- Pure Computer Vision: the same adapter as on Windows, with a Mac window geometry (MacWindowGeometry). -->
+    <Compile Include="../Vera.Adapters.Desktop/ScreenAdapter.cs" Link="Shared/ScreenAdapter.cs" />
+    <Compile Include="../Vera.Adapters.Desktop/IWindowGeometry.cs" Link="Shared/IWindowGeometry.cs" />
+    <Compile Include="../Vera.Adapters.Desktop/VisionReadingCache.cs" Link="Shared/VisionReadingCache.cs" />
   </ItemGroup>
 
   <ItemGroup>

@@ -319,100 +319,8 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         return x >= area.X && x < area.X + area.Width && y >= area.Y && y < area.Y + area.Height;
     }
 
-    // The timeout set on the app covers only that element: the window and its children would wait macOS's default (about 6 s) each.
-    private IntPtr CopyWindow()
-    {
-        var window = CopyPickedWindow();
-        if (window != IntPtr.Zero)
-        {
-            _ = MacNative.AXUIElementSetMessagingTimeout(window, AppTimeoutSeconds);
-        }
-
-        return window;
-    }
-
     // The picked window, the app's main window when there is none.
-    private IntPtr CopyPickedWindow()
-    {
-        var main = CopyMainWindow();
-        if (picked is null)
-        {
-            return main;
-        }
-
-        var windows = Copy(_app, "AXWindows");
-        try
-        {
-            var open = new Dictionary<long, IntPtr>();
-            for (nint i = 0; MacNative.IsArray(windows) && i < MacNative.CFArrayGetCount(windows); i++)
-            {
-                var window = MacNative.CFArrayGetValueAtIndex(windows, i);
-                if (NumberOf(window) is { } number)
-                {
-                    open[number] = window;
-                }
-            }
-
-            if (picked.Choose(_processId, main == IntPtr.Zero ? null : NumberOf(main), open.Keys) is not { } chosen || !open.TryGetValue(chosen, out var copy))
-            {
-                return main;
-            }
-
-            // Kept before the list and the main window are let go: it can be the main window.
-            copy = MacNative.CFRetain(copy);
-            if (main != IntPtr.Zero)
-            {
-                MacNative.CFRelease(main);
-            }
-
-            return copy;
-        }
-        finally
-        {
-            if (windows != IntPtr.Zero)
-            {
-                MacNative.CFRelease(windows);
-            }
-        }
-    }
-
-    private static long? NumberOf(IntPtr window)
-    {
-        try
-        {
-            return MacNative._AXUIElementGetWindow(window, out var number) == MacNative.AxSuccess ? number : null;
-        }
-        catch (EntryPointNotFoundException)
-        {
-            return null;
-        }
-    }
-
-    // Main window first; an app in the middle of launching may only list its windows.
-    private IntPtr CopyMainWindow()
-    {
-        if (Copy(_app, "AXMainWindow") is var main && main != IntPtr.Zero)
-        {
-            return main;
-        }
-
-        var windows = Copy(_app, "AXWindows");
-        if (windows == IntPtr.Zero)
-        {
-            return IntPtr.Zero;
-        }
-
-        try
-        {
-            return MacNative.IsArray(windows) && MacNative.CFArrayGetCount(windows) > 0
-                ? MacNative.CFRetain(MacNative.CFArrayGetValueAtIndex(windows, 0))
-                : IntPtr.Zero;
-        }
-        finally
-        {
-            MacNative.CFRelease(windows);
-        }
-    }
+    private IntPtr CopyWindow() => MacWindows.Copy(_app, _processId, picked, AppTimeoutSeconds);
 
     private static void ReadChildren(IntPtr parent, int depth, List<RawElement> found, ref int visited, CancellationToken ct)
     {
@@ -475,38 +383,7 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
             ReadString(element, "AXSubrole") == "AXSecureTextField" ? null : ReadString(element, "AXValue"));
     }
 
-    private static ScreenRect? ReadBounds(IntPtr element)
-    {
-        if (ReadPair(element, "AXPosition", MacNative.AxValueCgPoint) is not { } position
-            || ReadPair(element, "AXSize", MacNative.AxValueCgSize) is not { } size)
-        {
-            return null;
-        }
-
-        return new ScreenRect(
-            (int)Math.Round(position.First),
-            (int)Math.Round(position.Second),
-            (int)Math.Round(size.First),
-            (int)Math.Round(size.Second));
-    }
-
-    private static MacNative.DoublePair? ReadPair(IntPtr element, string attribute, int type)
-    {
-        var value = Copy(element, attribute);
-        if (value == IntPtr.Zero)
-        {
-            return null;
-        }
-
-        try
-        {
-            return MacNative.AXValueGetValue(value, type, out var pair) ? pair : null;
-        }
-        finally
-        {
-            MacNative.CFRelease(value);
-        }
-    }
+    private static ScreenRect? ReadBounds(IntPtr element) => MacWindows.ReadBounds(element);
 
     internal static string? ReadString(IntPtr element, string attribute)
     {
@@ -592,17 +469,8 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
 
     private async Task BringToFrontAsync(IntPtr window, CancellationToken ct)
     {
-        // Not the app's main window: another window of the app may cover it.
-        var main = ReadBool(window, "AXMain") != false;
-        if (ReadBool(_app, "AXFrontmost") != true || !main)
+        if (MacWindows.BringToFront(_app, window))
         {
-            if (!main)
-            {
-                _ = MacNative.AXUIElementSetAttributeValue(window, MacNative.Key("AXMain"), MacNative.CfTrue());
-            }
-
-            _ = MacNative.AXUIElementSetAttributeValue(_app, MacNative.Key("AXFrontmost"), MacNative.CfTrue());
-            _ = MacNative.AXUIElementPerformAction(window, MacNative.Key("AXRaise"));
             await Task.Delay(RedrawTime, ct).ConfigureAwait(false);
         }
     }
