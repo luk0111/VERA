@@ -7,6 +7,7 @@ using SkiaSharp;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -313,6 +314,41 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
         provider.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
         provider.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
+    }
+
+    // Computer vision's own picture: covered for a model elsewhere, sent as it is to one on this computer (#31).
+    [Theory]
+    [InlineData("gemini", true)]
+    [InlineData("local", false)]
+    public async Task The_picture_computer_vision_sends_is_covered_only_for_a_model_elsewhere(string profile, bool covered)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("ana@example.com", new ScreenRect(20, 40, 150, 16), 1)]);
+        byte[]? seen = null;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Do<ReadOnlyMemory<byte>>(png => seen = png.ToArray()), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<DetectedElement>());
+        IElementDetector? given = null;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(WithGemini(ValidConfig)).Build();
+        using var provider = new ServiceCollection().AddVeraApplication(config)
+            .AddSingleton(reader)
+            .AddKeyedSingleton(profile, model)
+            .AddSingleton<Func<IElementDetector, double, IAppAdapter>>((detector, _) =>
+            {
+                given = detector;
+                throw new InvalidOperationException("Only the detector matters here.");
+            })
+            .BuildServiceProvider();
+        var find = provider.GetRequiredService<Func<string, InteractionMode, FindElementService>>()(profile, InteractionMode.Vision);
+        await Should.ThrowAsync<InvalidOperationException>(() => find.FindAsync(1234, "Shop", "OK", ct));
+
+        using var white = new SKBitmap(400, 300);
+        white.Erase(SKColors.White);
+        using var data = white.Encode(SKEncodedImageFormat.Png, 100);
+        await given.ShouldNotBeNull().DetectAsync(data.ToArray(), "Shop", ct);
+
+        using var picture = SKBitmap.Decode(seen);
+        picture.GetPixel(100, 41).ShouldBe(covered ? SKColors.Black : SKColors.White);
     }
 
     private static ServiceProvider Build(Dictionary<string, string?> values)

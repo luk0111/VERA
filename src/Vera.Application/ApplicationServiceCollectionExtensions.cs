@@ -98,6 +98,7 @@ public static class ApplicationServiceCollectionExtensions
 #endif
         services.AddSingleton<SecretTrail>();
         services.AddSingleton<PrivacyChoice>();
+        services.AddSingleton(hideWords);
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
@@ -169,8 +170,19 @@ public static class ApplicationServiceCollectionExtensions
         return target => AdapterChooser.Create(
             thisSystem,
             screen is null ? null : () => screen(
-                new SecretCoveringDetector(sp.GetRequiredKeyedService<IElementDetector>(profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
+                new SecretCoveringDetector(DetectorFor(sp, profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
                 reuseThreshold))(target);
+    }
+
+    // Typed secrets are painted over first, on every model's picture; what the tester ticked, only for a model that doesn't run on this computer.
+    private static IElementDetector DetectorFor(IServiceProvider sp, string profile)
+    {
+        var model = sp.GetRequiredKeyedService<IElementDetector>(profile);
+        return sp.GetRequiredKeyedService<LlmProfile>(profile).RunsOnThisComputer
+            ? model
+            : new PrivacyCoveringDetector(
+                model, sp.GetRequiredService<PrivacyChoice>(),
+                new CoverTools(sp.GetRequiredService<HideWordCollection>(), sp.GetService<ITextReader>(), sp.GetService<IPictureFinder>()));
     }
 
     // The console app has no host, so the options are not checked at start. Check the Files section here to report a mistake in it as a configuration error.
