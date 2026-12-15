@@ -112,14 +112,14 @@
     <Setter Property="Background" Value="{StaticResource OrangeBrush}" />
     <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
   </Style>
-  <Style Selector="Border.label > TextBlock">
+  <Style Selector="Border.label TextBlock">
     <Setter Property="Foreground" Value="White" />
     <Setter Property="FontSize" Value="10" />
     <Setter Property="FontWeight" Value="Bold" />
     <Setter Property="LetterSpacing" Value="1" />
     <Setter Property="HorizontalAlignment" Value="Center" />
   </Style>
-  <Style Selector="Border.label.accent > TextBlock">
+  <Style Selector="Border.label.accent TextBlock">
     <Setter Property="Foreground" Value="{StaticResource PrussianBrush}" />
   </Style>
 
