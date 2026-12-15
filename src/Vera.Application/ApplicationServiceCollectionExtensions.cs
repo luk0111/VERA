@@ -96,6 +96,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddVeraMacAdapter();
 #endif
         services.AddSingleton<SecretTrail>();
+        services.AddSingleton<PrivacyChoice>();
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
@@ -103,29 +104,29 @@ public static class ApplicationServiceCollectionExtensions
         services.AddTransient(sp => new VisionPreviewService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>()));
+            sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), privacy: sp.GetRequiredService<PrivacyChoice>()));
         var reuseThreshold = VisionSettings.ReadReuseThreshold(config);
         services.AddSingleton<Func<string, InteractionMode, VisionPreviewService>>(sp => (name, mode) => new VisionPreviewService(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), mode));
+            sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), mode, sp.GetRequiredService<PrivacyChoice>()));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords));
+            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>()));
         services.AddSingleton<Func<string, InteractionMode, FindElementService>>(sp => (name, mode) => new FindElementService(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode));
+            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode, sp.GetRequiredService<PrivacyChoice>()));
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
             trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
-            hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords));
+            hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>()));
         services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
             front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules,
             textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
-            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode));
+            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>()));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);

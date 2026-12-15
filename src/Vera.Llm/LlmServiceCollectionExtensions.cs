@@ -53,7 +53,7 @@ public static class LlmServiceCollectionExtensions
         services.AddKeyedSingleton(key, profile);
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
             sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
-            profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>()));
+            profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>(), sp.GetService<PrivacyChoice>()));
 
         var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
         services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(

@@ -66,7 +66,7 @@ public sealed class ScreenPrivacyTests
         var hosted = new RecordingChatClient("""{"action":"click","target":4,"reason":"r"}""");
         var local = new RecordingChatClient("""{"action":"click","target":4,"reason":"r"}""");
 
-        await new ChatLlmClient(hosted, hideWords: []).DecideNextActionAsync(SignInTask, screen, [], Ct);
+        await new ChatLlmClient(hosted, hideWords: [], textReader: Reads([], [])).DecideNextActionAsync(SignInTask, screen, [], Ct);
         await new ChatLlmClient(local).DecideNextActionAsync(SignInTask, screen, [], Ct);
 
         Sent(hosted).ShouldNotBe(Sent(local));
@@ -149,7 +149,7 @@ public sealed class ScreenPrivacyTests
             .Returns([new ScreenText("Mail from jane.doe@example.com", new ScreenRect(100, 300, 400, 60), 1), new ScreenText("Inbox", new ScreenRect(100, 400, 100, 40), 1)]);
         var screen = Screen(Window, SignIn) with { ScreenshotPng = SetOfMarksTests.WhitePng(800, 600) };
 
-        var covered = await ScreenPrivacy.CoverAsync(screen, [], reader, Ct);
+        var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.Default, new CoverTools([], reader), Ct);
 
         // The line is at (100, 300) in the Retina picture: (150, 250) on the screen.
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
@@ -166,7 +166,7 @@ public sealed class ScreenPrivacyTests
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
         var screen = Screen(Window, SignIn) with { Texts = [new ScreenText("Item added to cart.", new ScreenRect(150, 250, 200, 30), 1)] };
 
-        await ScreenPrivacy.CoverAsync(screen, [], reader, Ct);
+        await ScreenPrivacy.CoverAsync(screen, CoverKinds.Default, new CoverTools([], reader), Ct);
 
         await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
     }
@@ -177,7 +177,7 @@ public sealed class ScreenPrivacyTests
     {
         var reader = Reads([new ScreenText("Mail", new ScreenRect(50, 150, 40, 20), 1)], [MailLine(words: true)]);
 
-        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), [], reader, Ct);
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Default, new CoverTools([], reader), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
         picture.GetPixel(195, 160).ShouldBe(SKColors.Black);
@@ -190,22 +190,20 @@ public sealed class ScreenPrivacyTests
     {
         var screen = Screen(Window, Password);
 
-        var covered = await ScreenPrivacy.CoverAsync(screen, [], Reads([], []), Ct);
+        var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.Default, new CoverTools([], Reads([], [])), Ct);
 
         covered.ScreenshotPng.ToArray().ShouldBe(ScreenPrivacy.Cover(screen, []).ScreenshotPng.ToArray());
     }
 
+    // Private text is ticked, and nobody can say what is on the picture: it isn't sent (#31).
     [Fact]
-    public async Task A_check_that_cant_read_keeps_the_first_covering()
+    public async Task A_check_that_cant_read_stops_the_picture()
     {
         var reader = Substitute.For<ITextReader>();
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<IReadOnlyList<ScreenText>>([]), _ => throw new InvalidOperationException("No OCR language."));
 
-        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct);
-
-        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        IsBlack(picture, Password).ShouldBeTrue();
+        await Should.ThrowAsync<PrivacyCheckUnavailableException>(() => ScreenPrivacy.CoverAsync(Screen(Window, Password), CoverKinds.Default, new CoverTools([], reader), Ct));
     }
 
     [Fact]
@@ -215,13 +213,13 @@ public sealed class ScreenPrivacyTests
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
             .Returns(_ => Task.FromResult<IReadOnlyList<ScreenText>>([]), _ => throw new OperationCanceledException());
 
-        await Should.ThrowAsync<OperationCanceledException>(() => ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct));
+        await Should.ThrowAsync<OperationCanceledException>(() => ScreenPrivacy.CoverAsync(Screen(Window, Password), CoverKinds.Default, new CoverTools([], reader), Ct));
     }
 
     [Fact]
     public async Task A_line_the_check_finds_without_words_is_covered_whole()
     {
-        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), [], Reads([], [MailLine(words: false)]), Ct);
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Default, new CoverTools([], Reads([], [MailLine(words: false)])), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
         picture.GetPixel(55, 160).ShouldBe(SKColors.Black);
@@ -242,17 +240,131 @@ public sealed class ScreenPrivacyTests
         return reader;
     }
 
-    // Covering what is known is better than nothing: the fields are still covered.
     [Fact]
-    public async Task Text_that_cant_be_read_still_leaves_the_fields_covered()
+    public async Task Text_that_cant_be_read_stops_the_picture()
+    {
+        var error = await Should.ThrowAsync<PrivacyCheckUnavailableException>(() =>
+            ScreenPrivacy.CoverAsync(Screen(Window, Password), CoverKinds.Default, new CoverTools([], Unreadable()), Ct));
+
+        error.Message.ShouldContain("was not sent");
+        error.Message.ShouldContain("No OCR language.");
+    }
+
+    [Fact]
+    public async Task No_reader_stops_the_picture() =>
+        await Should.ThrowAsync<PrivacyCheckUnavailableException>(() => ScreenPrivacy.CoverAsync(Screen(Window, Password), CoverKinds.Default, new CoverTools([]), Ct));
+
+    [Fact]
+    public async Task Text_that_cant_be_read_is_fine_when_private_text_is_unticked()
+    {
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Password), CoverKinds.Faces, new CoverTools([], Unreadable()), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, Password).ShouldBeFalse();
+    }
+
+    private static ITextReader Unreadable()
     {
         var reader = Substitute.For<ITextReader>();
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).ThrowsAsync(new InvalidOperationException("No OCR language."));
+        return reader;
+    }
 
-        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Password), [], reader, Ct);
+    // What to cover is the tester's choice, kind by kind.
+    [Fact]
+    public async Task Nothing_ticked_sends_the_picture_as_it_is()
+    {
+        var screen = Screen(Window, Password);
+        var reader = Reads([MailLine(words: false)], []);
+
+        var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.None, new CoverTools([], reader), Ct);
+
+        covered.ScreenshotPng.ToArray().ShouldBe(screen.ScreenshotPng.ToArray());
+        await reader.DidNotReceive().ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Private_text_unticked_leaves_an_email_visible()
+    {
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Faces, new CoverTools([], Reads([MailLine(words: false)], [MailLine(words: false)])), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        IsBlack(picture, Password).ShouldBeTrue();
+        picture.GetPixel(195, 160).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task Numbers_covers_every_line_with_a_digit()
+    {
+        IReadOnlyList<ScreenText> read = [new ScreenText("Total 42 lei", new ScreenRect(50, 150, 100, 20), 1), new ScreenText("Welcome", new ScreenRect(50, 200, 100, 20), 1)];
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Numbers, new CoverTools([], Reads(read, [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(70, 160).ShouldBe(SKColors.Black);
+        picture.GetPixel(70, 210).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task Typed_covers_every_field_value()
+    {
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, Search, SignIn), CoverKinds.Typed, new CoverTools([], Reads([], [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, Search).ShouldBeTrue();
+        IsBlack(picture, SignIn).ShouldBeFalse();
+    }
+
+    // Elements computer vision found have no value: what is in a field is only known from its text.
+    [Fact]
+    public async Task Typed_covers_text_read_inside_a_field()
+    {
+        var field = Search with { Value = null };
+        IReadOnlyList<ScreenText> read = [new ScreenText("Ana Pop", new ScreenRect(60, 155, 60, 18), 1), new ScreenText("Outside", new ScreenRect(60, 20, 60, 18), 1)];
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, field), CoverKinds.Typed, new CoverTools([], Reads(read, [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(80, 163).ShouldBe(SKColors.Black);
+        picture.GetPixel(80, 28).ShouldBe(SKColors.White);
+    }
+
+    // Computer vision sends the window's picture before anything is known about it but its text.
+    [Fact]
+    public async Task A_picture_without_elements_is_covered_from_its_text()
+    {
+        var png = SetOfMarksTests.WhitePng(200, 100);
+
+        var covered = await ScreenPrivacy.CoverPictureAsync(
+            png, CoverKinds.Default, new CoverTools([], Reads([new ScreenText("Write to ana@example.com", new ScreenRect(10, 40, 150, 14), 1)], [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ToArray());
+        picture.GetPixel(60, 47).ShouldBe(SKColors.Black);
+        picture.GetPixel(60, 80).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task A_picture_without_elements_is_checked_too()
+    {
+        var png = SetOfMarksTests.WhitePng(200, 100);
+
+        var covered = await ScreenPrivacy.CoverPictureAsync(
+            png, CoverKinds.Default, new CoverTools([], Reads([], [new ScreenText("Write to ana@example.com", new ScreenRect(10, 40, 150, 14), 1)])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ToArray());
+        picture.GetPixel(60, 47).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task A_screen_without_elements_is_covered_as_a_picture()
+    {
+        var screen = new ScreenState("Game", [], SetOfMarksTests.WhitePng(200, 100), []);
+
+        var covered = await ScreenPrivacy.CoverAsync(
+            screen, CoverKinds.Default, new CoverTools([], Reads([new ScreenText("ana@example.com", new ScreenRect(10, 40, 150, 14), 1)], [])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        picture.GetPixel(60, 47).ShouldBe(SKColors.Black);
+        covered.Elements.ShouldBeEmpty();
     }
 
     [Fact]
@@ -291,7 +403,7 @@ public sealed class ScreenPrivacyTests
     {
         var chat = new RecordingChatClient("""{"action":"click","target":1,"reason":"r"}""");
 
-        await new ChatLlmClient(chat, maxElements: 1, hideWords: []).DecideNextActionAsync(SignInTask, Screen(Window, SignIn with { Id = 1 }, Password with { Id = 2 }), [], Ct);
+        await new ChatLlmClient(chat, maxElements: 1, hideWords: [], textReader: Reads([], [])).DecideNextActionAsync(SignInTask, Screen(Window, SignIn with { Id = 1 }, Password with { Id = 2 }), [], Ct);
 
         using var sent = SKBitmap.Decode(Sent(chat));
         IsBlack(sent, Password).ShouldBeTrue();

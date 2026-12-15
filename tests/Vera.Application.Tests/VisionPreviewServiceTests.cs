@@ -132,11 +132,30 @@ public sealed class VisionPreviewServiceTests
     {
         ScreenShows(Window, Password, Save);
 
-        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: hosted ? [] : null).PreviewAsync(App, "Shop", 0, Ct);
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: hosted ? [] : null, textReader: NothingToRead()).PreviewAsync(App, "Shop", 0, Ct);
 
         var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
         using var original = SKBitmap.Decode(draft.Stages[0].Png);
         original.GetPixel(20, 20).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
+    // A picture the model wouldn't get has no preview either; the tester reads why (#31).
+    [Fact]
+    public async Task A_picture_that_cant_be_read_has_no_preview_and_says_why()
+    {
+        ScreenShows(Window, Save);
+
+        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: []).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.Problem.ShouldNotBeNull().ShouldContain("was not sent");
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    private static ITextReader NothingToRead()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        return reader;
     }
 
     [Fact]

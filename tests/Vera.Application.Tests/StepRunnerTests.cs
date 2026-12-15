@@ -545,6 +545,21 @@ public sealed class StepRunnerTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Inconclusive);
     }
 
+    // Private text is ticked and the text can't be read: the picture isn't sent, so the step isn't done and says why (#31).
+    [Fact]
+    public async Task A_picture_that_cant_be_read_ends_the_step_with_the_privacy_message()
+    {
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(Task.FromException<AgentAction>(new PrivacyCheckUnavailableException("no OCR language")));
+
+        var result = await RunAsync("click the search button", "press tab");
+
+        result.Verdict.ShouldNotBe(Verdict.Passed);
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Message.ShouldNotBeNull().ShouldContain("was not sent");
+        await _adapter.DidNotReceive().PressKeyAsync("tab", Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task A_model_that_cannot_be_reached_stops_the_run_and_keeps_the_steps_done()
     {
