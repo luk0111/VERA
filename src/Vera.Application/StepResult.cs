@@ -21,7 +21,17 @@ public enum StepOutcome
 /// <param name="Message">What happened, e.g. <c>typed into field "Search" (element 4)</c>.</param>
 /// <param name="ScreenshotPath">The screen the step acted on, with its element boxed; null when the window couldn't be read.</param>
 /// <param name="Duration">How long the step took, from reading the window to the end of its pause.</param>
-public sealed record StepResult(int Number, StepCommand Step, StepOutcome Outcome, string Message, string? ScreenshotPath, TimeSpan Duration);
+/// <param name="Found">What the AI picked for each thing the step looked for, in order; empty when it looked for nothing.</param>
+public sealed record StepResult(
+    int Number, StepCommand Step, StepOutcome Outcome, string Message, string? ScreenshotPath, TimeSpan Duration, IReadOnlyList<ElementLookup>? Found = null);
+
+/// <summary>What the AI picked for one thing a step looked for.</summary>
+/// <param name="Description">What the step looked for, e.g. <c>the search button</c>.</param>
+/// <param name="Element">The element it picked; null when it found none.</param>
+/// <param name="Reason">The AI's reason.</param>
+/// <param name="FromMemory">The element was remembered from an earlier run that passed (#37); the AI wasn't asked.</param>
+/// <param name="WindowTitle">The window's title when it was looked for: in a browser, the site it is remembered for.</param>
+public sealed record ElementLookup(string Description, UiElement? Element, string Reason, bool FromMemory = false, string WindowTitle = "");
 
 /// <summary>A whole run: the steps up to the first one that wasn't done, and the verdict.</summary>
 /// <param name="Verdict"><see cref="Verdict.Passed"/> when every step was done, <see cref="Verdict.Failed"/> when a check didn't hold,

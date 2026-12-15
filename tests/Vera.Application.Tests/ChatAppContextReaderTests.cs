@@ -32,6 +32,43 @@ public sealed class ChatAppContextReaderTests
         app.Problem.ShouldBeNull();
     }
 
+    // #140: the chat gets the text VERA read too; it isn't counted as an element.
+    [Fact]
+    public async Task The_text_in_the_window_is_read_too()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Fresh title", [Window, Save], Png(200, 100), []));
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Total: 42 lei", new ScreenRect(10, 60, 90, 14), 0.9)]);
+
+        var app = await NewReader(reader).ReadAsync(1234, "Shop", "Picker title", Ct);
+
+        app.Elements.Where(TextLines.Is).Select(e => e.Name).ShouldBe(["Total: 42 lei"]);
+        app.ElementCount.ShouldBe(1);
+        app.TextLineCount.ShouldBe(1);
+        app.ScreenTextKeptBack.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Text_kept_back_for_a_password_is_said()
+    {
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Fresh title", [Window, Save], Png(200, 100), []));
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Password", new ScreenRect(10, 60, 90, 14), 0.9)]);
+
+        var app = await NewReader(reader).ReadAsync(1234, "Shop", "Picker title", Ct);
+
+        app.TextLineCount.ShouldBe(0);
+        app.ScreenTextKeptBack.ShouldBeTrue();
+    }
+
+    private static byte[] Png(int width, int height)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
+        using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
     // #44: the adapter tells an app's windows apart by the picked title, as Find and the steps runner already asked it to.
     [Fact]
     public async Task The_adapter_is_told_the_picked_windows_title()
@@ -197,5 +234,5 @@ public sealed class ChatAppContextReaderTests
     private void ScreenShows(string title, params UiElement[] elements) =>
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(title, elements, ReadOnlyMemory<byte>.Empty, []));
 
-    private ChatAppContextReader NewReader() => new(_ => _adapter, _runningApps);
+    private ChatAppContextReader NewReader(ITextReader? reader = null) => new(_ => _adapter, _runningApps, textReader: reader);
 }

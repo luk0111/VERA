@@ -4,6 +4,7 @@ using System.Globalization;
 using Vera.Core;
 using Vera.Input;
 using Vera.Llm;
+using Vera.Replay;
 using Vera.Reporting;
 
 namespace Vera.Application;
@@ -21,9 +22,11 @@ namespace Vera.Application;
 /// <param name="apiKeyNames">The secrets that hold VERA's own model API keys. A <c>type</c> step that names one is not done: they never go into the app.</param>
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
+/// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
-    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null)
+    IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
+    ITextReader? textReader = null, string? memoryDirectory = null)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
@@ -71,10 +74,16 @@ public sealed class StepRunner(
         CancellationToken ct,
         nint window = 0,
         bool proposedByVera = false,
+        string? appName = null,
+        ReplaySource? replay = null,
         FrontWindow? askIn = null,
         bool leaveAppInFrontIfDone = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
+        var started = DateTimeOffset.Now;
+
+        // A replay goes by its record alone, and nothing it does is learned (#37).
+        var memory = replay is null && memoryDirectory is not null && appName is not null ? new Memories(memoryDirectory, appName) : null;
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
@@ -117,7 +126,8 @@ public sealed class StepRunner(
                 try
                 {
                     ct.ThrowIfCancellationRequested();
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, ct);
+                    var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -168,8 +178,70 @@ public sealed class StepRunner(
             StepOutcome.NotDone => Verdict.Inconclusive,
             _ => Verdict.Passed,
         };
-        return new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
+        var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
+        Record(runResult, steps, appName ?? windowTitle, windowTitle, started, replay?.Name, proposedByVera);
+        if (memory is not null && verdict == Verdict.Passed)
+        {
+            Learn(memory, results);
+        }
+
+        return runResult;
     }
+
+    // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
+    // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
+    private static void Learn(Memories memories, IReadOnlyList<StepResult> results)
+    {
+        var learned = new HashSet<AppMemory>();
+        foreach (var found in results.SelectMany(r => r.Found ?? []))
+        {
+            if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
+            {
+                memory.Remember(found.Description, Recorded(element));
+                learned.Add(memory);
+            }
+        }
+
+        try
+        {
+            foreach (var memory in learned)
+            {
+                memory.Save();
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nothing learned this time; the AI is asked again next time, as before.
+        }
+    }
+
+    // run.json next to the screenshots, so the run can be replayed without the AI (#36). A run that can't be saved still reports its result.
+    private static void Record(StepRunResult result, IReadOnlyList<StepCommand> steps, string app, string windowTitle, DateTimeOffset started, string? replayOf, bool proposedByVera)
+    {
+        var done = result.Steps.ToDictionary(s => s.Number);
+        var record = new RunRecord(
+            app,
+            windowTitle,
+            started,
+            result.Verdict.ToString(),
+            [.. steps.Select((step, i) => done.TryGetValue(i + 1, out var r)
+                ? new StepRecord(r.Number, step.ToString(), r.Outcome.ToString(), r.Message, [.. (r.Found ?? []).Select(Recorded)], r.ScreenshotPath is { } path ? Path.GetFileName(path) : null)
+                : new StepRecord(i + 1, step.ToString(), null, null, [], null))],
+            replayOf,
+            proposedByVera);
+        try
+        {
+            RunRecordFile.Save(result.Folder, record);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Nothing to replay later; the run itself went as reported.
+        }
+    }
+
+    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e) : null, found.Reason);
+
+    private static ElementRecord Recorded(UiElement e) => new(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height);
 
     private Task PauseAsync(CancellationToken ct) => pause > TimeSpan.Zero ? Task.Delay(pause, ct) : Task.CompletedTask;
 
@@ -179,11 +251,13 @@ public sealed class StepRunner(
     // One step: read, find with the model, act or check, save the screenshot.
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
-        Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity, CancellationToken ct)
+        Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, CancellationToken ct)
     {
         private StepCommand Step => step;
 
         private readonly Stopwatch _clock = new();
+        private readonly List<ElementLookup> _found = [];
         private ScreenState? _screen;
         private UiElement? _element;
 
@@ -220,7 +294,7 @@ public sealed class StepRunner(
             }
 
             var screenshot = await SaveAsync().ConfigureAwait(false);
-            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed);
+            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found]);
         }
 
         private void Tell(StepPhase phase) => activity?.Report(new StepActivity(number, step, phase));
@@ -365,13 +439,20 @@ public sealed class StepRunner(
                         throw new StepNotDoneException(problem);
                     }
 
+                    if (shown.Exact)
+                    {
+                        return await ExactTextShownAsync(shown.Target).ConfigureAwait(false);
+                    }
+
                     var (seen, notSeen) = await WaitForAsync(shown.Target, _ => true, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     return seen is null
                         ? (StepOutcome.CheckFailed, notSeen)
                         : (StepOutcome.Done, $"{ElementFinder.Describe(seen)} is shown");
 
                 case ExpectGoneStep gone:
-                    return await IsGoneAsync(gone.Target).ConfigureAwait(false);
+                    return gone.Exact
+                        ? await ExactTextGoneAsync(gone.Target).ConfigureAwait(false)
+                        : await IsGoneAsync(gone.Target).ConfigureAwait(false);
 
                 case ExpectContainsStep contains:
                     // Text that can't be read won't become readable by waiting.
@@ -482,6 +563,43 @@ public sealed class StepRunner(
         }
 
         // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed.
+        // Exact text is looked for in what VERA read and in the elements' names and values, on the computer: nothing is sent,
+        // and it still works for text the model never sees (#139).
+        private async Task<(StepOutcome, string)> ExactTextShownAsync(string text)
+        {
+            do
+            {
+                if (ExactText.IsOn(_screen!, text))
+                {
+                    return (StepOutcome.Done, $"{StepCommand.Quote(text)} is shown");
+                }
+            }
+            while (await ReadAgainAsync().ConfigureAwait(false));
+
+            return (StepOutcome.CheckFailed, $"I can't find {StepCommand.Quote(text)} on this screen.");
+        }
+
+        private async Task<(StepOutcome, string)> ExactTextGoneAsync(string text)
+        {
+            // On a page that is still opening, nothing is there yet: that isn't gone.
+            await SettleAsync().ConfigureAwait(false);
+            do
+            {
+                if (_screen!.Elements.Count <= 1)
+                {
+                    throw new StepNotDoneException(ElementFinder.NoElementsReason);
+                }
+
+                if (!ExactText.IsOn(_screen, text))
+                {
+                    return (StepOutcome.Done, $"VERA sees no {StepCommand.Quote(text)} on this screen");
+                }
+            }
+            while (await ReadAgainAsync().ConfigureAwait(false));
+
+            return (StepOutcome.CheckFailed, $"{StepCommand.Quote(text)} is still shown.");
+        }
+
         private async Task<(StepOutcome, string)> IsGoneAsync(string description)
         {
             // On a page that is still opening, nothing is there yet: that isn't gone.
@@ -499,7 +617,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (_element, _) = await ElementFinder.FindAsync(runner.Llm, _screen, target, description, ct, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
+                    (_element, _) = await AskAsync(_screen, description, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
                     if (_element is null)
                     {
                         return (StepOutcome.Done, $"VERA sees no {description} on this screen");
@@ -535,7 +653,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (_element, reason) = await ElementFinder.FindAsync(runner.Llm, before, target, until.Target, ct, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
+                    (_element, reason) = await AskAsync(before, until.Target, ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     if (_element is not null)
                     {
                         var times = scrolls == 0 ? "without scrolling" : $"after scrolling {direction} {Times(scrolls)}";
@@ -613,7 +731,7 @@ public sealed class StepRunner(
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (element, reason) = await ElementFinder.FindAsync(runner.Llm, _screen, target, description, ct, care).ConfigureAwait(false);
+                    (element, reason) = await AskAsync(_screen, description, care).ConfigureAwait(false);
                 }
 
                 if (element is not null && ready(element))
@@ -653,7 +771,45 @@ public sealed class StepRunner(
         private async Task<UiElement> FoundAsync(string description)
         {
             var (element, notFound) = await WaitForAsync(description, _ => true).ConfigureAwait(false);
-            return element ?? throw new StepNotDoneException(notFound);
+            return NotText(element ?? throw new StepNotDoneException(notFound));
+        }
+
+        // The Windows and Mac adapters act only on what the system listed, not on a line of text VERA read.
+        private static UiElement NotText(UiElement element) => TextLines.Is(element)
+            ? throw new StepNotDoneException(ScreenTextReading.CantActOn(element))
+            : element;
+
+        // Every question to the model about an element goes through here, so the run records what it picked (#36).
+        // Asked again for the same thing, e.g. after the window changed, the latest answer counts.
+        // In a replay (recorded isn't null), the element the first run used is found again without the model; only a check with nothing recorded asks it.
+        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care)
+        {
+            UiElement? element;
+            string reason;
+            var fromMemory = false;
+            if (recorded?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+            {
+                var known = ReplaySource.Element(used);
+                element = ElementFinder.Same(screen.Elements, known);
+                reason = element is null ? $"The {ElementFinder.Describe(known)} the first run used isn't there." : "The element the first run used.";
+            }
+            else if (recorded is not null && step is not (ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep))
+            {
+                throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
+            }
+            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            {
+                // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
+                (element, reason, fromMemory) = (again, "Found from memory.", true);
+            }
+            else
+            {
+                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
+            }
+
+            _found.RemoveAll(f => f.Description == description);
+            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
+            return (element, reason);
         }
 
         // The element to click or type into: found, and enabled.
@@ -665,11 +821,19 @@ public sealed class StepRunner(
                 throw new StepNotDoneException(notFound);
             }
 
-            return element.IsEnabled ? element : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
+            return element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
         }
 
         // Every reading goes through here: a secret typed earlier in the run is taken out before the model, a message or a screenshot sees it.
-        private async Task<ScreenState> ReadAsync() => runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+        // Text is read only for checks, which may be about plain text: clicking, typing and keys don't need it, and reading takes about 0.2 s.
+        private bool ReadsText => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
+
+        // The text is read after the secrets are painted over, so they can't be read back.
+        private async Task<ScreenState> ReadAsync()
+        {
+            var screen = runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct).ConfigureAwait(false) : screen;
+        }
 
         private int ProcessId => target.ProcessId ?? 0;
 
@@ -690,6 +854,31 @@ public sealed class StepRunner(
         }
     }
 
+    // What a run remembers, by the window's title when each element is looked for: in a browser every site has its own memory,
+    // whichever page the tester picked the browser on (#37). Titles that come to the same memory ("Inbox (3)", "Inbox (4)") share one.
+    private sealed class Memories(string directory, string app)
+    {
+        private readonly Dictionary<string, AppMemory> _open = new(StringComparer.Ordinal);
+
+        public AppMemory? For(string windowTitle)
+        {
+            if (AppMemory.Key(app, windowTitle) is not { } key)
+            {
+                return null;
+            }
+
+            if (!_open.TryGetValue(key, out var memory))
+            {
+                _open[key] = memory = AppMemory.Open(directory, app, windowTitle)!;
+            }
+
+            return memory;
+        }
+    }
+
+    /// <summary>Where runs are saved, one folder each.</summary>
+    public string OutputDirectory => outputDirectory;
+
     private ILlmClient Llm => llm;
 
     private ISecretStore Secrets => secrets;
@@ -699,6 +888,8 @@ public sealed class StepRunner(
     private IReadOnlyCollection<string> ApiKeyNames => apiKeyNames ?? [];
 
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
+
+    private ITextReader? TextReader => textReader;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore

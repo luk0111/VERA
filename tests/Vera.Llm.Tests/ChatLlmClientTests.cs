@@ -123,6 +123,38 @@ public sealed class ChatLlmClientTests
         user.ShouldNotContain("\"name\":\"B4\"");
     }
 
+    // A page full of buttons must not push out the text VERA read.
+    [Fact]
+    public async Task Text_lines_have_their_own_share()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+        var screen = WithText(ManyButtons(6), "Wrong password", "Try again");
+
+        await new ChatLlmClient(chat, maxElements: 3).DecideNextActionAsync(Task, screen, [], Ct);
+
+        var user = chat.Calls[0].Messages[^1].Text;
+        user.ShouldContain("\"name\":\"B3\"");
+        user.ShouldNotContain("\"name\":\"B4\"");
+        user.ShouldContain("\"name\":\"Wrong password\"");
+        user.ShouldContain("\"name\":\"Try again\"");
+    }
+
+    [Fact]
+    public async Task Text_lines_get_no_mark_on_the_picture()
+    {
+        var frames = Substitute.For<IFrameSink>();
+
+        await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames).DecideNextActionAsync(Task, WithText(ManyButtons(2), "Wrong password"), [], Ct);
+
+        frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.Boundaries.Count == 2 && d.Boundaries.All(b => b.Id <= 2)));
+    }
+
+    [Fact]
+    public void The_model_is_told_what_text_lines_are()
+    {
+        ChatLlmClient.SystemPrompt.ShouldContain("role \"Text\"");
+    }
+
     [Fact]
     public async Task A_number_past_the_models_share_is_not_accepted()
     {
@@ -220,6 +252,13 @@ public sealed class ChatLlmClientTests
 
         chat.Calls[0].Messages[^1].Text.Split("</elements>").Length.ShouldBe(2);
     }
+
+    // Lines of text VERA read, after the elements, one under the other.
+    private static ScreenState WithText(ScreenState screen, params string[] lines) => screen with
+    {
+        Elements = [.. screen.Elements, .. lines.Select((text, i) => new UiElement(
+            screen.Elements.Count + i, TextLines.Role, text, new ScreenRect(10, 300 + (i * 20), 150, 16), true, $"Text:{text}", text, ElementSource.Vision))],
+    };
 
     private static ScreenState Screen(string buttonName, string title = "App") => new(
         title,

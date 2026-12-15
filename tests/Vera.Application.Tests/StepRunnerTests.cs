@@ -18,6 +18,7 @@ public sealed class StepRunnerTests : IDisposable
     private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
     private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
     private readonly ISecretStore _secrets = Substitute.For<ISecretStore>();
+    private ITextReader? _reader;
 
     public StepRunnerTests()
     {
@@ -1046,6 +1047,168 @@ public sealed class StepRunnerTests : IDisposable
         await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 
+    // Plain text isn't in the system's list; with text reading it is, after the elements (#60).
+    [Fact]
+    public async Task Plain_text_on_the_screen_can_be_expected()
+    {
+        ScreenHasText("Item added to cart.");
+        ModelPointsWhenShown("the cart message", TextLine("Item added to cart."));
+
+        var result = await RunAsync("expect the cart message");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps[0].Message.ShouldBe("text \"Item added to cart.\" is shown");
+    }
+
+    [Fact]
+    public async Task Text_that_went_away_is_gone()
+    {
+        var shown = true;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? [new ScreenText("Saving…", new ScreenRect(10, 250, 100, 16), 0.9)] : (IReadOnlyList<ScreenText>)[]);
+
+        // The model sees the text once; then it goes away.
+        var line = TextLine("Saving…", 100);
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the saving message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call =>
+            {
+                if (!call.ArgAt<ScreenState>(1).Elements.Contains(line))
+                {
+                    return new AgentAction(AgentActionType.Fail, null, null, "Gone");
+                }
+
+                shown = false;
+                return new AgentAction(AgentActionType.Click, ActionTarget.Element(line.Id), null, "Found it");
+            });
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect no saving message"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await ModelWasAsked(2);
+    }
+
+    // Exact text in quotes is checked on the computer: no Gemini call, and it works on text Gemini never sees, like an email (#139).
+    [Theory]
+    [InlineData("expect \"wrong password\"", StepOutcome.Done, "\"wrong password\" is shown")]
+    [InlineData("expect \"Results for cats\"", StepOutcome.Done, "\"Results for cats\" is shown")]
+    [InlineData("expect \"ana@example.com\"", StepOutcome.Done, "\"ana@example.com\" is shown")]
+    [InlineData("expect \"Welcome back\"", StepOutcome.CheckFailed, "I can't find \"Welcome back\" on this screen.")]
+    [InlineData("expect no \"Welcome back\"", StepOutcome.Done, "VERA sees no \"Welcome back\" on this screen")]
+    [InlineData("expect no \"Results for cats\"", StepOutcome.CheckFailed, "\"Results for cats\" is still shown.")]
+    public async Task Exact_text_is_checked_without_asking_Gemini(string line, StepOutcome outcome, string message)
+    {
+        ScreenHasText("Wrong password. Signed in as ana@example.com");
+
+        var result = await RunAsync(line);
+
+        result.Steps[0].Outcome.ShouldBe(outcome);
+        result.Steps[0].Message.ShouldBe(message);
+        await ModelWasAsked(0);
+    }
+
+    // Apps and text recognition write ’ and …; testers type ' and ...; and a line may have two spaces where the tester types one.
+    [Theory]
+    [InlineData("Couldn’t save the note…", "expect \"couldn't save the note...\"")]
+    [InlineData("Couldn't  save", "expect \"Couldn’t save\"")]
+    [InlineData("\"Draft\" saved", "expect \"“Draft” saved\"")]
+    public async Task Exact_text_ignores_how_quotes_dots_and_spaces_are_typed(string onScreen, string line)
+    {
+        ScreenHasText(onScreen);
+
+        var result = await RunAsync(line);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+    }
+
+    [Fact]
+    public async Task Exact_text_that_shows_up_while_waiting_is_found()
+    {
+        var shown = false;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? [new ScreenText("Saved", new ScreenRect(10, 250, 100, 16), 0.9)] : (IReadOnlyList<ScreenText>)[]);
+
+        var waiting = NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect \"Saved\""), null, null, null, Ct);
+        await Task.Delay(200, Ct);
+        shown = true;
+
+        (await waiting).Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+    }
+
+    // Text is read only for checks: clicking, typing and keys don't need it, and the AI can't click text anyway.
+    [Fact]
+    public async Task Steps_that_act_do_not_read_text()
+    {
+        ScreenHasText("Item added to cart.");
+
+        await RunAsync("click the search button", "press enter");
+
+        await _reader!.DidNotReceiveWithAnyArgs().ReadAsync(default, Ct);
+        await _llm.Received(1).DecideNextActionAsync(
+            Arg.Any<TestTask>(), Arg.Is<ScreenState>(s => !s.Elements.Any(TextLines.Is)), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    // A clock or a percentage changes on every reading; asking the AI again each time would use up its quota.
+    [Fact]
+    public async Task Numbers_that_tick_do_not_make_VERA_ask_again()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => [new ScreenText($"Updated {++reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9)]);
+
+        var result = await RunWaitingAsync("expect the saved message");
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.CheckFailed);
+        reads.ShouldBeGreaterThan(2);
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task New_text_makes_VERA_ask_again()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++reads < 3
+                ? [new ScreenText($"Updated {reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9)]
+                : (IReadOnlyList<ScreenText>)[new ScreenText($"Updated {reads} s ago", new ScreenRect(10, 250, 150, 16), 0.9), new ScreenText("Saved", new ScreenRect(10, 200, 60, 16), 0.9)]);
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the saved message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<ScreenState>(1).Elements.FirstOrDefault(e => e.Name == "Saved") is { } saved
+                ? new AgentAction(AgentActionType.Click, ActionTarget.Element(saved.Id), null, "Found it")
+                : new AgentAction(AgentActionType.Fail, null, null, "Not there"));
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect the saved message"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        await ModelWasAsked(2);
+    }
+
+    // The line it waits on changes its number, then goes: "Uploading 10%", "Uploading 50%", nothing. Gone only at the end.
+    [Fact]
+    public async Task Text_whose_number_changes_is_gone_only_when_it_goes()
+    {
+        var reads = 0;
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ++reads switch
+            {
+                1 => [new ScreenText("Uploading 10%", new ScreenRect(10, 250, 150, 16), 0.9)],
+                2 => [new ScreenText("Uploading 50%", new ScreenRect(10, 250, 150, 16), 0.9)],
+                _ => (IReadOnlyList<ScreenText>)[],
+            });
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == "Click the uploading message"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call => call.ArgAt<ScreenState>(1).Elements.FirstOrDefault(e => e.Name.StartsWith("Uploading", StringComparison.Ordinal)) is { } line
+                ? new AgentAction(AgentActionType.Click, ActionTarget.Element(line.Id), null, "Found it")
+                : new AgentAction(AgentActionType.Fail, null, null, "Gone"));
+
+        var result = await NewRunner(TimeSpan.FromSeconds(5)).RunAsync(1234, "Shop", Steps("expect no uploading message"), null, null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        reads.ShouldBeGreaterThanOrEqualTo(3);
+    }
+
     [Fact]
     public async Task An_action_that_fails_is_a_step_not_done_and_not_a_stopped_run()
     {
@@ -1187,7 +1350,7 @@ public sealed class StepRunnerTests : IDisposable
 
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private StepRunner NewRunner(TimeSpan? wait = null, TimeSpan? pause = null) =>
-        new(_ => _adapter, _llm, _secrets, _output, pause ?? TimeSpan.Zero, wait ?? TimeSpan.Zero);
+        new(_ => _adapter, _llm, _secrets, _output, pause ?? TimeSpan.Zero, wait ?? TimeSpan.Zero, textReader: _reader);
 
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
 
@@ -1223,6 +1386,16 @@ public sealed class StepRunnerTests : IDisposable
             .Returns(call => call.ArgAt<ScreenState>(1).Elements.Contains(element)
                 ? new AgentAction(AgentActionType.Click, ActionTarget.Element(element.Id), null, "Found it")
                 : new AgentAction(AgentActionType.Fail, null, null, "Gone"));
+
+    // The text reader sees one line near the bottom of the window; it becomes element 5, after the four elements.
+    private void ScreenHasText(string text)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText(text, new ScreenRect(10, 250, 200, 16), 0.9)]);
+    }
+
+    private static UiElement TextLine(string text, int width = 200) =>
+        new(5, TextLines.Role, text, new ScreenRect(110, 350, width, 16), true, $"Text:{text}", text, ElementSource.Vision);
 
     private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
 

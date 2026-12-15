@@ -95,8 +95,14 @@ internal static partial class ElementFinder
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
 
     /// <summary>What the model would see in a reading, without the text inside fields: when it's the same, the model would answer the same.</summary>
+    /// <remarks>
+    /// For text VERA read, only its words without digits count: a clock or a percentage changes on every reading,
+    /// and asking the model again for each would use up its quota. Text that appears or goes still counts.
+    /// </remarks>
     public static string Seen(ScreenState screen) =>
-        string.Join('\n', screen.Elements.Where(e => e.Id >= 1).Select(e => $"{e.Role}|{e.Name}|{e.Bounds}|{e.IsEnabled}"));
+        string.Join('\n', screen.Elements.Where(e => e.Id >= 1).Select(e => TextLines.Is(e)
+            ? $"{e.Role}|{new string(e.Name.Where(c => !char.IsDigit(c)).ToArray())}"
+            : $"{e.Role}|{e.Name}|{e.Bounds}|{e.IsEnabled}"));
 
     // Between the centres of two rectangles; long, so huge screens can't overflow.
     private static long DistanceSquared(ScreenRect a, ScreenRect b)

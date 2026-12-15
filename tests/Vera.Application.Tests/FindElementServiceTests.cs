@@ -33,6 +33,32 @@ public sealed class FindElementServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Plain_text_can_be_found()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Item added to cart", new ScreenRect(10, 70, 120, 14), 0.9)]);
+
+        // After the window (0) and Log in (7), the text is element 8.
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(8), null, "The message"));
+        var result = await NewService(reader).FindAsync(1234, "App", "cart message", Ct);
+
+        result.Found.ShouldBeTrue();
+        result.Element.ShouldNotBeNull().Name.ShouldBe("Item added to cart");
+        TextLines.Is(result.Element).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Found_text_is_not_clicked()
+    {
+        var text = new UiElement(2, TextLines.Role, "Item added to cart", new ScreenRect(110, 170, 120, 14), true, "Text:Item added to cart", "Item added to cart", ElementSource.Vision);
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => NewService().ClickAsync(1234, "App", text, Ct));
+
+        error.Message.ShouldBe("text \"Item added to cart\" is text VERA read on the screen, not a button or field, so VERA can't click it yet.");
+        await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Two_finds_in_the_same_second_keep_both_screenshots()
     {
         ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
@@ -287,7 +313,7 @@ public sealed class FindElementServiceTests : IDisposable
         }
     }
 
-    private FindElementService NewService() => new(_ => _adapter, _llm, _output);
+    private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);
 
     private void ModelAnswers(AgentAction action) =>
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>()).Returns(action);

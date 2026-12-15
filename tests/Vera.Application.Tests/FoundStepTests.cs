@@ -17,6 +17,18 @@ public sealed class FoundStepTests
             .ShouldBe("type \"{{secret:gmail}}\" into field \"Password\"");
     }
 
+    // Text VERA read can't be clicked or typed into; its expect step uses the exact words, checked on this computer (#139).
+    [Fact]
+    public void Found_text_becomes_an_exact_expect_step_and_nothing_else()
+    {
+        var text = new UiElement(5, TextLines.Role, "Saved", new ScreenRect(0, 0, 50, 14), true, "Text:Saved", "Saved", ElementSource.Vision);
+        var found = new FindResult(true, text, "", "x.png");
+
+        FoundStep.Expect(found, "the saved message").ShouldBe(new ExpectShownStep("Saved", Exact: true));
+        FoundStep.Click(found, "the saved message").ShouldBeNull();
+        FoundStep.Type(found, "the saved message", "x").ShouldBeNull();
+    }
+
     [Fact]
     public void A_found_element_becomes_an_expect_step()
     {
