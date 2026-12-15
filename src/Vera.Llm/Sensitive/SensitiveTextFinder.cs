@@ -32,16 +32,11 @@ public static class SensitiveTextFinder
 
             if (SensitiveKeywords.FindIn(line.Text, extraKeywords) is { } keyword)
             {
-                var rest = line.Text[keyword.End..];
-                var trimmed = rest.TrimStart(Separators);
-                if (trimmed.Length > 0)
+                if (ValueOnLine(line.Text, keyword) is { } valueStart)
                 {
-                    if (IsValue(trimmed, keyword.Kind))
-                    {
-                        areas.Add(Part(line, line.Text.Length - trimmed.Length, trimmed.Length, toEnd: true));
-                    }
+                    areas.Add(Part(line, valueStart, line.Text.Length - valueStart, toEnd: true));
                 }
-                else if (ValueBelow(lines, i, keyword.Kind) is { } below)
+                else if (line.Text[keyword.End..].Trim(Separators).Length == 0 && ValueBelow(lines, i, keyword.Kind) is { } below)
                 {
                     areas.Add(below.Bounds);
                 }
@@ -57,7 +52,31 @@ public static class SensitiveTextFinder
     }
 
     private static bool IsValue(string text, ValueKind kind) =>
-        kind == ValueKind.Number ? text.Any(char.IsDigit) : !string.IsNullOrWhiteSpace(text);
+        kind == ValueKind.Number ? text.Any(char.IsDigit) : text.Any(char.IsLetterOrDigit);
+
+    // Where the value after the keyword starts, or null. A number keyword takes what follows when it has a digit ("AWB 123").
+    // A text keyword needs a ":" or "=" before its value: in "Parolă nouă" or "Password reset" the words after it are part of a label.
+    private static int? ValueOnLine(string text, KeywordMatch keyword)
+    {
+        var start = keyword.End;
+        if (keyword.Kind == ValueKind.Text)
+        {
+            var mark = text.IndexOfAny([':', '='], keyword.End);
+            if (mark < 0)
+            {
+                return null;
+            }
+
+            start = mark + 1;
+        }
+
+        while (start < text.Length && Array.IndexOf(Separators, text[start]) >= 0)
+        {
+            start++;
+        }
+
+        return start < text.Length && IsValue(text[start..], keyword.Kind) ? start : null;
+    }
 
     // The line right under the keyword's line, starting about where it starts, short, and shaped like the value.
     private static ScreenText? ValueBelow(IReadOnlyList<ScreenText> lines, int index, ValueKind kind)
@@ -73,7 +92,14 @@ public static class SensitiveTextFinder
             }
 
             var text = line.Text.Trim();
-            return text.Length is > 0 and <= MaxNextLineLength && IsValue(text, kind) ? line : null;
+            if (text.Length is 0 or > MaxNextLineLength || !IsValue(text, kind))
+            {
+                return null;
+            }
+
+            // Under a text keyword with no ":" (a heading, a label over a button), only something shaped like a secret counts: one word with a digit or a sign.
+            var labelHasColon = lines[index].Text.TrimEnd().EndsWith(':');
+            return kind == ValueKind.Number || labelHasColon || (!text.Contains(' ', StringComparison.Ordinal) && text.Any(c => !char.IsLetter(c))) ? line : null;
         }
 
         return null;

@@ -63,6 +63,38 @@ public sealed class SensitiveTextFinderTests
     public void A_company_word_covers_its_value() =>
         SensitiveTextFinder.Find([L("Cod client: ABC-77", 0, 0)], ["cod client"]).ShouldHaveSingleItem();
 
+    [Theory]
+    [InlineData("Parolă nouă")]
+    [InlineData("Parola curentă")]
+    [InlineData("Adresa de livrare")]
+    [InlineData("Email address")]
+    [InlineData("Password reset")]
+    [InlineData("Token expired")]
+    [InlineData("Salariu brut")]
+    [InlineData("Forgot password?")]
+    [InlineData("PIN required")]
+    public void A_label_made_of_a_keyword_and_words_is_not_covered(string text) =>
+        SensitiveTextFinder.Find([L(text, 0, 0)], NoWords).ShouldBeEmpty();
+
+    [Theory]
+    [InlineData("Parolă: abc")]
+    [InlineData("Token = x9f3")]
+    [InlineData("PIN 1234")]
+    public void A_text_value_after_a_colon_or_a_number_after_PIN_is_covered(string text) =>
+        SensitiveTextFinder.Find([L(text, 0, 0)], NoWords).ShouldHaveSingleItem();
+
+    [Fact]
+    public void A_button_under_a_label_is_not_covered() =>
+        SensitiveTextFinder.Find([L("Email", 10, 0, 50), L("Submit", 10, 25, 60)], NoWords).ShouldBeEmpty();
+
+    [Fact]
+    public void A_subtitle_under_a_heading_is_not_covered() =>
+        SensitiveTextFinder.Find([L("Password", 10, 0, 80), L("Enter your password to continue", 10, 25, 250)], NoWords).ShouldBeEmpty();
+
+    [Fact]
+    public void Any_value_under_a_label_with_a_colon_is_covered() =>
+        SensitiveTextFinder.Find([L("Adresa:", 10, 0, 70), L("Str. Lalelelor 3", 10, 25, 150)], NoWords).ShouldHaveSingleItem().Y.ShouldBe(25);
+
     [Fact]
     public void Empty_lines_are_skipped() => SensitiveTextFinder.Find([L("", 0, 0, 0, 0)], NoWords).ShouldBeEmpty();
 }

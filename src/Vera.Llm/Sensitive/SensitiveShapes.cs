@@ -17,20 +17,28 @@ internal static partial class SensitiveShapes
         ArgumentNullException.ThrowIfNull(line);
         var found = new List<(int Start, int Length)>();
 
-        void Add(Match m)
+        void AddSpan(int start, int length)
         {
             // A value already found (an IBAN holds digits that may look like a card) is not added twice.
-            if (!found.Any(f => m.Index < f.Start + f.Length && f.Start < m.Index + m.Length))
+            if (!found.Any(f => start < f.Start + f.Length && f.Start < start + length))
             {
-                found.Add((m.Index, m.Length));
+                found.Add((start, length));
             }
         }
 
+        void Add(Match m) => AddSpan(m.Index, m.Length);
+
         foreach (Match m in IbanShape().Matches(line))
         {
-            if (IsIban(m.Value))
+            // The pattern may run on into a word after the IBAN ("... 0000 lei"), so the longest valid start of it wins.
+            for (var length = m.Length; length >= 15; length--)
             {
-                Add(m);
+                var candidate = line.Substring(m.Index, length);
+                if (!candidate.EndsWith(' ') && (m.Index + length == line.Length || !char.IsAsciiLetterOrDigit(line[m.Index + length])) && IsIban(candidate))
+                {
+                    AddSpan(m.Index, length);
+                    break;
+                }
             }
         }
 
@@ -129,7 +137,7 @@ internal static partial class SensitiveShapes
     [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]){11,30}(?![A-Za-z0-9])")]
     private static partial Regex IbanShape();
 
-    // 13 to 19 digits, optionally in groups split by spaces or dashes.
-    [GeneratedRegex(@"(?<![\d-])(?:\d[ -]?){12,18}\d(?![\d-])")]
+    // As cards are written: 15 to 19 digits together, groups of four (4-4-4-1..7), or 4-6-5 / 4-6-4. Not single digits with spaces, as in a calendar row.
+    [GeneratedRegex(@"(?<![\d-])(?:\d{15,19}|\d{4}(?:[ -]\d{4}){2}[ -]\d{1,7}|\d{4}[ -]\d{6}[ -]\d{4,5})(?![\d-])")]
     private static partial Regex CardShape();
 }

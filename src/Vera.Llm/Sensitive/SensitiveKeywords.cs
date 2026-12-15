@@ -45,7 +45,7 @@ internal static partial class SensitiveKeywords
 
         Consider(NumberWords().Match(plain), ValueKind.Number);
         Consider(TextWords().Match(plain), ValueKind.Text);
-        Consider(Pin().Match(plain), ValueKind.Text);
+        Consider(Pin().Match(plain), ValueKind.Number);
         foreach (var word in extra.Where(w => !string.IsNullOrWhiteSpace(w)))
         {
             Consider(Regex.Match(plain, Whole(WithoutDiacritics(word.Trim())), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), ValueKind.Text);

@@ -14,6 +14,9 @@ public sealed class SensitiveImageGuard(ITextReader? reader, IReadOnlyCollection
 {
     internal const string Label = "[hidden]";
 
+    /// <summary>Windows' OCR reads pictures up to this many pixels wide or high (OcrEngine.MaxImageDimension); bigger screenshots are read at a smaller size.</summary>
+    internal const int MaxReadSize = 2600;
+
     /// <summary>The label is drawn only on boxes at least this high; smaller ones are just painted.</summary>
     private const int MinLabelHeight = 10;
 
@@ -28,10 +31,11 @@ public sealed class SensitiveImageGuard(ITextReader? reader, IReadOnlyCollection
             throw new SensitiveCheckUnavailableException("there is no text reader on this system.");
         }
 
+        var (toRead, scale) = SmallEnoughToRead(png);
         IReadOnlyList<ScreenText> lines;
         try
         {
-            lines = await reader.ReadAsync(png, ct).ConfigureAwait(false);
+            lines = await reader.ReadAsync(toRead, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is not OperationCanceledException and not SensitiveCheckUnavailableException)
         {
@@ -39,7 +43,40 @@ public sealed class SensitiveImageGuard(ITextReader? reader, IReadOnlyCollection
         }
 
         var areas = SensitiveTextFinder.Find(lines, extraKeywords);
-        return areas.Count == 0 ? png : Paint(png, areas);
+        return areas.Count == 0 ? png : Paint(png, [.. areas.Select(a => Grow(a, scale))]);
+    }
+
+    // The picture the reader gets, and how much smaller it is (1 when not).
+    private static (ReadOnlyMemory<byte> Png, double Scale) SmallEnoughToRead(ReadOnlyMemory<byte> png)
+    {
+        using var codec = SKCodec.Create(new SKMemoryStream(png.ToArray()));
+        if (codec is null || Math.Max(codec.Info.Width, codec.Info.Height) <= MaxReadSize)
+        {
+            return (png, 1);
+        }
+
+        var scale = (double)MaxReadSize / Math.Max(codec.Info.Width, codec.Info.Height);
+        using var full = SKBitmap.Decode(codec);
+        var size = new SKImageInfo(Math.Max(1, (int)(full.Width * scale)), Math.Max(1, (int)(full.Height * scale)));
+        using var small = full.Resize(size, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        using var image = SKImage.FromBitmap(small);
+        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100);
+        return (encoded.ToArray(), scale);
+    }
+
+    // From the smaller picture's pixels back to the screenshot's, rounded outwards so nothing of the value peeks out.
+    private static ScreenRect Grow(ScreenRect area, double scale)
+    {
+        if (scale >= 1)
+        {
+            return area;
+        }
+
+        var left = (int)Math.Floor(area.X / scale);
+        var top = (int)Math.Floor(area.Y / scale);
+        var right = (int)Math.Ceiling((area.X + area.Width) / scale);
+        var bottom = (int)Math.Ceiling((area.Y + area.Height) / scale);
+        return new ScreenRect(left, top, right - left, bottom - top);
     }
 
     private static byte[] Paint(ReadOnlyMemory<byte> png, IReadOnlyList<ScreenRect> areas)

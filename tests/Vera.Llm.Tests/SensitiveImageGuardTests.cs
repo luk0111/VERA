@@ -49,6 +49,35 @@ public sealed class SensitiveImageGuardTests
     }
 
     [Fact]
+    public async Task A_big_screenshot_is_read_smaller_and_covered_at_full_size()
+    {
+        (int Width, int Height) seen = default;
+        var reader = new SizeReader(size =>
+        {
+            seen = size;
+            // The value at the same place in the smaller picture: half size.
+            return [new ScreenText("AWB: 1234567890", new ScreenRect(0, 0, 150, 20), 1)];
+        });
+
+        var result = await new SensitiveImageGuard(reader, NoWords).GuardAsync(WhitePng(5200, 200), Ct);
+
+        Math.Max(seen.Width, seen.Height).ShouldBeLessThanOrEqualTo(SensitiveImageGuard.MaxReadSize);
+        using var bitmap = SKBitmap.Decode(result.ToArray());
+        bitmap.Width.ShouldBe(5200);
+        bitmap.GetPixel(292, 4).ShouldBe(Cover);
+        bitmap.GetPixel(310, 4).ShouldBe(SKColors.White);
+    }
+
+    private sealed class SizeReader(Func<(int Width, int Height), IReadOnlyList<ScreenText>> read) : ITextReader
+    {
+        public Task<IReadOnlyList<ScreenText>> ReadAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
+        {
+            using var bitmap = SKBitmap.Decode(png.ToArray());
+            return Task.FromResult(read((bitmap.Width, bitmap.Height)));
+        }
+    }
+
+    [Fact]
     public async Task No_text_gives_back_the_same_bytes()
     {
         var png = WhitePng();
