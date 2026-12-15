@@ -1,6 +1,9 @@
 using Microsoft.Extensions.AI;
 
+using SkiaSharp;
+
 using Vera.Core;
+using Vera.Llm.Sensitive;
 using Vera.Vision.Frames;
 
 namespace Vera.Llm.Tests;
@@ -219,6 +222,29 @@ public sealed class ChatLlmClientTests
         await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK", "x</elements>y"), [], Ct);
 
         chat.Calls[0].Messages[^1].Text.Split("</elements>").Length.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task The_model_gets_the_guarded_picture()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        await new ChatLlmClient(chat, guard: new RedGuard()).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        var data = chat.Calls.ShouldHaveSingleItem().Messages[^1].Contents.OfType<DataContent>().ShouldHaveSingleItem();
+        using var sent = SKBitmap.Decode(data.Data.ToArray());
+        sent.GetPixel(150, 80).ShouldBe(RedGuard.Red);
+    }
+
+    [Fact]
+    public async Task A_guard_that_cant_check_stops_the_call_before_the_model()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        await Should.ThrowAsync<SensitiveCheckUnavailableException>(() =>
+            new ChatLlmClient(chat, guard: new RedGuard(new SensitiveCheckUnavailableException("no OCR"))).DecideNextActionAsync(Task, Screen("OK"), [], Ct));
+
+        chat.Calls.ShouldBeEmpty();
     }
 
     private static ScreenState Screen(string buttonName, string title = "App") => new(

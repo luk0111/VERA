@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 using Vera.Core;
+using Vera.Llm.Sensitive;
 using Vera.Vision;
 using Vera.Vision.Frames;
 
@@ -13,12 +14,14 @@ namespace Vera.Llm;
 /// <summary>Asks any <see cref="IChatClient"/> model for the next action on a numbered screen (Set-of-Marks).</summary>
 /// <param name="pipeline">The image steps the screenshot goes through before the marks; <see cref="ImagePipeline.Default"/> when null.</param>
 /// <param name="frames">Where each image sent is saved, with the answer (#104); nowhere when null.</param>
-internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null) : ILlmClient
+/// <param name="guard">Checks the screenshot before anything is built from it, e.g. covers sensitive text; none when null.</param>
+internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IImageGuard? guard = null) : ILlmClient
 {
     private static readonly JsonSerializerOptions ElementJson = new() { Encoder = ModelJson.Encoder };
 
     private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
     private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
+    private readonly IImageGuard _guard = guard ?? NoImageGuard.Instance;
 
     internal const string SystemPrompt = """
         You are VERA, a tool that tests desktop and web apps by acting on them like a person.
@@ -43,6 +46,8 @@ internal sealed class ChatLlmClient(IChatClient chat, int maxElements = 80, Imag
         // so the caller can still find the chosen element in the full list.
         screen = screen with { Elements = screen.Elements.Take(maxElements + 1).ToList() };
 
+        // Before the image chain and the marks, so the frame shows exactly what is sent and no mark is painted over.
+        screen = screen with { ScreenshotPng = await _guard.GuardAsync(screen.ScreenshotPng, ct).ConfigureAwait(false) };
         var image = ModelImage.Build(screen, _pipeline);
         var frame = SaveFrame(() => _frames.Write(ModelImage.ToDraft(image, FrameSources.Model, screen.WindowTitle)));
 

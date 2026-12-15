@@ -55,11 +55,13 @@ public static class LlmServiceCollectionExtensions
         services.AddKeyedSingleton(key, profile);
         services.AddKeyedSingleton<IImageGuard>(key, (sp, _) => GuardFor(profile, sensitiveImage, sp));
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
-            sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>()));
+            sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
+            sp.GetRequiredKeyedService<IImageGuard>(key)));
 
         var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
         services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(
-            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance));
+            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance,
+            sp.GetRequiredKeyedService<IImageGuard>(key)));
 
         if (asDefault)
         {
