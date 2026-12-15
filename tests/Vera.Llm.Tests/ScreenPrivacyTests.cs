@@ -340,6 +340,37 @@ public sealed class ScreenPrivacyTests
         picture.GetPixel(60, 48).ShouldBe(SKColors.White);
     }
 
+    // The value beside the label is covered already, so what is under the label isn't its value: in the first pass, and in the check, which reads "[email]" there.
+    [Fact]
+    public async Task Text_under_a_label_whose_value_is_covered_stays_visible()
+    {
+        var label = new ScreenText("Email", new ScreenRect(20, 40, 60, 16), 1);
+        var under = new ScreenText("Save changes", new ScreenRect(20, 66, 120, 16), 1);
+
+        var covered = await ScreenPrivacy.CoverPictureAsync(
+            SetOfMarksTests.WhitePng(400, 200), CoverKinds.Default,
+            new CoverTools([], Reads(
+                [label, new ScreenText("ana@example.com", new ScreenRect(150, 40, 120, 16), 1), under],
+                [label, new ScreenText(PersonalData.Email, new ScreenRect(150, 40, 50, 16), 1), under])), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ToArray());
+        picture.GetPixel(250, 41).ShouldBe(SKColors.Black);
+        picture.GetPixel(110, 74).ShouldBe(SKColors.White);
+    }
+
+    // The check knows the app's buttons too.
+    [Fact]
+    public async Task The_check_leaves_a_button_under_a_label_visible()
+    {
+        IReadOnlyList<ScreenText> again = [new ScreenText("Password", new ScreenRect(50, 196, 80, 16), 1), new ScreenText("Sign in", new ScreenRect(60, 226, 60, 16), 1)];
+
+        var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Default, new CoverTools([], Reads([], again)), Ct);
+
+        using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
+        IsBlack(picture, SignIn).ShouldBeFalse();
+        picture.GetPixel(110, 227).ShouldBe(SKColors.White);
+    }
+
     // An empty password field reads as nothing: the next text is the button further down, or another label.
     [Fact]
     public async Task A_button_under_an_empty_field_stays_visible()

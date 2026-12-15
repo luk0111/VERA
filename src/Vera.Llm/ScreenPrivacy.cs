@@ -98,11 +98,12 @@ public static partial class ScreenPrivacy
     /// <param name="Label">What is under it, e.g. <see cref="PersonalData.Email"/>; empty for another part of the same thing.</param>
     private readonly record struct Box(ScreenRect Area, string Label);
 
-    private static List<Box> Boxes(ScreenState screen, IReadOnlyCollection<string> hideWords, CoverKinds kinds)
+    /// <param name="textOnly">Only what is private in the text: the elements are covered already.</param>
+    private static List<Box> Boxes(ScreenState screen, IReadOnlyCollection<string> hideWords, CoverKinds kinds, bool textOnly = false)
     {
         // Never the window itself, nor an area as big as a panel: that would black out the picture. The lines inside it are covered one by one.
         var window = screen.Elements.Count > 0 ? screen.Elements[0].Bounds : null;
-        var boxes = screen.Elements.Where(e => e.Id >= 1 && !CoveredByWords(e, screen.Texts))
+        var boxes = screen.Elements.Where(e => !textOnly && e.Id >= 1 && !CoveredByWords(e, screen.Texts))
             .Select(e => (e.Bounds, Label: LabelFor(e)))
             .Where(e => e.Label is not null)
             .Select(e => new Box(e.Bounds, e.Label!));
@@ -191,6 +192,13 @@ public static partial class ScreenPrivacy
             var at = line.Bounds;
             var candidates = screen.Texts.Where(t => !ReferenceEquals(t, line)).ToList();
             var value = candidates.Where(t => SameRow(t.Bounds, at) && t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
+
+            // Private by itself, so covered already (or VERA's own "[email]" on its box): then nothing under the label is its value.
+            if (value is not null && Has(value.Text, hideWords))
+            {
+                continue;
+            }
+
             if (value is null || !IsValue(value))
             {
                 // Right under it, at most a field's edge away: further down is the next button, not the value.
@@ -225,29 +233,6 @@ public static partial class ScreenPrivacy
         return x >= field.X && x < field.X + field.Width && y >= field.Y && y < field.Y + field.Height;
     }
 
-    /// <summary>The words of <paramref name="line"/> that hold its private parts; null when one part isn't in any word, so the whole line is covered.</summary>
-    private static List<ScreenRect>? PrivateWords(ScreenText line, IReadOnlyCollection<string> hideWords)
-    {
-        if (line.Words is not { Count: > 0 } words)
-        {
-            return null;
-        }
-
-        var covered = new List<ScreenRect>();
-        foreach (var span in PersonalData.Spans(line.Text, hideWords))
-        {
-            var touched = words.Where(w => w.Start < span.Start + span.Length && span.Start < w.Start + w.Length).ToList();
-            if (touched.Count == 0)
-            {
-                return null;
-            }
-
-            covered.AddRange(touched.Select(w => w.Bounds));
-        }
-
-        return covered.Count == 0 ? null : covered;
-    }
-
     // A line text reading listed as an element, whose own line with the same text and place has word places: the line covers only its words.
     // Not when text reading put a placeholder in it (a login value, a code on its own line): that copy is covered whole.
     private static bool CoveredByWords(UiElement e, IReadOnlyList<ScreenText> texts) =>
@@ -278,8 +263,11 @@ public static partial class ScreenPrivacy
         }
 
         // By the same rules, so a value beside its label counts here too. VERA's own words on the boxes aren't private.
-        var lines = InScreenSpace(read, covered).Where(line => kinds.HasFlag(CoverKinds.Numbers) || !IsOwnLabel(line.Text, tools.HideWords)).ToList();
-        var areas = Boxes(covered with { Elements = [covered.Elements[0]], Texts = lines }, tools.HideWords, kinds & (CoverKinds.PrivateText | CoverKinds.Numbers));
+        var lines = InScreenSpace(read, covered);
+        var own = lines.Where(line => IsOwnLabel(line.Text, tools.HideWords)).ToList();
+        var areas = Boxes(covered with { Texts = lines }, tools.HideWords, kinds & (CoverKinds.PrivateText | CoverKinds.Numbers), textOnly: true)
+            .Where(box => !own.Any(line => Holds(line.Bounds, box.Area)))
+            .ToList();
         return areas.Count == 0 ? covered : covered with { ScreenshotPng = Paint(covered.ScreenshotPng, covered.Elements[0].Bounds, areas) };
     }
 
