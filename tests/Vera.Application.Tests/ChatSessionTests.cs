@@ -207,6 +207,18 @@ public sealed class ChatSessionTests
         ChatSession.SystemPrompt.ShouldNotContain("Steps on a screen that opens later are a guess");
     }
 
+    // Seen on 15 Dec: "press insert then shapes then select a rectangle", with the Insert tab closed, was answered with "I don't see a shapes button",
+    // and "you will see it after you press illustrations" too. The rules for what isn't on the screen must leave out what a click brings up.
+    [Fact]
+    public void What_shows_up_only_after_a_click_is_no_reason_to_refuse()
+    {
+        ChatSession.SystemPrompt.ShouldNotContain("if the one the tester needs is missing, say so and ask them to check the app");
+        ChatSession.SystemPrompt.ShouldContain("Something the tester reaches through a click is not missing");
+        ChatSession.SystemPrompt.ShouldContain("If the tester says something is there now but it isn't in <app>");
+        ChatSession.SystemPrompt.ShouldContain("Tester: press Format, then Font, then pick Bold");
+        ChatSession.SystemPrompt.ShouldContain("Tester: you will see it after you press Text");
+    }
+
     [Fact]
     public void The_next_batch_request_says_the_window_was_read_again_and_how_to_end()
     {
@@ -702,7 +714,7 @@ public sealed class ChatSessionTests
         var examples = ChatSession.SystemPrompt[ChatSession.SystemPrompt.IndexOf("Should I test this?", StringComparison.Ordinal)..]
             .Split("</steps>").SkipLast(1).Select(e => e[e.IndexOf("<steps>", StringComparison.Ordinal)..] + "</steps>").ToList();
 
-        examples.Count.ShouldBe(4);
+        examples.Count.ShouldBe(6);
         foreach (var proposal in examples.Select(e => StepProposal.Read(e, [])))
         {
             proposal.Problem.ShouldBeNull();
