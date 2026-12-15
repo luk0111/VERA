@@ -111,8 +111,10 @@ public static partial class ScreenPrivacy
             .Select(e => new Box(e.Bounds, e.Label!));
 
         // Text read, listed or not (in a window about a password it isn't): only its private words when the reader placed them.
-        var fields = kinds.HasFlag(CoverKinds.Typed) ? screen.Elements.Where(IsField).Select(e => e.Bounds).ToList() : [];
-        var lines = screen.Texts.SelectMany(t => PrivateParts(t, hideWords, kinds).Concat(fields.Any(f => Holds(f, t.Bounds)) ? [new Box(t.Bounds, PersonalData.Hidden)] : []));
+        var fields = kinds.HasFlag(CoverKinds.Typed) ? screen.Elements.Where(e => IsField(e) || IsTextArea(e, screen.Elements)).Select(e => e.Bounds).ToList() : [];
+        var named = kinds.HasFlag(CoverKinds.PrivateText) ? screen.Elements.Where(e => IsUnreadPrivateField(e, hideWords) && !IsBig(e.Bounds, window)).ToList() : [];
+        var lines = screen.Texts.SelectMany(t => PrivateParts(t, hideWords, kinds)
+            .Concat(fields.Any(f => Holds(f, t.Bounds)) || named.Any(f => Holds(f.Bounds, t.Bounds) && !IsPlaceholder(t.Text, f)) ? [new Box(t.Bounds, PersonalData.Hidden)] : []));
         var values = kinds.HasFlag(CoverKinds.PrivateText) ? ValuesBesideLabels(screen, hideWords) : [];
         return [.. boxes.Concat(lines).Concat(values).DistinctBy(b => b.Area)];
 
@@ -140,12 +142,21 @@ public static partial class ScreenPrivacy
                 return PersonalData.Parts(e.Name, hideWords).Concat(PersonalData.Parts(e.Value ?? "", hideWords)).First().Label;
             }
 
+            if (privateText && IsField(e) && !string.IsNullOrEmpty(e.Value) && PrivateLabels.Alone(e.Name, hideWords) is { } named)
+            {
+                return named.Label;
+            }
+
             return (privateText && IsTypedLogin(e))
                 || (kinds.HasFlag(CoverKinds.Typed) && IsField(e) && !string.IsNullOrEmpty(e.Value))
                 || (kinds.HasFlag(CoverKinds.Numbers) && (HasDigit(e.Value) || (TextLines.Is(e) && HasDigit(e.Name))))
                     ? PersonalData.Hidden
                     : null;
         }
+
+        // The field's own name or a message shown in it, not something typed.
+        bool IsPlaceholder(string text, UiElement field) =>
+            string.Equals(text.Trim(), field.Name.Trim(), StringComparison.OrdinalIgnoreCase) || PrivateLabels.IsMessage(text) || PrivateLabels.Alone(text, hideWords) is not null;
     }
 
     /// <summary>What to cover of a line of text, by the ticked kinds; nothing when none of it is private.</summary>
@@ -183,52 +194,112 @@ public static partial class ScreenPrivacy
         return covered;
     }
 
-    // Longer text under a label is a sentence, not its value.
-    private const int MaxValueLength = 40;
+    // Further to the right than this many line heights, text may belong to something else: what is right under the label is looked at first.
+    private const int NearLines = 12;
 
-    // Text recognition often reads "IBAN" and the number as two lines: beside each other in one row, or one right under the other.
+    // Text recognition often reads "IBAN" and the number as two lines: beside each other in one row, or one right under the other, also as a table's column.
     private static List<Box> ValuesBesideLabels(ScreenState screen, IReadOnlyCollection<string> hideWords)
     {
         var found = new List<Box>();
         foreach (var line in screen.Texts)
         {
-            if (PrivateLabels.Alone(line.Text, hideWords) is not { } label)
+            if (PrivateLabels.Alone(line.Text, hideWords) is not { } label || IsChoice(screen, line))
             {
                 continue;
             }
 
             var at = line.Bounds;
             var candidates = screen.Texts.Where(t => !ReferenceEquals(t, line)).ToList();
-            var value = candidates.Where(t => SameRow(t.Bounds, at) && t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
+            var beside = candidates.Where(t => SameRow(t.Bounds, at) && t.Bounds.X >= at.X + (at.Width / 2)).MinBy(t => t.Bounds.X);
+            var near = beside is not null && beside.Bounds.X - (at.X + at.Width) <= NearLines * at.Height;
 
             // Private by itself, so covered already (or VERA's own "[email]" on its box): then nothing under the label is its value.
-            if (value is not null && Has(value.Text, hideWords))
+            if (near && (Has(beside!.Text, hideWords) || (IsValue(beside, sameRow: true) && PrivateLabels.IsSureValue(beside.Text, label.Shape))))
             {
+                Cover(beside);
+                CoverBelow(beside);
                 continue;
             }
 
-            if (value is null || !IsValue(value))
+            // Right under it, at most a field's edge away: further down is the next button, not the value. What the app says about the field can be between them.
+            var under = candidates
+                .Where(t => t.Bounds.Y >= at.Y + (at.Height / 2) && !SameRow(t.Bounds, at) && t.Bounds.Y - (at.Y + at.Height) <= 2 * at.Height
+                    && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width && !PrivateLabels.IsMessage(t.Text))
+                .MinBy(t => t.Bounds.Y);
+            var hasUnder = under is not null && (Has(under.Text, hideWords) || IsValue(under, sameRow: false));
+            if (hasUnder)
             {
-                // Right under it, at most a field's edge away: further down is the next button, not the value.
-                value = candidates
-                    .Where(t => t.Bounds.Y >= at.Y + (at.Height / 2) && !SameRow(t.Bounds, at) && t.Bounds.Y - (at.Y + at.Height) <= 2 * at.Height
-                        && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width)
-                    .MinBy(t => t.Bounds.Y);
+                Cover(under!);
+                CoverBelow(under!);
             }
 
-            if (value is not null && IsValue(value))
+            // One word beside the label may be a link ("Reveal") or the value: both are covered. Far to the right only when nothing is under the label.
+            if (beside is not null && (near || !hasUnder) && IsValue(beside, sameRow: true))
             {
-                found.Add(new Box(value.Bounds, label.Label));
+                Cover(beside);
             }
 
-            bool IsValue(ScreenText t) =>
-                t.Text.Length <= MaxValueLength && (!label.NeedsDigit || HasDigit(t.Text)) && PrivateLabels.Alone(t.Text, hideWords) is null
-                && PersonalData.Parts(t.Text, hideWords).Count == 0
-                && !screen.Elements.Any(e => e.Role is "Button" or "Hyperlink" or "MenuItem" or "TabItem" or "CheckBox" && Holds(e.Bounds, t.Bounds));
+            // What is private by itself is covered by its own words.
+            void Cover(ScreenText value)
+            {
+                if (!Has(value.Text, hideWords))
+                {
+                    found.Add(new Box(value.Bounds, label.Label));
+                }
+            }
+
+            // The next lines of an address, and the other rows of a table's column: close under each other, with the same left edge.
+            void CoverBelow(ScreenText value)
+            {
+                for (var last = value; ;)
+                {
+                    var next = candidates
+                        .Where(t => t.Bounds.Y > last.Bounds.Y + (last.Bounds.Height / 2) && t.Bounds.Y - (last.Bounds.Y + last.Bounds.Height) <= last.Bounds.Height
+                            && Math.Abs(t.Bounds.X - last.Bounds.X) <= last.Bounds.Height)
+                        .MinBy(t => t.Bounds.Y);
+
+                    // Another text under the label in the same row is the next label, and this is its value.
+                    if (next is null || candidates.Any(t => !ReferenceEquals(t, next) && SameRow(t.Bounds, next.Bounds) && t.Bounds.X < next.Bounds.X
+                            && t.Bounds.X < at.X + at.Width && at.X < t.Bounds.X + t.Bounds.Width))
+                    {
+                        return;
+                    }
+
+                    if (!Has(next.Text, hideWords))
+                    {
+                        var more = label.Shape switch
+                        {
+                            PrivateLabels.Shape.Number => PrivateLabels.StartsWithNumber(next.Text),
+                            PrivateLabels.Shape.Word => PrivateLabels.IsSureValue(next.Text, label.Shape),
+                            _ => true,
+                        };
+                        if (!more || !IsValue(next, sameRow: false))
+                        {
+                            return;
+                        }
+
+                        Cover(next);
+                    }
+
+                    last = next;
+                }
+            }
+
+            bool IsValue(ScreenText t, bool sameRow) =>
+                PrivateLabels.CanBeValue(t.Text, label.Shape, sameRow) && PrivateLabels.Alone(t.Text, hideWords) is null && PersonalData.Parts(t.Text, hideWords).Count == 0
+                && !screen.Elements.Any(e => e.Id >= 1 && IsControl(e) && Holds(e.Bounds, t.Bounds) && !Holds(e.Bounds, at));
         }
 
         return found;
     }
+
+    private static bool IsControl(UiElement e) => e.Role is "Button" or "SplitButton" or "Hyperlink" || IsChoice(e);
+
+    private static bool IsChoice(UiElement e) => e.Role is "MenuItem" or "TabItem" or "RadioButton" or "CheckBox" or "ListItem" or "TreeItem";
+
+    // "Password" as a menu's or a list's item is something to pick, not the label of a value.
+    private static bool IsChoice(ScreenState screen, ScreenText line) =>
+        screen.Elements.Any(e => e.Id >= 1 && IsChoice(e) && Holds(e.Bounds, line.Bounds) && string.Equals(e.Name.Trim(), line.Text.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static bool SameRow(ScreenRect a, ScreenRect b) => Math.Abs((a.Y + (a.Height / 2)) - (b.Y + (b.Height / 2))) * 2 < Math.Min(a.Height, b.Height);
 
@@ -252,6 +323,10 @@ public static partial class ScreenPrivacy
     // A login field once something is typed in it. Not a big text area named like one ("Email message"): that is checked for its size first.
     private static bool IsTypedLogin(UiElement e) => IsField(e) && LoginField().IsMatch(e.Name) && !string.IsNullOrEmpty(e.Value);
 
+    // A field for something private whose value isn't known, as computer vision finds them: the text in it is all there is to go by.
+    private static bool IsUnreadPrivateField(UiElement e, IReadOnlyCollection<string> hideWords) =>
+        e.Value is null && IsField(e) && (LoginField().IsMatch(e.Name) || PrivateLabels.Alone(e.Name, hideWords) is not null);
+
     // Personal data by the text rules, or a placeholder text reading put where a login value or a code was.
     private static bool Has(string? text, IReadOnlyCollection<string> hideWords) => !string.IsNullOrEmpty(text) && PersonalData.Parts(text, hideWords).Count > 0;
 
@@ -261,6 +336,11 @@ public static partial class ScreenPrivacy
 
     // Not "Document": a web page is one, and covering it would black out the page.
     private static bool IsField(UiElement e) => e.Role is "Edit" or "ComboBox";
+
+    // A "Document" that is written in, as Notepad's page. A web page is one too: it has its address as value, or controls in it.
+    private static bool IsTextArea(UiElement e, IReadOnlyList<UiElement> elements) =>
+        e.Role == "Document" && (e.Source == ElementSource.Vision || !string.IsNullOrEmpty(e.Value)) && !PageAddress().IsMatch(e.Value ?? "")
+        && !elements.Any(c => !ReferenceEquals(c, e) && c.Id >= 1 && (IsControl(c) || IsField(c)) && Holds(e.Bounds, c.Bounds));
 
     // The covered copy, read once more: a line still private gets its private words covered, or all of it when they can't be placed.
     private static async Task<ScreenState> CheckAsync(ScreenState covered, CoverKinds kinds, CoverTools tools, CancellationToken ct)
@@ -411,6 +491,9 @@ public static partial class ScreenPrivacy
         SKRect OnPicture(ScreenRect area) => SKRect.Create(
             (area.X - window.X - Margin) * scaleX, (area.Y - window.Y - Margin) * scaleY, (area.Width + (2 * Margin)) * scaleX, (area.Height + (2 * Margin)) * scaleY);
     }
+
+    [GeneratedRegex(@"^(?:[a-z][a-z0-9+.-]*://|about:)\S*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PageAddress();
 
     [GeneratedRegex(@"\b(user\s*name|username|user|login|log\s*in|e-?mail|account|account\s*name|utilizator)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LoginField();

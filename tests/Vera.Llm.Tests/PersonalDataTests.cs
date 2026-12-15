@@ -298,4 +298,38 @@ public sealed class PersonalDataTests
     [Fact]
     public void A_company_label_word_counts() =>
         PersonalData.Hide("Cod client: 88-1234", new HideWordCollection([], ["cod client"])).ShouldBe("Cod client: [hidden]");
+
+    // What an app says about a field isn't what is in it. Testers check these messages every day.
+    [Theory]
+    [InlineData("Email: invalid format")]
+    [InlineData("Address: required field")]
+    [InlineData("Address: this field is required")]
+    [InlineData("Token: expired, sign in again")]
+    [InlineData("Password: must have at least 8 characters")]
+    [InlineData("Your password is incorrect")]
+    [InlineData("Parola este greșită")]
+    [InlineData("Adresa: câmp obligatoriu")]
+    public void A_message_after_a_label_stays(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    [Theory]
+    [InlineData("Passphrase: correct horse battery staple", "Passphrase: [password]")]
+    [InlineData("Password: required123", "Password: [password]")]
+    [InlineData("Email: ana.popescu©example.com", "Email: [hidden]")]
+    [InlineData("Address: Str. Lalelelor 5 (required)", "Address: [hidden]")]
+    [InlineData("Address: Bucuresti", "Address: [hidden]")]
+    public void A_value_that_looks_like_a_message_or_has_spaces_is_still_private(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // The app's list gives a field's name and value apart.
+    [Theory]
+    [InlineData("CVV", "123")]
+    [InlineData("Delivery address", "Strada Lalelelor 5, Bucuresti")]
+    [InlineData("Salary", "5000")]
+    [InlineData("API key", "sk-abcdef")]
+    public void The_value_of_a_field_named_like_a_label_is_hidden(string name, string value)
+    {
+        var sent = PersonalData.HideInAppData($"<app>{{\"elements\":[{{\"name\":\"{name}\",\"value\":\"{value}\"}}]}}</app>", []);
+
+        sent.ShouldNotContain(value);
+        sent.ShouldContain(name);
+    }
 }

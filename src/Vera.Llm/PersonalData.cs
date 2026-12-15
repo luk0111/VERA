@@ -172,8 +172,8 @@ public static partial class PersonalData
         switch (node)
         {
             case JsonObject obj:
-                // What is typed in a field named like "Username" is the user's name, whatever its shape.
-                if (obj["name"] is JsonValue name && name.TryGetValue<string>(out var label) && (LoginField().IsMatch(label) || PasswordWords.Mentions(label))
+                // What is typed in a field named like "Username" is the user's name, whatever its shape. The same for "CVV" or "Delivery address".
+                if (obj["name"] is JsonValue name && name.TryGetValue<string>(out var label) && (LoginField().IsMatch(label) || PasswordWords.Mentions(label) || PrivateLabels.Alone(label, hideWords) is not null)
                     && obj["value"] is JsonValue value && value.TryGetValue<string>(out var typed) && typed.Length > 0)
                 {
                     obj["value"] = Hidden;
@@ -244,7 +244,7 @@ public static partial class PersonalData
     private static partial Regex CodeShape();
 
     // "Your new password is Summer2026!", "Parola: …".
-    [GeneratedRegex(@"(?<says>\b(?:pass\s?word|pass\s?code|parola|parol[ăa]|PIN)\b[^.:=\n]{0,20}?(?:\s(?:is|este|e)\s*:?|[:=])\s*)\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<says>\b(?:pass\s?word|pass\s?code|parola|parol[ăa]|PIN)\b[^.:=\n]{0,20}?(?:\s(?:is|este|e)\b\s*:?|[:=])\s*)(?!" + PrivateLabels.Message + @")\S+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StatedPassword();
 
     // "482 913" or "482-913". Used only when the same text has a code word.

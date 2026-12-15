@@ -15,10 +15,31 @@ internal static partial class PrivateLabels
     private const string Accounts = @"[i1l]ban|account\s+number|numar(?:ul)?\s+cont(?:ului)?|nr\.?\s*cont|cont\s+bancar";
     private const string Tracking = @"awb|tracking\s+number|numar(?:ul)?\s+de\s+urmarire";
     private const string Passwords = @"pass\s?words?|pass\s?codes?|pass\s?phrases?|passwd|pwd|parol(?:a|e|ei|ele|elor)|mot\s+de\s+passe|contrasena|passwort|kennwort";
-    private const string Texts = @"address|adresa|salary|salariu(?:l)?|token|secret|api\s*key|cheie\s+api|e-?mail";
+    private const string Texts = @"address|adresa|salary|salariu(?:l)?|token|secret|api\s*key|cheie\s+api";
 
     private const string Phones = @"phone|telefon|mobile?";
     private const string Dates = @"date\s+of\s+birth|data\s+nasterii";
+    private const string Emails = @"e-?mail(?:\s+address)?|adresa\s+(?:de\s+)?e-?mail";
+    private const string Salaries = @"salary|salariu(?:l)?";
+    private const string Secrets = @"token|secret|api\s*key|cheie\s+api";
+    private const string Users = @"user\s?name|(?:nume\s+(?:de\s+)?)?utilizator";
+
+    // Words around a label that stands on its own: "Current password", "Delivery address", "Parola noua".
+    private const string Before = "^(?:(?:enter|type|re-?enter|re-?type|repeat|confirm|your|the|current|new|old|delivery|billing|shipping|mailing|home|work|street|full|e-?mail"
+        + @"|account|login|user|access|mobile|introdu(?:ceti)?|confirma(?:ti|re)?|repeta(?:ti)?)\s+){0,3}(?:";
+    private const string After = @")(?:\s+(?:again|confirmation|nou[al]?|veche|curenta|actuala|ta|de\s+(?:livrare|facturare|domiciliu)))?(?:\s*\([^)]*\))?$";
+
+    /// <summary>What an app says about a field, not what is in it: "invalid format", "this field is required", "must have at least 8 characters".</summary>
+    internal const string Message = @"(?:(?:this|the|your|field|value|is|are|has|format|acest|camp(?:ul)?|valoarea|este|e)\s+){0,4}"
+        + "(?:invalid[ae]?|required|must|should|cannot|can't|can\\s+not|expired|incorrect|wrong|missing|optional[ae]?|at\\s+least|minimum|maximum|minim|maxim"
+        + @"|not\s+(?:valid|found|set|correct|match\w*|allowed)|too\s+\w+|do(?:es)?\s*n[o']t\s+\w+|please|obligatori[ue]|necesar[ae]?|gresit[ae]?|incorect[ae]?|expirat[ae]?"
+        + @"|lipseste|trebuie|prea\s+\w+|nu\s+(?:este|e|poate|se|corespunde|coincid))(?=$|[\s.,!;)])";
+
+    // Words of the app itself that stand where a value could: links and buttons beside a field, and the next field's label or a table's other headers.
+    private const string AppWords = @"^(?:(?:show|hide|edit|change|copy|reset|reveal|forgot|save|cancel|submit|clear|search|close|help|arata|ascunde|modifica|schimba|copiaza|(?:ai\s+|ati\s+)?uitat"
+        + @"|salveaza|anuleaza|trimite|cauta)(?:\s+[a-z ]+)?\??|log\s?in|sign\s?(?:in|up)|register|next|back|continue|ok|conectare|autentificare|inregistrare|inainte|inapoi|continua|ajutor"
+        + "|(?:first|last|full)?\\s*name|surname|city|town|country|county|state|region|zip(?:\\s*code)?|post(?:al)?\\s*code|status|date|type|role|company|quantity|price|total|order|amount"
+        + @"|actions?|options?|comments?|notes?|nume|prenume|oras|localitate|judet|tara|cod\s+postal|stare|data|tip|rol|firma|cantitate|pret|comanda|suma|actiuni|optiuni|observatii)\s*[:*]?$";
 
     // The value follows at once or after ":", "-", "#".
     private const string Then = @")\b(?:-?ului|-?ul)?\s*[:=#.–-]*\s*)";
@@ -33,28 +54,81 @@ internal static partial class PrivateLabels
 
     /// <summary>Rules for values that must be found before the shapes are: a CNP has as many digits as a card number.</summary>
     public static IEnumerable<(Regex Rule, string Label)> BeforeShapes =>
-        [(PasswordValue(), PersonalData.Password), (IdValue(), PersonalData.Id), (CodeValue(), PersonalData.Code), (TrackingValue(), PersonalData.Hidden)];
+        [(PassphraseValue(), PersonalData.Password), (PasswordValue(), PersonalData.Password), (IdValue(), PersonalData.Id), (CodeValue(), PersonalData.Code), (TrackingValue(), PersonalData.Hidden)];
 
     /// <summary>Rules for what the shapes left: the more exact label wins.</summary>
     public static IEnumerable<(Regex Rule, string Label)> AfterShapes(IReadOnlyCollection<string> hideWords) =>
     [
         (CardValue(), PersonalData.CardNumber), (AccountValue(), PersonalData.Iban), (PhoneValue(), PersonalData.Phone), (DateValue(), PersonalData.Hidden),
-        (TextValue(), PersonalData.Hidden), .. Own(hideWords).Select(l => (OwnValue(l), PersonalData.Hidden)),
+        (EmailValue(), PersonalData.Hidden), (TextValue(), PersonalData.Hidden), .. Own(hideWords).Select(l => (OwnValue(l), PersonalData.Hidden)),
     ];
 
-    /// <summary>When <paramref name="text"/> is only a label ("CNP:", "Address"), what its value is called and whether it must have a digit; null otherwise.</summary>
-    public static (string Label, bool NeedsDigit)? Alone(string text, IReadOnlyCollection<string> hideWords)
+    /// <summary>What the value of a label looks like, to tell it from the app's own words near the label.</summary>
+    public enum Shape
+    {
+        /// <summary>Has a digit: an ID, a card, a salary.</summary>
+        Number,
+
+        /// <summary>One word, or a few with a digit: a password, a username, a token.</summary>
+        Word,
+
+        /// <summary>Any words: a pass phrase.</summary>
+        Phrase,
+
+        /// <summary>An address text recognition misread; a well read one is found by its own shape.</summary>
+        Email,
+
+        /// <summary>Any words, also on several lines: a postal address, and the values of the company's own labels.</summary>
+        Text,
+    }
+
+    /// <summary>When <paramref name="text"/> is only a label ("CNP:", "Delivery address"), what its value is called and what it looks like; null otherwise.</summary>
+    public static (string Label, Shape Shape)? Alone(string text, IReadOnlyCollection<string> hideWords)
     {
         var plain = Plain(text).Trim().TrimEnd(':', '=', '*', '-', ' ');
-        return AnyId().IsMatch(plain) ? (PersonalData.Id, true)
-            : AnyCode().IsMatch(plain) ? (PersonalData.Code, true)
-            : AnyCard().IsMatch(plain) ? (PersonalData.CardNumber, true)
-            : AnyAccount().IsMatch(plain) ? (PersonalData.Iban, true)
-            : AnyOtherNumber().IsMatch(plain) ? (PersonalData.Hidden, true)
-            : AnyPassword().IsMatch(plain) ? (PersonalData.Password, false)
-            : AnyText().IsMatch(plain) || Own(hideWords).Any(l => string.Equals(l, plain, StringComparison.OrdinalIgnoreCase)) ? (PersonalData.Hidden, false)
+        return AnyId().IsMatch(plain) ? (PersonalData.Id, Shape.Number)
+            : AnyCode().IsMatch(plain) ? (PersonalData.Code, Shape.Number)
+            : AnyCard().IsMatch(plain) ? (PersonalData.CardNumber, Shape.Number)
+            : AnyAccount().IsMatch(plain) ? (PersonalData.Iban, Shape.Number)
+            : AnyOtherNumber().IsMatch(plain) ? (PersonalData.Hidden, Shape.Number)
+            : AnyPassphrase().IsMatch(plain) ? (PersonalData.Password, Shape.Phrase)
+            : AnyPassword().IsMatch(plain) && !Several().IsMatch(plain) ? (PersonalData.Password, Shape.Word)
+            : AnyWord().IsMatch(plain) ? (PersonalData.Hidden, Shape.Word)
+            : AnyEmail().IsMatch(plain) ? (PersonalData.Hidden, Shape.Email)
+            : AnyText().IsMatch(plain) || Own(hideWords).Any(l => string.Equals(l, plain, StringComparison.OrdinalIgnoreCase)) ? (PersonalData.Hidden, Shape.Text)
             : null;
     }
+
+    // Longer text under a label is a sentence, not its value, unless it has a number, as an address does.
+    private const int MaxValueLength = 40;
+
+    /// <summary>Whether <paramref name="text"/>, near a label, can be a value of this <paramref name="shape"/> rather than a message, a link, a button or another label.</summary>
+    public static bool CanBeValue(string text, Shape shape, bool sameRow)
+    {
+        var plain = Plain(text).Trim();
+        if (plain.Length == 0 || IsMessage(plain) || (shape is not Shape.Number && AppWord().IsMatch(plain)))
+        {
+            return false;
+        }
+
+        var (digit, words) = (plain.Any(char.IsDigit), plain.Count(c => c == ' ') + 1);
+        return (sameRow || digit || plain.Length <= MaxValueLength) && shape switch
+        {
+            Shape.Number => digit && (sameRow || plain.Length <= MaxValueLength),
+            Shape.Word => words == 1 || (digit && words <= 3),
+            Shape.Email => words <= 3 && MisreadEmail().IsMatch(plain),
+            _ => true,
+        };
+    }
+
+    /// <summary>Whether <paramref name="text"/> is certain enough to be a value that nothing else near its label has to be one: it isn't only letters.</summary>
+    public static bool IsSureValue(string text, Shape shape) => shape is not Shape.Word || text.Any(c => !char.IsLetter(c));
+
+    /// <summary>Whether <paramref name="text"/> starts as a value with a number does, not as a sentence: "5000 lei", "XV 123456", but not "Pay 50 lei".</summary>
+    public static bool StartsWithNumber(string text) => NumberFirst().IsMatch(text);
+
+    /// <summary>What an app says about a field, such as "This field is required".</summary>
+    public static bool IsMessage(string text) => MessageFirst().IsMatch(Plain(text));
 
     /// <summary>Without the marks on Romanian letters, and on those text recognition in another language reads for them. One letter for one, so places in the text stay.</summary>
     public static string Plain(string text) => string.Create(text.Length, text, static (plain, from) =>
@@ -83,8 +157,15 @@ internal static partial class PrivateLabels
     private static Regex OwnValue(string label) =>
         new($@"(?<says>(?<!\w){Regex.Escape(label)}(?!\w)(?:\s*[:=]\s*(?=\S)|\s+(?=\S*\d)))[^\n]+", Options);
 
-    [GeneratedRegex(@"(?<says>\b(?:" + Passwords + ThenColon + @"\S+", Options)]
+    [GeneratedRegex(@"(?<says>\b(?:" + Passwords + ThenColon + "(?!" + Message + @")\S+", Options)]
     private static partial Regex PasswordValue();
+
+    [GeneratedRegex(@"(?<says>\b(?:pass\s?phrases?" + ThenColon + @"(?!\s*" + Message + @")[^\n]+", Options)]
+    private static partial Regex PassphraseValue();
+
+    // Only what still looks like an address: the well read ones are found by their shape, and "Email: sent" isn't one.
+    [GeneratedRegex(@"(?<says>\b(?:" + Emails + ThenColon + @"(?=\S*(?:\w[@©®.]\w|[a-z]\d))\S+", Options)]
+    private static partial Regex EmailValue();
 
     [GeneratedRegex(@"(?<says>\b(?:" + Ids + Then + Number, Options)]
     private static partial Regex IdValue();
@@ -104,30 +185,55 @@ internal static partial class PrivateLabels
     [GeneratedRegex(@"(?<says>\b(?:" + Phones + ThenColon + @"\+?" + Number, Options)]
     private static partial Regex PhoneValue();
 
-    [GeneratedRegex(@"(?<says>\b(?:" + Dates + ThenColon + @"[^\n]+", Options)]
+    [GeneratedRegex(@"(?<says>\b(?:" + Dates + ThenColon + @"(?!\s*" + Message + @")[^\n]+", Options)]
     private static partial Regex DateValue();
 
-    [GeneratedRegex(@"(?<says>\b(?:" + Texts + ThenColon + @"[^\n]+", Options)]
+    [GeneratedRegex(@"(?<says>\b(?:" + Texts + ThenColon + @"(?!\s*" + Message + @")[^\n]+", Options)]
     private static partial Regex TextValue();
 
-    [GeneratedRegex("^(?:" + Ids + ")$", Options)]
+    [GeneratedRegex(Before + Ids + After, Options)]
     private static partial Regex AnyId();
 
-    [GeneratedRegex("^(?:" + Codes + ")$", Options)]
+    [GeneratedRegex(Before + Codes + After, Options)]
     private static partial Regex AnyCode();
 
-    [GeneratedRegex("^(?:" + Cards + ")$", Options)]
+    [GeneratedRegex(Before + Cards + After, Options)]
     private static partial Regex AnyCard();
 
-    [GeneratedRegex("^(?:" + Accounts + ")$", Options)]
+    [GeneratedRegex(Before + Accounts + After, Options)]
     private static partial Regex AnyAccount();
 
-    [GeneratedRegex("^(?:" + Tracking + "|" + Phones + "|" + Dates + ")$", Options)]
+    [GeneratedRegex(Before + Tracking + "|" + Phones + "|" + Dates + "|" + Salaries + After, Options)]
     private static partial Regex AnyOtherNumber();
 
-    [GeneratedRegex("^(?:" + Passwords + ")$", Options)]
+    [GeneratedRegex(Before + Passwords + After, Options)]
     private static partial Regex AnyPassword();
 
-    [GeneratedRegex("^(?:" + Texts + ")$", Options)]
+    [GeneratedRegex(Before + Texts + After, Options)]
     private static partial Regex AnyText();
+
+    [GeneratedRegex(Before + @"pass\s?phrase" + After, Options)]
+    private static partial Regex AnyPassphrase();
+
+    [GeneratedRegex(Before + Users + "|" + Secrets + After, Options)]
+    private static partial Regex AnyWord();
+
+    [GeneratedRegex(Before + Emails + After, Options)]
+    private static partial Regex AnyEmail();
+
+    // "Passwords" is a page or a menu, not a field.
+    [GeneratedRegex(@"\b(?:pass\s?(?:words|codes|phrases)|parole(?:le|lor)?)\b", Options)]
+    private static partial Regex Several();
+
+    [GeneratedRegex("^" + Message, Options)]
+    private static partial Regex MessageFirst();
+
+    [GeneratedRegex(AppWords, Options)]
+    private static partial Regex AppWord();
+
+    [GeneratedRegex(@"\w ?[@©®] ?\w|\w\.\w|^\S*[a-z]\d\S*$", Options)]
+    private static partial Regex MisreadEmail();
+
+    [GeneratedRegex(@"^\W*(?:[A-Z]{1,3}[ -]?)?\d", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberFirst();
 }
