@@ -15,6 +15,7 @@ using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Application;
@@ -72,6 +73,7 @@ public static class ApplicationServiceCollectionExtensions
         // Every model call sends the screenshot through these steps and saves what it sent (#104).
         services.AddSingleton(VisionSettings.ReadPipeline(config));
         services.AddSingleton(VisionSettings.ReadFrames(config, TimeProvider.System));
+        services.AddSingleton(VisionSettings.ReadFramesLocation(config));
         CheckFilesSection(config);
         services.AddVeraFiles(config);
         string[] apiKeyNames = [.. profiles.Select(p => p.ApiKeyName).Where(n => !string.IsNullOrWhiteSpace(n))];
@@ -87,6 +89,7 @@ public static class ApplicationServiceCollectionExtensions
 #if WINDOWS
         services.AddVeraInput(config);
         services.AddVeraDesktopAdapter();
+        services.AddVeraScreenAdapter();
         services.AddSingleton<IRunningAppSource, WindowsRunningApps>();
         services.AddSingleton<IFrontWindow, WindowsFrontWindow>();
 #else
@@ -101,28 +104,71 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
             sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>()));
-        services.AddSingleton<Func<string, VisionPreviewService>>(sp => name => new VisionPreviewService(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
+        var reuseThreshold = VisionSettings.ReadReuseThreshold(config);
+        services.AddSingleton<Func<string, InteractionMode, VisionPreviewService>>(sp => (name, mode) => new VisionPreviewService(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>()));
+            sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), mode));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
             sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords));
-        services.AddSingleton<Func<string, FindElementService>>(sp => name => new FindElementService(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords));
+        services.AddSingleton<Func<string, InteractionMode, FindElementService>>(sp => (name, mode) => new FindElementService(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
+            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode));
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
             trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
             hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords));
-        services.AddSingleton<Func<string, StepRunner>>(sp => name => new StepRunner(
-            sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
-            Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
-            trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
-            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords));
+        services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
+            Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
+            front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules,
+            textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
+            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode));
+        services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
+        {
+            var forget = ForgetReadings(sp);
+            string? lastProfile = null;
+            return (name, mode) =>
+            {
+                // Each chat starts with a new reader. Readings kept for unchanged windows came from the model that made them, so another model starts afresh.
+                if (lastProfile is not null && lastProfile != name)
+                {
+                    forget?.Invoke();
+                }
+
+                lastProfile = name;
+                return new ChatAppContextReader(
+                    ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
+                    sp.GetService<ITextReader>(), mode, forget);
+            };
+        });
         services.AddSingleton(new StepFileStore("steps"));
         return services;
+    }
+
+    // Drops the elements Pure Computer Vision keeps for unchanged windows; null where there is no screen adapter (macOS).
+    private static Action? ForgetReadings(IServiceProvider sp)
+    {
+#if WINDOWS
+        return sp.GetService<VisionReadingCache>() is { } cache ? cache.Forget : null;
+#else
+        return null;
+#endif
+    }
+
+    // The adapter chooser for one model profile: the screen adapter reads with that profile's detector. No screen adapter registered (macOS) means null.
+    // The detector sees the app's picture with the fields a secret was typed into painted over.
+    private static Func<AppTarget, IAppAdapter> ChooserFor(IServiceProvider sp, string profile, double reuseThreshold)
+    {
+        var screen = sp.GetService<Func<IElementDetector, double, IAppAdapter>>();
+        var thisSystem = sp.GetRequiredService<Func<IAppAdapter>>();
+        return target => AdapterChooser.Create(
+            thisSystem,
+            screen is null ? null : () => screen(
+                new SecretCoveringDetector(sp.GetRequiredKeyedService<IElementDetector>(profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
+                reuseThreshold))(target);
     }
 
     // The console app has no host, so the options are not checked at start. Check the Files section here to report a mistake in it as a configuration error.

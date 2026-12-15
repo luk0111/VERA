@@ -127,6 +127,23 @@ public sealed class PdfFileReaderTests : FileTestBase
     }
 
     [Fact]
+    public async Task The_total_counts_every_asked_page_when_the_pdf_is_cut()
+    {
+        var longLines = Enumerable.Range(1, 30).Select(i => $"Requirement number {i:00} must hold").ToArray();
+        var path = CreatePdf("long.pdf", PageOne, longLines, PageThree);
+        var all = await Read(NewReader(maxCharsPerRead: 100_000), path);
+
+        var afterPageOne = await Read(NewReader(maxCharsPerRead: 200), path);
+        var firstPageCut = await Read(NewReader(maxCharsPerRead: 200), path, "2-3");
+        var pagesTwoAndThree = await Read(NewReader(maxCharsPerRead: 100_000), path, "2-3");
+
+        afterPageOne.Truncated.ShouldBeTrue();
+        afterPageOne.TotalChars.ShouldBe(all.Text.Length);
+        firstPageCut.LastPageCut.ShouldBeTrue();
+        firstPageCut.TotalChars.ShouldBe(pagesTwoAndThree.Text.Length);
+    }
+
+    [Fact]
     public async Task The_pages_after_a_cut_can_be_read_next()
     {
         var path = CreatePdf("spec.pdf", PageOne, PageTwo, PageThree);

@@ -14,12 +14,17 @@ namespace Vera.Application;
 /// <param name="Text">The reply without the steps, as the tester sees it.</param>
 /// <param name="Steps">Empty when the reply proposes none, or when they can't be used.</param>
 /// <param name="Problem">Why the proposed steps can't be used; null when they can, or when there are none.</param>
-public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null)
+/// <param name="More">The list ends with <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105).</param>
+public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null, bool More = false)
 {
     /// <summary>More than this is a plan the tester can't check at a glance.</summary>
     public const int MaxSteps = 20;
 
+    /// <summary>The last line of a list after which the model needs to see the app again.</summary>
+    public const string LookAgain = "look again";
+
     private const string Open = "<steps>";
+    private const string FindOpen = "<find>";
 
     /// <summary>Reads a finished reply. One bad line drops them all: a test with a step missing would check something else.</summary>
     /// <param name="apiKeyNames">Saved secrets that are VERA's own keys. A step that would type one into the app is refused.</param>
@@ -47,11 +52,24 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         }
 
         var steps = new List<StepCommand>();
+        var more = false;
         foreach (var raw in blocks[0].Groups["lines"].Value.Split('\n'))
         {
             var line = ListMark().Replace(raw.Trim(), "");
             if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal))
             {
+                continue;
+            }
+
+            // Steps after it would be written without seeing the app, which is what look again is for.
+            if (more)
+            {
+                return new StepProposal(text, [], $"\"{LookAgain}\" must be the last line.");
+            }
+
+            if (string.Equals(line.TrimEnd('.'), LookAgain, StringComparison.OrdinalIgnoreCase))
+            {
+                more = true;
                 continue;
             }
 
@@ -66,7 +84,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             }
 
             // Text in the app could talk the model into this; the tester would see only the secret's name.
-            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Contains(n, StringComparer.OrdinalIgnoreCase)))
+            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
             {
                 return new StepProposal(text, [], "a step would type VERA's own API key into the app.");
             }
@@ -104,9 +122,14 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         {
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps),
+            _ => new StepProposal(text, steps, More: more),
         };
     }
+
+    /// <summary>The numbers, from 1, of the steps the tester should look at before they run (<see cref="DeservesALook"/>).</summary>
+    /// <param name="rules">The words and keys that count; <see cref="RiskRules.Default"/> when null.</param>
+    public IReadOnlyList<int> ToLookAt(RiskRules? rules = null) =>
+        Steps.Select((step, i) => (step, number: i + 1)).Where(s => DeservesALook(s.step, rules)).Select(s => s.number).ToList();
 
     /// <summary>Whether a step checks anything. Without one, "passed" only means that VERA could do the steps.</summary>
     public bool ChecksSomething => Steps.Any(s => s is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep);
@@ -115,16 +138,22 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public static string Visible(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        var start = reply.IndexOf(Open, StringComparison.OrdinalIgnoreCase);
+        return HideTag(HideTag(reply, Open, Block()), FindOpen, ChatFind.Block());
+    }
+
+    // Hides a whole block, an unfinished one, and the start of an opening tag that is still arriving.
+    private static string HideTag(string reply, string open, Regex pattern)
+    {
+        var start = reply.IndexOf(open, StringComparison.OrdinalIgnoreCase);
         if (start >= 0)
         {
-            var after = Block().Match(reply) is { Success: true } block ? reply[(block.Index + block.Length)..] : "";
-            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(Open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+            var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
+            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
         }
 
-        for (var length = Math.Min(Open.Length - 1, reply.Length); length > 0; length--)
+        for (var length = Math.Min(open.Length - 1, reply.Length); length > 0; length--)
         {
-            if (reply.EndsWith(Open[..length], StringComparison.OrdinalIgnoreCase))
+            if (reply.EndsWith(open[..length], StringComparison.OrdinalIgnoreCase))
             {
                 return reply[..^length].TrimEnd();
             }

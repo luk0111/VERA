@@ -19,12 +19,14 @@ public sealed record PreviewResult(string? FrameFolder, string? Problem);
 /// <param name="trail">Keeps typed secrets hidden, as in what the model is sent.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the preview is covered like its pictures (#31). Null covers nothing.</param>
 /// <param name="textReader">Reads the picture's text to find what to cover, as a model call does.</param>
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 public sealed class VisionPreviewService(
     Func<AppTarget, IAppAdapter> newAdapter, ImagePipeline pipeline, IFrameSink frames, int maxElements, IFrontWindow? front = null, SecretTrail? trail = null,
-    IReadOnlyCollection<string>? hideWords = null, ITextReader? textReader = null)
+    IReadOnlyCollection<string>? hideWords = null, ITextReader? textReader = null, InteractionMode mode = InteractionMode.UiTree)
 {
     internal const string SavingOff = "Saving frames is off (Vision:Frames:Save in appsettings).";
     internal const string NoElements = "VERA can't see any buttons or fields in this window. Is it minimized?";
+    internal const string NoElementsSeen = "The model found no buttons or fields in this window's picture. Try /preview again, or another model.";
 
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -37,7 +39,7 @@ public sealed class VisionPreviewService(
         ScreenState screen;
         try
         {
-            var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+            var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
             var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
@@ -52,7 +54,7 @@ public sealed class VisionPreviewService(
 
         if (screen.Elements.Count <= 1 || screen.ScreenshotPng.IsEmpty)
         {
-            return new PreviewResult(null, NoElements);
+            return new PreviewResult(null, mode == InteractionMode.Vision ? NoElementsSeen : NoElements);
         }
 
         // The same share and the same builder as a model call (ChatLlmClient), so the preview is what the model would get.
@@ -63,6 +65,7 @@ public sealed class VisionPreviewService(
         }
 
         screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
+
         ModelImageResult image;
         try
         {

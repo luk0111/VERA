@@ -1,0 +1,77 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Vision.Viewer.ViewModels"
+             xmlns:views="using:Vera.Vision.Viewer.Views"
+             x:Class="Vera.Vision.Viewer.Views.LabShellView"
+             x:DataType="vm:LabShellViewModel"
+             Foreground="{DynamicResource TextBrush}">
+  <UserControl.Styles>
+    <!-- The live square breathes slowly, so it is clear the Lab is watching -->
+    <Style Selector="Border.pulse">
+      <Style.Animations>
+        <Animation Duration="0:0:1.6" IterationCount="Infinite" PlaybackDirection="Alternate" Easing="SineEaseInOut">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.35" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- Top bar: darker than the rest -->
+    <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBrush}" Padding="16,9"
+            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Border Classes="label accent" Padding="7,3">
+            <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+          </Border>
+          <TextBlock Text="Vision Lab" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Border Classes="label" IsVisible="{Binding IsLive}" Margin="4,0,0,0"
+                  ToolTip.Tip="Watching the folder. New frames show up within a second.">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Border Classes="pulse" Width="6" Height="6" Background="{StaticResource OrangeBrush}" VerticalAlignment="Center" />
+              <TextBlock Text="LIVE" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <TextBlock Grid.Column="1" Classes="dim" Margin="24,0" VerticalAlignment="Center"
+                   Text="{Binding Browser.Folder}" TextTrimming="PathSegmentEllipsis" ToolTip.Tip="{Binding Browser.Folder}" />
+
+        <Button Grid.Column="2" Classes="bar" Margin="0,0,12,0" Click="OnOpenFolder" ToolTip.Tip="Open another folder (Ctrl+O)">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <PathIcon Data="{StaticResource IconFolder}" />
+            <TextBlock Text="Open folder" />
+          </StackPanel>
+        </Button>
+
+        <!-- Theme: follow the system, or always light or dark -->
+        <Border Grid.Column="3" Classes="segments" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal">
+            <RadioButton Name="SystemTheme" Classes="segment" GroupName="Theme" IsChecked="{Binding Theme.IsSystem}" ToolTip.Tip="Follow the system">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconSystem}" />
+                <TextBlock Text="System" />
+              </StackPanel>
+            </RadioButton>
+            <RadioButton Name="LightTheme" Classes="segment" GroupName="Theme" IsChecked="{Binding Theme.IsLight}" ToolTip.Tip="Always light">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconLight}" />
+                <TextBlock Text="Light" />
+              </StackPanel>
+            </RadioButton>
+            <RadioButton Name="DarkTheme" Classes="segment" GroupName="Theme" IsChecked="{Binding Theme.IsDark}" ToolTip.Tip="Always dark">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconDark}" />
+                <TextBlock Text="Dark" />
+              </StackPanel>
+            </RadioButton>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+
+    <views:FrameBrowserView DataContext="{Binding Browser}" />
+  </DockPanel>
+</UserControl>

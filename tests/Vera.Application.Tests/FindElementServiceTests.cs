@@ -91,6 +91,19 @@ public sealed class FindElementServiceTests : IDisposable
         await _adapter.DidNotReceive().ClickAsync(Arg.Any<ActionTarget>(), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Two_finds_in_the_same_second_keep_both_screenshots()
+    {
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var first = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+        var second = await NewService().FindAsync(1234, "App", "Log in button", Ct);
+
+        second.ImagePath.ShouldNotBe(first.ImagePath);
+        File.Exists(first.ImagePath).ShouldBeTrue();
+        File.Exists(second.ImagePath).ShouldBeTrue();
+    }
+
     // #58: VERA's window comes back right after the reading, before the model is asked, and again after an action.
     [Fact]
     public async Task VERAs_window_comes_back_after_reading_and_after_acting()
@@ -331,6 +344,18 @@ public sealed class FindElementServiceTests : IDisposable
         {
             Directory.Delete(_output, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Find_in_vision_mode_reads_with_a_vision_target()
+    {
+        AppTarget? seen = null;
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+        var service = new FindElementService(t => { seen = t; return _adapter; }, _llm, _output, mode: InteractionMode.Vision);
+
+        await service.FindAsync(1234, "App", "Log in button", Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
     }
 
     private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);

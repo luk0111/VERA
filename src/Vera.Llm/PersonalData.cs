@@ -12,6 +12,8 @@ namespace Vera.Llm;
 /// </summary>
 public static partial class PersonalData
 {
+    private static readonly System.Text.Json.JsonSerializerOptions JsonOptions = new() { Encoder = ModelJson.Encoder };
+
     public const string Email = "[email]";
     public const string Phone = "[phone]";
     public const string CardNumber = "[card number]";
@@ -139,7 +141,7 @@ public static partial class PersonalData
         }
 
         Walk(root, hideWords);
-        return root.ToJsonString();
+        return root.ToJsonString(JsonOptions);
     }
 
     private static void Walk(JsonNode node, IReadOnlyCollection<string> hideWords)
@@ -191,7 +193,7 @@ public static partial class PersonalData
 
     // OCR can add a space around the @ or a dot, and long text is cut with "…" in the middle of an address.
     [GeneratedRegex(@"[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9-]+(?:(?:\.| \.|\. (?=[a-z]))[A-Za-z0-9-]+)+|[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9.-]*(?:…|\.\.\.)")]
-    private static partial Regex EmailShape();
+    internal static partial Regex EmailShape();
 
     // A bank account number (#143): two capital letters, two check digits, then letters and digits, whole or in groups of four,
     // e.g. RO49 AAAA 1B31 0075 9384 0000. At least one more digit after the check digits, so "RC12 BETA TEST" isn't one.
@@ -204,7 +206,7 @@ public static partial class PersonalData
 
     // International numbers start with +; national ones with 0 and have 9 or 10 digits. Dates such as 2026-11-11 match neither.
     [GeneratedRegex(@"(?<![\w+])(?:\+\d{1,3}[ -]?\(?\d{1,4}\)?(?:[ -]?\d{2,4}){2,4}|0\d{2,3}[ -]?\d{3}[ -]?\d{3,4})(?!\d)")]
-    private static partial Regex PhoneShape();
+    internal static partial Regex PhoneShape();
 
     // Verification codes: 6 to 8 digits on their own.
     [GeneratedRegex(@"(?<![\w.,-])\d{6,8}(?![\w.,-])")]

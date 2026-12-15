@@ -1,5 +1,3 @@
-using System.Globalization;
-
 using Vera.Core;
 using Vera.Llm;
 using Vera.Reporting;
@@ -15,9 +13,10 @@ namespace Vera.Application;
 /// <param name="trail">Keeps the secrets a steps run typed out of every reading; a new, empty one when null.</param>
 /// <param name="textReader">Reads the text in the screenshot, so plain text can be found too (#60); null finds only elements.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved picture is covered like the model's (#31), so the tester sees what it saw. Null covers nothing.</param>
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 public sealed class FindElementService(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
-    IReadOnlyCollection<string>? hideWords = null)
+    IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -133,14 +132,13 @@ public sealed class FindElementService(
 
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
 
-    private static AppTarget Target(int processId, string windowTitle, nint window) =>
-        new(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+    private AppTarget Target(int processId, string windowTitle, nint window) =>
+        new(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
 
     private async Task<string> SaveAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
     {
-        var folder = Path.GetFullPath(outputDirectory);
-        Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, $"find-{DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}.png");
+        // Its own file, even for a second Find in the same second (#128).
+        var path = OutputNames.NewFindFile(outputDirectory, DateTime.Now);
         await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
         return path;
     }

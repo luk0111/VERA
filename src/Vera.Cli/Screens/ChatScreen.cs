@@ -46,16 +46,27 @@ internal static class ChatScreen
     // From here on the wait is longer than usual, so it says what may be going on and how to stop.
     private static readonly TimeSpan SlowAfter = TimeSpan.FromSeconds(10);
 
-    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store)
+    // One chat is open at a time; the panel is redrawn from several places, so the mode is kept here instead of passed along each.
+    private static InteractionMode _mode;
+
+    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store, InteractionMode mode)
     {
+        _mode = mode;
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
-        await ReadAppAsync(app, session, appReader);
+        var readError = await TryReadAppAsync(app, session, appReader);
 
         Ui.ShowHeader(settings);
         Ui.Title(Title);
         AnsiConsole.Write(SessionPanel(settings, app, session));
+
+        // Shown after the header is drawn again, which clears the screen.
+        if (readError is not null)
+        {
+            ShowError(settings, app, session, readError);
+        }
+
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps, [teal]{ReplayCommand}[/] plays a saved run again without the AI.[/]");
         AnsiConsole.MarkupLine(
@@ -68,6 +79,26 @@ internal static class ChatScreen
 
         // VERA acted in the app, so what the model was told about the window may be old.
         var acted = false;
+
+        // Find in the app and offer what was found as a step; true when VERA clicked or typed.
+        async Task<bool> FindAsync(string what)
+        {
+            var (step, didAct) = await FindInSteps.RunAsync(settings, app, find, what);
+            if (step is not null)
+            {
+                // Steps VERA proposed and the tester left alone aren't theirs: a found step starts a new list.
+                if (!draft.Steps.Own)
+                {
+                    draft.Steps = new StepChain();
+                }
+
+                draft.Steps.Steps.Add(step);
+                AnsiConsole.MarkupLine($"[grey]Step {draft.Steps.Steps.Count} >[/] {Markup.Escape(step.ToString())} [grey](type[/] [teal]{StepsCommand}[/] [grey]to see, run or save your steps)[/]");
+            }
+
+            return didAct;
+        }
+
         while (true)
         {
             var message = Ask();
@@ -110,14 +141,14 @@ internal static class ChatScreen
 
             if (Is(message, PreviewCommand))
             {
-                await PreviewAsync(app, preview);
+                await PreviewAsync(settings, app, session, preview);
                 AnsiConsole.WriteLine();
                 continue;
             }
 
             if (Is(message, RefreshCommand))
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader, again: true);
                 AnsiConsole.Write(SessionPanel(settings, app, session));
                 AnsiConsole.WriteLine();
                 continue;
@@ -125,7 +156,7 @@ internal static class ChatScreen
 
             if (Is(message, StepsCommand))
             {
-                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; });
+                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; }, mode);
 
                 // Finding there can click or type too.
                 acted = true;
@@ -142,28 +173,23 @@ internal static class ChatScreen
 
             if (FindInSteps.AskedInChat(message) is { } what)
             {
-                var (step, didAct) = await FindInSteps.RunAsync(settings, app, find, what);
-                acted |= didAct;
-                if (step is not null)
-                {
-                    // Steps VERA proposed and the tester left alone aren't theirs: a found step starts a new list.
-                    if (!draft.Steps.Own)
-                    {
-                        draft.Steps = new StepChain();
-                    }
-
-                    draft.Steps.Steps.Add(step);
-                    AnsiConsole.MarkupLine($"[grey]Step {draft.Steps.Steps.Count} >[/] {Markup.Escape(step.ToString())} [grey](type[/] [teal]{StepsCommand}[/] [grey]to see, run or save your steps)[/]");
-                }
-
+                acted |= await FindAsync(what);
                 AnsiConsole.WriteLine();
                 continue;
             }
 
-            if (FileCommand.IsFileCommand(message))
+            // A file path in plain words: attach it like /file, then send the whole message as the question.
+            // Asked first: the path may only be part of a test ("type C:\x\clients.csv in the box"), and an attached file goes to the model.
+            var spotted = FileCommand.IsFileCommand(message) ? null : ChatFilePath.Find(message, File.Exists);
+            if (spotted is not null && !AnsiConsole.Confirm($"Attach [teal]{Markup.Escape(spotted.Path)}[/] to the chat?", defaultValue: false))
+            {
+                spotted = null;
+            }
+
+            if (spotted is not null || FileCommand.IsFileCommand(message))
             {
                 // With a question, the file is attached and the question is sent as the next message.
-                var question = await AttachFileAsync(session, message);
+                var question = await AttachFileAsync(session, spotted, message);
                 if (question is null)
                 {
                     AnsiConsole.WriteLine();
@@ -185,54 +211,66 @@ internal static class ChatScreen
             // E.g. the tester switched to another browser tab: read the window again so the model answers about the new page.
             if (session.App is { } last && appReader.TitleChanged(last))
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader);
                 AnsiConsole.MarkupLine(
                     $"[grey]The window changed to[/] [teal]{Markup.Escape(session.App?.WindowTitle ?? "")}[/][grey], VERA read it again:[/] {WindowSummary(session.App)}");
             }
 
-            // The title is often the same after VERA clicked or typed.
-            else if (acted && session.App is not null)
+            // The title is often the same after VERA clicked or typed. A first read that failed (e.g. the model's quota) is tried again too.
+            else if (acted || session.App is null)
             {
-                await ReadAppAsync(app, session, appReader);
+                await ReadAppAsync(settings, app, session, appReader);
             }
 
             acted = false;
-            var reply = await StreamReplyAsync(settings, app, session, message);
-            AnsiConsole.WriteLine();
-            if (reply is null)
+            if (await AskForStepsAsync(settings, app, session, message, onFind: async what => acted |= await FindAsync(what)) is { } proposal)
             {
-                continue;
+                acted |= await OfferStepsAsync(settings, app, session, appReader, find, runner, store, draft, proposal);
             }
-
-            var proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
-            if (proposal.Problem is { } problem)
-            {
-                // JSON in the conversation makes the next JSON more likely.
-                if (StepProposal.IsActionJson(reply))
-                {
-                    session.ForgetLastReply();
-                }
-
-                // Once: without hearing why, the model writes the same steps again.
-                AnsiConsole.MarkupLine($"[grey]VERA's steps can't be used: {Markup.Escape(problem)} Asking VERA to correct them…[/]");
-                reply = await StreamReplyAsync(settings, app, session, ChatSession.StepsRefusedNote(problem));
-                AnsiConsole.WriteLine();
-                if (reply is null)
-                {
-                    continue;
-                }
-
-                proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
-            }
-
-            acted = await OfferStepsAsync(settings, app, session, find, runner, store, draft, proposal);
         }
+    }
+
+    // Sends a message and reads the steps in the reply; null when the reply was stopped or failed. `stopped` also stops it, e.g. Esc between batches.
+    private static async Task<StepProposal?> AskForStepsAsync(AppSettings settings, RunningApp app, ChatSession session, string message, Func<string, Task>? onFind = null,
+        CancellationToken stopped = default)
+    {
+        var reply = await StreamReplyAsync(settings, app, session, message, stopped);
+        AnsiConsole.WriteLine();
+        if (reply is null)
+        {
+            return null;
+        }
+
+        // The model asked to show where something is: do what a typed "find the X" does.
+        if (onFind is not null && ChatFind.FromReply(reply) is { } what)
+        {
+            await onFind(what);
+        }
+
+        var proposal = StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
+        if (proposal.Problem is not { } problem)
+        {
+            return proposal;
+        }
+
+        // JSON in the conversation makes the next JSON more likely.
+        if (StepProposal.IsActionJson(reply))
+        {
+            session.ForgetLastReply();
+        }
+
+        // Once: without hearing why, the model writes the same steps again.
+        AnsiConsole.MarkupLine($"[grey]VERA's steps can't be used: {Markup.Escape(problem)} Asking VERA to correct them…[/]");
+        reply = await StreamReplyAsync(settings, app, session, ChatSession.StepsRefusedNote(problem), stopped);
+        AnsiConsole.WriteLine();
+        return reply is null ? null : StepProposal.Read(reply, settings.ApiKeyNames, settings.Rules);
     }
 
     // Shows the steps the model proposed; only the tester can run them. True when VERA acted in the app.
     // The proposal becomes the steps /steps opens, unless the tester has steps of their own there.
     private static async Task<bool> OfferStepsAsync(
-        AppSettings settings, RunningApp app, ChatSession session, FindElementService find, StepRunner runner, StepFileStore store, Draft draft, StepProposal proposal)
+        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, StepFileStore store, Draft draft,
+        StepProposal proposal)
     {
         if (proposal.Problem is { } problem)
         {
@@ -254,16 +292,15 @@ internal static class ChatScreen
         }
 
         StepsScreen.ShowSteps(steps);
-        var look = steps.Select((step, i) => (step, number: i + 1)).Where(s => StepProposal.DeservesALook(s.step, settings.Rules)).Select(s => s.number).ToList();
-        if (look.Count > 0)
+        ShowLookWarning(proposal.ToLookAt(settings.Rules));
+        if (proposal.More)
         {
             AnsiConsole.MarkupLine(
-                $"[yellow]Look at step {string.Join(", ", look)} before you run: it may send, change or delete something, or type a saved secret. The AI wrote these steps.[/]");
+                "[grey]After these steps VERA reads the app again and writes the next ones. They run without asking you again, unless one may send, change or delete something or type a saved secret; risky clicks still ask, and Esc stops.[/]");
         }
-
-        if (!proposal.ChecksSomething)
+        else if (!proposal.ChecksSomething)
         {
-            AnsiConsole.MarkupLine("[yellow]No step checks a result, so \"Passed\" would only mean the steps could be done.[/] [grey]Choose Edit to add one, e.g. expect the results list.[/]");
+            WarnNoCheck();
         }
 
         var acted = false;
@@ -286,7 +323,22 @@ internal static class ChatScreen
             {
                 case Proposed.Run:
                     acted = true;
-                    if (await StepsScreen.RunAsync(settings, app, runner, steps, proposed: true) is { } result)
+                    if (proposal.More)
+                    {
+                        // From here on the steps of every batch are the steps: run again, edit and save use them all.
+                        proposal = await RunInBatchesAsync(settings, app, session, appReader, runner, proposal);
+                        if (proposal.Steps.Count > steps.Count)
+                        {
+                            steps = proposal.Steps;
+                            var replaced = draft.Steps == chain;
+                            chain = StepChain.Proposed(steps);
+                            if (replaced || !draft.Steps.Unsaved)
+                            {
+                                draft.Steps = chain;
+                            }
+                        }
+                    }
+                    else if (await StepsScreen.RunAsync(settings, app, runner, steps, proposed: true) is { } result)
                     {
                         session.AddRun(steps, result);
                         if (result.Verdict == Verdict.Failed)
@@ -303,7 +355,7 @@ internal static class ChatScreen
                         break;
                     }
 
-                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun);
+                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun, _mode);
                     ShowSessionAgain(settings, app, session);
 
                     // Finding there can click or type too, not only a run.
@@ -323,6 +375,133 @@ internal static class ChatScreen
         }
     }
 
+    // Runs steps that end with "look again" (#105): after each batch VERA reads the app and asks the model for the next one, until a batch without it,
+    // a step not done, or ChatSession.MaxBatches. The tester approved once, so the batches run without asking; the app stays in front between them,
+    // so a menu a batch opened stays open. A later batch with a step worth a look waits for the tester first. Esc stops the whole task.
+    // Returns every batch's steps as one proposal; More is still set when the last one wanted another look.
+    private static async Task<StepProposal> RunInBatchesAsync(
+        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, StepRunner runner, StepProposal first)
+    {
+        var all = new List<StepCommand>();
+        var folders = new List<string>();
+        var done = 0;
+        var verdict = Verdict.Inconclusive;
+        var stoppedByTester = false;
+        var batch = first;
+        var more = first.More;
+
+        // The tester just chose Run, so VERA's window is in front: risky questions are asked there, and it comes back at the end.
+        var vera = runner.FrontNow();
+
+        // One watcher for the whole task: between batches the app is in front while VERA reads it and the model writes, and Esc must stop that too.
+        using var stop = new CancellationTokenSource();
+        var stopKey = await StepsScreen.StartStopKeyAsync(stop);
+        try
+        {
+            for (var round = 1; ; round++)
+            {
+                // It couldn't start, e.g. the app was closed: the error is shown, and the task didn't pass.
+                if (await StepsScreen.RunAsync(settings, app, runner, batch.Steps, proposed: true, askIn: vera, inBatches: true, stopped: stop.Token) is not { } result)
+                {
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                all.AddRange(batch.Steps);
+                more = batch.More;
+                session.AddRun(batch.Steps, result);
+                folders.Add(result.Folder);
+                done += result.Steps.Count(s => s.Outcome == StepOutcome.Done);
+                verdict = result.Verdict;
+                stoppedByTester = result.StoppedByTester;
+                if (result.Verdict != Verdict.Passed || !batch.More)
+                {
+                    break;
+                }
+
+                if (round == ChatSession.MaxBatches)
+                {
+                    AnsiConsole.MarkupLine($"[yellow]VERA stopped after {ChatSession.MaxBatches} rounds of steps.[/]");
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                // A read that failed, e.g. the model's quota ran out, was shown; the next steps would be written for an old picture.
+                if (!await ReadAppAsync(settings, app, session, appReader, ct: stop.Token) && !stop.IsCancellationRequested)
+                {
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                var next = stop.IsCancellationRequested ? null : await AskForStepsAsync(settings, app, session, ChatSession.NextBatchRequest, stopped: stop.Token);
+                if (stop.IsCancellationRequested)
+                {
+                    AnsiConsole.MarkupLine("[yellow]Stopped by you.[/]");
+                    (verdict, stoppedByTester) = (Verdict.Inconclusive, true);
+                    break;
+                }
+
+                if (next is null || next.Problem is not null || next.Steps.Count == 0)
+                {
+                    AnsiConsole.MarkupLine(next?.Problem is { } problem
+                        ? $"[yellow]VERA's next steps can't be used: {Markup.Escape(problem)}[/]"
+                        : "[yellow]VERA wrote no next steps.[/]");
+                    verdict = Verdict.Inconclusive;
+                    break;
+                }
+
+                AnsiConsole.MarkupLine("[grey]VERA looked at the app again. Next steps:[/]");
+                StepsScreen.ShowSteps(next.Steps);
+
+                // The tester's Run didn't cover steps that may send, change or type a secret: they see them first, in VERA's window. That may close a menu.
+                if (next.ToLookAt(settings.Rules) is { Count: > 0 } look)
+                {
+                    await runner.BringBackAsync(vera);
+                    ShowLookWarning(look);
+                    if (!AnsiConsole.Confirm("Run these steps?", defaultValue: false) || stop.IsCancellationRequested)
+                    {
+                        (verdict, stoppedByTester) = (Verdict.Inconclusive, true);
+                        break;
+                    }
+                }
+
+                AnsiConsole.WriteLine();
+                batch = next;
+            }
+        }
+        finally
+        {
+            stopKey?.Dispose();
+            await runner.BringBackAsync(vera);
+        }
+
+        if (folders.Count == 0)
+        {
+            return first;
+        }
+
+        StepsScreen.ShowVerdict(verdict, stoppedByTester, done, all.Count, folders);
+        var steps = first with { Steps = all, More = more };
+        if (!steps.More && !steps.ChecksSomething)
+        {
+            WarnNoCheck();
+        }
+
+        return steps;
+    }
+
+    private static void ShowLookWarning(IReadOnlyList<int> look)
+    {
+        if (look.Count > 0)
+        {
+            AnsiConsole.MarkupLine(
+                $"[yellow]Look at step {string.Join(", ", look)} before you run: it may send, change or delete something, or type a saved secret. The AI wrote these steps.[/]");
+        }
+    }
+
+    private static void WarnNoCheck() =>
+        AnsiConsole.MarkupLine("[yellow]No step checks a result, so \"Passed\" would only mean the steps could be done.[/] [grey]Choose Edit to add one, e.g. expect the results list.[/]");
+
     private static void ShowSessionAgain(AppSettings settings, RunningApp app, ChatSession session)
     {
         Ui.ShowHeader(settings);
@@ -339,9 +518,10 @@ internal static class ChatScreen
     }
 
     // Returns the question to send next, or null when there is nothing to send: the tester gave no question, or the file was not attached.
-    private static async Task<string?> AttachFileAsync(ChatSession session, string message)
+    private static async Task<string?> AttachFileAsync(ChatSession session, FileCommand? spotted, string message)
     {
-        if (!FileCommand.TryParse(message, out var command, out var problem))
+        var command = spotted;
+        if (command is null && !FileCommand.TryParse(message, out command, out var problem))
         {
             AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(problem)}[/] [grey]Use: {Markup.Escape(FileCommand.Usage)}[/]");
             return null;
@@ -353,6 +533,12 @@ internal static class ChatScreen
                 .StartAsync("Reading file…", _ => session.AttachFileAsync(command.Path, command.Pages, CancellationToken.None));
             AnsiConsole.MarkupLine($"[grey]{Markup.Escape(AttachedFileSummary.Describe(file))}[/]");
             return command.Question;
+        }
+        catch (FileAccessException e) when (spotted is not null)
+        {
+            // The path was only spotted in the question, e.g. "test that C:\Apps\foo.exe opens": the question still goes to the model.
+            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(e.Message)}[/] [grey]Sending your message without the file.[/]");
+            return message;
         }
         catch (FileAccessException e)
         {
@@ -366,13 +552,13 @@ internal static class ChatScreen
         }
     }
 
-    // The whole reply when it finished; null when it was stopped or failed.
-    private static async Task<string?> StreamReplyAsync(AppSettings settings, RunningApp app, ChatSession session, string message)
+    // The whole reply when it finished; null when it was stopped or failed. `stopped` stops it too, like Ctrl+C.
+    private static async Task<string?> StreamReplyAsync(AppSettings settings, RunningApp app, ChatSession session, string message, CancellationToken stopped = default)
     {
         var reply = new StringBuilder();
 
         // Ctrl+C stops only this reply. The handler is removed when the reply ends, so at the prompt Ctrl+C works as before.
-        using var stop = new CancellationTokenSource();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopped);
         ConsoleCancelEventHandler onCancel = (_, e) =>
         {
             e.Cancel = true;
@@ -588,6 +774,7 @@ internal static class ChatScreen
         var grid = new Grid()
             .AddColumn(new GridColumn().NoWrap())
             .AddColumn()
+            .AddRow("[grey]Mode[/]", _mode == InteractionMode.Vision ? "[teal]Pure CV[/]" : "[teal]Classic[/]")
             .AddRow("[grey]Process[/]", $"[teal]{Markup.Escape(current.ToString())}[/]")
             .AddRow("[grey]Model[/]", $"[teal]{Markup.Escape(session.ModelName)}[/]")
             .AddRow("[grey]Connected to[/]", connectedTo)
@@ -611,20 +798,63 @@ internal static class ChatScreen
 
     // Reads the app's window and tells the model about it. A window that can't be read is shown in the Session panel, not as an error.
     // Saves what the model would get, without asking it (#104). The tester looks at it in Vera.Vision.Lab.
-    private static async Task PreviewAsync(RunningApp app, VisionPreviewService preview)
+    private static async Task PreviewAsync(AppSettings settings, RunningApp app, ChatSession session, VisionPreviewService preview)
     {
-        var result = await AnsiConsole.Status()
-            .StartAsync("Reading the app's window…", _ => preview.PreviewAsync(app.Id, app.WindowTitle, app.Window, CancellationToken.None));
+        PreviewResult result;
+        try
+        {
+            result = await AnsiConsole.Status()
+                .StartAsync("Reading the app's window…", _ => preview.PreviewAsync(app.Id, app.WindowTitle, app.Window, CancellationToken.None));
+        }
+#pragma warning disable CA1031 // In Pure Computer Vision the read asks the model, which can fail in many ways; the chat must stay open.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            ShowError(settings, app, session, e);
+            return;
+        }
+
         AnsiConsole.MarkupLine(result.FrameFolder is { } folder
             ? $"[grey]Preview saved:[/] {Markup.Escape(folder)} [grey]Open it in Vera.Vision.Lab ([teal]dotnet run --project tools/Vera.Vision.Lab[/]).[/]"
             : $"[yellow]{Markup.Escape(result.Problem ?? "Nothing was saved.")}[/]");
     }
 
-    private static async Task ReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader)
+    // True when the window was read. Otherwise the error is shown and the model keeps what it was told before.
+    // `again` never reuses an earlier reading of the window (/refresh after a poor detection).
+    private static async Task<bool> ReadAppAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
     {
-        var context = await AnsiConsole.Status()
-            .StartAsync("Reading the app's window…", _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, CancellationToken.None, app.Window));
-        session.SetApp(context);
+        if (await TryReadAppAsync(app, session, appReader, again, ct) is not { } error)
+        {
+            return !ct.IsCancellationRequested;
+        }
+
+        ShowError(settings, app, session, error);
+        return false;
+    }
+
+    // Null when the window was read or `ct` stopped it; otherwise why not, e.g. the model's quota ran out or there is no internet (Pure Computer Vision asks the model).
+    private static async Task<Exception?> TryReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
+    {
+        try
+        {
+            var context = await AnsiConsole.Status()
+                .StartAsync("Reading the app's window…", _ => again
+                    ? appReader.ReadAgainAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window)
+                    : appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window));
+            session.SetApp(context);
+            return null;
+        }
+        // Whatever fails while Esc stops the read is part of stopping, not an error to show.
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            return null;
+        }
+#pragma warning disable CA1031 // In Pure Computer Vision the read asks the model, which can fail in many ways; the chat must stay open.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return e;
+        }
     }
 
     // e.g. "23 elements seen", or why the window couldn't be read.

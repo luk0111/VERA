@@ -91,6 +91,16 @@ public sealed class VisionPreviewServiceTests
     }
 
     [Fact]
+    public async Task In_vision_mode_no_elements_says_the_model_found_none()
+    {
+        ScreenShows(Window);
+
+        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.Problem.ShouldBe(VisionPreviewService.NoElementsSeen);
+    }
+
+    [Fact]
     public async Task Saving_off_says_so()
     {
         ScreenShows(Window, Password, Save);
@@ -142,6 +152,17 @@ public sealed class VisionPreviewServiceTests
         var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
         using var original = SKBitmap.Decode(draft.Stages[0].Png);
         original.GetPixel(100, 110).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task A_preview_in_vision_mode_reads_with_a_vision_target()
+    {
+        ScreenShows(Window, Save);
+        AppTarget? seen = null;
+
+        await new VisionPreviewService(t => { seen = t; return _adapter; }, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
     }
 
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);

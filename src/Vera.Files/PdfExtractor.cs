@@ -62,8 +62,14 @@ internal static partial class PdfExtractor
             }
 
             var block = $"--- Page {number.ToString(CultureInfo.InvariantCulture)} ---" + (body.Length > 0 ? "\n" + body : "");
-            var separator = text.Length == 0 ? "" : "\n\n";
+            var separator = total == 0 ? "" : "\n\n";
             total += separator.Length + block.Length;
+
+            // After the cut the remaining pages are only counted, so the total is the whole of the asked pages.
+            if (truncated)
+            {
+                continue;
+            }
 
             if (text.Length + separator.Length + block.Length > maxChars)
             {
@@ -75,7 +81,7 @@ internal static partial class PdfExtractor
                     pageCut = true;
                 }
 
-                break;
+                continue;
             }
 
             text.Append(separator).Append(block);

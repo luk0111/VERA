@@ -21,19 +21,23 @@ namespace Vera.Application;
 /// <param name="front">Brings the window that was in front when the run started, VERA's own, back to ask about a risky step and when the run ends (#58). Null leaves the app in front.</param>
 /// <param name="apiKeyNames">The secrets that hold VERA's own model API keys. A <c>type</c> step that names one is not done: they never go into the app.</param>
 /// <param name="trail">Where the secrets typed so far are kept out of every reading, shared with Find and the chat; this runner's own when null.</param>
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="rules">What asks first, and what VERA never does in steps it proposed; <see cref="RiskRules.Default"/> when null.</param>
 /// <param name="textReader">Reads the text in each screenshot, so checks can find plain text (#60); null reads only the elements.</param>
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved screenshots are covered like the model's (#31). Null covers nothing.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
-    ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null)
+    ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree)
 {
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
 
     /// <summary>How long a step waits for the app before it gives up.</summary>
     public static readonly TimeSpan DefaultWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long a step waits in Pure Computer Vision mode: each reading asks the model, so it is slow.</summary>
+    public static readonly TimeSpan VisionWait = TimeSpan.FromSeconds(30);
 
     /// <summary>How often <see cref="ScrollUntilStep"/> scrolls before it gives up. Each time can cost one question to the model.</summary>
     internal const int MaxScrolls = 10;
@@ -43,12 +47,22 @@ public sealed class StepRunner(
 
     private readonly TimeSpan _wait = wait ?? DefaultWait;
 
+    /// <summary>The window in front now, e.g. VERA's before the first of several batches; null when it can't be known.</summary>
+    public FrontWindow? FrontNow() => front?.Current();
+
+    /// <summary>Brings <paramref name="window"/> to the front, e.g. VERA's after the last batch; does nothing for null.</summary>
+    public Task BringBackAsync(FrontWindow? window) => FocusReturn.BringBackAsync(front, window);
+
     /// <param name="approveRisky">Asked before a click or drop on an element with a risky name, or a risky key (<see cref="RiskRules"/>); gets what VERA is about to do, e.g. <c>click button "Delete"</c>. False stops the run. Null acts without asking.</param>
     /// <param name="progress">Told about each step as soon as it's finished.</param>
     /// <param name="activity">Told what VERA is doing in the running step, each time that changes.</param>
     /// <param name="window">The picked window (<see cref="RunningAppInfo.Window"/>); 0 finds it by <paramref name="windowTitle"/>.</param>
     /// <param name="ct">The tester's stop: cancelling it ends the run at once with <see cref="StepRunResult.StoppedByTester"/>, not an exception.</param>
     /// <param name="proposedByVera">The AI proposed the steps and the tester didn't change them: a click or drop on an element named in <see cref="RiskRules.NeverDo"/> isn't done, even when approved (#38).</param>
+    /// <param name="askIn">VERA's window, to ask about risky steps in and to come back to at the end; null takes the window in front when the run starts.
+    /// A batch after the first starts with the app in front, so the chat notes VERA's window once with <see cref="FrontNow"/> (#105).</param>
+    /// <param name="leaveAppInFrontIfDone">More steps follow once the model has seen the app again (#105): when every step was done, the app stays in front,
+    /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -66,21 +80,35 @@ public sealed class StepRunner(
         nint window = 0,
         bool proposedByVera = false,
         string? appName = null,
-        ReplaySource? replay = null)
+        ReplaySource? replay = null,
+        FrontWindow? askIn = null,
+        bool leaveAppInFrontIfDone = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
 
         // A replay goes by its record alone, and nothing it does is learned (#37).
         var memory = replay is null && memoryDirectory is not null && appName is not null ? new Memories(memoryDirectory, appName) : null;
-        var folder = NewFolder();
-        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
         var stoppedByTester = false;
 
-        // The tester just started the run, so VERA's window is in front.
-        var asksIn = front?.Current();
+        // Its own folder, even for a second run in the same second, so no run overwrites another's screenshots (#128).
+        string folder;
+        try
+        {
+            folder = OutputNames.NewRunFolder(outputDirectory, DateTime.Now);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Every step would fail to save its screenshot: the run ends before its first step.
+            folder = Path.GetFullPath(outputDirectory);
+            stoppedBy = e;
+        }
+
+        // Unless told otherwise, the tester just started the run, so VERA's window is in front.
+        var asksIn = askIn ?? front?.Current();
         Run? opener = null;
 
         var adapter = newAdapter(target);
@@ -97,7 +125,7 @@ public sealed class StepRunner(
                 stoppedByTester = true;
             }
 
-            for (var i = 0; i < steps.Count && !stoppedByTester; i++)
+            for (var i = 0; i < steps.Count && !stoppedByTester && stoppedBy is null; i++)
             {
                 StepResult result;
                 try
@@ -143,7 +171,11 @@ public sealed class StepRunner(
         }
 
         // Back to VERA's window, so the tester can read the result and type again without clicking it (#58).
-        await FocusReturn.BringBackAsync(front, asksIn).ConfigureAwait(false);
+        var wentThrough = stoppedBy is null && !stoppedByTester && results.Count == steps.Count && results.All(r => r.Outcome == StepOutcome.Done);
+        if (!(leaveAppInFrontIfDone && wentThrough))
+        {
+            await FocusReturn.BringBackAsync(front, asksIn).ConfigureAwait(false);
+        }
 
         var verdict = stoppedBy is not null || stoppedByTester ? Verdict.Inconclusive : results.LastOrDefault()?.Outcome switch
         {
@@ -162,18 +194,6 @@ public sealed class StepRunner(
     }
 
     // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
-    private string NewFolder()
-    {
-        var name = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var folder = Path.GetFullPath(Path.Combine(outputDirectory, name));
-        for (var n = 2; Directory.Exists(folder); n++)
-        {
-            folder = Path.GetFullPath(Path.Combine(outputDirectory, $"{name}-{n}"));
-        }
-
-        Directory.CreateDirectory(folder);
-        return folder;
-    }
 
     // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
     private static void Learn(Memories memories, IReadOnlyList<StepResult> results)
@@ -312,7 +332,7 @@ public sealed class StepRunner(
                     }
 
                     var names = SecretPlaceholder.FindNames(type.Text);
-                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Contains(n, StringComparer.OrdinalIgnoreCase)) is { } apiKey)
+                    if (names.FirstOrDefault(n => runner.ApiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))) is { } apiKey)
                     {
                         throw new StepNotDoneException($"\"{apiKey}\" is VERA's model API key, not a test secret. Save the app's own secret in Settings under another name.");
                     }
@@ -321,7 +341,7 @@ public sealed class StepRunner(
                     var text = await SecretPlaceholder.ResolveAsync(type.Text, used, ct).ConfigureAwait(false);
                     if (names.Count > 0)
                     {
-                        runner.Trail.Typed(ProcessId, field, used.Values);
+                        runner.Trail.Typed(ProcessId, field, used.Values, _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null);
                     }
                     else
                     {
@@ -381,7 +401,7 @@ public sealed class StepRunner(
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
                         dragged = StillThere(dragged);
-                        drop = StillThere(drop);
+                        drop = StillThere(drop, mustBeEnabled: false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -539,10 +559,11 @@ public sealed class StepRunner(
             return StillThere(element);
         }
 
-        private UiElement StillThere(UiElement element)
+        // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
+        private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
         {
             _element = ElementFinder.Same(_screen!.Elements, element);
-            return _element is { IsEnabled: true }
+            return _element is not null && (_element.IsEnabled || !mustBeEnabled)
                 ? _element
                 : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
         }
@@ -835,7 +856,6 @@ public sealed class StepRunner(
             var png = _element is not null && _screen.Elements.Count > 0
                 ? ElementHighlight.DrawBox(shown, _screen.Elements[0].Bounds, _element.Bounds)
                 : shown.ToArray();
-            Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, $"{number:00}.png");
             await File.WriteAllBytesAsync(path, png, ct).ConfigureAwait(false);
             return path;

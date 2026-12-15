@@ -75,7 +75,7 @@ internal static class StepsScreen
     /// <param name="ran">Told about every run, with the steps that ran.</param>
     /// <returns>The steps the chat keeps: those worked on here, or <paramref name="opened"/> when the tester left without saving.</returns>
     public static async Task<StepChain> ShowAsync(
-        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran)
+        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran, InteractionMode mode)
     {
         StepChain? chain = null;
         if (opened.Steps.Count > 0)
@@ -87,7 +87,7 @@ internal static class StepsScreen
 
         while (true)
         {
-            chain ??= await ChooseAsync(settings, app, find, store);
+            chain ??= await ChooseAsync(settings, app, find, store, mode);
             if (chain is null)
             {
                 return opened;
@@ -188,13 +188,14 @@ internal static class StepsScreen
     }
 
     // Write new steps, record them or load saved ones, without running them yet; null to go back to the chat.
-    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store)
+    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store, InteractionMode mode)
     {
         while (true)
         {
             var saved = store.List();
             List<Start> choices = [Start.Write];
-            if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+            // Recording reads buttons and fields, which Pure CV does not use.
+            if (mode == InteractionMode.UiTree && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
             {
                 choices.Add(Start.Record);
             }
@@ -739,9 +740,15 @@ internal static class StepsScreen
 
     /// <returns>How it went; null when the run couldn't start.</returns>
     /// <param name="proposed">The AI proposed the steps and the tester didn't change them: VERA won't do what <see cref="RiskRules.NeverDo"/> lists.</param>
+    /// <param name="askIn">VERA's window, when the run is one batch of several (#105); null when the run starts from VERA's window.</param>
+    /// <param name="inBatches">One batch of several (#105): when every step was done the app stays in front, so an open menu stays open,
+    /// and no verdict is shown. The caller brings VERA's window back and shows one verdict for all the batches.</param>
     /// <param name="replay">A saved run to play again without the AI; null for a run with it.</param>
+    /// <param name="stopped">The tester's stop for a whole task in batches, whose Esc watcher is the caller's (<see cref="StartStopKeyAsync"/>);
+    /// when it can't be cancelled, this run watches Esc itself.</param>
     public static async Task<StepRunResult?> RunAsync(
-        AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, ReplaySource? replay = null)
+        AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, FrontWindow? askIn = null, bool inBatches = false,
+        ReplaySource? replay = null, CancellationToken stopped = default)
     {
         AnsiConsole.MarkupLine($"[grey]{(replay is null ? "Running" : "Replaying")} {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
         if (settings.IsLocalModel && replay is null)
@@ -750,8 +757,8 @@ internal static class StepsScreen
         }
 
         // Esc stops the run wherever it's pressed (#47); without it the run still goes ahead.
-        using var stop = new CancellationTokenSource();
-        var stopKey = await StartStopKeyAsync(stop);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(stopped);
+        var stopKey = stopped.CanBeCanceled ? null : await StartStopKeyAsync(stop);
         AnsiConsole.WriteLine();
 
         // The running step and what VERA is doing in it (#59); cleared before anything else is written.
@@ -772,7 +779,8 @@ internal static class StepsScreen
         StepRunResult result;
         try
         {
-            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed, appName: app.Name, replay: replay);
+            result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed,
+                askIn: askIn, leaveAppInFrontIfDone: inBatches, appName: app.Name, replay: replay);
         }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is shown on screen; the screen itself must stay open.
         catch (Exception e)
@@ -801,22 +809,31 @@ internal static class StepsScreen
         }
 
         AnsiConsole.WriteLine();
-        var done = result.Steps.Count(s => s.Outcome == StepOutcome.Done);
-        var verdict = result.Verdict switch
+        if (!inBatches)
         {
-            Verdict.Passed => "[green bold]Passed[/]",
-            Verdict.Failed => "[red bold]Failed[/]",
-            _ when result.StoppedByTester => "[yellow bold]Inconclusive (stopped by you)[/]",
-            _ => "[yellow bold]Inconclusive[/]",
-        };
-        AnsiConsole.MarkupLine($"{verdict}: {done} of {steps.Count} steps done.");
-        AnsiConsole.MarkupLine($"[grey]Screenshots: {Markup.Escape(result.Folder)}[/]");
-        AnsiConsole.WriteLine();
+            ShowVerdict(result.Verdict, result.StoppedByTester, result.Steps.Count(s => s.Outcome == StepOutcome.Done), steps.Count, [result.Folder]);
+        }
+
         return result;
     }
 
+    /// <summary>The verdict, how many steps were done, and where the screenshots are: one folder per run, so several for a task run in batches (#105).</summary>
+    public static void ShowVerdict(Verdict verdict, bool stoppedByTester, int done, int total, IReadOnlyList<string> folders)
+    {
+        var shown = verdict switch
+        {
+            Verdict.Passed => "[green bold]Passed[/]",
+            Verdict.Failed => "[red bold]Failed[/]",
+            _ when stoppedByTester => "[yellow bold]Inconclusive (stopped by you)[/]",
+            _ => "[yellow bold]Inconclusive[/]",
+        };
+        AnsiConsole.MarkupLine($"{shown}: {done} of {total} steps done.");
+        AnsiConsole.MarkupLine($"[grey]Screenshots: {Markup.Escape(string.Join(", ", folders))}[/]");
+        AnsiConsole.WriteLine();
+    }
+
     // Watches for Esc and says so; null, with a warning, when the system won't let VERA watch the keyboard.
-    private static async Task<IDisposable?> StartStopKeyAsync(CancellationTokenSource stop)
+    internal static async Task<IDisposable?> StartStopKeyAsync(CancellationTokenSource stop)
     {
         try
         {

@@ -8,6 +8,20 @@ namespace Vera.Application.Tests;
 public sealed class VisionSettingsTests
 {
     [Fact]
+    public void The_reuse_threshold_defaults_and_can_be_set()
+    {
+        VisionSettings.ReadReuseThreshold(Config([])).ShouldBe(ScreenSimilarity.DefaultThreshold);
+        VisionSettings.ReadReuseThreshold(Config(new() { ["Vision:Detection:ReuseThreshold"] = "4.5" })).ShouldBe(4.5);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("256")]
+    [InlineData("lots")]
+    public void A_reuse_threshold_outside_0_to_255_is_refused(string value) =>
+        Should.Throw<VeraConfigurationException>(() => VisionSettings.ReadReuseThreshold(Config(new() { ["Vision:Detection:ReuseThreshold"] = value })));
+
+    [Fact]
     public void No_vision_section_gives_the_default_chain() =>
         VisionSettings.ReadPipeline(Config([])).ShouldBeSameAs(ImagePipeline.Default);
 

@@ -51,6 +51,46 @@ public sealed class SecretTrailTests
         bitmap.GetPixel(20, 60).ShouldBe(SKColors.White);
     }
 
+    [Fact]
+    public void The_typed_field_is_painted_over_even_when_no_element_was_found_over_it()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"], Window.Bounds);
+
+        // Pure Computer Vision: the model found nothing this time, and the window moved since the secret was typed.
+        var hidden = trail.Hide(App, Screen(Window with { Bounds = new ScreenRect(300, 200, 400, 300), Source = ElementSource.Vision }));
+
+        using var bitmap = SKBitmap.Decode(hidden.ScreenshotPng.ToArray());
+        bitmap.GetPixel(20, 20).ShouldBe(SKColors.Black);
+        bitmap.GetPixel(20, 60).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public void In_the_ui_tree_a_field_that_is_gone_is_not_painted_over()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"], Window.Bounds);
+
+        // The next page: the operating system lists no password field any more, so nothing there can show the secret.
+        var hidden = trail.Hide(App, Screen(Window, Label));
+
+        using var bitmap = SKBitmap.Decode(hidden.ScreenshotPng.ToArray());
+        bitmap.GetPixel(20, 20).ShouldBe(SKColors.White);
+    }
+
+    [Fact]
+    public void In_a_picture_the_field_is_not_painted_over_once_the_window_changed_size()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"], Window.Bounds);
+
+        // The layout moved with the new size, so the recorded box no longer marks the field.
+        var hidden = trail.Hide(App, Screen(Window with { Bounds = new ScreenRect(100, 100, 300, 300), Source = ElementSource.Vision }));
+
+        using var bitmap = SKBitmap.Decode(hidden.ScreenshotPng.ToArray());
+        bitmap.GetPixel(20, 20).ShouldBe(SKColors.White);
+    }
+
     [Theory]
     [InlineData("1234", "Order 1234", "Order ***")]
     [InlineData("1234", "Order 12345", "Order 12345")]

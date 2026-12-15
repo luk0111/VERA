@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="../Vera.Core/Vera.Core.csproj" />
     <ProjectReference Include="../Vera.Input.Abstractions/Vera.Input.Abstractions.csproj" />
+    <ProjectReference Include="../Vera.Vision/Vera.Vision.csproj" />
     <PackageReference Include="FlaUI.Core" />
     <PackageReference Include="FlaUI.UIA3" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />

@@ -14,14 +14,31 @@ public sealed class AdapterChooserTests
         choose(new AppTarget("Notes", AppPlatform.Desktop, "")).ShouldBeSameAs(_native);
     }
 
+    [Fact]
+    public void Vision_mode_gets_the_screen_adapter()
+    {
+        var screen = Substitute.For<IAppAdapter>();
+        var choose = AdapterChooser.Create(() => _native, () => screen);
+
+        choose(new AppTarget("Notes", AppPlatform.Desktop, "", Mode: InteractionMode.Vision)).ShouldBeSameAs(screen);
+    }
+
+    [Fact]
+    public void Classic_gets_this_systems_adapter()
+    {
+        var choose = AdapterChooser.Create(() => _native, () => Substitute.For<IAppAdapter>());
+
+        choose(new AppTarget("Notes", AppPlatform.Desktop, "", Mode: InteractionMode.UiTree)).ShouldBeSameAs(_native);
+    }
+
     [Theory]
     [InlineData(AppPlatform.Desktop, InteractionMode.Vision)]
     [InlineData(AppPlatform.Screen, InteractionMode.UiTree)]
-    public void An_app_seen_only_as_a_picture_needs_the_screen_adapter(AppPlatform platform, InteractionMode mode)
+    public void Vision_without_a_screen_adapter_says_windows_only(AppPlatform platform, InteractionMode mode)
     {
-        var choose = AdapterChooser.Create(() => _native);
+        var choose = AdapterChooser.Create(() => _native, null);
 
         Should.Throw<NotSupportedException>(() => choose(new AppTarget("Remote desktop", platform, "", Mode: mode)))
-            .Message.ShouldBe("The screen adapter isn't built yet.");
+            .Message.ShouldBe("Pure Computer Vision is Windows only for now.");
     }
 }

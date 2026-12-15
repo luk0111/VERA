@@ -2,7 +2,9 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
+using Vera.Llm.Detection;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Llm;
@@ -19,7 +21,8 @@ public static class LlmServiceCollectionExtensions
     /// <param name="hideWords">
     /// Words the tester wants hidden from models that don't run on this computer, e.g. their name. Emails, numbers and codes are hidden anyway (see <see cref="PersonalData"/>).
     /// </param>
-    public static IServiceCollection AddVeraLlm(this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null)
+    public static IServiceCollection AddVeraLlm(
+        this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         IReadOnlyCollection<string> words = hideWords ?? [];
@@ -52,6 +55,10 @@ public static class LlmServiceCollectionExtensions
             sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
             profile.RunsOnThisComputer ? null : words, sp.GetService<ITextReader>()));
 
+        var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
+        services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(
+            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance));
+
         if (asDefault)
         {
             services.AddSingleton(profile);
@@ -67,10 +74,12 @@ public static class LlmServiceCollectionExtensions
     private static IChatClient ProtectIfHosted(IChatClient client, LlmProfile profile, IReadOnlyCollection<string> hideWords) =>
         profile.RunsOnThisComputer ? client : new PersonalDataChatClient(client, hideWords);
 
+    // The text reader comes from the system's adapter; without one the guard stops the call instead of sending an unchecked picture.
+
     private static bool IsProvider(LlmProfile profile, string provider) =>
         string.Equals(profile.Provider, provider, StringComparison.OrdinalIgnoreCase);
 
     // A trailing slash keeps any path in the endpoint when relative URIs like "api/tags" are resolved.
-    private static Uri BaseAddress(string endpoint) =>
+    internal static Uri BaseAddress(string endpoint) =>
         new(endpoint.EndsWith('/') ? endpoint : endpoint + "/");
 }

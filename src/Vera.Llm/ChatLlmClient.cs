@@ -19,6 +19,8 @@ internal sealed class ChatLlmClient(
     IChatClient chat, int maxElements = 80, ImagePipeline? pipeline = null, IFrameSink? frames = null, IReadOnlyCollection<string>? hideWords = null,
     ITextReader? textReader = null) : ILlmClient
 {
+    private static readonly JsonSerializerOptions ElementJson = new() { Encoder = ModelJson.Encoder };
+
     private readonly ImagePipeline _pipeline = pipeline ?? ImagePipeline.Default;
     private readonly IFrameSink _frames = frames ?? NullFrameSink.Instance;
 
@@ -133,7 +135,7 @@ internal sealed class ChatLlmClient(
             .Where(e => e.Id > 0)
             .Select(e => new { id = e.Id, role = e.Role, name = e.Name, value = e.Value, enabled = e.IsEnabled });
         text.AppendLine("<elements>");
-        text.AppendLine(JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }));
+        text.AppendLine(JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }, ElementJson));
         text.AppendLine("</elements>");
         return text.ToString();
     }

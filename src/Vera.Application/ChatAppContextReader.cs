@@ -9,8 +9,11 @@ namespace Vera.Application;
 /// <param name="front">Gives VERA's window the front back after each read (#58); null leaves the app in front.</param>
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
 /// <param name="textReader">Reads the text in the window, e.g. prices and messages, so the chat can answer about it (#140); null reads only the elements.</param>
+/// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
+/// <param name="forgetReadings">Drops the readings Pure Computer Vision keeps for unchanged windows; null when nothing is kept.</param>
 public sealed class ChatAppContextReader(
-    Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null)
+    Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
+    InteractionMode mode = InteractionMode.UiTree, Action? forgetReadings = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -22,13 +25,20 @@ public sealed class ChatAppContextReader(
     public Task<ChatAppContext> ReadAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0) =>
         FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, ct));
 
+    /// <summary>Like <see cref="ReadAsync"/>, but never reuses an earlier reading: the tester asked to read the window again, e.g. after a poor detection.</summary>
+    public Task<ChatAppContext> ReadAgainAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0)
+    {
+        forgetReadings?.Invoke();
+        return ReadAsync(processId, name, windowTitle, ct, window);
+    }
+
     private async Task<ChatAppContext> ReadWindowAsync(int processId, string name, string windowTitle, nint window, CancellationToken ct)
     {
         // Taken before the read, so a change during the read is noticed on the next check.
         var listedTitle = ListedTitle(processId, window);
 
         // The window, or its title, tells the adapter which one it is when the app has several, like Find and the steps runner do (#44).
-        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window);
+        var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
         try
         {
             ScreenState screen;
