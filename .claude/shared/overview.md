@@ -33,3 +33,17 @@ Stack: C# on .NET 10, Spectre.Console, SQLite. The model can be local, in-house 
 ## Two ways to look at an app
 
 Start testing first asks how VERA should look at the app. Classic reads the buttons and fields from Windows (the UI tree). Pure Computer Vision (Windows only for now) uses only the picture of the screen, and opens Vision Lab by itself to show the frames. The choice lives in `InteractionMode`; the console app passes it to the factories in `Vera.Application`, which build the right pieces.
+
+## Sensitive text in screenshots
+
+A company can turn on an extra check in `appsettings.json`: `"Privacy": { "SensitiveImage": { "Enabled": true, "Keywords": [ "cod client" ] } }`. It is off by default.
+
+When it is on and the model doesn't run on this computer (Gemini), VERA reads the screenshot's text on this PC (the OCR from #137) before the picture goes out, and paints over sensitive values with a dark box that says `[hidden]`. The rest of the picture is sent as it is and the test goes on.
+
+- Covered: the value next to a keyword (password, AWB, CNP, IBAN, card number, buletin, passport, address, token... in English and Romanian, plus the company's `Keywords`), on the same line or the short line right under it. Number keywords need a digit in the value.
+- Also covered with no keyword: a CNP, IBAN or card number that passes its check digit, emails and phone numbers.
+- When in doubt it covers nothing, so a test keeps working.
+- It happens before the image chain and the marks, so Vision Lab and `/preview` show exactly what was sent.
+- If the check is on but Windows can't read text (no OCR language installed), the step stops with a message instead of sending an unchecked picture.
+
+Code: `src/Vera.Llm/Sensitive/`.

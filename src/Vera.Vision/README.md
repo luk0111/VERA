@@ -2,6 +2,8 @@
 
 The image chain: every screenshot goes through these steps before the model sees it, and VERA saves what it sent, so you can look at it (#104).
 
+When a company turns on the sensitive text check (`Privacy:SensitiveImage`), sensitive values are painted over before the chain, so the first stage you see is already covered.
+
 ## The chain
 
 Choose the steps in the `Vision` section of `appsettings.json`, or better in your own `appsettings.Local.json`:
