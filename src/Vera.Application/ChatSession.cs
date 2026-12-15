@@ -245,7 +245,7 @@ public sealed partial class ChatSession
         App = app;
 
         // A value that is private for the label near it ("Address"): the client that hides personal data sees only the text, not where it stands.
-        var told = HidesPersonalData ? app with { Elements = ScreenPrivacy.HideValues(app.Elements, app.Texts, _hideWords) } : app;
+        var told = HidesPersonalData ? app with { Elements = ScreenPrivacy.HideValues(app.Elements, app.Texts, _hideWords, app.Pictures) } : app;
         _history[0] = new ChatMessage(ChatRole.System, SystemPrompt + "\n\n" + DescribeApp(told, OperatingSystem.IsWindows(), ElementLimit));
 
         // Without this, the model tends to repeat what it said about the old window, e.g. the previous browser tab.

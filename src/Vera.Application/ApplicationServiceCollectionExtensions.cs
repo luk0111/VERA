@@ -108,7 +108,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>()));
+            sp.GetService<ITextReader>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddTransient(sp => new VisionPreviewService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
@@ -150,7 +150,7 @@ public static class ApplicationServiceCollectionExtensions
                 lastProfile = name;
                 return new ChatAppContextReader(
                     ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-                    sp.GetService<ITextReader>(), mode, forget);
+                    sp.GetService<ITextReader>(), mode, forget, sp.GetService<IPictureFinder>());
             };
         });
         services.AddSingleton(new StepFileStore("steps"));

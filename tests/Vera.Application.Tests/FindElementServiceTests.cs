@@ -61,7 +61,7 @@ public sealed class FindElementServiceTests : IDisposable
         var result = await service.FindAsync(1234, "App", "Log in button", Ct);
 
         using var saved = SKBitmap.Decode(result.ImagePath);
-        saved.GetPixel(60, 77).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+        saved.GetPixel(60, 69).ShouldBe(hosted ? SKColors.Black : SKColors.White);
     }
 
     // The picture is read once more as it is about to be saved and sent: what the first covering missed is covered too (#31).

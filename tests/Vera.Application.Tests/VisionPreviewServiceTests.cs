@@ -171,7 +171,7 @@ public sealed class VisionPreviewServiceTests
 
         var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
         using var original = SKBitmap.Decode(draft.Stages[0].Png);
-        original.GetPixel(100, 110).ShouldBe(SKColors.Black);
+        original.GetPixel(100, 101).ShouldBe(SKColors.Black);
     }
 
     [Fact]

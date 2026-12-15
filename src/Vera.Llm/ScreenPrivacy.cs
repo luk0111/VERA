@@ -16,9 +16,15 @@ public static partial class ScreenPrivacy
     // Screen pixels each box reaches past what it covers: text recognition's boxes hug the letters, and their edges showed.
     private const int Margin = 3;
 
+    // How round the boxes are. Up to 3.4 margins, the rounding takes nothing off what is covered.
+    private const int Corner = 6;
+
     // Screen pixels: a lower box has no room for its label, and a bigger label helps nobody.
     private const int MinLabelHeight = 10;
     private const int MaxLabelSize = 12;
+    private const int MinLabelSize = 5;
+
+    private static readonly SKColor Edge = new(0x55, 0x5B, 0x66);
 
     /// <summary>The screen with its screenshot covered; the same screen when nothing on it is private.</summary>
     /// <param name="hideWords">The tester's own words to hide, as for <see cref="PersonalData.Hide"/>.</param>
@@ -44,29 +50,30 @@ public static partial class ScreenPrivacy
     public static async Task<ScreenState> CoverAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct) =>
         (await CoverAndReadAsync(screen, kinds, tools, ct).ConfigureAwait(false)).Covered;
 
-    /// <summary><see cref="CoverAsync"/>, with the text it went by, so what is sent as text can follow the picture (<see cref="HideValues"/>).</summary>
-    internal static async Task<(ScreenState Covered, IReadOnlyList<ScreenText> Texts)> CoverAndReadAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct)
+    /// <summary><see cref="CoverAsync"/>, with the text and the pictures it went by, so what is sent as text can follow the picture (<see cref="HideValues"/>).</summary>
+    internal static async Task<(ScreenState Covered, IReadOnlyList<ScreenText> Texts, IReadOnlyList<FoundPicture> Pictures)> CoverAndReadAsync(ScreenState screen, CoverKinds kinds, CoverTools tools, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(tools);
         if (kinds == CoverKinds.None || screen.ScreenshotPng.IsEmpty)
         {
-            return (screen, screen.Texts);
+            return (screen, screen.Texts, []);
         }
 
         // No elements: computer vision before the model has found any, or a window that gave none. The picture itself is all there is.
         if (screen.Elements.Count == 0)
         {
-            return (screen with { ScreenshotPng = await CoverPictureAsync(screen.ScreenshotPng, kinds, tools, ct).ConfigureAwait(false) }, screen.Texts);
+            return (screen with { ScreenshotPng = await CoverPictureAsync(screen.ScreenshotPng, kinds, tools, ct).ConfigureAwait(false) }, screen.Texts, []);
         }
 
         var texts = screen.Texts.Count > 0 || !ReadsText(kinds)
             ? screen.Texts
             : await ReadAsync(screen, kinds, tools.Reader, ct).ConfigureAwait(false) is { } read ? InScreenSpace(read, screen) : [];
-        List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. await PicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false),
+        var pictures = await FindPicturesAsync(screen, kinds, tools.Pictures, ct).ConfigureAwait(false);
+        List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. PictureBoxes(pictures, texts, kinds),
             .. kinds.HasFlag(CoverKinds.Photos) ? Photos(screen with { Texts = texts }) : []];
         var covered = boxes.Count == 0 ? screen : screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, boxes) };
-        return (MustRead(kinds) ? await CheckAsync(covered, kinds, tools, ct).ConfigureAwait(false) : covered, texts);
+        return (MustRead(kinds) ? await CheckAsync(covered, kinds, tools, boxes, pictures, ct).ConfigureAwait(false) : covered, texts, pictures);
     }
 
     /// <summary>
@@ -213,7 +220,9 @@ public static partial class ScreenPrivacy
     /// </summary>
     /// <param name="elements">The window's elements, the text VERA read among them.</param>
     /// <param name="texts">All the text read in the window, in the same space as the elements.</param>
-    public static IReadOnlyList<UiElement> HideValues(IReadOnlyList<UiElement> elements, IReadOnlyList<ScreenText> texts, IReadOnlyCollection<string> hideWords)
+    /// <param name="pictures">The documents found in the window, in the same space: what they say about their owner is hidden too.</param>
+    public static IReadOnlyList<UiElement> HideValues(
+        IReadOnlyList<UiElement> elements, IReadOnlyList<ScreenText> texts, IReadOnlyCollection<string> hideWords, IReadOnlyList<FoundPicture>? pictures = null)
     {
         ArgumentNullException.ThrowIfNull(elements);
         ArgumentNullException.ThrowIfNull(texts);
@@ -225,13 +234,16 @@ public static partial class ScreenPrivacy
             .Select(e => new ScreenText((IsField(e) ? e.Value : e.Name) ?? "", e.Bounds, 1))
             .Where(t => !string.IsNullOrWhiteSpace(t.Text));
         var hidden = PrivateValues(elements, [.. texts, .. unread], hideWords);
-        return hidden.Count == 0 ? elements : [.. elements.Select(e => e.Id < 1 ? e : Hide(e))];
+
+        // Only lines of text: a detail can be as short as "F", which is in the name of many buttons.
+        var onCards = (pictures ?? []).Where(p => p.Kind == PictureKind.Document).SelectMany(p => IdCards.PrivateLines(p.Bounds, texts)).Select(t => t.Bounds).ToHashSet();
+        return hidden.Count == 0 && onCards.Count == 0 ? elements : [.. elements.Select(e => e.Id < 1 ? e : Hide(e))];
 
         UiElement Hide(UiElement e)
         {
             if (TextLines.Is(e))
             {
-                return hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() is { } label ? e with { Name = label, Value = label } : e;
+                return (hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() ?? (onCards.Contains(e.Bounds) ? PersonalData.Hidden : null)) is { } label ? e with { Name = label, Value = label } : e;
             }
 
             foreach (var (value, label) in hidden.Where(h => Holds(e.Bounds, h.Value.Bounds)))
@@ -430,7 +442,8 @@ public static partial class ScreenPrivacy
         && !elements.Any(c => !ReferenceEquals(c, e) && c.Id >= 1 && (IsControl(c) || IsField(c)) && Holds(e.Bounds, c.Bounds));
 
     // The covered copy, read once more: a line still private gets its private words covered, or all of it when they can't be placed.
-    private static async Task<ScreenState> CheckAsync(ScreenState covered, CoverKinds kinds, CoverTools tools, CancellationToken ct)
+    private static async Task<ScreenState> CheckAsync(
+        ScreenState covered, CoverKinds kinds, CoverTools tools, List<Box> painted, IReadOnlyList<FoundPicture> pictures, CancellationToken ct)
     {
         if (await ReadAsync(covered, kinds, tools.Reader, ct).ConfigureAwait(false) is not { } read)
         {
@@ -442,6 +455,8 @@ public static partial class ScreenPrivacy
         var own = lines.Where(line => IsOwnLabel(line.Text, tools.HideWords)).ToList();
         var areas = Boxes(covered with { Texts = lines }, tools.HideWords, kinds & (CoverKinds.PrivateText | CoverKinds.Numbers), textOnly: true)
             .Where(box => !own.Any(line => Holds(line.Bounds, box.Area)))
+            .Concat(Cards(pictures, kinds).SelectMany(card => lines.Where(l => Holds(card, l.Bounds) && !painted.Any(p => Holds(p.Area, l.Bounds))))
+                .SelectMany(IdCards.Details).Select(area => new Box(area, PersonalData.Hidden)))
             .ToList();
         return areas.Count == 0 ? covered : covered with { ScreenshotPng = Paint(covered.ScreenshotPng, covered.Elements[0].Bounds, areas) };
     }
@@ -470,9 +485,10 @@ public static partial class ScreenPrivacy
     }
 
     // Faces, documents and codes, by the ticked kinds. Unlike for text, a failure doesn't stop the picture: they can be looked for, not promised.
-    private static async Task<List<Box>> PicturesAsync(ScreenState screen, CoverKinds kinds, IPictureFinder? finder, CancellationToken ct)
+    public static async Task<IReadOnlyList<FoundPicture>> FindPicturesAsync(ScreenState screen, CoverKinds kinds, IPictureFinder? finder, CancellationToken ct)
     {
-        if (finder is null || (kinds & (CoverKinds.Faces | CoverKinds.Documents | CoverKinds.Codes)) == 0)
+        ArgumentNullException.ThrowIfNull(screen);
+        if (finder is null || screen.Elements.Count == 0 || screen.ScreenshotPng.IsEmpty || (kinds & (CoverKinds.Faces | CoverKinds.Documents | CoverKinds.Codes)) == 0)
         {
             return [];
         }
@@ -481,7 +497,7 @@ public static partial class ScreenPrivacy
         {
             var found = await finder.FindAsync(screen.ScreenshotPng, ct).ConfigureAwait(false);
             var move = ToScreenSpace(screen);
-            return [.. found.Select(f => (f.Bounds, Kind: KindOf(f.Kind))).Where(f => kinds.HasFlag(f.Kind.Ticked)).Select(f => new Box(move(f.Bounds), f.Kind.Label))];
+            return [.. found.Select(f => f with { Bounds = move(f.Bounds) })];
         }
 #pragma warning disable CA1031 // Whatever went wrong in the system's detectors, the text is still covered.
         catch (Exception e) when (e is not OperationCanceledException)
@@ -489,14 +505,20 @@ public static partial class ScreenPrivacy
         {
             return [];
         }
+    }
 
-        static (CoverKinds Ticked, string Label) KindOf(PictureKind kind) => kind switch
-        {
-            PictureKind.Face => (CoverKinds.Faces, "[face]"),
-            PictureKind.Document => (CoverKinds.Documents, "[document]"),
-            PictureKind.Code => (CoverKinds.Codes, "[barcode]"),
-            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
-        };
+    private static IEnumerable<ScreenRect> Cards(IReadOnlyList<FoundPicture> pictures, CoverKinds kinds) =>
+        kinds.HasFlag(CoverKinds.Documents) ? pictures.Where(p => p.Kind == PictureKind.Document).Select(p => p.Bounds) : [];
+
+    private static List<Box> PictureBoxes(IReadOnlyList<FoundPicture> pictures, IReadOnlyList<ScreenText> texts, CoverKinds kinds)
+    {
+        var faces = pictures.Where(p => p.Kind == PictureKind.Face).Select(p => p.Bounds).ToList();
+        return
+        [
+            .. kinds.HasFlag(CoverKinds.Faces) ? faces.Select(f => new Box(f, IdCards.Face)) : [],
+            .. Cards(pictures, kinds).SelectMany(card => IdCards.Parts(card, faces, texts)).Select(p => new Box(p.Area, p.Label)),
+            .. kinds.HasFlag(CoverKinds.Codes) ? pictures.Where(p => p.Kind == PictureKind.Code).Select(p => new Box(p.Bounds, "[barcode]")) : [],
+        ];
     }
 
     private const string Photo = "[photo]";
@@ -544,30 +566,91 @@ public static partial class ScreenPrivacy
         return codec is not null && codec.Info.Width > 0 && window.Width > 0 ? (double)window.Width / codec.Info.Width : 1;
     }
 
+    /// <summary>
+    /// The boxes as they are drawn: one for words beside each other, none inside another. A bigger box takes the more exact word of one that fills most of it.
+    /// Together they cover at least what they covered before.
+    /// </summary>
+    internal static IReadOnlyList<(ScreenRect Area, string Label)> Tidy(IEnumerable<(ScreenRect Area, string Label)> boxes)
+    {
+        var tidy = new List<(ScreenRect Area, string Label)>();
+        foreach (var next in boxes)
+        {
+            var box = next;
+
+            // A joined box can reach the next one, so look again until it reaches none.
+            while (tidy.FindIndex(t => Joins(t.Area, box.Area)) is >= 0 and var i)
+            {
+                box = (Union(tidy[i].Area, box.Area), Better(tidy[i], box));
+                tidy.RemoveAt(i);
+            }
+
+            tidy.Add(box);
+        }
+
+        return tidy;
+
+        static bool Joins(ScreenRect a, ScreenRect b) =>
+            Inside(a, b) || Inside(b, a)
+            || (SameRow(a, b) && Math.Max(a.Height, b.Height) <= 2 * Math.Min(a.Height, b.Height)
+                && Math.Max(a.X, b.X) - Math.Min(a.X + a.Width, b.X + b.Width) <= Math.Min(a.Height, b.Height) * 2 / 3);
+
+        static bool Inside(ScreenRect a, ScreenRect b) => a.X >= b.X && a.Y >= b.Y && a.X + a.Width <= b.X + b.Width && a.Y + a.Height <= b.Y + b.Height;
+
+        static ScreenRect Union(ScreenRect a, ScreenRect b)
+        {
+            var (x, y) = (Math.Min(a.X, b.X), Math.Min(a.Y, b.Y));
+            return new ScreenRect(x, y, Math.Max(a.X + a.Width, b.X + b.Width) - x, Math.Max(a.Y + a.Height, b.Y + b.Height) - y);
+        }
+
+        static string Better((ScreenRect Area, string Label) a, (ScreenRect Area, string Label) b)
+        {
+            var (big, small) = Size(a.Area) >= Size(b.Area) ? (a, b) : (b, a);
+            return big.Label.Length == 0 || (big.Label == PersonalData.Hidden && small.Label.Length > 0 && Size(small.Area) * 2 >= Size(big.Area)) ? small.Label : big.Label;
+        }
+
+        static long Size(ScreenRect r) => (long)r.Width * r.Height;
+    }
+
     // The picture may have more pixels than the window has screen pixels (two per point on a Retina Mac).
     private static byte[] Paint(ReadOnlyMemory<byte> png, ScreenRect window, List<Box> boxes)
     {
         using var bitmap = SKBitmap.Decode(png.ToArray()) ?? throw new ArgumentException("The screenshot is not an image.", nameof(png));
         var scaleX = window.Width > 0 ? (float)bitmap.Width / window.Width : 1f;
         var scaleY = window.Height > 0 ? (float)bitmap.Height / window.Height : 1f;
+        var tidy = Tidy(boxes.Select(b => (b.Area, b.Label)));
+
+        // A big picture, such as computer vision's on a Retina Mac, has big text: the words on the boxes grow with it.
+        var biggest = Math.Max(MaxLabelSize * scaleY, bitmap.Width / 64f);
         using (var canvas = new SKCanvas(bitmap))
-        using (var black = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Fill })
+        using (var black = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Fill, IsAntialias = true })
+        using (var edge = new SKPaint { Color = Edge, Style = SKPaintStyle.Stroke, StrokeWidth = scaleY, IsAntialias = true })
         using (var white = new SKPaint { Color = SKColors.White, IsAntialias = true })
         {
-            foreach (var (area, _) in boxes)
+            foreach (var (area, _) in tidy)
             {
-                canvas.DrawRect(OnPicture(area), black);
+                // The corners are cut only from the margin, never from what is covered. The line around it shows where the box ends on a dark page.
+                var box = OnPicture(area);
+                canvas.DrawRoundRect(box, Corner * scaleX, Corner * scaleY, black);
+                box.Inflate(-scaleX / 2, -scaleY / 2);
+                canvas.DrawRoundRect(box, Corner * scaleX, Corner * scaleY, edge);
             }
 
             // After all the boxes, so none paints over another's label. Kept inside its box, so it never hides the app's own text.
-            foreach (var (area, label) in boxes.Where(b => b.Label.Length > 0 && b.Area.Height >= MinLabelHeight))
+            foreach (var (area, label) in tidy.Where(b => b.Label.Length > 0 && b.Area.Height >= MinLabelHeight))
             {
                 var box = OnPicture(area);
-                using var font = new SKFont { Size = Math.Min(box.Height * 0.6f, MaxLabelSize * scaleY) };
-                canvas.Save();
-                canvas.ClipRect(box);
-                canvas.DrawText(label, box.Left + (Margin * scaleX), box.MidY + (font.Size / 3), SKTextAlign.Left, font, white);
-                canvas.Restore();
+                using var font = new SKFont { Size = Math.Min(box.Height * 0.6f, biggest) };
+                var room = box.Width - (2 * Margin * scaleX);
+                if (font.MeasureText(label) is var width && width > room)
+                {
+                    font.Size *= room / width;
+                }
+
+                // Smaller than this nobody can read it, the model neither.
+                if (font.Size >= MinLabelSize * scaleY)
+                {
+                    canvas.DrawText(label, box.MidX, box.MidY + (font.Size * 0.34f), SKTextAlign.Center, font, white);
+                }
             }
         }
 

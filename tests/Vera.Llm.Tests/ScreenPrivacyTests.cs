@@ -47,7 +47,8 @@ public sealed class ScreenPrivacyTests
     {
         using var picture = Covered(Screen(Window, Password) with { ScreenshotPng = SetOfMarksTests.WhitePng(800, 600) });
 
-        picture.GetPixel(2 * (250 - 100), 2 * (165 - 100)).ShouldBe(SKColors.Black);
+        picture.GetPixel(2 * (250 - 100), 2 * (152 - 100)).ShouldBe(SKColors.Black);
+        picture.GetPixel(2 * (250 - 100), 2 * (178 - 100)).ShouldBe(SKColors.Black);
         picture.GetPixel(2 * (250 - 100), 2 * (215 - 100)).ShouldBe(SKColors.White);
     }
 
@@ -126,7 +127,8 @@ public sealed class ScreenPrivacyTests
 
         using var picture = Covered(screen);
 
-        picture.GetPixel(250 - 100, 265 - 100).ShouldBe(SKColors.Black);
+        picture.GetPixel(250 - 100, 252 - 100).ShouldBe(SKColors.Black);
+        picture.GetPixel(250 - 100, 278 - 100).ShouldBe(SKColors.Black);
     }
 
     // A panel whose name has an email would black out half the window; the lines inside it are covered one by one instead.
@@ -180,7 +182,7 @@ public sealed class ScreenPrivacyTests
         var covered = await ScreenPrivacy.CoverAsync(Screen(Window, SignIn), CoverKinds.Default, new CoverTools([], reader), Ct);
 
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        picture.GetPixel(195, 160).ShouldBe(SKColors.Black);
+        picture.GetPixel(195, 152).ShouldBe(SKColors.Black);
         picture.GetPixel(70, 160).ShouldBe(SKColors.White);
         await reader.Received(2).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
     }
@@ -369,6 +371,41 @@ public sealed class ScreenPrivacyTests
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
         IsBlack(picture, SignIn).ShouldBeFalse();
         picture.GetPixel(110, 227).ShouldBe(SKColors.White);
+    }
+
+    // Rounded corners must not show a corner of what is under them.
+    [Fact]
+    public void A_rounded_box_still_covers_all_of_what_it_covers()
+    {
+        using var picture = Covered(Screen(Window, Password));
+
+        for (var (x, y) = (50, 50); x < 250; x++)
+        {
+            picture.GetPixel(x, y).Red.ShouldBeLessThan((byte)130);
+            picture.GetPixel(x, y + 29).Red.ShouldBeLessThan((byte)130);
+        }
+
+        picture.GetPixel(47, 47).ShouldBe(SKColors.White);
+    }
+
+    // "Strada Lalelelor 5" is three words: one box, not three with white lines between them.
+    [Fact]
+    public void Private_words_beside_each_other_get_one_box()
+    {
+        var line = WithWords("Adresa: Strada Lalelelor 5", 120, 200);
+        using var picture = Covered(Screen(Window) with { Texts = [line] });
+
+        var (first, last) = (Word(line, "Strada"), Word(line, "5"));
+        Enumerable.Range(first.X, last.X + last.Width - first.X).ShouldAllBe(x => picture.GetPixel(x - 100, first.Y - 100).Red < 130);
+    }
+
+    // What is said twice ("[hidden]" under "[password]") can't be read.
+    [Fact]
+    public void A_box_inside_another_says_nothing_of_its_own()
+    {
+        ScreenPrivacy.Tidy([(new ScreenRect(10, 10, 200, 100), "[document]"), (new ScreenRect(20, 20, 50, 20), "[ID]")]).ShouldBe([(new ScreenRect(10, 10, 200, 100), "[document]")]);
+        ScreenPrivacy.Tidy([(new ScreenRect(10, 10, 100, 24), "[hidden]"), (new ScreenRect(10, 12, 90, 20), "[ID]")]).ShouldBe([(new ScreenRect(10, 10, 100, 24), "[ID]")]);
+        ScreenPrivacy.Tidy([(new ScreenRect(10, 10, 100, 20), "[email]"), (new ScreenRect(300, 10, 100, 20), "[phone]")]).Count.ShouldBe(2);
     }
 
     [Fact]
@@ -574,8 +611,10 @@ public sealed class ScreenPrivacyTests
 
         using var picture = Covered(Screen(Window, text));
 
-        picture.GetPixel(150 - 100 - 2, 250 - 100 - 2).ShouldBe(SKColors.Black);
-        picture.GetPixel(150 + 200 - 100 + 1, 250 + 30 - 100 + 1).ShouldBe(SKColors.Black);
+        picture.GetPixel(150 - 100 - 2, 265 - 100).ShouldBe(SKColors.Black);
+        picture.GetPixel(150 + 200 - 100 + 1, 265 - 100).ShouldBe(SKColors.Black);
+        picture.GetPixel(250 - 100, 250 - 100 - 2).ShouldBe(SKColors.Black);
+        picture.GetPixel(250 - 100, 250 + 30 - 100 + 1).ShouldBe(SKColors.Black);
         picture.GetPixel(150 - 100 - 6, 265 - 100).ShouldBe(SKColors.White);
     }
 
@@ -609,7 +648,8 @@ public sealed class ScreenPrivacyTests
     {
         using var picture = Covered(Screen(Window, Password) with { ScreenshotPng = SetOfMarksTests.WhitePng(600, 450) });
 
-        picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (165 - 100))).ShouldBe(SKColors.Black);
+        picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (152 - 100))).ShouldBe(SKColors.Black);
+        picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (178 - 100))).ShouldBe(SKColors.Black);
         picture.GetPixel((int)(1.5 * (250 - 100)), (int)(1.5 * (215 - 100))).ShouldBe(SKColors.White);
     }
 
