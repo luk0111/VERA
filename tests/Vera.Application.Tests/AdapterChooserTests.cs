@@ -34,11 +34,11 @@ public sealed class AdapterChooserTests
     [Theory]
     [InlineData(AppPlatform.Desktop, InteractionMode.Vision)]
     [InlineData(AppPlatform.Screen, InteractionMode.UiTree)]
-    public void Vision_without_a_screen_adapter_says_windows_only(AppPlatform platform, InteractionMode mode)
+    public void Vision_without_a_screen_adapter_says_it_is_not_available(AppPlatform platform, InteractionMode mode)
     {
         var choose = AdapterChooser.Create(() => _native, null);
 
         Should.Throw<NotSupportedException>(() => choose(new AppTarget("Remote desktop", platform, "", Mode: mode)))
-            .Message.ShouldBe("Pure Computer Vision is Windows only for now.");
+            .Message.ShouldBe("Pure Computer Vision isn't available on this system.");
     }
 }

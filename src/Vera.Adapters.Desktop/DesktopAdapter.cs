@@ -113,22 +113,8 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
     // The point to act on for an element of the latest reading, in its screenshot's pixels.
     // Element 0, the window, only to scroll in: a click in its middle would hit whatever happens to be there.
-    internal static (int X, int Y) PointOf(ScreenState state, ScreenRect window, ActionTarget target, bool orWindow = false)
-    {
-        // A point is in the same screen pixels as the elements' bounds.
-        if (target is PointTarget { Point: var p })
-        {
-            return ClickPoint.Of(new ScreenRect(p.X, p.Y, 1, 1), window)
-                ?? throw new ActionFailedException($"The point ({p.X}, {p.Y}) is outside the window.");
-        }
-
-        var elementId = ((ElementTarget)target).Id;
-
-        var element = state.Elements.FirstOrDefault(e => e.Id >= (orWindow ? 0 : 1) && e.Id == elementId)
-            ?? throw new ActionFailedException($"Element {elementId} is not on the latest screen.");
-        return ClickPoint.Of(element.Bounds, window)
-            ?? throw new ActionFailedException($"Element {elementId} is outside the window or off the screen. Move the window fully onto the screen.");
-    }
+    internal static (int X, int Y) PointOf(ScreenState state, ScreenRect window, ActionTarget target, bool orWindow = false) =>
+        ClickPoint.For(state, window, target, orWindow);
 
     /// <summary>The part of <paramref name="window"/> inside <paramref name="desktop"/>; null when none of it is.</summary>
     internal static ScreenRect? VisiblePart(ScreenRect window, ScreenRect desktop)

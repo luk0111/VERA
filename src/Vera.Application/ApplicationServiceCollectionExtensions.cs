@@ -9,6 +9,7 @@ using Vera.Adapters.Desktop;
 using Vera.Input;
 using Vera.Secrets;
 #else
+using Vera.Adapters.Desktop;
 using Vera.Adapters.Mac;
 #endif
 using Vera.Core;
@@ -98,6 +99,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton<IFrontWindow, WindowsFrontWindow>();
 #else
         services.AddVeraMacAdapter();
+        services.AddVeraMacScreenAdapter();
 #endif
         services.AddSingleton<SecretTrail>();
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
@@ -145,17 +147,11 @@ public static class ApplicationServiceCollectionExtensions
         return services;
     }
 
-    // Drops the elements Pure Computer Vision keeps for unchanged windows; null where there is no screen adapter (macOS).
-    private static Action? ForgetReadings(IServiceProvider sp)
-    {
-#if WINDOWS
-        return sp.GetService<VisionReadingCache>() is { } cache ? cache.Forget : null;
-#else
-        return null;
-#endif
-    }
+    // Drops the elements Pure Computer Vision keeps for unchanged windows; null where there is no screen adapter.
+    private static Action? ForgetReadings(IServiceProvider sp) =>
+        sp.GetService<VisionReadingCache>() is { } cache ? cache.Forget : null;
 
-    // The adapter chooser for one model profile: the screen adapter reads with that profile's detector. No screen adapter registered (macOS) means null.
+    // The adapter chooser for one model profile: the screen adapter reads with that profile's detector (Windows and macOS). None registered means null.
     // The detector sees the app's picture with the fields a secret was typed into painted over.
     private static Func<AppTarget, IAppAdapter> ChooserFor(IServiceProvider sp, string profile, double reuseThreshold)
     {

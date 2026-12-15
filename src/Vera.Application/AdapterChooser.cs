@@ -9,7 +9,7 @@ namespace Vera.Application;
 public static class AdapterChooser
 {
     /// <param name="thisSystem">Makes the Windows or Mac adapter, a new one each time.</param>
-    /// <param name="screen">Makes the adapter that reads the picture of the screen, a new one each time; null where it isn't built (macOS).</param>
+    /// <param name="screen">Makes the adapter that reads the picture of the screen (Windows and macOS), a new one each time; null where it isn't built.</param>
     /// <exception cref="NotSupportedException">(From the returned function) The app is read as a picture but there is no screen adapter.</exception>
     public static Func<AppTarget, IAppAdapter> Create(Func<IAppAdapter> thisSystem, Func<IAppAdapter>? screen = null)
     {
@@ -22,7 +22,7 @@ public static class AdapterChooser
                 return thisSystem();
             }
 
-            return screen is null ? throw new NotSupportedException("Pure Computer Vision is Windows only for now.") : screen();
+            return screen is null ? throw new NotSupportedException("Pure Computer Vision isn't available on this system.") : screen();
         };
     }
 }

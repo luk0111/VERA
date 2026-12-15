@@ -243,5 +243,9 @@ public sealed class ScreenAdapterTests
         public Task<bool> BringToFrontAsync(nint window, CancellationToken ct) => Task.FromResult(false);
 
         public string Title(nint window) => "Demo";
+
+        public void Release(nint window)
+        {
+        }
     }
 }
