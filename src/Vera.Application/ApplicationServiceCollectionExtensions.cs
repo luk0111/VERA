@@ -14,6 +14,7 @@ using Vera.Adapters.Mac;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Llm.Sensitive;
 using Vera.Vision;
 using Vera.Vision.Detection;
 using Vera.Vision.Frames;
@@ -45,6 +46,9 @@ public static class ApplicationServiceCollectionExtensions
         // Personal, so it belongs in the git-ignored appsettings.Local.json, e.g. { "Privacy": { "HideWords": [ "Alex", "alex123" ] } }.
         var hideWords = config.GetSection("Privacy:HideWords").Get<string[]>() ?? [];
 
+        // The company's choice to cover sensitive text in screenshots sent to models that don't run on this computer.
+        var sensitiveImage = config.GetSection(SensitiveImageOptions.SectionName).Get<SensitiveImageOptions>() ?? new SensitiveImageOptions();
+
 #if WINDOWS
         services.AddVeraSecrets();
 #else
@@ -57,7 +61,7 @@ public static class ApplicationServiceCollectionExtensions
         {
             try
             {
-                services.AddVeraLlm(profile, asDefault: profile.Name == defaultName, hideWords);
+                services.AddVeraLlm(profile, asDefault: profile.Name == defaultName, hideWords, sensitiveImage);
             }
             catch (Exception e) when (e is NotSupportedException or ArgumentException)
             {

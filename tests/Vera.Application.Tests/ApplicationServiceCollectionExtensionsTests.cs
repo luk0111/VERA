@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Llm.Sensitive;
 
 namespace Vera.Application.Tests;
 
@@ -42,6 +43,41 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<IFileReader>().ShouldNotBeNull();
         provider.GetRequiredService<IOptions<FileAccessOptions>>().Value.ShouldBe(new FileAccessOptions());
         provider.GetRequiredService<Func<string, ChatSession>>()("local").ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void The_sensitive_check_is_read_from_the_Privacy_section()
+    {
+        var values = new Dictionary<string, string?>(ValidConfig)
+        {
+            ["Llm:Profiles:gemini:Provider"] = "Gemini",
+            ["Llm:Profiles:gemini:DisplayName"] = "Gemini",
+            ["Llm:Profiles:gemini:Endpoint"] = "https://generativelanguage.googleapis.com",
+            ["Llm:Profiles:gemini:Model"] = "gemini-3.5-flash-lite",
+            ["Llm:Profiles:gemini:ApiKeyName"] = "gemini",
+            ["Privacy:SensitiveImage:Enabled"] = "true",
+            ["Privacy:SensitiveImage:Keywords:0"] = "cod client",
+        };
+        using var provider = Build(values);
+
+        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeOfType<SensitiveImageGuard>();
+        provider.GetRequiredKeyedService<IImageGuard>("local").ShouldBeSameAs(NoImageGuard.Instance);
+    }
+
+    [Fact]
+    public void Without_a_Privacy_section_the_sensitive_check_is_off()
+    {
+        var values = new Dictionary<string, string?>(ValidConfig)
+        {
+            ["Llm:Profiles:gemini:Provider"] = "Gemini",
+            ["Llm:Profiles:gemini:DisplayName"] = "Gemini",
+            ["Llm:Profiles:gemini:Endpoint"] = "https://generativelanguage.googleapis.com",
+            ["Llm:Profiles:gemini:Model"] = "gemini-3.5-flash-lite",
+            ["Llm:Profiles:gemini:ApiKeyName"] = "gemini",
+        };
+        using var provider = Build(values);
+
+        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeSameAs(NoImageGuard.Instance);
     }
 
     [Fact]
