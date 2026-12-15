@@ -433,6 +433,16 @@ public sealed class StepRecorderTests
         actions.ShouldBe([new RecordedDoubleClick("ListItem", "notes.txt")]);
     }
 
+    [Fact]
+    public async Task A_double_click_on_a_word_in_a_text_area_is_skipped_not_recorded_as_a_click_on_the_area()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("Document", "Text editor") };
+
+        var actions = await RecordAsync(app, new ClickInput(10, 10, 1000), new ReleaseInput(10, 10, 1080), new ClickInput(10, 10, 1250), new ReleaseInput(10, 10, 1320));
+
+        actions.ShouldBe([new RecordedSkip(DoubleClickInText("Document", "Text editor"))]);
+    }
+
     [Theory]
     [InlineData(10, 1600)] // too slow
     [InlineData(30, 1200)] // too far apart
@@ -488,7 +498,7 @@ public sealed class StepRecorderTests
         actions.ShouldBe([
             new RecordedClick("Button", "Go"),
             new RecordedPress("f5"),
-            new RecordedDoubleClick("Edit", "Search"),
+            new RecordedSkip(DoubleClickInText("Edit", "Search")),
             new RecordedType("Edit", "Search", "cats dogs"),
             new RecordedPress("enter"),
         ]);
@@ -510,6 +520,9 @@ public sealed class StepRecorderTests
         channel.Writer.Complete();
         (await recording.MoveNextAsync()).ShouldBeFalse();
     }
+
+    private static string DoubleClickInText(string role, string name) =>
+        $"Skipped a double click in the {role} \"{name}\": VERA can't record which word it selected yet.";
 
     private static KeyInput Key(string key) => new(key, Ctrl: false, Shift: false, Alt: false);
 
