@@ -1,0 +1,232 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Vera.Vision.Viewer.Themes.VisionTheme">
+  <!--
+    VERA's look. Dark: GitHub like dark grayish blue, darker top bar, never pure black.
+    Light: GitHub light. Palette for labels and accents: Prussian Blue #14213D, Orange #FCA311, Alabaster #E5E5E5, White.
+    Everything uses DynamicResource, so switching the theme repaints at once.
+  -->
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <LinearGradientBrush x:Key="CanvasBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#161B22" />
+            <GradientStop Offset="1" Color="#0D1117" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="HeaderBrush" Color="#090D13" />
+          <SolidColorBrush x:Key="CardBrush" Color="#99161B22" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#30363D" />
+          <SolidColorBrush x:Key="TextBrush" Color="#E6EDF3" />
+          <SolidColorBrush x:Key="MutedBrush" Color="#8B949E" />
+          <SolidColorBrush x:Key="HoverBrush" Color="#1A1F2B" />
+          <SolidColorBrush x:Key="SelectedBrush" Color="#14213D" />
+          <SolidColorBrush x:Key="SelectedHoverBrush" Color="#1B2B4F" />
+          <SolidColorBrush x:Key="SelectedTextBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="ThumbBackgroundBrush" Color="#0D1117" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#3FB950" />
+          <SolidColorBrush x:Key="InputBrush" Color="#0D1117" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <LinearGradientBrush x:Key="CanvasBrush" StartPoint="0%,0%" EndPoint="0%,100%">
+            <GradientStop Offset="0" Color="#FFFFFF" />
+            <GradientStop Offset="1" Color="#F6F8FA" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="HeaderBrush" Color="#EEF1F5" />
+          <SolidColorBrush x:Key="CardBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D0D7DE" />
+          <SolidColorBrush x:Key="TextBrush" Color="#1F2328" />
+          <SolidColorBrush x:Key="MutedBrush" Color="#59636E" />
+          <SolidColorBrush x:Key="HoverBrush" Color="#EEF1F5" />
+          <SolidColorBrush x:Key="SelectedBrush" Color="#DCE4F2" />
+          <SolidColorBrush x:Key="SelectedHoverBrush" Color="#CFD9EC" />
+          <SolidColorBrush x:Key="SelectedTextBrush" Color="#14213D" />
+          <SolidColorBrush x:Key="ThumbBackgroundBrush" Color="#F6F8FA" />
+          <SolidColorBrush x:Key="SuccessBrush" Color="#1A7F37" />
+          <SolidColorBrush x:Key="InputBrush" Color="#FFFFFF" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+
+      <!-- The palette, the same in both themes -->
+      <SolidColorBrush x:Key="PrussianBrush" Color="#14213D" />
+      <SolidColorBrush x:Key="OrangeBrush" Color="#FCA311" />
+      <SolidColorBrush x:Key="AlabasterBrush" Color="#E5E5E5" />
+
+      <!-- 16x16 icons -->
+      <StreamGeometry x:Key="IconSystem">M1,2 H15 V12 H9 V13.5 H12 V15 H4 V13.5 H7 V12 H1 Z M2.5,3.5 V10.5 H13.5 V3.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconLight">M8,4.5 A3.5,3.5 0 1 1 8,11.5 A3.5,3.5 0 1 1 8,4.5 Z M7.25,0 H8.75 V2.5 H7.25 Z M7.25,13.5 H8.75 V16 H7.25 Z M0,7.25 H2.5 V8.75 H0 Z M13.5,7.25 H16 V8.75 H13.5 Z M2.1,3.2 L3.2,2.1 L4.9,3.8 L3.8,4.9 Z M11.1,12.2 L12.2,11.1 L13.9,12.8 L12.8,13.9 Z M2.1,12.8 L3.8,11.1 L4.9,12.2 L3.2,13.9 Z M11.1,3.8 L12.8,2.1 L13.9,3.2 L12.2,4.9 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconDark">M9.5,1 A7,7 0 1 0 15,11.5 A5.5,5.5 0 1 1 9.5,1 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconFolder">M1,2.5 H6 L7.5,4 H15 V13.5 H1 Z M2.5,5.5 V12 H13.5 V5.5 Z</StreamGeometry>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <FluentTheme>
+    <FluentTheme.Palettes>
+      <ColorPaletteResources x:Key="Dark" Accent="#FCA311" RegionColor="#0D1117"
+                             BaseHigh="#E6EDF3" BaseMediumHigh="#C9D1D9" BaseMedium="#8B949E" BaseMediumLow="#6E7681" BaseLow="#30363D"
+                             ChromeMediumLow="#161B22" ChromeLow="#0D1117" ChromeMedium="#21262D" ChromeHigh="#30363D"
+                             AltHigh="#0D1117" />
+      <ColorPaletteResources x:Key="Light" Accent="#FCA311" RegionColor="#FFFFFF"
+                             BaseHigh="#1F2328" BaseMediumHigh="#31363C" BaseMedium="#59636E" BaseMediumLow="#818B98" BaseLow="#D0D7DE"
+                             ChromeMediumLow="#F6F8FA" ChromeLow="#F6F8FA" ChromeMedium="#EEF1F5" ChromeHigh="#D0D7DE"
+                             AltHigh="#FFFFFF" />
+    </FluentTheme.Palettes>
+  </FluentTheme>
+
+  <!-- Text -->
+  <Style Selector="TextBlock.dim">
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="TextBlock.section">
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="LetterSpacing" Value="1" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+
+  <!-- Cards: subtle panel with a thin border -->
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="12" />
+  </Style>
+
+  <!-- Square labels in the palette: Prussian with white text, or orange (.accent) with Prussian text -->
+  <Style Selector="Border.label">
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Padding" Value="6,2" />
+    <Setter Property="Background" Value="{StaticResource PrussianBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource AlabasterBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.label.accent">
+    <Setter Property="Background" Value="{StaticResource OrangeBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+  </Style>
+  <Style Selector="Border.label > TextBlock">
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="FontSize" Value="10" />
+    <Setter Property="FontWeight" Value="Bold" />
+    <Setter Property="LetterSpacing" Value="1" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Border.label.accent > TextBlock">
+    <Setter Property="Foreground" Value="{StaticResource PrussianBrush}" />
+  </Style>
+
+  <!-- Segmented switch: square radio buttons side by side in a Border.segments -->
+  <Style Selector="Border.segments">
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource InputBrush}" />
+    <Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="RadioButton.segment">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0,0,0,2" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+        <BrushTransition Property="Foreground" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton.segment:pointerover">
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="RadioButton.segment:checked">
+    <Setter Property="Background" Value="{StaticResource PrussianBrush}" />
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+  </Style>
+  <Style Selector="RadioButton.segment PathIcon">
+    <Setter Property="Width" Value="13" />
+    <Setter Property="Height" Value="13" />
+    <Setter Property="Foreground" Value="{Binding $parent[RadioButton].Foreground}" />
+  </Style>
+  <Style Selector="RadioButton.segment TextBlock">
+    <Setter Property="Foreground" Value="{Binding $parent[RadioButton].Foreground}" />
+  </Style>
+
+  <!-- Plain square buttons in the top bar -->
+  <Style Selector="Button.bar">
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Padding" Value="10,5" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource InputBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.bar PathIcon">
+    <Setter Property="Width" Value="13" />
+    <Setter Property="Height" Value="13" />
+  </Style>
+
+  <!-- Lists: soft hover, Prussian selection with an orange line on the left, colors fade in -->
+  <Style Selector="ListBox.nav">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ListBox.nav > ListBoxItem">
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.nav > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <BrushTransition Property="Background" Duration="0:0:0.12" />
+      </Transitions>
+    </Setter>
+  </Style>
+  <Style Selector="ListBox.nav > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="ListBox.nav > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.nav > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectedTextBrush}" />
+  </Style>
+  <Style Selector="ListBox.nav > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedHoverBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectedTextBrush}" />
+  </Style>
+
+  <!-- A thin splitter that shows the orange accent while dragged -->
+  <Style Selector="GridSplitter.thin">
+    <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="MinWidth" Value="1" />
+    <Setter Property="Width" Value="1" />
+  </Style>
+  <Style Selector="GridSplitter.thin:pointerover, GridSplitter.thin:pressed">
+    <Setter Property="Background" Value="{StaticResource OrangeBrush}" />
+  </Style>
+</Styles>
