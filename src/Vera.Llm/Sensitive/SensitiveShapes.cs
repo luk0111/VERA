@@ -42,6 +42,12 @@ internal static partial class SensitiveShapes
             }
         }
 
+        // OCR mixes up O/0, I/1 and B/8, so the check digits can fail on a real IBAN. Written in groups of four it is distinctive enough on its own.
+        foreach (Match m in GroupedIbanShape().Matches(line))
+        {
+            AddSpan(m.Index, m.Length);
+        }
+
         foreach (Match m in CnpShape().Matches(line))
         {
             if (IsCnp(m.Value))
@@ -130,6 +136,10 @@ internal static partial class SensitiveShapes
     }
 
     private static string Digits(string text) => string.Concat(text.Where(char.IsAsciiDigit));
+
+    // Country letters (or the digits OCR reads for them), two check digits, then three to seven groups of four letters or digits.
+    [GeneratedRegex(@"(?<![A-Za-z0-9])[A-Z0O1I]{2}\d{2}(?: [A-Z0-9]{4}){3,7}(?: [A-Z0-9]{1,3})?(?![A-Za-z0-9])")]
+    private static partial Regex GroupedIbanShape();
 
     [GeneratedRegex(@"(?<![\d])\d{13}(?![\d])")]
     private static partial Regex CnpShape();

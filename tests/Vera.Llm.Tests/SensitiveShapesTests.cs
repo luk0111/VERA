@@ -9,7 +9,8 @@ public sealed class SensitiveShapesTests
     [InlineData("CNP 1960101410019", true)]
     [InlineData("Order 1960101410018", false)]
     [InlineData("RO49 AAAA 1B31 0075 9384 0000", true)]
-    [InlineData("RO49 AAAA 1B31 0075 9384 0001", false)]
+    [InlineData("RO49AAAA1B3100759384000X", false)]
+    [InlineData("RO49 AAAA 1B31 0075 9384 0001", true)] // grouped in fours: kept even with a bad check digit, as OCR misreads letters
     [InlineData("4111 1111 1111 1111", true)]
     [InlineData("4111 1111 1111 1112", false)]
     [InlineData("jane.doe@example.com", true)]

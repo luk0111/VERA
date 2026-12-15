@@ -65,12 +65,13 @@ internal static partial class SensitiveKeywords
         {
             chars.Append(c switch
             {
-                'ă' or 'â' => 'a',
-                'Ă' or 'Â' => 'A',
-                'î' => 'i',
-                'Î' => 'I',
-                'ș' or 'ş' => 's',
-                'Ș' or 'Ş' => 'S',
+                // Romanian letters, and the look-alikes OCR in another language reads for them (Windows in English reads "ă" as "ä").
+                'ă' or 'â' or 'ä' or 'à' or 'á' or 'ã' or 'å' => 'a',
+                'Ă' or 'Â' or 'Ä' or 'À' or 'Á' or 'Ã' or 'Å' => 'A',
+                'î' or 'ï' or 'í' or 'ì' => 'i',
+                'Î' or 'Ï' or 'Í' or 'Ì' => 'I',
+                'ș' or 'ş' or 'š' => 's',
+                'Ș' or 'Ş' or 'Š' => 'S',
                 'ț' or 'ţ' => 't',
                 'Ț' or 'Ţ' => 'T',
                 'ñ' => 'n',
@@ -83,7 +84,7 @@ internal static partial class SensitiveKeywords
 
     // Longer phrases first, so "card number" wins over a shorter word inside it. "nr." alone is too common, so only "nr. card", "nr. cont", "nr. buletin".
     [GeneratedRegex(
-        @"(?<![\p{L}\p{N}])(?:verification\s*code|security\s*code|cod\s*de\s*verificare|cod\s*verificare|cod\s*de\s*securitate|carte\s*de\s*identitate|nr\.\s*buletin|id\s*number|id\s*card|driver'?s\s*licen[cs]e|permis\s*de\s*conducere|date\s*of\s*birth|data\s*nasterii|card\s*number|numar\s*card|nr\.\s*card|account\s*number|numar\s*cont|nr\.\s*cont|cont\s*bancar|tracking\s*number|numar\s*de\s*urmarire|passport|pasaport|buletin|seria|serie|otp|cvv|cvc|cnp|ssn|iban|awb|phone|telefon|mobil)(?![\p{L}\p{N}])",
+        @"(?<![\p{L}\p{N}])(?:verification\s*code|security\s*code|cod\s*de\s*verificare|cod\s*verificare|cod\s*de\s*securitate|carte\s*de\s*identitate|nr\.\s*buletin|id\s*number|id\s*card|driver'?s\s*licen[cs]e|permis\s*de\s*conducere|date\s*of\s*birth|data\s*nasterii|card\s*number|numar\s*card|nr\.\s*card|account\s*number|numar\s*cont|nr\.\s*cont|cont\s*bancar|tracking\s*number|numar\s*de\s*urmarire|passport|pasaport|buletin|seria|serie|otp|cvv|cvc|cnp|ssn|[i1l]ban|awb|phone|telefon|mobil)(?![\p{L}\p{N}])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NumberWords();
 

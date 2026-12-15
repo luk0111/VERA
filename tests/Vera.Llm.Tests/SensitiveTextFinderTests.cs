@@ -95,6 +95,71 @@ public sealed class SensitiveTextFinderTests
     public void Any_value_under_a_label_with_a_colon_is_covered() =>
         SensitiveTextFinder.Find([L("Adresa:", 10, 0, 70), L("Str. Lalelelor 3", 10, 25, 150)], NoWords).ShouldHaveSingleItem().Y.ShouldBe(25);
 
+    // What Windows OCR in English read on Luca's PC (15 Dec): "ä" for "ă", values split from their keyword, card groups apart, "R049" for "RO49".
+    [Fact]
+    public void A_password_read_with_a_different_accent_is_covered() =>
+        SensitiveTextFinder.Find([L("parolä: test123", 0, 0, 150)], NoWords).ShouldHaveSingleItem();
+
+    [Fact]
+    public void A_value_read_apart_on_the_same_row_is_covered()
+    {
+        var r = SensitiveTextFinder.Find([L("AWB:", 0, 0, 40), L("1234567890", 50, 1, 100), L("Help", 600, 0, 40)], NoWords).ShouldHaveSingleItem();
+        r.ShouldBe(new ScreenRect(50, 1, 100, 20));
+    }
+
+    [Fact]
+    public void A_text_value_apart_on_the_same_row_needs_a_colon() =>
+        SensitiveTextFinder.Find([L("Password", 0, 0, 80), L("Reset", 90, 0, 50)], NoWords).ShouldBeEmpty();
+
+    [Fact]
+    public void Card_groups_read_apart_are_covered_together()
+    {
+        var r = SensitiveTextFinder.Find(
+            [L("Card", 0, 0, 40), L("5555", 50, 0, 40), L("5555", 100, 0, 40), L("5555", 150, 0, 40), L("4444", 200, 0, 40)], NoWords).ShouldHaveSingleItem();
+        r.ShouldBe(new ScreenRect(50, 0, 190, 20));
+    }
+
+    [Fact]
+    public void Numbers_on_rows_apart_are_not_joined() =>
+        SensitiveTextFinder.Find([L("5555", 50, 0, 40), L("5555", 100, 0, 40), L("5555", 50, 30, 40), L("4444", 100, 30, 40)], NoWords).ShouldBeEmpty();
+
+    [Fact]
+    public void An_iban_with_letters_read_as_digits_is_covered_whole()
+    {
+        var areas = SensitiveTextFinder.Find([L("Cont R049 AAAA 1831 0075 9384 0000", 0, 0, 340)], NoWords);
+        areas.ShouldContain(r => r.X <= 50 && r.X + r.Width >= 330);
+    }
+
+    [Fact]
+    public void Iban_read_with_a_one_is_still_a_keyword() =>
+        SensitiveTextFinder.Find([L("1BAN R049 AAAA 1B31 0075 9384", 0, 0, 300)], NoWords).ShouldNotBeEmpty();
+
+    [Fact]
+    public void The_notepad_test_as_windows_read_it()
+    {
+        // Rows of the 15 Dec test, pieces as Windows OCR (en-US) split them; boxes made up, 10 px a character.
+        ScreenText P(string text, int x, int row) => L(text, x, row * 30, text.Length * 10, 20);
+        ScreenText[] lines =
+        [
+            P("x", 0, 0), P("File", 40, 0), P("Edit", 100, 0), P("AWB 1234567890", 200, 0), P("View", 400, 0),
+            P("AWB:", 0, 1), P("1234567890", 50, 1),
+            P("parolä: test123", 0, 2),
+            P("CNP 1960101410019", 0, 3),
+            P("IBAN R049 AAAA 1831 0075 9384 0000", 0, 4),
+            P("cod client: ABC-77", 0, 5),
+            P("Total 1.234,56", 0, 6), P("lei", 150, 6),
+            P("parolä nouä", 0, 7),
+            P("Email address", 0, 8),
+            P("19 20 21 22 23", 0, 9), P("24 251", 150, 9),
+            P("Ln 10, col 21", 0, 10), P("194 characters", 200, 10), P("UTF-8", 400, 10),
+        ];
+
+        var rows = SensitiveTextFinder.Find(lines, ["cod client"]).Select(r => r.Y / 30).ToHashSet();
+
+        rows.ShouldBe(new HashSet<int> { 0, 1, 2, 3, 4, 5 }, ignoreOrder: true);
+        SensitiveTextFinder.Find(lines, ["cod client"]).ShouldAllBe(r => !(r.Y == 0 && r.X < 200) && !(r.Y == 0 && r.X >= 400));
+    }
+
     [Fact]
     public void Empty_lines_are_skipped() => SensitiveTextFinder.Find([L("", 0, 0, 0, 0)], NoWords).ShouldBeEmpty();
 }

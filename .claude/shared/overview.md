@@ -42,6 +42,7 @@ When it is on and the model doesn't run on this computer (Gemini), VERA reads th
 
 - Covered: the value next to a keyword (password, AWB, CNP, IBAN, card number, buletin, passport, address, token... in English and Romanian, plus the company's `Keywords`), on the same line or the short line right under it. Number keywords need a digit in the value.
 - Also covered with no keyword: a CNP, IBAN or card number that passes its check digit, emails and phone numbers.
+- Windows OCR in English reads "ă" as "ä", splits a value from its keyword, and reads card numbers in groups; the finder allows for all three. It can't cover what OCR doesn't see at all (e.g. a row of "1111" groups).
 - When in doubt it covers nothing, so a test keeps working.
 - It happens before the image chain and the marks, so Vision Lab and `/preview` show exactly what was sent.
 - If the check is on but Windows can't read text (no OCR language installed), the step stops with a message instead of sending an unchecked picture.
