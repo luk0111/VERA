@@ -80,16 +80,18 @@ public sealed record HoverStep(string Target) : StepCommand
 }
 
 /// <summary>Check that the element the description means is on the screen.</summary>
-public sealed record ExpectShownStep(string Target) : StepCommand
+/// <param name="Exact">The target was written in quotes, e.g. <c>expect "Wrong password"</c>: that exact text is looked for on the computer, without asking the model.</param>
+public sealed record ExpectShownStep(string Target, bool Exact = false) : StepCommand
 {
     // "expect no results" means something else, so a name that starts with "no" keeps its quotes.
-    public override string ToString() => $"expect {(Target.StartsWith("no ", StringComparison.OrdinalIgnoreCase) ? Quote(Target) : Target)}";
+    public override string ToString() => $"expect {(Exact || Target.StartsWith("no ", StringComparison.OrdinalIgnoreCase) ? Quote(Target) : Target)}";
 }
 
 /// <summary>Check that the element is not on the screen, e.g. <c>expect no delete button</c>.</summary>
-public sealed record ExpectGoneStep(string Target) : StepCommand
+/// <param name="Exact">The target was written in quotes, e.g. <c>expect no "Wrong password"</c>: that exact text is looked for on the computer, without asking the model.</param>
+public sealed record ExpectGoneStep(string Target, bool Exact = false) : StepCommand
 {
-    public override string ToString() => $"expect no {Target}";
+    public override string ToString() => $"expect no {(Exact ? Quote(Target) : Target)}";
 
     /// <summary>
     /// Why a step that checks that something is shown can't be right: its words say it's gone, e.g. <c>expect the note to be deleted</c>.

@@ -58,6 +58,51 @@ public sealed class PersonalDataTests
         PersonalData.Hide("Order 4821 shipped, ref 48291736", NoWords).ShouldBe("Order 4821 shipped, ref [code]");
     }
 
+    // Text recognition mangles what it reads (found 24 Nov); all names and passwords here are made up.
+    [Theory]
+    [InlineData("jane.doe@ example.com", "[email]")]
+    [InlineData("jane.doe @example.com", "[email]")]
+    [InlineData("jane.doe@example. com", "[email]")]
+    [InlineData("Signed in as jane@exam…", "Signed in as [email]")]
+    [InlineData("Write to jane@example.com. Thanks", "Write to [email]. Thanks")]
+    [InlineData("Backlog · @luk0111's VERA Backlog", "Backlog · @luk0111's VERA Backlog")]
+    [InlineData("Your code is 482 913", "Your code is [code]")]
+    [InlineData("Your new password is Summer2026!", "Your new password is [password]")]
+    [InlineData("Parola: Vara2026!", "Parola: [password]")]
+    [InlineData("Forgot your password?", "Forgot your password?")]
+    public void What_ocr_mangles_and_stated_passwords_are_hidden(string text, string expected)
+    {
+        PersonalData.Hide(text, NoWords).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void A_hide_word_split_by_ocr_is_hidden()
+    {
+        PersonalData.Hide("Signed in as janed 123", ["janed123"]).ShouldBe("Signed in as [hidden]");
+    }
+
+    [Theory]
+    [InlineData("Password")]
+    [InlineData("Parolă")]
+    public void The_value_of_a_field_named_like_a_password_is_hidden(string name)
+    {
+        var message = $"<elements>\n{{\"elements\":[{{\"name\":\"{name}\",\"value\":\"Summer2026!\"}}]}}\n</elements>";
+
+        PersonalData.HideInAppData(message, NoWords).ShouldNotContain("Summer2026!");
+    }
+
+    [Fact]
+    public void Text_read_from_the_screen_is_cleaned_too()
+    {
+        var message = "<app>\n{\"app\":\"Opera\",\"screenText\":[{\"text\":\"Signed in as jane@example.com\",\"where\":\"top right\"},{\"text\":\"Your verification code is 8549\",\"where\":\"middle center\"}]}\n</app>";
+
+        var json = Json(PersonalData.HideInAppData(message, NoWords), "app");
+
+        json.GetProperty("screenText")[0].GetProperty("text").GetString().ShouldBe("Signed in as [email]");
+        json.GetProperty("screenText")[1].GetProperty("text").GetString().ShouldBe("Your verification code is [code]");
+        json.GetProperty("screenText")[1].GetProperty("where").GetString().ShouldBe("middle center");
+    }
+
     [Fact]
     public void Words_on_the_hide_list_are_hidden_whole_and_in_any_case()
     {

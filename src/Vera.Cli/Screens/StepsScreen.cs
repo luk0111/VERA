@@ -111,6 +111,10 @@ internal static class StepsScreen
                 if (await RunAsync(settings, app, runner, chain.Steps, proposed: !chain.Own) is { } result)
                 {
                     ran([.. chain.Steps], result);
+                    if (result.Verdict == Verdict.Failed)
+                    {
+                        await ReplayScreen.OfferAsync(settings, app, runner, result, ran);
+                    }
                 }
 
                 next = AfterRun(store, opened, chain);
@@ -736,6 +740,7 @@ internal static class StepsScreen
 
     /// <returns>How it went; null when the run couldn't start.</returns>
     /// <param name="proposed">The AI proposed the steps and the tester didn't change them: VERA won't do what <see cref="RiskRules.NeverDo"/> lists.</param>
+    /// <param name="replay">A saved run to play again without the AI; null for a run with it.</param>
     /// <param name="askIn">VERA's window, when the run is one batch of several (#105); null when the run starts from VERA's window.</param>
     /// <param name="inBatches">One batch of several (#105): when every step was done the app stays in front, so an open menu stays open,
     /// and no verdict is shown. The caller brings VERA's window back and shows one verdict for all the batches.</param>
@@ -743,10 +748,10 @@ internal static class StepsScreen
     /// when it can't be cancelled, this run watches Esc itself.</param>
     public static async Task<StepRunResult?> RunAsync(
         AppSettings settings, RunningApp app, StepRunner runner, IReadOnlyList<StepCommand> steps, bool proposed = false, FrontWindow? askIn = null, bool inBatches = false,
-        CancellationToken stopped = default)
+        ReplaySource? replay = null, CancellationToken stopped = default)
     {
-        AnsiConsole.MarkupLine($"[grey]Running {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
-        if (settings.IsLocalModel)
+        AnsiConsole.MarkupLine($"[grey]{(replay is null ? "Running" : "Replaying")} {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
+        if (settings.IsLocalModel && replay is null)
         {
             AnsiConsole.MarkupLine("[grey]With a local model, finding each element can take a few minutes.[/]");
         }
@@ -775,7 +780,7 @@ internal static class StepsScreen
         try
         {
             result = await runner.RunAsync(app.Id, app.WindowTitle, steps, approveRisky, finished, new LineProgress<StepActivity>(status.Show), stop.Token, window: app.Window, proposedByVera: proposed,
-                askIn: askIn, leaveAppInFrontIfDone: inBatches);
+                askIn: askIn, leaveAppInFrontIfDone: inBatches, appName: app.Name, replay: replay);
         }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is shown on screen; the screen itself must stay open.
         catch (Exception e)
@@ -857,7 +862,7 @@ internal static class StepsScreen
         };
         AnsiConsole.MarkupLine($"[{color}]{mark}[/] {step.Number}. {Markup.Escape(step.Step.ToString())}");
         AnsiConsole.MarkupLine(
-            $"    [{(step.Outcome == StepOutcome.Done ? "grey" : color)}]{Markup.Escape(step.Message)}[/] [grey]· {StepStatusLine.Seconds(step.Duration)}[/]");
+            $"    [{(step.Outcome == StepOutcome.Done ? "grey" : color)}]{Markup.Escape(step.Message)}[/] [grey]·{(step.Found?.Any(f => f.FromMemory) == true ? " found from memory ·" : "")} {StepStatusLine.Seconds(step.Duration)}[/]");
     }
 
     // Asked before a risky click, drop or key. The run brings this window to the front first, and the app back after the answer.

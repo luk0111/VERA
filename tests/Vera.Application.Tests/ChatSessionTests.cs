@@ -582,6 +582,54 @@ public sealed class ChatSessionTests
         ChatSession.Where(new ScreenRect(1010, 1010, 20, 20), new ScreenRect(1000, 1000, 900, 600)).ShouldBe("top left");
     }
 
+    // Text VERA read is in its own list: the model can answer about it, but it isn't something VERA can click (#140).
+    [Fact]
+    public void Text_VERA_read_is_listed_apart_from_the_elements_with_its_place()
+    {
+        var app = new ChatAppContext(1, "Safari", "Shop",
+        [
+            new UiElement(0, "Window", "Shop", new ScreenRect(0, 0, 900, 600), true, "window"),
+            new UiElement(1, "Button", "Add to cart", new ScreenRect(700, 50, 100, 30), true, "add"),
+            TextLine(2, "Orange cat: 42 lei", new ScreenRect(100, 570, 200, 14)),
+        ]);
+
+        var text = ChatSession.DescribeApp(app, isWindows: false);
+
+        text.ShouldContain("\"elements\":[{\"role\":\"Button\",\"name\":\"Add to cart\",\"where\":\"top right\"}]");
+        text.ShouldContain("\"screenText\":[{\"text\":\"Orange cat: 42 lei\",\"where\":\"bottom left\"}]");
+    }
+
+    [Fact]
+    public void Text_has_its_own_share()
+    {
+        var buttons = Enumerable.Range(1, ChatSession.MaxElements + 5).Select(i => Element(i, "Button", $"B{i}"));
+        var lines = Enumerable.Range(0, ChatSession.MaxTextLines + 3).Select(i => TextLine(100 + i, $"Line {i}", new ScreenRect(0, i, 10, 1)));
+
+        var text = ChatSession.DescribeApp(App("App", "Title", [.. buttons, .. lines]), isWindows: true);
+
+        text.ShouldContain("\"elementsNotShown\":5");
+        text.ShouldContain($"\"text\":\"Line {ChatSession.MaxTextLines - 1}\"");
+        text.ShouldNotContain($"\"text\":\"Line {ChatSession.MaxTextLines}\"");
+        text.ShouldContain("\"screenTextNotShown\":3");
+    }
+
+    [Fact]
+    public void The_model_is_told_when_the_text_was_kept_back()
+    {
+        var app = App("App", "Sign in") with { ScreenTextKeptBack = true };
+
+        ChatSession.DescribeApp(app, isWindows: true).ShouldContain("\"screenTextHidden\":true");
+        ChatSession.DescribeApp(App("App", "Shop"), isWindows: true).ShouldNotContain("screenTextHidden");
+        ChatSession.SystemPrompt.ShouldContain("If <app> has \"screenTextHidden\"");
+    }
+
+    [Fact]
+    public void The_system_prompt_says_what_screen_text_is()
+    {
+        ChatSession.SystemPrompt.ShouldContain("\"screenText\" is the text VERA read in a screenshot of the window");
+        ChatSession.SystemPrompt.ShouldNotContain("You can't see the screen, the text of a page");
+    }
+
     [Fact]
     public void The_model_is_told_where_each_element_is()
     {
@@ -693,6 +741,9 @@ public sealed class ChatSessionTests
 
     private static ChatAppContext App(string name, string title, params UiElement[] elements) =>
         new(1234, name, title, elements);
+
+    private static UiElement TextLine(int id, string text, ScreenRect bounds) =>
+        new(id, TextLines.Role, text, bounds, true, $"Text:{text}", text, ElementSource.Vision);
 
     private static UiElement Element(int id, string role, string name) =>
         new(id, role, name, new ScreenRect(0, 0, 10, 10), true, $"loc{id}");

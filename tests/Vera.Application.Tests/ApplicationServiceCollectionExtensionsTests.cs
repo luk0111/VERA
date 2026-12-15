@@ -2,6 +2,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
+using SkiaSharp;
+
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
@@ -86,6 +88,60 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         using var provider = Build(ValidConfig);
 
         provider.GetRequiredService<ITextReader>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
+    }
+
+    // The leak found on 24 Nov, with the real text recognition: once a password is shown, it is read. Names and passwords are made up.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Real_text_reading_of_a_login_screen_gives_the_model_nothing_private(bool shown)
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses Apple's text recognition.");
+
+        var sent = await ToModelAsync("Opera", Picture("Email", "jane.doe@example.com", "Username", "janed123", "Password", shown ? "Summer2026!" : "•••••••••••"));
+
+        sent.ShouldNotContain("Summer2026");
+        sent.ShouldNotContain("janed");
+        sent.ShouldNotContain("example.com");
+    }
+
+    [Fact]
+    public async Task Real_text_reading_of_a_profile_page_hides_the_email_and_username()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS(), "Uses Apple's text recognition.");
+
+        var sent = await ToModelAsync("Profile", Picture("Signed in as jane.doe@example.com", "Username", "janed123", "Orders"));
+
+        sent.ShouldNotContain("jane");
+        sent.ShouldContain("Orders");
+    }
+
+    // What the chat would send Gemini about a window showing the picture: read, listed, then cleaned.
+    private static async Task<string> ToModelAsync(string title, byte[] png)
+    {
+        using var provider = Build(ValidConfig);
+        var reader = provider.GetRequiredService<ITextReader>();
+        var window = new UiElement(0, "Window", title, new ScreenRect(0, 0, 900, 600), true, "window");
+        var screen = await ScreenTextReading.AddAsync(reader, new ScreenState(title, [window], png, []), TestContext.Current.CancellationToken);
+        screen.Texts.ShouldNotBeEmpty();
+        var app = new ChatAppContext(1, "App", title, screen.Elements, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen));
+        return PersonalData.HideInAppData(ChatSession.DescribeApp(app, isWindows: false), []);
+    }
+
+    private static byte[] Picture(params string[] lines)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(900, 600));
+        surface.Canvas.Clear(SKColors.White);
+        using var paint = new SKPaint { Color = SKColors.Black, IsAntialias = true };
+        using var font = new SKFont { Size = 28 };
+        for (var i = 0; i < lines.Length; i++)
+        {
+            surface.Canvas.DrawText(lines[i], 60, 80 + (i * 55), SKTextAlign.Left, font, paint);
+        }
+
+        using var image = surface.Snapshot();
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
     }
 
     [Fact]

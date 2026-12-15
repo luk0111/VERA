@@ -10,9 +10,10 @@ namespace Vera.Application;
 /// <param name="trail">Keeps the secrets a steps run typed out of what the model is told; a new, empty one when null.</param>
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="forgetReadings">Drops the readings Pure Computer Vision keeps for unchanged windows; null when nothing is kept.</param>
+/// <param name="textReader">Reads the text in the window, e.g. prices and messages, so the chat can answer about it (#140); null reads only the elements.</param>
 public sealed class ChatAppContextReader(
     Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, InteractionMode mode = InteractionMode.UiTree,
-    Action? forgetReadings = null)
+    Action? forgetReadings = null, ITextReader? textReader = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -48,9 +49,13 @@ public sealed class ChatAppContextReader(
                 screen = _trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
             }
 
+            // Read after the secrets are painted over, so they can't be read back.
+            screen = await ScreenTextReading.AddAsync(textReader, screen, ct).ConfigureAwait(false);
+
             // The title read now is fresher than the one from the picker, e.g. after a file was opened.
             var title = string.IsNullOrWhiteSpace(screen.WindowTitle) ? windowTitle : screen.WindowTitle;
-            return new ChatAppContext(processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window);
+            return new ChatAppContext(
+                processId, name, title, screen.Elements, ListedTitle: listedTitle, Window: window, ScreenTextKeptBack: ScreenTextReading.KeptBack(screen));
         }
         catch (InvalidOperationException e)
         {
