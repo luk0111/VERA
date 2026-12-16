@@ -24,6 +24,14 @@ public sealed class ModelImageTests
     }
 
     [Fact]
+    public void Text_lines_do_not_make_the_systems_elements_model_boundaries()
+    {
+        var text = new UiElement(2, TextLines.Role, "Saved", new ScreenRect(300, 400, 100, 20), true, "Text:Saved", Source: ElementSource.Vision);
+
+        ModelImage.Build(Screen(800, 600, Window, Button, text), ImagePipeline.Default).BoundariesOrigin.ShouldBe(BoundaryOrigins.UiTree);
+    }
+
+    [Fact]
     public void A_small_image_keeps_its_size()
     {
         var image = ModelImage.Build(Screen(800, 600, Window, Button), ImagePipeline.Default);

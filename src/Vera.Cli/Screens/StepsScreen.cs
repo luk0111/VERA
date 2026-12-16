@@ -746,6 +746,7 @@ internal static class StepsScreen
 
     /// <returns>How it went; null when the run couldn't start.</returns>
     /// <param name="proposed">The AI proposed the steps and the tester didn't change them: VERA won't do what <see cref="RiskRules.NeverDo"/> lists.</param>
+    /// <param name="replay">A saved run to play again without the AI; null for a run with it.</param>
     /// <param name="askIn">VERA's window, when the run is one batch of several (#105); null when the run starts from VERA's window.</param>
     /// <param name="inBatches">One batch of several (#105): when every step was done the app stays in front, so an open menu stays open,
     /// and no verdict is shown. The caller brings VERA's window back and shows one verdict for all the batches.</param>

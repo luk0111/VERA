@@ -1436,7 +1436,7 @@ public sealed class StepRunnerTests : IDisposable
         var reader = Substitute.For<ITextReader>();
         reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async _ =>
         {
-            await Task.Delay(150, Ct);
+            await Task.Delay(400, Ct);
             return (IReadOnlyList<ScreenText>)[];
         });
         var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.FromMilliseconds(1000), TimeSpan.Zero, textReader: reader, hideWords: []);
@@ -1444,7 +1444,8 @@ public sealed class StepRunnerTests : IDisposable
         var result = await runner.RunAsync(1234, "Shop", Steps("press enter"), null, null, null, Ct);
 
         result.Steps[0].ScreenshotPath.ShouldNotBeNull();
-        result.Steps[0].Duration.ShouldBeInRange(TimeSpan.FromMilliseconds(990), TimeSpan.FromMilliseconds(1140));
+        // Covering reads twice, 0.8 s: after the pause it would be 1.8 s.
+        result.Steps[0].Duration.ShouldBeInRange(TimeSpan.FromMilliseconds(990), TimeSpan.FromMilliseconds(1700));
     }
 
     [Fact]
