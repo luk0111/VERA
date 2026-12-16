@@ -236,7 +236,7 @@ internal static partial class MacNative
 
     [LibraryImport(ApplicationServicesLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]
-    private static partial bool AXIsProcessTrusted();
+    public static partial bool AXIsProcessTrusted();
 
     [LibraryImport(ApplicationServicesLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]

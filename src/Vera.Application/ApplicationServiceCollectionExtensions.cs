@@ -138,6 +138,17 @@ public static class ApplicationServiceCollectionExtensions
             textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
             hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
             busy: sp.GetRequiredService<ModelBusy>()));
+
+        // Where the app's window is, so VERA's own window can stay beside it: in pixels on Windows, in points on a Mac.
+#if WINDOWS
+        services.AddSingleton<Func<RunningAppInfo, ScreenRect?>>(app => WindowsRunningApps.PlaceOf(app.Window));
+#else
+        services.AddSingleton<Func<RunningAppInfo, ScreenRect?>>(app => MacRunningApps.PlaceOf(app.ProcessId));
+#endif
+        services.AddSingleton<Func<ConfiguredModel, InteractionMode, RunningAppInfo, ITestSession>>(sp => (model, mode, app) => new TestSession(
+            sp.GetRequiredService<Func<string, ChatSession>>()(model.ProfileName),
+            sp.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(model.ProfileName, mode),
+            sp.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(model.ProfileName, mode), app, model, apiKeyNames, rules));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);

@@ -5,7 +5,7 @@ namespace Vera.Adapters.Mac;
 /// <summary>One window, as macOS's window list reports it.</summary>
 /// <param name="Number">Names the window as long as it is open, whatever its title.</param>
 /// <param name="Height">In points; 0 when unknown.</param>
-internal sealed record MacWindowInfo(int ProcessId, string OwnerName, string Title, long Layer, long Number = 0, long Height = 0);
+internal sealed record MacWindowInfo(int ProcessId, string OwnerName, string Title, long Layer, long Number = 0, long Height = 0, ScreenRect? Bounds = null);
 
 /// <summary>
 /// Lists the apps in the Dock: those with a window, also when it is hidden, minimized or on another desktop, and those with none open.
@@ -72,6 +72,12 @@ public sealed class MacRunningApps(MacPickedWindows? picked = null) : IRunningAp
         return own.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Title) && picked?.IsAnother(processId, w.Number, open) != true)?.Title;
     }
 
+    /// <summary>Where the app's front window is, in points; null when none is on the screen.</summary>
+    public static ScreenRect? PlaceOf(int processId) => PlaceOf(processId, Windows(MacNative.WindowListOnScreenOnly));
+
+    internal static ScreenRect? PlaceOf(int processId, IEnumerable<MacWindowInfo> windows) =>
+        windows.FirstOrDefault(w => w.ProcessId == processId && w.Layer == NormalWindowLayer && w.Height >= SmallestWindow)?.Bounds;
+
     private static List<MacWindowInfo> Windows(uint which)
     {
         var windows = new List<MacWindowInfo>();
@@ -104,7 +110,8 @@ public sealed class MacRunningApps(MacPickedWindows? picked = null) : IRunningAp
                         MacNative.ReadString(Get(window, "kCGWindowName")) ?? "",
                         l,
                         MacNative.ReadNumber(Get(window, "kCGWindowNumber")) ?? 0,
-                        MacNative.ReadNumber(MacNative.CFDictionaryGetValue(Get(window, "kCGWindowBounds"), MacNative.Key("Height"))) ?? 0));
+                        Side(window, "Height"),
+                        new ScreenRect((int)Side(window, "X"), (int)Side(window, "Y"), (int)Side(window, "Width"), (int)Side(window, "Height"))));
                 }
             }
         }
@@ -143,6 +150,9 @@ public sealed class MacRunningApps(MacPickedWindows? picked = null) : IRunningAp
         apps.AddRange((dock ?? new Dictionary<int, string>()).Where(d => d.Key != ownProcessId && !listed.Contains(d.Key) && d.Value.Length > 0).Select(d => new RunningAppInfo(d.Key, d.Value, "")));
         return apps;
     }
+
+    private static long Side(IntPtr window, string side) =>
+        MacNative.ReadNumber(MacNative.CFDictionaryGetValue(Get(window, "kCGWindowBounds"), MacNative.Key(side))) ?? 0;
 
     private static IntPtr Get(IntPtr window, string key) => MacNative.CFDictionaryGetValue(window, MacNative.Key(key));
 }
