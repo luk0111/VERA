@@ -24,7 +24,7 @@
                     Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
                     Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
           <StackPanel Grid.Column="1" Margin="14,0,0,0" Spacing="3">
-            <TextBlock Classes="question" FontSize="19" Text="{Binding Headline}" />
+            <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
             <TextBlock Classes="body" Text="{Binding Details}" />
             <TextBlock Classes="quiet">
               <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />

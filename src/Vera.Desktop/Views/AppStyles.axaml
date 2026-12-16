@@ -36,8 +36,10 @@
     <Setter Property="FontWeight" Value="SemiBold" />
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
+  <!-- A fixed line height: fonts differ per computer, and the icon beside a line (PathIcon.state) must sit in its middle. -->
   <Style Selector="TextBlock.body">
     <Setter Property="FontSize" Value="14" />
+    <Setter Property="LineHeight" Value="20" />
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
   <Style Selector="TextBlock.quiet">

@@ -50,7 +50,7 @@
                               Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
                               Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
                     <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                      <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                      <TextBlock Text="{Binding Name}" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" MaxLines="1" />
                       <TextBlock Classes="dim" Text="{Binding Details}" />
                     </StackPanel>
                   </Grid>
