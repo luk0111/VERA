@@ -53,10 +53,10 @@ public sealed class ModelViewModel : ObservableObject
 
     public bool AsksForKey => Selected.Model.NeedsApiKey && _vera.CanSaveKey;
 
-    /// <summary>On a Mac the key can't be typed here.</summary>
+    /// <summary>Without a password store the key can't be typed here.</summary>
     public bool NeedsVariable => Selected.Model.NeedsApiKey && !_vera.CanSaveKey;
 
-    public string VariableHelp => $"On a Mac, VERA gets the key from the terminal it was started from ({_vera.KeyVariable}). Close VERA, set the key there, and start VERA again.";
+    public string VariableHelp => $"VERA gets the key from the terminal it was started from ({_vera.KeyVariable}). Close VERA, set the key there, and start VERA again.";
 
     public string Key
     {

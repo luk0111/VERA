@@ -51,9 +51,17 @@ public static class ApplicationServiceCollectionExtensions
 #if WINDOWS
         services.AddVeraSecrets();
 #else
-        services.AddSingleton<EnvironmentSecretStore>();
-        services.AddSingleton<ISecretStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
-        services.AddSingleton<IApiKeyStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
+        // One store for both, as on Windows.
+        if (OperatingSystem.IsMacOS())
+        {
+            services.AddSingleton<ISecretStore>(new MacKeychainSecretStore());
+        }
+        else
+        {
+            services.AddSingleton<ISecretStore>(new EnvironmentSecretStore());
+        }
+
+        services.AddSingleton(sp => (IApiKeyStore)sp.GetRequiredService<ISecretStore>());
 #endif
 
         foreach (var profile in profiles)
