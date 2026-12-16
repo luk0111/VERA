@@ -153,9 +153,9 @@ public sealed class ScreenPrivacyTests
 
         var covered = await ScreenPrivacy.CoverAsync(screen, CoverKinds.Default, new CoverTools([], reader), Ct);
 
-        // The line is at (100, 300) in the Retina picture: (150, 250) on the screen.
+        // The line is at (100, 300) in the Retina picture: (150, 250) on the screen. Near the top of its box: the white label is in the middle.
         using var picture = SKBitmap.Decode(covered.ScreenshotPng.ToArray());
-        picture.GetPixel(300, 330).ShouldBe(SKColors.Black);
+        picture.GetPixel(300, 304).ShouldBe(SKColors.Black);
         picture.GetPixel(150, 420).ShouldBe(SKColors.White);
         covered.Texts.ShouldBeEmpty();
     }
