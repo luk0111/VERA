@@ -76,7 +76,29 @@ public sealed class FlowTests : IDisposable
         _app.Page.ShouldBeOfType<SetupViewModel>().NeedsRestart.ShouldBeTrue();
         ((SetupViewModel)_app.Page!).RestartHelp.ShouldContain("Terminal");
         _vera.IsOwnApp = true;
-        ((SetupViewModel)_app.Page!).RestartHelp.ShouldStartWith("Turn on VERA in the list.");
+        ((SetupViewModel)_app.Page!).RestartHelp.ShouldStartWith("Turn on VERA in the list");
+    }
+
+    [Fact]
+    public async Task A_permission_turned_on_meanwhile_is_noticed()
+    {
+        _vera.IsOwnApp = true;
+        _vera.Missing.Add(new PermissionInfo("Accessibility", "", Needed: true, Allowed: false, () => { }));
+        await _app.StartAsync();
+        var setup = (SetupViewModel)_app.Page!;
+        setup.CanRestart.ShouldBeTrue();
+        await setup.RestartCommand.RunAsync();
+        _vera.Restarted.ShouldBeTrue();
+        var rows = setup.Permissions;
+
+        setup.Tick();
+        setup.Permissions.ShouldBeSameAs(rows); // So a button isn't replaced while it is pressed.
+        _vera.Missing[0] = _vera.Missing[0] with { Allowed = true };
+        setup.Tick();
+
+        setup.IsReady.ShouldBeTrue();
+        setup.CanRestart.ShouldBeFalse();
+        setup.StartCommand.CanExecute().ShouldBeTrue();
     }
 
     [Fact]

@@ -28,6 +28,9 @@ public interface IVera
     /// <summary>Opened as an app of its own on a Mac, not from a terminal: permissions are given to VERA itself.</summary>
     bool IsOwnApp { get; }
 
+    /// <summary>Closes VERA and opens it again. Only when <see cref="IsOwnApp"/>.</summary>
+    void Restart();
+
     PastTests Past { get; }
 
     /// <summary>False where there is no password store (Linux): the key comes from the environment variable <see cref="KeyVariable"/>.</summary>

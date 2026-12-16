@@ -30,11 +30,16 @@ public sealed class SetupViewModel : ObservableObject
     public bool IsReady => Model.IsConnected && Permissions.All(p => p.Allowed || !p.Needed);
 
     public string RestartHelp => _app.Vera.IsOwnApp
-        ? "Turn on VERA in the list. Then close VERA and open it again: a Mac only notices it then."
+        ? "Turn on VERA in the list, then choose Restart VERA. If VERA is already on there, it was turned on for an older version: select it, remove it with the − button, then choose Allow again."
         : "Turn on the app you started VERA from, e.g. Terminal or Rider. Then close that app and start VERA again: a Mac only notices it then.";
 
     /// <summary>macOS tells an app about a new permission only after it starts again.</summary>
     public bool NeedsRestart => Permissions.Any(p => p.Needed && !p.Allowed);
+
+    /// <summary>Started from a terminal, the terminal is what has to start again.</summary>
+    public bool CanRestart => NeedsRestart && _app.Vera.IsOwnApp;
+
+    public Command RestartCommand => field ??= new Command(_app.Vera.Restart);
 
     public Command CheckCommand => field ??= new Command(CheckAsync);
 
@@ -44,6 +49,16 @@ public sealed class SetupViewModel : ObservableObject
     {
         ReadPermissions();
         await Model.CheckAsync();
+    }
+
+    /// <summary>Notices what was allowed in System Settings meanwhile; the window calls it every second.</summary>
+    public void Tick()
+    {
+        // Only when something changed: new rows would take a button away while it is pressed.
+        if (!_app.Vera.Permissions().Select(p => p.Allowed).SequenceEqual(Permissions.Select(p => p.Allowed)))
+        {
+            ReadPermissions();
+        }
     }
 
     private void ReadPermissions()
@@ -56,6 +71,7 @@ public sealed class SetupViewModel : ObservableObject
     {
         Raise(nameof(IsReady));
         Raise(nameof(NeedsRestart));
+        Raise(nameof(CanRestart));
         Raise(nameof(HasPermissions));
         StartCommand.Refresh();
     }

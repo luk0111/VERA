@@ -31,6 +31,10 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public bool IsOwnApp { get; set; }
 
+    public bool Restarted { get; private set; }
+
+    public void Restart() => Restarted = true;
+
     public PastTests Past { get; }
 
     public bool CanSaveKey { get; set; } = true;

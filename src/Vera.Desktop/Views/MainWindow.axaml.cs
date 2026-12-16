@@ -73,6 +73,12 @@ public partial class MainWindow : Window
             case WriteTestViewModel write:
                 write.Tick();
                 break;
+            case SetupViewModel setup:
+                setup.Tick();
+                break;
+            case SettingsViewModel settings:
+                settings.Setup.Tick();
+                break;
         }
     }
 

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Avalonia.Controls.ApplicationLifetimes;
+
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Application;
@@ -121,6 +123,17 @@ public sealed class VeraService : IVera
                 OpenPrivacySettings("Privacy_ListenEvent");
             }),
         ];
+#endif
+    }
+
+    public void Restart()
+    {
+#if !WINDOWS
+        if (IsOwnApp)
+        {
+            MacHost.OpenAgain();
+            (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
+        }
 #endif
     }
 

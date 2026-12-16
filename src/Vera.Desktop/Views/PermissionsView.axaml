@@ -23,6 +23,7 @@
       </ItemsControl>
       <TextBlock Classes="warning" IsVisible="{Binding NeedsRestart}"
                  Text="{Binding RestartHelp}" />
+      <Button Classes="plain" HorizontalAlignment="Left" Content="Restart VERA" Command="{Binding RestartCommand}" IsVisible="{Binding CanRestart}" />
     </StackPanel>
   </Border>
 </UserControl>

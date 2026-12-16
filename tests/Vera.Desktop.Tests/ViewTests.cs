@@ -42,6 +42,7 @@ public sealed class ViewTests : IDisposable
     [MemberData(nameof(Themes))]
     public Task Setup(bool dark) => ShowAsync("1-setup", dark, async app =>
     {
+        _vera.IsOwnApp = true;
         _vera.Status = new ConnectionStatus(ConnectionStatusKind.Unauthorized, "Add your Gemini key to use this AI.");
         _vera.Missing.Add(new PermissionInfo("Accessibility", "To find and press the app's buttons", true, true, () => { }));
         _vera.Missing.Add(new PermissionInfo("Screen Recording", "To see the app you test", true, false, () => { }));
