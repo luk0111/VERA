@@ -234,5 +234,32 @@ public sealed class ChatAppContextReaderTests
     private void ScreenShows(string title, params UiElement[] elements) =>
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(title, elements, ReadOnlyMemory<byte>.Empty, []));
 
+    [Fact]
+    public async Task Reading_in_vision_mode_uses_a_vision_target()
+    {
+        ScreenShows("Fresh title", Window);
+        AppTarget? seen = null;
+
+        await new ChatAppContextReader(t => { seen = t; return _adapter; }, _runningApps, mode: InteractionMode.Vision).ReadAsync(1234, "Notepad", "Picker title", Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
+    [Fact]
+    public async Task Reading_again_first_forgets_the_pictures_already_read()
+    {
+        ScreenShows("Fresh title", Window, Save);
+        var forgot = 0;
+        var reader = new ChatAppContextReader(_ => _adapter, _runningApps, forgetReadings: () => forgot++);
+
+        await reader.ReadAsync(1234, "Notepad", "Picker title", Ct);
+        forgot.ShouldBe(0);
+
+        var app = await reader.ReadAgainAsync(1234, "Notepad", "Picker title", Ct);
+
+        forgot.ShouldBe(1);
+        app.Elements.ShouldBe([Window, Save]);
+    }
+
     private ChatAppContextReader NewReader(ITextReader? reader = null) => new(_ => _adapter, _runningApps, textReader: reader);
 }

@@ -40,4 +40,51 @@ public sealed class ElementFinderSameTests
 
         now.ShouldNotBeNull().Id.ShouldBe(1);
     }
+
+    private static readonly UiElement Frame = new(0, "Window", "Dialog", new ScreenRect(0, 0, 1000, 800), true, "window");
+
+    [Fact]
+    public void A_vision_element_renamed_by_the_model_is_found_by_its_box()
+    {
+        var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+        var now = new UiElement(1, "Button", "Ok button", new ScreenRect(103, 97, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+
+        ElementFinder.Same([Frame, now], before).ShouldBe(now);
+    }
+
+    [Fact]
+    public void A_text_line_is_not_matched_by_box_alone()
+    {
+        var before = new UiElement(1, TextLines.Role, "Saved", new ScreenRect(100, 100, 60, 20), true, "Text:Saved", Source: ElementSource.Vision);
+        var other = before with { Name = "Failed", Locator = "Text:Failed" };
+
+        ElementFinder.Same([Frame, other], before).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_vision_element_is_not_swapped_for_a_text_line_in_its_place()
+    {
+        var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+        var text = new UiElement(1, TextLines.Role, "Done", before.Bounds, true, "Text:Done", Source: ElementSource.Vision);
+
+        ElementFinder.Same([Frame, text], before).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_ui_tree_element_is_not_matched_by_box_alone()
+    {
+        var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "Button:OK");
+        var renamed = new UiElement(1, "Button", "Ok button", new ScreenRect(100, 100, 60, 20), true, "Button:Ok button");
+
+        ElementFinder.Same([Frame, renamed], before).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_vision_box_that_moved_away_is_gone()
+    {
+        var before = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+        var far = new UiElement(1, "Button", "Ok button", new ScreenRect(400, 400, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+
+        ElementFinder.Same([Frame, far], before).ShouldBeNull();
+    }
 }

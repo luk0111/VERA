@@ -30,4 +30,10 @@ public sealed class ChatFindTests
     [InlineData("what does find the button do")]
     [InlineData("find cats on wikipedia")]
     public void Anything_more_is_for_the_model(string message) => ChatFind.Asked(message).ShouldBeNull();
+
+    [Fact]
+    public void A_find_block_is_read() => ChatFind.FromReply("Sure.\n<find>the login button</find>").ShouldBe("the login button");
+
+    [Fact]
+    public void No_find_block_gives_null() => ChatFind.FromReply("Sure.").ShouldBeNull();
 }

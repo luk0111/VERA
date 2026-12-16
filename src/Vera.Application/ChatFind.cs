@@ -18,6 +18,18 @@ public static partial class ChatFind
             : null;
     }
 
+    /// <summary>What the model asked to show in a <c>&lt;find&gt;…&lt;/find&gt;</c> block of its reply, in any language the tester used.</summary>
+    /// <returns>The trimmed text of the first block, e.g. <c>the login button</c>; null when there is none.</returns>
+    public static string? FromReply(string reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        var block = Block().Match(reply);
+        return block.Success && block.Groups["what"].Value.Trim() is { Length: > 0 } what ? what : null;
+    }
+
+    [GeneratedRegex(@"<find>(?<what>.*?)</find>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    internal static partial Regex Block();
+
     [GeneratedRegex(@"^\s*find\s+(?<what>(the|a|an)\s+\S.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Find();
 

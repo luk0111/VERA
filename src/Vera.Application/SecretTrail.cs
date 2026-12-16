@@ -23,15 +23,16 @@ public sealed class SecretTrail
 
     private readonly Lock _lock = new();
     private readonly HashSet<string> _values = new(StringComparer.Ordinal);
-    private readonly List<(int ProcessId, UiElement Field)> _fields = [];
+    private readonly List<(int ProcessId, UiElement Field, ScreenRect? Window)> _fields = [];
 
     /// <summary>Remembers the secret values going into a field of an app, before they are typed.</summary>
-    internal void Typed(int processId, UiElement field, IEnumerable<string> values)
+    /// <param name="window">The app's window in the reading the field came from, so <see cref="FieldsInWindow"/> can find the field on a later picture.</param>
+    internal void Typed(int processId, UiElement field, IEnumerable<string> values, ScreenRect? window = null)
     {
         lock (_lock)
         {
             RemoveField(processId, field);
-            _fields.Add((processId, field));
+            _fields.Add((processId, field, window));
             _values.UnionWith(values.Where(v => v.Length > 0));
         }
     }
@@ -45,12 +46,30 @@ public sealed class SecretTrail
         }
     }
 
+    /// <summary>
+    /// The boxes of the app's fields a secret was typed into, in pixels of a picture of its window (0, 0 is the window's corner).
+    /// The field moves with the window, so this holds while the window keeps its size and layout. Fields typed without a known window are left out.
+    /// </summary>
+    /// <param name="windowSize">The window's size now (width, height); fields typed into a window of another size are left out, since the layout moved.</param>
+    internal IReadOnlyList<ScreenRect> FieldsInWindow(int processId, (int Width, int Height)? windowSize = null)
+    {
+        lock (_lock)
+        {
+            return [.. _fields
+                .Where(f => f.ProcessId == processId && f.Window is not null
+                    && (windowSize is null || (f.Window.Width, f.Window.Height) == windowSize.Value))
+                .Select(f => f.Field.Bounds with { X = f.Field.Bounds.X - f.Window!.X, Y = f.Field.Bounds.Y - f.Window.Y })];
+        }
+    }
+
     private void RemoveField(int processId, UiElement field) =>
         _fields.RemoveAll(f => f.ProcessId == processId && f.Field.Role == field.Role && f.Field.Name == field.Name && Locators.WithoutCount(f.Field) == Locators.WithoutCount(field));
 
     /// <summary>
     /// The reading with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/> in names, values and the title.
     /// A field a secret went into shows only <see cref="SecretPlaceholder.MaskText"/>. Both are painted over on the screenshot.
+    /// In a picture reading (Pure Computer Vision) so is every field recorded for the app (<see cref="FieldsInWindow"/>) while the window
+    /// keeps its size, whether or not the model found an element over it. The operating system's list is trusted to show a field that is still there.
     /// </summary>
     public ScreenState Hide(int processId, ScreenState screen)
     {
@@ -89,10 +108,29 @@ public sealed class SecretTrail
             return hidden;
         }).ToList();
 
+        // The recorded fields too: in Pure Computer Vision the model may find no element over the field this time, yet the picture still shows it.
+        if (screen.Elements.Count > 0 && screen.Elements[0].Source == ElementSource.Vision)
+        {
+            var window = screen.Elements[0].Bounds;
+            cover.AddRange(FieldsInWindow(processId, (window.Width, window.Height)).Select(f => f with { X = f.X + window.X, Y = f.Y + window.Y }));
+        }
+
         var png = cover.Count > 0 && !screen.ScreenshotPng.IsEmpty && screen.Elements.Count > 0
             ? ElementHighlight.Cover(screen.ScreenshotPng, screen.Elements[0].Bounds, cover)
             : screen.ScreenshotPng;
         return screen with { WindowTitle = Mask(screen.WindowTitle, values), Elements = elements, ScreenshotPng = png };
+    }
+
+    /// <summary>The text with every typed secret replaced by <see cref="SecretPlaceholder.MaskText"/>, as in <see cref="Hide"/>.</summary>
+    internal string Mask(string text)
+    {
+        string[] values;
+        lock (_lock)
+        {
+            values = [.. _values.OrderByDescending(v => v.Length)];
+        }
+
+        return Mask(text, values);
     }
 
     private static string Mask(string text, string[] values)

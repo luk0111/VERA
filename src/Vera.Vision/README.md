@@ -2,6 +2,8 @@
 
 The image chain: every screenshot goes through these steps before the model sees it, and VERA saves what it sent, so you can look at it (#104).
 
+When a company turns on the sensitive text check (`Privacy:SensitiveImage`), sensitive values are painted over before the chain, so the first stage you see is already covered.
+
 ## The chain
 
 Choose the steps in the `Vision` section of `appsettings.json`, or better in your own `appsettings.Local.json`:
@@ -22,6 +24,15 @@ They run in that order. VERA reads them when it starts, so restart it after a ch
 | `Grayscale` | | Removes colour. |
 | `Contrast` | `Amount` (1.5) | 1 changes nothing, 2 doubles the contrast. |
 | `Sharpen` | `Amount` (1.0) | 0 changes nothing. |
+
+For Pure Computer Vision, where the model draws the boxes, keep `Contrast` at 1.2 or less: from about 1.5 the light greys of Windows 11 borders turn white and buttons look like plain text. `Sharpen` makes control borders stronger and keeps colour. A suggested chain, tried on Notepad with Gemini Flash Lite:
+
+```json
+"Steps": [
+  { "Name": "Sharpen", "Amount": 1 },
+  { "Name": "Resize", "MaxWidth": 1280 }
+]
+```
 
 With no `Vision:Steps` the chain is only `Resize 1280`, which is what the model got before the chain existed. The shared `appsettings.json` has no `Steps` on purpose: .NET merges arrays by index, so a shared list would mix into yours. Leave a `Resize` at the end of your own chains too, or big screens cost the model more time.
 
@@ -58,7 +69,9 @@ A frame is a folder with a PNG after each step (`00-original.png`, `01-resize.pn
 
 ## Looking at frames
 
-Start VERA and the Lab from the same folder (the repo root), so both use `runs/vision`:
+In Pure Computer Vision mode (chosen in Start testing, before the app, on Windows or macOS) VERA opens the Lab by itself, from `lab/` next to `Vera.Cli.exe` (`Vera.Cli` on a Mac), on the folder in `Vision:Frames:Folder`. It does not open it twice. If `Vision:Frames:Save` is false the Lab stays empty, and VERA says so.
+
+To start the Lab yourself, from the same folder as VERA (the repo root), so both use `runs/vision`:
 
 ```powershell
 dotnet run --project tools/Vera.Vision.Lab
@@ -67,6 +80,10 @@ dotnet run --project tools/Vera.Vision.Lab -- C:\other\frames
 
 New frames show up within a second, newest first. **Stages** shows the image after each step. **Compare** shows the processed image with the boundaries on the left of the slider (the model's choice in green) and without them on the right.
 
-The views live in `src/Vera.Vision.Viewer` and know only the frame format, so another app can host `FrameBrowserView` as it is.
+The switch in the top right picks **System** (follow Windows or macOS), **Light** or **Dark**; the Lab remembers it in `vision-lab.json` under `%AppData%\VERA` (`~/.config/VERA` on Linux and macOS). Keys: Ctrl+O opens another folder, Ctrl+1 shows Stages, Ctrl+2 Compare. Drag the line next to the frame list to make it wider.
+
+The views live in `src/Vera.Vision.Viewer` and know only the frame format, so another app can host `FrameBrowserView` (or the whole `LabShellView`) as it is. All colours and shared styles are in `Themes/VisionTheme.axaml`, with a Dark and a Light set: add `<themes:VisionTheme />` to an app's styles to get the same look.
+
+The UI tests in `tests/Vera.Vision.Viewer.Tests/Ui` run the views headless. To get screenshots of both themes, set `VERA_LAB_SCREENSHOTS` to a folder and run the `Screenshots` test.
 
 Avalonia 12.2 is built on SkiaSharp 3.119 and VERA uses 4.153; the Lab keeps only the newer one. If Avalonia complains about SkiaSharp after an update, that is the first place to look.

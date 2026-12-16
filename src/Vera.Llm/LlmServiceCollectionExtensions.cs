@@ -2,7 +2,10 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
+using Vera.Llm.Detection;
+using Vera.Llm.Sensitive;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Llm;
@@ -19,7 +22,9 @@ public static class LlmServiceCollectionExtensions
     /// <param name="hideWords">
     /// Words the tester wants hidden from models that don't run on this computer, e.g. their name. Emails, numbers and codes are hidden anyway (see <see cref="PersonalData"/>).
     /// </param>
-    public static IServiceCollection AddVeraLlm(this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null)
+    /// <param name="sensitiveImage">Whether screenshots sent to this model get sensitive text covered first; off when null. Never for a model on this computer.</param>
+    public static IServiceCollection AddVeraLlm(
+        this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null, SensitiveImageOptions? sensitiveImage = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         IReadOnlyCollection<string> words = hideWords ?? [];
@@ -48,8 +53,15 @@ public static class LlmServiceCollectionExtensions
         }
 
         services.AddKeyedSingleton(key, profile);
+        services.AddKeyedSingleton<IImageGuard>(key, (sp, _) => GuardFor(profile, sensitiveImage, sp));
         services.AddKeyedSingleton<ILlmClient>(key, (sp, _) => new ChatLlmClient(
-            sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>()));
+            sp.GetRequiredKeyedService<IChatClient>(key), profile.MaxElements, sp.GetService<ImagePipeline>(), sp.GetService<IFrameSink>(),
+            sp.GetRequiredKeyedService<IImageGuard>(key)));
+
+        var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
+        services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(
+            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance,
+            sp.GetRequiredKeyedService<IImageGuard>(key)));
 
         if (asDefault)
         {
@@ -57,6 +69,7 @@ public static class LlmServiceCollectionExtensions
             services.AddSingleton(sp => sp.GetRequiredKeyedService<IChatClient>(key));
             services.AddSingleton(sp => sp.GetRequiredKeyedService<IConnectionChecker>(key));
             services.AddSingleton(sp => sp.GetRequiredKeyedService<ILlmClient>(key));
+            services.AddSingleton(sp => sp.GetRequiredKeyedService<IImageGuard>(key));
         }
 
         return services;
@@ -65,6 +78,12 @@ public static class LlmServiceCollectionExtensions
     // A model on another computer (Gemini, or Ollama on a server) gets the app's text only after personal data is hidden in it.
     private static IChatClient ProtectIfHosted(IChatClient client, LlmProfile profile, IReadOnlyCollection<string> hideWords) =>
         profile.RunsOnThisComputer ? client : new PersonalDataChatClient(client, hideWords);
+
+    // The text reader comes from the system's adapter; without one the guard stops the call instead of sending an unchecked picture.
+    private static IImageGuard GuardFor(LlmProfile profile, SensitiveImageOptions? options, IServiceProvider sp) =>
+        options is { Enabled: true } && !profile.RunsOnThisComputer
+            ? new SensitiveImageGuard(sp.GetService<ITextReader>(), options.Keywords)
+            : NoImageGuard.Instance;
 
     private static bool IsProvider(LlmProfile profile, string provider) =>
         string.Equals(profile.Provider, provider, StringComparison.OrdinalIgnoreCase);

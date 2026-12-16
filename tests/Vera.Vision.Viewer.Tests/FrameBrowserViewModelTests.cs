@@ -131,6 +131,14 @@ public sealed class FrameBrowserViewModelTests : IDisposable
     }
 
     [Fact]
+    public void A_detection_frame_was_sent_to_the_model()
+    {
+        Write("first", FrameSources.Detection);
+
+        new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull().IsModel.ShouldBeTrue();
+    }
+
+    [Fact]
     public void A_missing_folder_gives_no_frames_and_no_error()
     {
         var browser = new FrameBrowserViewModel(Path.Combine(_folder, "nope"));
@@ -180,11 +188,11 @@ public sealed class FrameBrowserViewModelTests : IDisposable
         browser.IsStages.ShouldBeTrue();
     }
 
-    private string Write(string title)
+    private string Write(string title, string source = FrameSources.Model)
     {
         _time.Advance(TimeSpan.FromSeconds(1));
         return _sink.Write(new FrameDraft(
-            FrameSources.Model,
+            source,
             title,
             [
                 new StageImage("original", new Dictionary<string, string>(), Png(), 4, 2),

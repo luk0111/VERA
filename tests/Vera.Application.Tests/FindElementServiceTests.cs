@@ -313,6 +313,18 @@ public sealed class FindElementServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Find_in_vision_mode_reads_with_a_vision_target()
+    {
+        AppTarget? seen = null;
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+        var service = new FindElementService(t => { seen = t; return _adapter; }, _llm, _output, mode: InteractionMode.Vision);
+
+        await service.FindAsync(1234, "App", "Log in button", Ct);
+
+        seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
     private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);
 
     private void ModelAnswers(AgentAction action) =>

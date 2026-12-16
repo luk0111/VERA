@@ -40,8 +40,8 @@ public sealed class FrameViewModel : ObservableObject
 
     public string Source { get; }
 
-    /// <summary>True for a model call, false for a <c>/preview</c>; the list shows them in different colours.</summary>
-    public bool IsModel => Source == FrameSources.Model;
+    /// <summary>True for a model call or a detection, false for a <c>/preview</c>; the list shows them in different colours.</summary>
+    public bool IsModel => Source is FrameSources.Model or FrameSources.Detection;
 
     /// <summary>e.g. <c>15:01:21</c>.</summary>
     public string Time => CreatedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);

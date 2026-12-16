@@ -1,3 +1,7 @@
+using System.Diagnostics;
+
+using Vera.Core;
+
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
@@ -17,6 +21,38 @@ internal static class ProcessWindows
     /// </summary>
     internal static List<(nint Handle, string Title)> AppWindows(int processId) =>
         Of(processId).Where(w => RootOwner(new HWND(w.Handle)) == new HWND(w.Handle) && !IsCloaked(new HWND(w.Handle))).ToList();
+
+    /// <summary>
+    /// The window the process picker showed: <see cref="AppTarget.Window"/> while it is still open, otherwise
+    /// <see cref="AppTarget.ProcessId"/>'s window titled <see cref="AppTarget.Name"/>, otherwise the process's main window.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The target has no process id.</exception>
+    /// <exception cref="InvalidOperationException">The process is gone or has no window.</exception>
+    internal static nint Find(AppTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        if (target.ProcessId is not { } processId)
+        {
+            throw new NotSupportedException("Starting an app is not supported yet. Pick a running app.");
+        }
+
+        nint window;
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+
+            // The handle stays right when the title changes, e.g. another browser tab; the title is only for a target without one.
+            window = Belongs(target.Window, processId)
+                ? target.Window
+                : Pick(Of(processId), target.Name, process.MainWindowHandle);
+        }
+        catch (ArgumentException e)
+        {
+            throw new InvalidOperationException(DesktopAdapter.WindowGone, e);
+        }
+
+        return window != 0 ? window : throw new InvalidOperationException(DesktopAdapter.WindowGone);
+    }
 
     /// <summary>Whether <paramref name="window"/> still exists and belongs to the process. A handle can be reused once its window is closed.</summary>
     internal static bool Belongs(nint window, int processId)
@@ -75,7 +111,7 @@ internal static class ProcessWindows
         return PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(int)).Succeeded && cloaked != 0;
     }
 
-    private static string TitleOf(HWND window)
+    internal static string TitleOf(HWND window)
     {
         var length = PInvoke.GetWindowTextLength(window);
         if (length <= 0)

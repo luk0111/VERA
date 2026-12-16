@@ -19,6 +19,12 @@
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Avalonia.Headless" />
+    <!-- Avalonia.Skia brings the Linux native Skia of 3.119; this keeps it matching SkiaSharp 4.153 so the UI tests also run on Linux. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
+    <PackageReference Include="Avalonia.Skia" />
+    <PackageReference Include="Avalonia.HarfBuzz" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
   </ItemGroup>
 
 </Project>

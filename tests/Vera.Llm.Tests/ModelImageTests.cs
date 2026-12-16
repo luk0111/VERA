@@ -12,6 +12,26 @@ public sealed class ModelImageTests
     private static readonly UiElement Button = new(1, "Button", "OK", new ScreenRect(300, 300, 100, 40), true, "ok");
 
     [Fact]
+    public void Vision_elements_are_drawn_as_model_boundaries()
+    {
+        var found = Button with { Source = ElementSource.Vision };
+
+        var image = ModelImage.Build(Screen(800, 600, Window, found), ImagePipeline.Default);
+
+        ModelImage.ToDraft(image, FrameSources.Model, "App").BoundariesOrigin.ShouldBe(BoundaryOrigins.Model);
+        ModelImage.ToDraft(ModelImage.Build(Screen(800, 600, Window, Button), ImagePipeline.Default), FrameSources.Model, "App")
+            .BoundariesOrigin.ShouldBe(BoundaryOrigins.UiTree);
+    }
+
+    [Fact]
+    public void Text_lines_do_not_make_the_systems_elements_model_boundaries()
+    {
+        var text = new UiElement(2, TextLines.Role, "Saved", new ScreenRect(300, 400, 100, 20), true, "Text:Saved", Source: ElementSource.Vision);
+
+        ModelImage.Build(Screen(800, 600, Window, Button, text), ImagePipeline.Default).BoundariesOrigin.ShouldBe(BoundaryOrigins.UiTree);
+    }
+
+    [Fact]
     public void A_small_image_keeps_its_size()
     {
         var image = ModelImage.Build(Screen(800, 600, Window, Button), ImagePipeline.Default);
