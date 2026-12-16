@@ -1,0 +1,21 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.SetupView"
+             x:DataType="vm:SetupViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="16" MaxWidth="640">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="question" Text="Get VERA ready" />
+        <TextBlock Classes="quiet" Text="VERA tests an app for you: it clicks and types like a person, and tells you what it saw." />
+      </StackPanel>
+      <views:ModelView DataContext="{Binding Model}" />
+      <views:PermissionsView />
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button Classes="plain" Content="Check everything again" Command="{Binding CheckCommand}" />
+        <Button Grid.Column="2" Classes="main" Content="Start" Command="{Binding StartCommand}" />
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

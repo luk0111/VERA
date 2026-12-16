@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.StepsView"
+             x:DataType="vm:StepsViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="14" MaxWidth="720">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="question" Text="VERA will do this" />
+        <TextBlock Classes="quiet">
+          <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
+        </TextBlock>
+      </StackPanel>
+
+      <ItemsControl ItemsSource="{Binding Steps}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:StepRow">
+            <StackPanel Margin="0,0,0,8" Spacing="4">
+              <Grid ColumnDefinitions="28,*,Auto">
+                <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
+                <TextBox Grid.Column="1" Text="{Binding Text}" PlaceholderText="e.g. click the search button" />
+                <Button Grid.Column="2" Classes="plain" Margin="8,0,0,0" Padding="10,8" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
+                        AutomationProperties.Name="Delete this step">
+                  <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" />
+                </Button>
+              </Grid>
+              <TextBlock Classes="error" Margin="28,0,0,0" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <Button Classes="plain" Content="Add a step" Margin="28,0,0,0" Command="{Binding AddCommand}" />
+      <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="quiet" IsVisible="{Binding LooksAgain}"
+                 Text="After these steps VERA looks at the app again and adds the next ones." />
+      <TextBlock Classes="warning" Text="{Binding Warning}" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="quiet" Text="VERA uses your mouse and keyboard while it runs. To watch it, leave some free space beside the app's window." />
+
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
+        <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />
+        <Button Grid.Column="2" Classes="main" Content="Run the test" Command="{Binding RunCommand}" />
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

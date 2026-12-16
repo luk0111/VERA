@@ -1,0 +1,13 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Vera.Desktop.Views.ProblemWindow"
+        Title="VERA" Width="560" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextBrush}">
+  <StackPanel Margin="26" Spacing="12">
+    <TextBlock Classes="question" Text="VERA can't start" />
+    <SelectableTextBlock Name="Problem" TextWrapping="Wrap" FontSize="14" />
+    <TextBlock Classes="quiet" Text="The settings are in appsettings.json. Ask the person who set VERA up." />
+  </StackPanel>
+</Window>

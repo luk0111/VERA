@@ -1,0 +1,189 @@
+using System.Collections.ObjectModel;
+
+using Vera.Application;
+using Vera.Desktop.Services;
+using Vera.Vision.Viewer.ViewModels;
+
+namespace Vera.Desktop.ViewModels;
+
+/// <summary>One step the tester can change.</summary>
+public sealed class StepRow : ObservableObject
+{
+    private readonly Action _changed;
+    private string _text;
+    private string? _error;
+    private int _number;
+
+    public StepRow(string text, Action changed, Action<StepRow> delete)
+    {
+        (_text, _changed) = (text, changed);
+        DeleteCommand = new Command(() => delete(this));
+    }
+
+    public int Number
+    {
+        get => _number;
+        set => Set(ref _number, value);
+    }
+
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            if (Set(ref _text, value ?? ""))
+            {
+                Error = null;
+                _changed();
+            }
+        }
+    }
+
+    public string? Error
+    {
+        get => _error;
+        private set => Set(ref _error, value);
+    }
+
+    public Command DeleteCommand { get; }
+
+    /// <summary>The step, or null with <see cref="Error"/> saying what is wrong.</summary>
+    public StepCommand? Read()
+    {
+        try
+        {
+            var step = StepParser.Parse(Text);
+            Error = step is null ? "Write what to do, or delete this step" : ExpectGoneStep.Problem(step);
+            return Error is null ? step : null;
+        }
+        catch (FormatException e)
+        {
+            Error = Words.StepProblem(e);
+            return null;
+        }
+    }
+}
+
+/// <summary>"VERA will do this": the tester reads the steps, changes them if needed, and starts the test.</summary>
+public sealed class StepsViewModel : ObservableObject
+{
+    private readonly AppViewModel _app;
+    private readonly ITestSession _session;
+    private readonly TestPlan _plan;
+    private string? _warning;
+    private string? _error;
+
+    public StepsViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan)
+    {
+        (_app, _session, _plan, Name) = (app, session, plan, name);
+        foreach (var step in plan.Steps)
+        {
+            Add(step.ToString()!);
+        }
+
+        Look();
+    }
+
+    /// <summary>What the tester asked VERA to check.</summary>
+    public string Name { get; }
+
+    public string AppName => Words.AppName(_session.App.Name);
+
+    public ObservableCollection<StepRow> Steps { get; } = [];
+
+    /// <summary>VERA can't know yet what comes after these steps.</summary>
+    public bool LooksAgain => _plan.LookAgain;
+
+    /// <summary>Steps that may change something, or a test that checks nothing.</summary>
+    public string? Warning
+    {
+        get => _warning;
+        private set => Set(ref _warning, value);
+    }
+
+    public string? Error
+    {
+        get => _error;
+        private set => Set(ref _error, value);
+    }
+
+    public Command AddCommand => field ??= new Command(() =>
+    {
+        Add("");
+        Error = null;
+    });
+
+    public Command RunCommand => field ??= new Command(Run);
+
+    public Command BackCommand => field ??= new Command(BackAsync);
+
+    private void Add(string text)
+    {
+        Steps.Add(new StepRow(text, Look, Delete));
+        Number();
+    }
+
+    private void Delete(StepRow row)
+    {
+        Steps.Remove(row);
+        Number();
+        Look();
+    }
+
+    private void Number()
+    {
+        for (var i = 0; i < Steps.Count; i++)
+        {
+            Steps[i].Number = i + 1;
+        }
+    }
+
+    private void Run()
+    {
+        if (Steps.Count == 0)
+        {
+            Error = "Add a step first";
+            return;
+        }
+
+        var steps = Steps.Select(s => s.Read()).ToList();
+        if (steps.Contains(null))
+        {
+            Error = null;
+            return;
+        }
+
+        // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
+        var same = steps.SequenceEqual(_plan.Steps);
+        _app.RunTest(_session, Name, new TestPlan([.. steps.OfType<StepCommand>()], _plan.LookAgain, _plan.ProposedByVera && same));
+    }
+
+    private async Task BackAsync()
+    {
+        var write = new WriteTestViewModel(_app, _session, Name);
+        await write.LoadAsync();
+        _app.Show(write);
+    }
+
+    private void Look()
+    {
+        var steps = Steps.Select(s => Parse(s.Text)).ToList();
+        var risky = steps.Select((s, i) => (s, number: i + 1)).Where(s => s.s is not null && StepProposal.DeservesALook(s.s, _app.Vera.Rules)).Select(s => s.number).ToList();
+        var checks = LooksAgain || new StepProposal("", [.. steps.OfType<StepCommand>()]).ChecksSomething;
+        Warning = risky.Count > 0 ? $"Look at step {string.Join(", ", risky)}: it may send, change or delete something."
+            : checks ? null
+            : "No step checks a result, so \"Passed\" would only mean VERA could do the steps. Add one, e.g. expect the results list.";
+    }
+
+    private static StepCommand? Parse(string text)
+    {
+        try
+        {
+            return StepParser.Parse(text);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+}

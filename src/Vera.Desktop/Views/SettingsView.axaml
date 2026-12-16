@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="16" MaxWidth="640">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="question" Text="Settings" />
+        <Button Grid.Column="1" Classes="main" Content="Done" Command="{Binding BackCommand}" />
+      </Grid>
+
+      <views:ModelView DataContext="{Binding Setup.Model}" />
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="How VERA looks at an app" />
+          <RadioButton GroupName="Look" IsChecked="{Binding UsesButtons}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Ask the app for its buttons (faster)" />
+              <TextBlock Classes="dim" Text="Best for most apps" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="Look" IsChecked="{Binding PictureOnly}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Only look at the picture, like a person (slower)" />
+              <TextBlock Classes="dim" Text="For apps VERA can't read, e.g. games and remote screens" />
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Safety" />
+          <CheckBox Content="Ask me before VERA sends, changes or deletes something" IsChecked="{Binding AskBeforeRisky}" />
+        </StackPanel>
+      </Border>
+
+      <views:PermissionsView DataContext="{Binding Setup}" />
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Colors" />
+          <StackPanel Orientation="Horizontal" Spacing="18">
+            <RadioButton GroupName="Theme" Content="Like my computer" IsChecked="{Binding Theme.IsSystem}" />
+            <RadioButton GroupName="Theme" Content="Light" IsChecked="{Binding Theme.IsLight}" />
+            <RadioButton GroupName="Theme" Content="Dark" IsChecked="{Binding Theme.IsDark}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.StepLines"
+             x:DataType="vm:StepLine">
+  <!-- One step: how it stands, what it is, what happened. Used while a test runs and in its result. -->
+  <Grid ColumnDefinitions="Auto,*">
+    <PathIcon Classes="state"
+              Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Running}}"
+              Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Done}}"
+              Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
+              Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}" />
+    <StackPanel Grid.Column="1" Margin="10,0,0,0">
+      <TextBlock Classes="body">
+        <Run Text="{Binding Number, Mode=OneWay}" /><Run Text=". " /><Run Text="{Binding Text, Mode=OneWay}" />
+      </TextBlock>
+      <TextBlock Classes="dim" TextWrapping="Wrap" Text="{Binding Message}" IsVisible="{Binding Message, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </StackPanel>
+  </Grid>
+</UserControl>

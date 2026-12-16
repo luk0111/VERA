@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.PermissionsView"
+             x:DataType="vm:SetupViewModel"
+             IsVisible="{Binding HasPermissions}">
+  <Border Classes="card" Padding="16">
+    <StackPanel Spacing="10">
+      <TextBlock Classes="title" Text="What your Mac has to allow" />
+      <ItemsControl ItemsSource="{Binding Permissions}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:PermissionRow">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,5">
+              <PathIcon Classes="state" Classes.done="{Binding Allowed}" />
+              <StackPanel Grid.Column="1" Margin="10,0">
+                <TextBlock Classes="body" Text="{Binding Name}" />
+                <TextBlock Classes="dim" Text="{Binding Why}" />
+              </StackPanel>
+              <Button Grid.Column="2" Classes="plain" Content="Allow" Command="{Binding AllowCommand}" IsVisible="{Binding !Allowed}" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Classes="warning" IsVisible="{Binding NeedsRestart}"
+                 Text="Turn on the app you started VERA from, e.g. Terminal or Rider. Then close that app and start VERA again: a Mac only notices it then." />
+    </StackPanel>
+  </Border>
+</UserControl>

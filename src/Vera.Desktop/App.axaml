@@ -1,0 +1,12 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:themes="using:Vera.Vision.Viewer.Themes"
+             x:Class="Vera.Desktop.App"
+             Name="VERA"
+             RequestedThemeVariant="Default">
+  <!-- Colors come from Vision Lab's theme, so both look like VERA. AppStyles adds what this app needs: big buttons, tiles, step icons. -->
+  <Application.Styles>
+    <themes:VisionTheme />
+    <StyleInclude Source="avares://Vera.Desktop/Views/AppStyles.axaml" />
+  </Application.Styles>
+</Application>

@@ -1,0 +1,298 @@
+using Vera.Application;
+using Vera.Core;
+using Vera.Desktop.Services;
+using Vera.Desktop.ViewModels;
+using Vera.Llm;
+
+namespace Vera.Desktop.Tests;
+
+/// <summary>The way through the window, screen by screen, with a made-up VERA.</summary>
+public sealed class FlowTests : IDisposable
+{
+    private readonly FakeVera _vera = new();
+    private readonly AppViewModel _app;
+
+    public FlowTests() => _app = _vera.NewApp();
+
+    public void Dispose() => _vera.Dispose();
+
+    [Fact]
+    public async Task A_ready_VERA_opens_on_the_apps()
+    {
+        await _app.StartAsync();
+
+        var page = _app.Page.ShouldBeOfType<PickAppViewModel>();
+        page.Apps.Select(a => a.Name).ShouldBe(["Opera", "Word"]);
+        page.HasPast.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_missing_key_opens_the_setup_until_it_works()
+    {
+        _vera.Status = new ConnectionStatus(ConnectionStatusKind.Unauthorized, "Add your Gemini key.");
+
+        await _app.StartAsync();
+
+        var setup = _app.Page.ShouldBeOfType<SetupViewModel>();
+        setup.Model.Status.ShouldBe("Add your Gemini key.");
+        setup.StartCommand.CanExecute().ShouldBeFalse();
+
+        _vera.Status = new ConnectionStatus(ConnectionStatusKind.Connected, "");
+        setup.Model.Key = " made-up ";
+        await setup.Model.SaveKeyCommand.RunAsync();
+
+        _vera.SavedKey.ShouldBe("made-up");
+        setup.Model.Key.ShouldBe("");
+        await setup.StartCommand.RunAsync();
+        _app.Page.ShouldBeOfType<PickAppViewModel>();
+    }
+
+    [Fact]
+    public async Task Only_needed_permissions_hold_the_tester_back()
+    {
+        _vera.Missing.Add(new PermissionInfo("Input Monitoring", "", Needed: false, Allowed: false, () => { }));
+        await _app.StartAsync();
+        _app.Page.ShouldBeOfType<PickAppViewModel>();
+
+        _vera.Missing.Add(new PermissionInfo("Accessibility", "", Needed: true, Allowed: false, () => { }));
+        await _app.StartAsync();
+        _app.Page.ShouldBeOfType<SetupViewModel>().NeedsRestart.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task The_whole_way_from_the_app_to_the_result()
+    {
+        var write = await WriteAsync();
+        write.Question.ShouldBe("What should VERA check in Word?");
+        write.Text = " Insert a rectangle ";
+        await write.MakeStepsCommand.RunAsync();
+
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        _vera.Session.Asked.ShouldBe(["Insert a rectangle"]);
+        steps.Steps.Select(s => s.Text).ShouldBe(["click Insert", "expect the rectangle"]);
+        steps.Warning.ShouldBeNull();
+        await RunAsync(steps);
+
+        var result = _app.Page.ShouldBeOfType<ResultViewModel>();
+        result.Headline.ShouldBe("Passed");
+        result.Details.ShouldBe("Word did what you expected.");
+        _vera.Session.Plans.ShouldHaveSingleItem().ProposedByVera.ShouldBeTrue();
+
+        await result.NewTestCommand.RunAsync();
+        var past = _app.Page.ShouldBeOfType<PickAppViewModel>().Past.ShouldHaveSingleItem();
+        past.Name.ShouldBe("Insert a rectangle");
+        past.Details.ShouldStartWith("Word · Passed · today");
+    }
+
+    [Fact]
+    public async Task Nothing_written_says_so()
+    {
+        var write = await WriteAsync();
+
+        await write.MakeStepsCommand.RunAsync();
+
+        write.Error.ShouldBe("Write what to check first");
+        write.Text = "x";
+        write.Error.ShouldBeNull();
+        _vera.Session.Asked.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task An_answer_without_steps_is_shown()
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document do you mean?", []));
+        var write = await WriteAsync("test it");
+
+        await write.MakeStepsCommand.RunAsync();
+
+        _app.Page.ShouldBe(write);
+        write.Answer.ShouldBe("Which document do you mean?");
+    }
+
+    [Fact]
+    public async Task An_error_while_writing_steps_keeps_the_text()
+    {
+        _vera.Session.Write = (_, _) => throw new HttpRequestException("no route");
+        var write = await WriteAsync("test it");
+
+        await write.MakeStepsCommand.RunAsync();
+
+        write.Error.ShouldBe("Could not reach Gemini. Check your connection and try again.");
+        write.Text.ShouldBe("test it");
+        write.CanWrite.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Back_while_VERA_writes_only_stops_that()
+    {
+        _vera.Session.Write = async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return new StepProposal("", []);
+        };
+        var write = await WriteAsync("test it");
+
+        var making = write.MakeStepsCommand.RunAsync();
+        write.IsWorking.ShouldBeTrue();
+        await write.BackCommand.RunAsync();
+        await making;
+
+        _app.Page.ShouldBe(write);
+        write.Error.ShouldBeNull();
+        await write.BackCommand.RunAsync();
+        _app.Page.ShouldBeOfType<PickAppViewModel>();
+    }
+
+    [Fact]
+    public async Task A_model_on_this_computer_has_nothing_to_cover()
+    {
+        (await WriteAsync()).Covered.ShouldBe("Passwords, emails, and ID details are covered before the AI sees them");
+
+        _vera.Settings = new UserSettings("local");
+
+        (await WriteAsync()).Covered.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Uncovering_passwords_needs_a_second_yes()
+    {
+        var write = await WriteAsync();
+        var passwords = write.Covers[0];
+
+        passwords.IsTicked = false;
+        _app.Question!.Text.ShouldContain("Google will see passwords");
+        _vera.Kinds.HasFlag(CoverKinds.PrivateText).ShouldBeTrue();
+        await AnswerAsync(false);
+        await Until(() => passwords.IsTicked);
+
+        passwords.IsTicked = false;
+        await AnswerAsync(true);
+        await Until(() => !_vera.Kinds.HasFlag(CoverKinds.PrivateText));
+        write.Covered.ShouldBe("Passwords and emails are not covered: the AI sees them");
+    }
+
+    [Fact]
+    public async Task A_company_rule_keeps_passwords_covered()
+    {
+        _vera.MayUncover = false;
+
+        var write = await WriteAsync();
+
+        write.Covers[0].CanChange.ShouldBeFalse();
+        write.Covers[1].CanChange.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Other_kinds_change_at_once()
+    {
+        var write = await WriteAsync();
+
+        write.Covers.Single(c => c.Kind == CoverKinds.Photos).IsTicked = true;
+
+        await Until(() => _vera.Kinds.HasFlag(CoverKinds.Photos));
+        _app.HasQuestion.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Changed_steps_are_the_testers_own()
+    {
+        var steps = await StepsAsync();
+        steps.Steps[0].Text = "click File";
+        await RunAsync(steps);
+
+        var plan = _vera.Session.Plans.ShouldHaveSingleItem();
+        plan.ProposedByVera.ShouldBeFalse();
+        plan.Steps[0].ToString().ShouldBe("click File");
+    }
+
+    [Fact]
+    public async Task Steps_that_cant_be_read_are_marked_and_nothing_runs()
+    {
+        var steps = await StepsAsync();
+        await steps.AddCommand.RunAsync();
+        steps.Steps[0].Text = "dance wildly";
+
+        await steps.RunCommand.RunAsync();
+
+        _app.Page.ShouldBe(steps);
+        steps.Steps[0].Error.ShouldStartWith("VERA doesn't know this step.");
+        steps.Steps[1].Error.ShouldBeNull();
+        steps.Steps[2].Error.ShouldBe("Write what to do, or delete this step");
+        _vera.Session.Plans.ShouldBeEmpty();
+
+        await steps.Steps[2].DeleteCommand.RunAsync();
+        steps.Steps[0].Text = "click File";
+        steps.Steps[0].Error.ShouldBeNull();
+        steps.Steps.Select(s => s.Number).ShouldBe([1, 2]);
+    }
+
+    [Fact]
+    public async Task A_test_without_steps_cant_run()
+    {
+        var steps = await StepsAsync();
+        await steps.Steps[0].DeleteCommand.RunAsync();
+        await steps.Steps[0].DeleteCommand.RunAsync();
+
+        await steps.RunCommand.RunAsync();
+
+        steps.Error.ShouldBe("Add a step first");
+    }
+
+    [Fact]
+    public async Task Risky_steps_and_a_test_that_checks_nothing_are_pointed_out()
+    {
+        var steps = await StepsAsync();
+
+        steps.Steps[1].Text = "click Delete";
+        steps.Warning!.ShouldContain("step 2");
+        steps.Steps[1].Text = "click View";
+        steps.Warning!.ShouldStartWith("No step checks a result");
+    }
+
+    [Fact]
+    public async Task Back_from_the_steps_keeps_what_was_written()
+    {
+        var steps = await StepsAsync();
+
+        await steps.BackCommand.RunAsync();
+
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe("Insert a rectangle");
+    }
+
+    private async Task<WriteTestViewModel> WriteAsync(string text = "")
+    {
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Text = text;
+        return write;
+    }
+
+    private async Task<StepsViewModel> StepsAsync()
+    {
+        await (await WriteAsync("Insert a rectangle")).MakeStepsCommand.RunAsync();
+        return _app.Page.ShouldBeOfType<StepsViewModel>();
+    }
+
+    private async Task RunAsync(StepsViewModel steps)
+    {
+        await steps.RunCommand.RunAsync();
+        await Until(() => _app.Page is ResultViewModel);
+    }
+
+    private async Task AnswerAsync(bool yes)
+    {
+        await Until(() => _app.HasQuestion);
+        _app.Question!.Close(yes);
+        await Until(() => !_app.HasQuestion);
+    }
+
+    internal static async Task Until(Func<bool> done)
+    {
+        for (var i = 0; i < 500 && !done(); i++)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+
+        done().ShouldBeTrue();
+    }
+}

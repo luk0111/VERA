@@ -1,0 +1,144 @@
+using Vera.Application;
+using Vera.Core;
+using Vera.Desktop.Services;
+using Vera.Desktop.ViewModels;
+using Vera.Llm;
+using Vera.Vision.Viewer.Theming;
+using Vera.Vision.Viewer.ViewModels;
+
+namespace Vera.Desktop.Tests;
+
+/// <summary>A made-up VERA: no app is touched and no model is asked.</summary>
+internal sealed class FakeVera : IVera, IDisposable
+{
+    public static readonly ConfiguredModel Local = new("local", "Ollama", "Local", "m", false, "");
+    public static readonly ConfiguredModel Gemini = new("gemini", "Gemini", "Gemini", "g", true, "gemini");
+    public static readonly RunningAppInfo Word = new(7, "Word", "Document1");
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "vera-desktop-tests", Guid.NewGuid().ToString("N"));
+
+    public FakeVera() => Past = new PastTests(Path.Combine(_folder, "tests"));
+
+    public IReadOnlyList<ConfiguredModel> Models { get; } = [Gemini, Local];
+
+    public ConfiguredModel Model => Models.FirstOrDefault(m => m.ProfileName == Settings.SelectedProfile) ?? Models[0];
+
+    public UserSettings Settings { get; set; } = new();
+
+    public RiskRules Rules => RiskRules.Default;
+
+    public bool MayUncover { get; set; } = true;
+
+    public PastTests Past { get; }
+
+    public bool CanSaveKey { get; set; } = true;
+
+    public string KeyVariable => "VERA_GEMINI_API_KEY";
+
+    public List<PermissionInfo> Missing { get; } = [];
+
+    public List<RunningAppInfo> Running { get; } = [Word, new(8, "opera.exe", "Cats")];
+
+    public ConnectionStatus Status { get; set; } = new(ConnectionStatusKind.Connected, "");
+
+    public string? SavedKey { get; private set; }
+
+    public CoverKinds Kinds { get; set; } = CoverKinds.Default;
+
+    public FakeSession Session { get; } = new(Word);
+
+    public Action? Esc { get; private set; }
+
+    public bool EscAllowed { get; set; } = true;
+
+    public string FolderPath => _folder;
+
+    public AppViewModel NewApp() => new(this, new ThemeViewModel(new ThemeSettings(Path.Combine(_folder, "theme.json"))), post: a => a());
+
+    public IReadOnlyList<PermissionInfo> Permissions() => Missing;
+
+    public IReadOnlyList<RunningAppInfo> Apps() => Running;
+
+    public Task SaveAsync(UserSettings settings)
+    {
+        Settings = settings;
+        return Task.CompletedTask;
+    }
+
+    public Task<ConnectionStatus> CheckModelAsync(CancellationToken ct) => Task.FromResult(Status);
+
+    public Task SaveKeyAsync(string key)
+    {
+        SavedKey = key;
+        return Task.CompletedTask;
+    }
+
+    public Task<CoverKinds?> CoveredAsync(string app) => Task.FromResult<CoverKinds?>(Model.NeedsApiKey ? Kinds : null);
+
+    public Task CoverAsync(string app, CoverKinds kinds)
+    {
+        Kinds = kinds;
+        return Task.CompletedTask;
+    }
+
+    public Task<ITestSession> OpenAsync(RunningAppInfo app) => Task.FromResult<ITestSession>(Session);
+
+    public Task<IDisposable?> WatchEscAsync(Action pressed)
+    {
+        Esc = pressed;
+        return Task.FromResult<IDisposable?>(EscAllowed ? new Nothing() : null);
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_folder))
+        {
+            Directory.Delete(_folder, recursive: true);
+        }
+    }
+
+    private sealed class Nothing : IDisposable
+    {
+        public void Dispose()
+        {
+        }
+    }
+}
+
+/// <summary>A test whose steps and run the test method writes.</summary>
+internal sealed class FakeSession(RunningAppInfo app) : ITestSession
+{
+    public RunningAppInfo App { get; } = app;
+
+    public string? Waiting { get; set; }
+
+    public List<string> Asked { get; } = [];
+
+    public List<TestPlan> Plans { get; } = [];
+
+    public bool AskedBeforeRisky { get; private set; }
+
+    public Func<string, CancellationToken, Task<StepProposal>> Write { get; set; } = (_, _) => Task.FromResult(new StepProposal("", Steps("click Insert", "expect the rectangle")));
+
+    public Func<TestPlan, ITestScreen, CancellationToken, Task<TestResult>> Run { get; set; } = (plan, _, _) => Task.FromResult(Passed(plan));
+
+    public static IReadOnlyList<StepCommand> Steps(params string[] lines) => [.. lines.Select(l => StepParser.Parse(l)!)];
+
+    public static TestResult Passed(TestPlan plan) => new(
+        Verdict.Passed, false, [.. plan.Steps.Select((s, i) => new TestStep(s, Done(i + 1, s)))], null);
+
+    public static StepResult Done(int number, StepCommand step, string? picture = null) => new(number, step, StepOutcome.Done, "done", picture, TimeSpan.FromSeconds(1));
+
+    public Task<StepProposal> WriteStepsAsync(string what, CancellationToken ct)
+    {
+        Asked.Add(what);
+        return Write(what, ct);
+    }
+
+    public Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)
+    {
+        Plans.Add(plan);
+        AskedBeforeRisky = askBeforeRisky;
+        return Run(plan, screen, ct);
+    }
+}

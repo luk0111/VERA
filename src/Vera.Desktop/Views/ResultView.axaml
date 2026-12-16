@@ -1,0 +1,60 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             xmlns:converters="using:Vera.Vision.Viewer.Converters"
+             x:Class="Vera.Desktop.Views.ResultView"
+             x:DataType="vm:ResultViewModel">
+  <UserControl.Resources>
+    <converters:PathToBitmapConverter x:Key="Picture" />
+  </UserControl.Resources>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="28,22">
+    <StackPanel Spacing="12">
+      <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="body" Text="{Binding Notice}" />
+      </Border>
+      <Border Classes="ending"
+              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
+              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
+              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}">
+        <Grid ColumnDefinitions="Auto,*">
+          <PathIcon Classes="state" Width="20" Height="20"
+                    Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
+                    Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
+                    Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
+                    Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
+          <StackPanel Grid.Column="1" Margin="14,0,0,0" Spacing="3">
+            <TextBlock Classes="question" FontSize="19" Text="{Binding Headline}" />
+            <TextBlock Classes="body" Text="{Binding Details}" />
+            <TextBlock Classes="quiet">
+              <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
+            </TextBlock>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="2*,20,3*" Margin="0,16">
+      <ListBox Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <DockPanel Grid.Column="2">
+        <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
+        <Border Classes="card" Padding="6">
+          <Panel>
+            <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
+            <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
+          </Panel>
+        </Border>
+      </DockPanel>
+    </Grid>
+
+    <WrapPanel Grid.Row="2">
+      <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
+      <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
+      <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" />
+    </WrapPanel>
+  </Grid>
+</UserControl>

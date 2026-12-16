@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Vera.Desktop.ViewModels"
+        xmlns:views="using:Vera.Desktop.Views"
+        x:Class="Vera.Desktop.Views.MainWindow"
+        x:DataType="vm:AppViewModel"
+        Title="VERA" Width="920" Height="700" MinWidth="340" MinHeight="220"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextBrush}">
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:SetupViewModel"><views:SetupView /></DataTemplate>
+    <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
+    <DataTemplate DataType="vm:PickAppViewModel"><views:PickAppView /></DataTemplate>
+    <DataTemplate DataType="vm:WriteTestViewModel"><views:WriteTestView /></DataTemplate>
+    <DataTemplate DataType="vm:StepsViewModel"><views:StepsView /></DataTemplate>
+    <DataTemplate DataType="vm:RunViewModel"><views:RunView /></DataTemplate>
+    <DataTemplate DataType="vm:ResultViewModel"><views:ResultView /></DataTemplate>
+  </Window.DataTemplates>
+
+  <Panel>
+    <!-- While a question is open nothing under it can be pressed, also not with the keyboard. -->
+    <DockPanel IsEnabled="{Binding !HasQuestion}">
+      <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderBrush}" Padding="16,9"
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+        <DockPanel LastChildFill="False">
+          <Border Classes="label accent" Padding="7,3">
+            <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+          </Border>
+          <Button DockPanel.Dock="Right" Classes="bar" Content="Settings" Command="{Binding SettingsCommand}" IsVisible="{Binding CanOpenSettings}" />
+        </DockPanel>
+      </Border>
+      <ContentControl Content="{Binding Page}" />
+    </DockPanel>
+
+    <Border IsVisible="{Binding HasQuestion}" Background="#99000000">
+      <Border Background="{DynamicResource DialogBrush}" BorderBrush="{StaticResource OrangeBrush}" BorderThickness="1" CornerRadius="10"
+              Padding="22" Margin="16" MaxWidth="440" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="18" DataContext="{Binding Question}" x:DataType="vm:QuestionViewModel">
+          <TextBlock Classes="body" FontSize="16" Text="{Binding Text}" />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <!-- No is the safe answer, so Enter and Esc both mean it. -->
+            <Button Name="NoButton" Classes="plain" Content="{Binding No}" Command="{Binding NoCommand}" IsCancel="True" />
+            <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
+  </Panel>
+</Window>

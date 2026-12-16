@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.PickAppView"
+             x:DataType="vm:PickAppViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
+      <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="body" Text="{Binding Notice}" />
+      </Border>
+
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="question" Text="What do you want to test?" />
+        <Button Grid.Column="1" Classes="plain" Padding="12,6" Content="Refresh" Command="{Binding RefreshCommand}" ToolTip.Tip="Look for open apps again" />
+      </Grid>
+
+      <TextBlock Classes="quiet" Text="Open the app you want to test, then choose Refresh." IsVisible="{Binding HasNoApps}" />
+
+      <ItemsControl ItemsSource="{Binding Apps}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:AppTile">
+            <Button Classes="tile" Width="260" Margin="0,0,12,12" Command="{Binding PickCommand}" ToolTip.Tip="{Binding Title}">
+              <Grid ColumnDefinitions="Auto,*">
+                <Border Classes="letter"><TextBlock Text="{Binding Letter}" /></Border>
+                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="dim" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                             IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <StackPanel Spacing="10" IsVisible="{Binding HasPast}">
+        <TextBlock Classes="title" Text="Your past tests" />
+        <ItemsControl ItemsSource="{Binding Past}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PastRow">
+              <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                <Button Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="See how it went">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <PathIcon Classes="state"
+                              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
+                              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
+                              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
+                              Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                      <TextBlock Text="{Binding Name}" FontSize="14" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                      <TextBlock Classes="dim" Text="{Binding Details}" />
+                    </StackPanel>
+                  </Grid>
+                </Button>
+                <Button Grid.Column="1" Classes="plain" Margin="8,0,0,0" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,218 @@
+using Vera.Application;
+using Vera.Desktop.Services;
+using Vera.Llm;
+using Vera.Vision.Viewer.ViewModels;
+
+namespace Vera.Desktop.ViewModels;
+
+/// <summary>One thing VERA can cover, with its tick.</summary>
+public sealed class CoverChoice(CoverKinds kind, string name, bool isTicked, bool canChange, Func<CoverChoice, Task> changed) : ObservableObject
+{
+    private bool _isTicked = isTicked;
+
+    public CoverKinds Kind { get; } = kind;
+
+    public string Name { get; } = name;
+
+    public bool CanChange { get; } = canChange;
+
+    public bool IsTicked
+    {
+        get => _isTicked;
+        set
+        {
+            if (Set(ref _isTicked, value))
+            {
+                _ = changed(this);
+            }
+        }
+    }
+}
+
+/// <summary>"What should VERA check?": the tester writes it, VERA makes the steps.</summary>
+public sealed class WriteTestViewModel : ObservableObject
+{
+    private static readonly CoverKinds[] Kinds =
+        [CoverKinds.PrivateText, CoverKinds.Faces, CoverKinds.Documents, CoverKinds.Codes, CoverKinds.Numbers, CoverKinds.Typed, CoverKinds.Photos];
+
+    private readonly AppViewModel _app;
+    private readonly ITestSession _session;
+    private string _text;
+    private string? _error;
+    private string? _answer;
+    private bool _isWorking;
+    private bool _isChoosingCover;
+    private string? _covered;
+    private CancellationTokenSource? _stop;
+
+    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "")
+    {
+        (_app, _session, _text) = (app, session, text);
+        AppName = Words.AppName(session.App.Name);
+    }
+
+    public string AppName { get; }
+
+    public string Question => $"What should VERA check in {AppName}?";
+
+    public string Text
+    {
+        get => _text;
+        set
+        {
+            if (Set(ref _text, value ?? "") && !string.IsNullOrWhiteSpace(_text))
+            {
+                Error = null;
+            }
+        }
+    }
+
+    public string? Error
+    {
+        get => _error;
+        private set => Set(ref _error, value);
+    }
+
+    /// <summary>What VERA said instead of writing steps, e.g. that it needs to know more.</summary>
+    public string? Answer
+    {
+        get => _answer;
+        private set => Set(ref _answer, value);
+    }
+
+    public bool IsWorking
+    {
+        get => _isWorking;
+        private set
+        {
+            if (Set(ref _isWorking, value))
+            {
+                Raise(nameof(CanWrite));
+                Raise(nameof(Working));
+            }
+        }
+    }
+
+    public bool CanWrite => !IsWorking;
+
+    public string Working => _session.Waiting ?? $"VERA is looking at {AppName} and writing the steps…";
+
+    /// <summary>What is covered, in a sentence; null for a model on this computer, which no picture leaves.</summary>
+    public string? Covered
+    {
+        get => _covered;
+        private set => Set(ref _covered, value);
+    }
+
+    public bool IsChoosingCover
+    {
+        get => _isChoosingCover;
+        private set => Set(ref _isChoosingCover, value);
+    }
+
+    public IReadOnlyList<CoverChoice> Covers { get; private set; } = [];
+
+    public Command ChangeCoverCommand => field ??= new Command(() => IsChoosingCover = !IsChoosingCover);
+
+    public Command MakeStepsCommand => field ??= new Command(MakeStepsAsync);
+
+    /// <summary>While VERA writes the steps, Back only stops that.</summary>
+    public Command BackCommand => field ??= new Command(() =>
+    {
+        if (_stop is { } stop)
+        {
+            stop.Cancel();
+        }
+        else
+        {
+            _app.PickApp();
+        }
+    });
+
+    /// <summary>Says again what VERA waits for; the window calls it every second.</summary>
+    public void Tick() => Raise(nameof(Working));
+
+    public async Task LoadAsync()
+    {
+        if (await _app.Vera.CoveredAsync(_session.App.Name) is not { } kinds)
+        {
+            return;
+        }
+
+        Covers = [.. Kinds.Where(k => Words.Cover(k) is not null).Select(k => new CoverChoice(
+            k, Words.Cover(k)!, kinds.HasFlag(k), canChange: k != CoverKinds.PrivateText || _app.Vera.MayUncover, CoverChangedAsync))];
+        Raise(nameof(Covers));
+        Covered = Words.Covered(kinds);
+    }
+
+    private async Task CoverChangedAsync(CoverChoice choice)
+    {
+        // Asked, so a slip never uncovers passwords.
+        if (choice is { Kind: CoverKinds.PrivateText, IsTicked: false }
+            && !await _app.AskAsync($"{Words.Company(_app.Vera.Model)} will see passwords, emails and codes shown in {AppName}. Leave them uncovered?", "Leave uncovered", "Keep covered"))
+        {
+            choice.IsTicked = true;
+            return;
+        }
+
+        // Kinds this system can't find stay as they were saved.
+        var known = Covers.Aggregate(CoverKinds.None, (all, c) => all | c.Kind);
+        var kept = (await _app.Vera.CoveredAsync(_session.App.Name) ?? CoverKinds.Default) & ~known;
+        var kinds = Covers.Where(c => c.IsTicked).Aggregate(kept, (all, c) => all | c.Kind);
+        await _app.Vera.CoverAsync(_session.App.Name, kinds);
+        Covered = Words.Covered(kinds);
+    }
+
+    private async Task MakeStepsAsync()
+    {
+        Answer = null;
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            Error = "Write what to check first";
+            return;
+        }
+
+        Error = null;
+        IsChoosingCover = false;
+        var what = Text.Trim();
+        using var stop = new CancellationTokenSource();
+        _stop = stop;
+        IsWorking = true;
+        try
+        {
+            // Away from the window's thread: reading the app and covering a picture take a while.
+            var proposal = await Task.Run(() => _session.WriteStepsAsync(what, stop.Token), stop.Token);
+            if (stop.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (proposal.Problem is not null)
+            {
+                Error = "VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.";
+            }
+            else if (proposal.Steps.Count == 0)
+            {
+                Answer = proposal.Text.Length > 0 ? proposal.Text : "VERA had no steps for that. Say what to do and what should happen.";
+            }
+            else
+            {
+                _app.Show(new StepsViewModel(_app, _session, what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true)));
+            }
+        }
+#pragma warning disable CA1031 // The app can be closed and the model can fail in many ways: the tester reads why and tries again.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            if (!stop.IsCancellationRequested)
+            {
+                Error = ModelErrors.Describe(e, _app.Vera.Model);
+            }
+        }
+        finally
+        {
+            _stop = null;
+            IsWorking = false;
+        }
+    }
+}
