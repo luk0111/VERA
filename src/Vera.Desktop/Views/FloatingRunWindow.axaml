@@ -12,8 +12,17 @@
     <ResourceDictionary>
       <!-- Grey text needs more contrast here: the app shows through behind it. -->
       <ResourceDictionary.ThemeDictionaries>
-        <ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="MutedBrush" Color="#C9D1D9" /></ResourceDictionary>
-        <ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="MutedBrush" Color="#3D444D" /></ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="MutedBrush" Color="#E1E6EB" />
+          <SolidColorBrush x:Key="InputBrush" Color="#A00D1117" />
+          <Color x:Key="Halo">#000000</Color>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="MutedBrush" Color="#24292F" />
+          <SolidColorBrush x:Key="InputBrush" Color="#B0FFFFFF" />
+          <SolidColorBrush x:Key="CardBrush" Color="#80FFFFFF" />
+          <Color x:Key="Halo">#FFFFFF</Color>
+        </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
     </ResourceDictionary>
   </Window.Resources>
@@ -27,7 +36,12 @@
             <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
           </Border>
         </Border>
-        <views:RunView Name="Run" />
+        <views:RunView Name="Run">
+          <!-- A halo around the letters, so they can be read over any text of the app. -->
+          <views:RunView.Effect>
+            <DropShadowEffect BlurRadius="5" OffsetX="0" OffsetY="0" Opacity="1" Color="{DynamicResource Halo}" />
+          </views:RunView.Effect>
+        </views:RunView>
       </DockPanel>
       <views:QuestionView />
     </Panel>

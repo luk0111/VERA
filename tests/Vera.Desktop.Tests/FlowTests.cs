@@ -38,7 +38,6 @@ public sealed class FlowTests : IDisposable
 
         var page = _app.Page.ShouldBeOfType<PickAppViewModel>();
         page.Apps.Select(a => a.Name).ShouldBe(["Opera", "Word"]);
-        page.HasPast.ShouldBeFalse();
     }
 
     [Fact]
@@ -94,7 +93,8 @@ public sealed class FlowTests : IDisposable
         _vera.Session.Plans.ShouldHaveSingleItem().ProposedByVera.ShouldBeTrue();
 
         await result.NewTestCommand.RunAsync();
-        var past = _app.Page.ShouldBeOfType<PickAppViewModel>().Past.ShouldHaveSingleItem();
+        await _app.PastCommand.RunAsync();
+        var past = _app.Page.ShouldBeOfType<PastTestsViewModel>().Past.ShouldHaveSingleItem();
         past.Name.ShouldBe("Insert a rectangle");
         past.Details.ShouldStartWith("Word · Passed · today");
     }

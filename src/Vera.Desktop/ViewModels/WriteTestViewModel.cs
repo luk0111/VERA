@@ -30,7 +30,7 @@ public sealed class CoverChoice(CoverKinds kind, string name, bool isTicked, boo
 }
 
 /// <summary>"What should VERA check?": the tester writes it, VERA makes the steps.</summary>
-public sealed class WriteTestViewModel : ObservableObject
+public sealed class WriteTestViewModel : ObservableObject, ITestPage
 {
     private static readonly CoverKinds[] Kinds =
         [CoverKinds.PrivateText, CoverKinds.Faces, CoverKinds.Documents, CoverKinds.Codes, CoverKinds.Numbers, CoverKinds.Typed, CoverKinds.Photos];
@@ -89,6 +89,7 @@ public sealed class WriteTestViewModel : ObservableObject
             {
                 Raise(nameof(CanWrite));
                 Raise(nameof(Working));
+                _app.RefreshMenu();
             }
         }
     }
@@ -143,6 +144,13 @@ public sealed class WriteTestViewModel : ObservableObject
             k, Words.Cover(k)!, kinds.HasFlag(k), canChange: k != CoverKinds.PrivateText || _app.Vera.MayUncover, CoverChangedAsync))];
         Raise(nameof(Covers));
         Covered = Words.Covered(kinds);
+    }
+
+    async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
+    {
+        var page = new WriteTestViewModel(_app, await _app.Vera.OpenAsync(_session.App), Text);
+        await page.LoadAsync();
+        return page;
     }
 
     private async Task CoverChangedAsync(CoverChoice choice)

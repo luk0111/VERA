@@ -65,11 +65,11 @@ public sealed class StepRow : ObservableObject
 }
 
 /// <summary>"VERA will do this": the tester reads the steps, changes them if needed, and starts the test.</summary>
-public sealed class StepsViewModel : ObservableObject
+public sealed class StepsViewModel : ObservableObject, ITestPage
 {
     private readonly AppViewModel _app;
-    private readonly ITestSession _session;
     private readonly TestPlan _plan;
+    private ITestSession _session;
     private string? _warning;
     private string? _error;
 
@@ -158,11 +158,21 @@ public sealed class StepsViewModel : ObservableObject
         _app.RunTest(_session, Name, new TestPlan([.. steps.OfType<StepCommand>()], _plan.LookAgain, _plan.ProposedByVera && same));
     }
 
-    private async Task BackAsync()
+    async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
+    {
+        _session = await _app.Vera.OpenAsync(_session.App);
+
+        // Only the model that wrote these steps knows how the test goes on.
+        return LooksAgain ? await WriteAsync() : this;
+    }
+
+    private async Task BackAsync() => _app.Show(await WriteAsync());
+
+    private async Task<WriteTestViewModel> WriteAsync()
     {
         var write = new WriteTestViewModel(_app, _session, Name);
         await write.LoadAsync();
-        _app.Show(write);
+        return write;
     }
 
     private void Look()

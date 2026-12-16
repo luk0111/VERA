@@ -5,11 +5,29 @@ using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.ViewModels;
 
+/// <summary>What the menu on the left leads to.</summary>
+public enum Section
+{
+    Test,
+    Past,
+    Settings,
+}
+
+/// <summary>A page of a test that isn't running, which the tester can leave and come back to.</summary>
+internal interface ITestPage
+{
+    /// <summary>The model or the way of looking changed in Settings meanwhile.</summary>
+    /// <returns>The page to go on with.</returns>
+    Task<ObservableObject> WithNewSettingsAsync();
+}
+
 /// <summary>The window: which screen is open, and the question over it.</summary>
 /// <param name="post">Runs something on the window's thread: the test runs on another one.</param>
 public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action> post) : ObservableObject
 {
     private ObservableObject? _page;
+    private ObservableObject? _test;
+    private (string?, bool) _testSettings;
     private QuestionViewModel? _question;
 
     public IVera Vera { get; } = vera;
@@ -23,7 +41,16 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         {
             if (Set(ref _page, value))
             {
-                Raise(nameof(CanOpenSettings));
+                if (value is PickAppViewModel or WriteTestViewModel or StepsViewModel or ResultViewModel { IsPast: false })
+                {
+                    (_test, _testSettings) = (value, ModelSettings);
+                }
+
+                Raise(nameof(HasMenu));
+                Raise(nameof(IsTest));
+                Raise(nameof(IsPast));
+                Raise(nameof(IsSettings));
+                RefreshMenu();
             }
         }
     }
@@ -42,10 +69,42 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public bool HasQuestion => Question is not null;
 
-    /// <summary>Not while a test runs or is being written: the model must not change under it.</summary>
-    public bool CanOpenSettings => Page is PickAppViewModel or ResultViewModel;
+    /// <summary>Not before VERA is set up, and not while a test runs: VERA's window is small then, and the model must not change under it.</summary>
+    public bool HasMenu => Page is not (null or SetupViewModel or RunViewModel);
 
-    public Command SettingsCommand => field ??= new Command(() => Page = new SettingsViewModel(this));
+    public bool IsTest => Section == Section.Test;
+
+    public bool IsPast => Section == Section.Past;
+
+    public bool IsSettings => Section == Section.Settings;
+
+    /// <summary>The test where the tester left it. From its result, or from the list of apps, a new one.</summary>
+    public Command TestCommand => field ??= new Command(OpenTestAsync, () => CanUseMenu);
+
+    public Command PastCommand => field ??= new Command(() => Leave(() => new PastTestsViewModel(this)), () => CanUseMenu);
+
+    public Command SettingsCommand => field ??= new Command(
+        () =>
+        {
+            if (!IsSettings)
+            {
+                Page = new SettingsViewModel(this);
+            }
+        },
+        () => CanUseMenu);
+
+    private Section Section => Page switch
+    {
+        SettingsViewModel => Section.Settings,
+        PastTestsViewModel or ResultViewModel { IsPast: true } => Section.Past,
+        _ => Section.Test,
+    };
+
+    // While VERA writes the steps the page waits for them.
+    private bool CanUseMenu => HasMenu && Page is not WriteTestViewModel { IsWorking: true };
+
+    // What a test was opened with.
+    private (string?, bool) ModelSettings => (Vera.Settings.SelectedProfile, Vera.Settings.PictureOnly);
 
     /// <summary>Opens the setup when something is missing, else the apps.</summary>
     public async Task StartAsync()
@@ -76,6 +135,47 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     internal void Show(ObservableObject page) => Page = page;
+
+    internal void RefreshMenu()
+    {
+        TestCommand.Refresh();
+        PastCommand.Refresh();
+        SettingsCommand.Refresh();
+    }
+
+    private async Task OpenTestAsync()
+    {
+        if (IsTest)
+        {
+            // What is being written is never thrown away by a click on the menu; Back does that.
+            if (Page is not (WriteTestViewModel or StepsViewModel))
+            {
+                PickApp();
+            }
+
+            return;
+        }
+
+        if (_test is null or PickAppViewModel)
+        {
+            Leave(() => new PickAppViewModel(this));
+            return;
+        }
+
+        var page = _test;
+        if (_testSettings != ModelSettings && page is ITestPage test)
+        {
+            page = await test.WithNewSettingsAsync();
+        }
+
+        Leave(() => page);
+    }
+
+    private void Leave(Func<ObservableObject> open)
+    {
+        // A model that doesn't answer can't test anything.
+        Page = Page is SettingsViewModel { Setup: { IsReady: false, Model.IsChecking: false } setup } ? setup : open();
+    }
 
     internal void Post(Action action) => post(action);
 

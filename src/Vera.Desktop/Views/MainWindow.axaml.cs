@@ -13,6 +13,7 @@ namespace Vera.Desktop.Views;
 /// <summary>VERA's window. During a test it moves beside the app and back afterwards. Without room a see-through one floats over the app instead.</summary>
 public partial class MainWindow : Window
 {
+    private const double NarrowWidth = 760;
     private const double RunWidth = 390;
     private const double SmallRunHeight = 300;
     private const double OpenRunHeight = 760;
@@ -49,6 +50,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Only the icons when there is little room.
+        SizeChanged += (_, e) => Menu.Classes.Set("narrow", e.NewSize.Width < NarrowWidth);
         app.PropertyChanged += OnAppChanged;
         _timer.Start();
         Closed += (_, _) =>

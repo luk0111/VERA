@@ -5,11 +5,11 @@ using Vera.Vision.Viewer.ViewModels;
 namespace Vera.Desktop.ViewModels;
 
 /// <summary>How a test went: what happened at the top, the steps, and what VERA saw at the step that is picked.</summary>
-public sealed class ResultViewModel : ObservableObject
+public sealed class ResultViewModel : ObservableObject, ITestPage
 {
     private readonly AppViewModel _app;
     private readonly PastTest _test;
-    private readonly ITestSession? _session;
+    private ITestSession? _session;
     private StepLine? _selected;
     private string? _notice;
 
@@ -29,6 +29,9 @@ public sealed class ResultViewModel : ObservableObject
         // The step everyone asks about first: the one that went wrong, else the last one that ran.
         _selected = Steps.FirstOrDefault(s => s.State is StepState.Problem or StepState.Unfinished) ?? Steps.LastOrDefault(s => s.State != StepState.Waiting);
     }
+
+    /// <summary>Opened from the past tests.</summary>
+    public bool IsPast => _session is null;
 
     public Ending Ending { get; }
 
@@ -81,7 +84,7 @@ public sealed class ResultViewModel : ObservableObject
         }
         else
         {
-            Notice = await PickAppViewModel.RunAgainAsync(_app, _test);
+            Notice = await PastTestsViewModel.RunAgainAsync(_app, _test);
         }
     });
 
@@ -93,11 +96,17 @@ public sealed class ResultViewModel : ObservableObject
         }
         else
         {
-            Notice = await PickAppViewModel.RunAgainAsync(_app, _test);
+            Notice = await PastTestsViewModel.RunAgainAsync(_app, _test);
         }
     });
 
     public Command NewTestCommand => field ??= new Command(() => _app.PickApp());
+
+    async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
+    {
+        _session = _session is null ? null : await _app.Vera.OpenAsync(_session.App);
+        return this;
+    }
 
     // Every step VERA ended up with, also those it wrote on the way.
     private TestPlan? Plan() => _test.Commands() is { } steps ? new TestPlan(steps, LookAgain: false, _test.ProposedByVera) : null;

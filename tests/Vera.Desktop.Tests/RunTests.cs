@@ -149,9 +149,9 @@ public sealed class RunTests : IDisposable
     public async Task A_past_test_shows_its_steps_before_it_runs_again()
     {
         await ResultAsync(Verdict.Passed, null, StepOutcome.Done);
-        _app.PickApp();
+        await _app.PastCommand.RunAsync();
 
-        await ((PickAppViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
 
         _app.Page.ShouldBeOfType<StepsViewModel>().Steps.Count.ShouldBe(3);
         _vera.Session.Plans.Count.ShouldBe(1);
@@ -162,25 +162,24 @@ public sealed class RunTests : IDisposable
     {
         await ResultAsync(Verdict.Passed, null, StepOutcome.Done);
         _vera.Running.Clear();
-        _app.PickApp();
-        var apps = (PickAppViewModel)_app.Page!;
+        await _app.PastCommand.RunAsync();
+        var apps = (PastTestsViewModel)_app.Page!;
 
         await apps.Past[0].AgainCommand.RunAsync();
 
         _app.Page.ShouldBe(apps);
         apps.Notice.ShouldBe("Word isn't open. Open Word first, then choose Run again.");
-        apps.HasNoApps.ShouldBeTrue();
     }
 
     [Fact]
-    public async Task Settings_stay_closed_while_a_test_runs()
+    public async Task The_menu_is_away_while_a_test_runs()
     {
         await StartAsync();
-        _app.CanOpenSettings.ShouldBeFalse();
+        _app.HasMenu.ShouldBeFalse();
 
         _goOn.SetResult();
         await FlowTests.Until(() => _app.Page is ResultViewModel);
-        _app.CanOpenSettings.ShouldBeTrue();
+        _app.HasMenu.ShouldBeTrue();
     }
 
     // A test that stays open after `tell`.

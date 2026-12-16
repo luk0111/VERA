@@ -6,10 +6,7 @@
              x:DataType="vm:SettingsViewModel">
   <ScrollViewer>
     <StackPanel Margin="28,24" Spacing="16" MaxWidth="640">
-      <Grid ColumnDefinitions="*,Auto">
-        <TextBlock Classes="question" Text="Settings" />
-        <Button Grid.Column="1" Classes="main" Content="Done" Command="{Binding BackCommand}" />
-      </Grid>
+      <TextBlock Classes="question" Text="Settings" />
 
       <views:ModelView DataContext="{Binding Setup.Model}" />
 

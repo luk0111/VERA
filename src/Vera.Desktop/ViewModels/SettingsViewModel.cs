@@ -52,19 +52,6 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
-    public Command BackCommand => field ??= new Command(() =>
-    {
-        // A model that doesn't answer can't test anything.
-        if (Setup.IsReady)
-        {
-            _app.PickApp();
-        }
-        else
-        {
-            _app.Show(Setup);
-        }
-    });
-
     private UserSettings Settings => _app.Vera.Settings;
 
     private void Save(UserSettings settings) => _ = _app.Vera.SaveAsync(settings);

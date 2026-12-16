@@ -35,32 +35,6 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
-
-      <StackPanel Spacing="10" IsVisible="{Binding HasPast}">
-        <TextBlock Classes="title" Text="Your past tests" />
-        <ItemsControl ItemsSource="{Binding Past}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:PastRow">
-              <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
-                <Button Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="See how it went">
-                  <Grid ColumnDefinitions="Auto,*">
-                    <PathIcon Classes="state"
-                              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-                              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-                              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
-                              Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
-                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
-                      <TextBlock Text="{Binding Name}" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                      <TextBlock Classes="dim" Text="{Binding Details}" />
-                    </StackPanel>
-                  </Grid>
-                </Button>
-                <Button Grid.Column="1" Classes="plain" Margin="8,0,0,0" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}" />
-              </Grid>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </StackPanel>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

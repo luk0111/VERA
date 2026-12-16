@@ -47,16 +47,28 @@ public sealed class ViewTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Themes))]
-    public Task Apps_and_past_tests(bool dark) => ShowAsync("2-apps", dark, app =>
+    public Task Apps(bool dark) => ShowAsync("2-apps", dark, app =>
     {
         _vera.Running.AddRange([new(9, "Notes", "Groceries"), new(10, "Safari", "A very long title of a page about cats that doesn't fit in a tile"), new(11, "Calculator", "")]);
+        app.PickApp();
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 620)]
+    public Task Past_tests(bool dark, int width) => ShowAsync($"2-past-{width}", dark, async app =>
+    {
         Past(Verdict.Passed, 5);
         Past(Verdict.Failed, 4);
         Past(Verdict.Inconclusive, 3);
         Past(Verdict.Inconclusive, 2, stopped: true);
-        app.PickApp("Word isn't open. Open Word first, then choose Run again.");
-        return Task.CompletedTask;
-    });
+        app.PickApp();
+        _vera.Running.Clear();
+        await app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)app.Page!).Past[0].AgainCommand.RunAsync();
+    }, width);
 
     [Theory]
     [MemberData(nameof(Themes))]
@@ -163,7 +175,11 @@ public sealed class ViewTests : IDisposable
 
         _vera.Session.Asked.ShouldBe(["Insert a rectangle"]);
         Press(window, "Test something else");
-        app.Page.ShouldBeOfType<PickAppViewModel>().HasPast.ShouldBeTrue();
+        app.Page.ShouldBeOfType<PickAppViewModel>();
+        Press(window, "Past tests");
+        app.Page.ShouldBeOfType<PastTestsViewModel>().Past.ShouldHaveSingleItem();
+        Press(window, "Settings");
+        app.Page.ShouldBeOfType<SettingsViewModel>();
         window.Close();
     });
 
@@ -279,7 +295,7 @@ public sealed class ViewTests : IDisposable
         }
     }
 
-    private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 920, int height = 700) => Ui.RunAsync(async () =>
+    private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 1040, int height = 720) => Ui.RunAsync(async () =>
     {
         Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         var mistakes = new Mistakes();

@@ -81,7 +81,13 @@ internal sealed class FakeVera : IVera, IDisposable
         return Task.CompletedTask;
     }
 
-    public Task<ITestSession> OpenAsync(RunningAppInfo app) => Task.FromResult<ITestSession>(Session);
+    public int Opened { get; private set; }
+
+    public Task<ITestSession> OpenAsync(RunningAppInfo app)
+    {
+        Opened++;
+        return Task.FromResult<ITestSession>(Session);
+    }
 
     public Task<IDisposable?> WatchEscAsync(Action pressed)
     {
