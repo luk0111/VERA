@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Vera.Desktop.Views.LogoView">
+  <!-- The bug of the app's icon (tools/make-icon.swift), without its blue tile. -->
+  <Viewbox Stretch="Uniform">
+    <Canvas Width="780" Height="730">
+      <Canvas.RenderTransform><TranslateTransform X="-122" Y="-112" /></Canvas.RenderTransform>
+      <Path Stroke="{StaticResource OrangeBrush}" StrokeThickness="50" StrokeLineCap="Round"
+            Data="M452,222 L388,140 M572,222 L636,140 M312,470 L196,392 M712,470 L828,392 M300,600 H160 M724,600 H864 M330,724 L212,808 M694,724 L812,808" />
+      <Path Fill="{StaticResource OrangeBrush}"
+            Data="M400,318 A112,112 0 0 1 624,318 Z M352,354 H672 C716,420 732,500 732,570 C732,730 640,836 512,836 C384,836 292,730 292,570 C292,500 308,420 352,354 Z" />
+      <Path Stroke="{StaticResource PrussianBrush}" StrokeThickness="60" StrokeLineCap="Round" StrokeJoin="Round" Data="M404,468 L512,700 L620,468" />
+    </Canvas>
+  </Viewbox>
+</UserControl>
