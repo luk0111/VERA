@@ -103,6 +103,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     {
         if (_session is not null && Plan() is { } plan)
         {
+            _session = await _app.StillOpenAsync(_session);
             _app.Talk.Tester("Run the test again.");
             _app.RunTest(_session, Name, plan);
         }

@@ -37,7 +37,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         [CoverKinds.PrivateText, CoverKinds.Faces, CoverKinds.Documents, CoverKinds.Codes, CoverKinds.Numbers, CoverKinds.Typed, CoverKinds.Photos];
 
     private readonly AppViewModel _app;
-    private readonly ITestSession _session;
+    private ITestSession _session;
     private string _text;
     private string? _error;
     private string? _answer;
@@ -46,9 +46,9 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     private string? _covered;
     private CancellationTokenSource? _stop;
 
-    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "")
+    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null)
     {
-        (_app, _session, _text) = (app, session, text);
+        (_app, _session, _text, _answer) = (app, session, text, answer);
         AppName = Words.AppName(session.App.Name);
     }
 
@@ -186,6 +186,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         Error = null;
         IsChoosingCover = false;
         var what = Text.Trim();
+        _session = await _app.StillOpenAsync(_session);
         using var stop = new CancellationTokenSource();
         _stop = stop;
         _app.Talk.Tester(what);

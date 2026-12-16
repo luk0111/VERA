@@ -113,7 +113,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         Error = null;
     });
 
-    public Command RunCommand => field ??= new Command(Run);
+    public Command RunCommand => field ??= new Command(RunAsync);
 
     public Command BackCommand => field ??= new Command(BackAsync);
 
@@ -138,7 +138,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         }
     }
 
-    private void Run()
+    private async Task RunAsync()
     {
         if (Steps.Count == 0)
         {
@@ -151,6 +151,18 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         {
             Error = null;
             return;
+        }
+
+        var session = await _app.StillOpenAsync(_session);
+        if (session != _session)
+        {
+            _session = session;
+            if (LooksAgain)
+            {
+                // Only the session that wrote these steps knows how the test goes on.
+                _app.Show(await WriteAsync($"{AppName} was closed and opened again, so VERA has to write the steps again."));
+                return;
+            }
         }
 
         // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
@@ -170,9 +182,9 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 
     private async Task BackAsync() => _app.Show(await WriteAsync());
 
-    private async Task<WriteTestViewModel> WriteAsync()
+    private async Task<WriteTestViewModel> WriteAsync(string? answer = null)
     {
-        var write = new WriteTestViewModel(_app, _session, Name);
+        var write = new WriteTestViewModel(_app, _session, Name, answer);
         await write.LoadAsync();
         return write;
     }

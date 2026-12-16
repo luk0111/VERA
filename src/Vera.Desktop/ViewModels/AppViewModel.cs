@@ -106,7 +106,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     private Section Section => Page switch
     {
-        HomeViewModel => Section.Home,
+        HomeViewModel or SetupViewModel => Section.Home,
         SettingsViewModel => Section.Settings,
         PastTestsViewModel or ResultViewModel { IsPast: true } => Section.Past,
         _ => Section.Test,
@@ -124,7 +124,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         var setup = new SetupViewModel(this);
         Page = setup;
         await setup.CheckAsync();
-        if (setup.IsReady)
+        // The tester may have gone on already while a slow first check still ran.
+        if (setup.IsReady && Page == setup)
         {
             Page = new HomeViewModel(this);
         }
@@ -150,6 +151,15 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await write.LoadAsync();
         Talk = new Conversation();
         Page = write;
+    }
+
+    /// <summary>The test as it is, or a new one when its app was closed and opened again since: that is another process.</summary>
+    internal async Task<ITestSession> StillOpenAsync(ITestSession session)
+    {
+        var apps = Vera.Apps();
+        return apps.All(a => a.ProcessId != session.App.ProcessId) && apps.FirstOrDefault(a => a.Name == session.App.Name) is { } again
+            ? await Vera.OpenAsync(again)
+            : session;
     }
 
     public void RunTest(ITestSession session, string name, TestPlan plan)

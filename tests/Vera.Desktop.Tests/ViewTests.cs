@@ -395,6 +395,52 @@ public sealed class ViewTests : IDisposable
         mistakes.Lines.ShouldBeEmpty();
     });
 
+    // Alt+F4 on Windows: VERA would go on clicking with no window to stop it.
+    [Fact]
+    public Task Closing_the_floating_window_stops_the_test() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var stopped = false;
+        _vera.Session.Run = async (plan, _, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => stopped = true, TaskScheduler.Default);
+            return FakeSession.Passed(plan) with { StoppedByTester = true };
+        };
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 1000, 700), guard);
+        window.Show();
+        app.RunTest(_vera.Session, Name, Plan);
+        Dispatcher.UIThread.RunJobs();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+
+        FloatingWindow.IsTestersClose(WindowCloseReason.WindowClosing, isProgrammatic: false).ShouldBeTrue();
+        floating.AskToStop();
+
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+        stopped.ShouldBeTrue();
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Fact]
+    public Task After_a_test_the_window_is_where_the_tester_left_it() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+        window.Position = new PixelPoint(37, 51);
+
+        app.RunTest(_vera.Session, Name, Plan);
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+
+        window.IsVisible.ShouldBeTrue();
+        window.Position.ShouldBe(new PixelPoint(37, 51));
+        window.Close();
+    });
+
     private static MainWindow Open(AppViewModel app, ScreenRect? place = null)
     {
         var window = new MainWindow(app, _ => place);

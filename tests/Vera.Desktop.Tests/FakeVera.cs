@@ -53,6 +53,9 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public FakeSession Session { get; } = new(Word);
 
+    /// <summary>Of another app than <see cref="Session"/>'s, e.g. Word started again.</summary>
+    public FakeSession? Reopened { get; private set; }
+
     public Action? Esc { get; private set; }
 
     public bool EscAllowed { get; set; } = true;
@@ -71,7 +74,10 @@ internal sealed class FakeVera : IVera, IDisposable
         return Task.CompletedTask;
     }
 
-    public Task<ConnectionStatus> CheckModelAsync(CancellationToken ct) => Task.FromResult(Status);
+    public Task<ConnectionStatus> CheckModelAsync(CancellationToken ct) => Check?.Invoke() ?? Task.FromResult(Status);
+
+    /// <summary>In place of <see cref="Status"/>, for an answer that takes a while.</summary>
+    public Func<Task<ConnectionStatus>>? Check { get; set; }
 
     public Task SaveKeyAsync(string key)
     {
@@ -89,10 +95,13 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public int Opened { get; private set; }
 
+    public RunningAppInfo? LastOpened { get; private set; }
+
     public Task<ITestSession> OpenAsync(RunningAppInfo app)
     {
         Opened++;
-        return Task.FromResult<ITestSession>(Session);
+        LastOpened = app;
+        return Task.FromResult<ITestSession>(app == Session.App ? Session : Reopened = new FakeSession(app));
     }
 
     public Task<IDisposable?> WatchEscAsync(Action pressed)

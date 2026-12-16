@@ -40,6 +40,36 @@ public partial class FloatingWindow : Window, IFloatingWindow
     public ScreenRect Mark => Dispatcher.UIThread.Invoke(() =>
         OnScreen(new Rect(Label.TranslatePoint(default, this) ?? default, Label.Bounds.Size)));
 
+    /// <summary>Closed by the tester, not by VERA or the computer.</summary>
+    internal static bool IsTestersClose(WindowCloseReason reason, bool isProgrammatic) => reason == WindowCloseReason.WindowClosing && !isProgrammatic;
+
+    /// <summary>What VERA is doing ends; then this window closes by itself.</summary>
+    internal void AskToStop()
+    {
+        switch (_app?.Page)
+        {
+            case RunViewModel run:
+                run.StopCommand.Execute();
+                break;
+            case WriteTestViewModel { IsWorking: true } write:
+                write.BackCommand.Execute();
+                break;
+        }
+    }
+
+    // E.g. Alt+F4: without this window nothing could stop the test any more.
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        base.OnClosing(e);
+        if (IsTestersClose(e.CloseReason, e.IsProgrammatic))
+        {
+            e.Cancel = true;
+            AskToStop();
+        }
+    }
+
+
     private nint Native => TryGetPlatformHandle()?.Handle ?? 0;
 
     public Task LeaveOutAsync(bool yes) => DoAsync(() => FloatingNative.LeaveOut(Native, yes), UntilApplied);

@@ -43,7 +43,7 @@ public sealed class SetupViewModel : ObservableObject
 
     public Command CheckCommand => field ??= new Command(CheckAsync);
 
-    public Command StartCommand => field ??= new Command(() => _app.PickApp(), () => IsReady);
+    public Command StartCommand => field ??= new Command(_app.StartTestingAsync, () => IsReady);
 
     public async Task CheckAsync()
     {

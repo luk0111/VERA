@@ -151,12 +151,20 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     {
         var started = DateTimeOffset.Now;
         TestResult result;
-        using (var esc = await _app.Vera.WatchEscAsync(() => _app.Post(Stop)))
+        try
         {
+            using var esc = await _app.Vera.WatchEscAsync(() => _app.Post(Stop));
             CanPressEsc = esc is not null;
 
             // Away from the window's thread, so Stop and the details button always work.
             result = await Task.Run(() => _session.RunAsync(_plan, this, _app.Vera.Settings.AskBeforeRisky, _stop.Token));
+        }
+#pragma warning disable CA1031 // Without a result VERA's own window would never come back.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            result = new TestResult(
+                Verdict.Inconclusive, IsStopping, [.. _plan.Steps.Select(s => new TestStep(s, null))], IsStopping ? null : ModelErrors.Describe(e, _app.Vera.Model));
         }
 
         var test = new PastTest(
