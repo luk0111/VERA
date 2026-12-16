@@ -123,4 +123,52 @@ public sealed class MenuTests : IDisposable
         await _app.TestCommand.RunAsync();
         ((PickAppViewModel)_app.Page!).Look.Classic.ShouldBeTrue();
     }
+
+    [Fact]
+    public async Task Past_tests_are_deleted_only_after_a_yes()
+    {
+        foreach (var name in new[] { "One", "Two", "Three" })
+        {
+            _vera.Past.Save(new PastTest(name, "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Insert", "Done", null, null)], true));
+        }
+
+        _app.PickApp();
+        await _app.PastCommand.RunAsync();
+        var page = (PastTestsViewModel)_app.Page!;
+        var two = page.Past.Single(p => p.Name == "Two");
+
+        var keeping = two.DeleteCommand.RunAsync();
+        _app.Question!.Text.ShouldStartWith("Delete \"Two\"?");
+        await _app.Question.NoCommand.RunAsync();
+        await keeping;
+        page.Past.Count.ShouldBe(3);
+
+        var deleting = two.DeleteCommand.RunAsync();
+        await _app.Question!.YesCommand.RunAsync();
+        await deleting;
+        page.Past.Select(p => p.Name).ShouldBe(["One", "Three"], ignoreOrder: true);
+
+        var all = page.DeleteAllCommand.RunAsync();
+        _app.Question!.Text.ShouldStartWith("Delete all 2 past tests?");
+        await _app.Question.YesCommand.RunAsync();
+        await all;
+        page.IsEmpty.ShouldBeTrue();
+        _vera.Past.List().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task From_the_front_page_a_test_that_is_being_written_goes_on()
+    {
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = _app.Page;
+
+        await _app.HomeCommand.RunAsync();
+        var home = _app.Page.ShouldBeOfType<HomeViewModel>();
+        await home.PastCommand.RunAsync();
+        _app.IsPast.ShouldBeTrue();
+        await _app.HomeCommand.RunAsync();
+        await ((HomeViewModel)_app.Page!).StartCommand.RunAsync();
+
+        _app.Page.ShouldBeSameAs(write);
+    }
 }

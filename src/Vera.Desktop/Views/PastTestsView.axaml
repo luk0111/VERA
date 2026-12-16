@@ -8,12 +8,15 @@
       <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
         <TextBlock Classes="body" Text="{Binding Notice}" />
       </Border>
-      <TextBlock Classes="question" Text="Your past tests" />
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="question" Text="Your past tests" />
+        <Button Grid.Column="1" Classes="plain" Padding="12,6" Content="Delete all" Command="{Binding DeleteAllCommand}" IsVisible="{Binding !IsEmpty}" />
+      </Grid>
       <TextBlock Classes="quiet" Text="No tests yet. Every test you run is kept here." IsVisible="{Binding IsEmpty}" />
       <ItemsControl ItemsSource="{Binding Past}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:PastRow">
-            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+            <Grid ColumnDefinitions="*,Auto,Auto" Margin="0,0,0,8">
               <Button Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="See how it went">
                 <Grid ColumnDefinitions="Auto,*">
                   <PathIcon Classes="state"
@@ -23,11 +26,12 @@
                             Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
                   <StackPanel Grid.Column="1" Margin="12,0,0,0">
                     <TextBlock Text="{Binding Name}" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis" MaxLines="1" />
-                    <TextBlock Classes="dim" Text="{Binding Details}" />
+                    <TextBlock Classes="dim" Text="{Binding Details}" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </Grid>
               </Button>
               <Button Grid.Column="1" Classes="plain" Margin="8,0,0,0" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}" />
+              <Button Grid.Column="2" Classes="plain" Margin="8,0,0,0" VerticalAlignment="Center" Content="Delete" Command="{Binding DeleteCommand}" />
             </Grid>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

@@ -9,6 +9,7 @@
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource TextBrush}">
   <Window.DataTemplates>
+    <DataTemplate DataType="vm:HomeViewModel"><views:HomeView /></DataTemplate>
     <DataTemplate DataType="vm:SetupViewModel"><views:SetupView /></DataTemplate>
     <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
     <DataTemplate DataType="vm:PickAppViewModel"><views:PickAppView /></DataTemplate>
@@ -25,9 +26,11 @@
       <Border Name="Menu" DockPanel.Dock="Left" IsVisible="{Binding HasMenu}" Background="{DynamicResource HeaderBrush}"
               BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,16">
         <DockPanel LastChildFill="False">
-          <Border DockPanel.Dock="Top" Classes="label accent" Padding="7,3" Margin="6,0,6,20" HorizontalAlignment="Left">
-            <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
-          </Border>
+          <Button DockPanel.Dock="Top" Classes="name" Margin="6,0,6,20" Command="{Binding HomeCommand}" ToolTip.Tip="Front page" AutomationProperties.Name="Front page">
+            <Border Classes="label accent" Padding="7,3">
+              <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+            </Border>
+          </Button>
           <Button DockPanel.Dock="Top" Name="TestItem" Classes="menu" Classes.selected="{Binding IsTest}" Command="{Binding TestCommand}" ToolTip.Tip="Test" AutomationProperties.Name="Test">
             <StackPanel Orientation="Horizontal" Spacing="12">
               <PathIcon Data="{StaticResource IconRunning}" Width="15" Height="15" />
@@ -48,7 +51,7 @@
           </Button>
         </DockPanel>
       </Border>
-      <Border DockPanel.Dock="Top" IsVisible="{Binding !HasMenu}" Background="{DynamicResource HeaderBrush}" Padding="16,9"
+      <Border DockPanel.Dock="Top" IsVisible="{Binding HasTopBar}" Background="{DynamicResource HeaderBrush}" Padding="16,9"
               BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
         <Border Classes="label accent" Padding="7,3" HorizontalAlignment="Left">
           <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />

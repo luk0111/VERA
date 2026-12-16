@@ -8,6 +8,7 @@ namespace Vera.Desktop.ViewModels;
 /// <summary>What the menu on the left leads to.</summary>
 public enum Section
 {
+    Home,
     Test,
     Past,
     Settings,
@@ -50,6 +51,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 }
 
                 Raise(nameof(HasMenu));
+                Raise(nameof(HasTopBar));
                 Raise(nameof(IsTest));
                 Raise(nameof(IsPast));
                 Raise(nameof(IsSettings));
@@ -72,8 +74,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public bool HasQuestion => Question is not null;
 
-    /// <summary>Not before VERA is set up, and not while a test runs: VERA's window is small then, and the model must not change under it.</summary>
-    public bool HasMenu => Page is not (null or SetupViewModel or RunViewModel);
+    /// <summary>Not on the front page or before VERA is set up, and not while a test runs: VERA's window is small then, and the model must not change under it.</summary>
+    public bool HasMenu => Page is not (null or HomeViewModel or SetupViewModel or RunViewModel);
+
+    /// <summary>VERA's name on top of the pages without the menu. The front page has it in big.</summary>
+    public bool HasTopBar => !HasMenu && Page is not HomeViewModel;
 
     public bool IsTest => Section == Section.Test;
 
@@ -83,6 +88,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>The test where the tester left it. From its result, or from the list of apps, a new one.</summary>
     public Command TestCommand => field ??= new Command(OpenTestAsync, () => CanUseMenu);
+
+    /// <summary>VERA's name in the menu leads back to the front page.</summary>
+    public Command HomeCommand => field ??= new Command(() => Leave(() => new HomeViewModel(this)), () => CanUseMenu);
 
     public Command PastCommand => field ??= new Command(() => Leave(() => new PastTestsViewModel(this)), () => CanUseMenu);
 
@@ -98,18 +106,19 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     private Section Section => Page switch
     {
+        HomeViewModel => Section.Home,
         SettingsViewModel => Section.Settings,
         PastTestsViewModel or ResultViewModel { IsPast: true } => Section.Past,
         _ => Section.Test,
     };
 
     // While VERA writes the steps the page waits for them.
-    private bool CanUseMenu => HasMenu && Page is not WriteTestViewModel { IsWorking: true };
+    private bool CanUseMenu => Page is HomeViewModel || (HasMenu && Page is not WriteTestViewModel { IsWorking: true });
 
     // What a test was opened with.
     private (string?, bool) ModelSettings => (Vera.Settings.SelectedProfile, Vera.Settings.PictureOnly);
 
-    /// <summary>Opens the setup when something is missing, else the apps.</summary>
+    /// <summary>Opens the setup when something is missing, else the front page.</summary>
     public async Task StartAsync()
     {
         var setup = new SetupViewModel(this);
@@ -117,8 +126,20 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await setup.CheckAsync();
         if (setup.IsReady)
         {
-            PickApp();
+            Page = new HomeViewModel(this);
         }
+    }
+
+    /// <summary>Goes on with a test that is being written, else starts with the apps.</summary>
+    internal Task StartTestingAsync()
+    {
+        if (_test is WriteTestViewModel or StepsViewModel)
+        {
+            return OpenTestAsync();
+        }
+
+        PickApp();
+        return Task.CompletedTask;
     }
 
     public void PickApp(string? notice = null) => Page = new PickAppViewModel(this, notice);
@@ -149,6 +170,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void RefreshMenu()
     {
+        HomeCommand.Refresh();
         TestCommand.Refresh();
         PastCommand.Refresh();
         SettingsCommand.Refresh();

@@ -32,10 +32,13 @@ public sealed class FlowTests : IDisposable
     }
 
     [Fact]
-    public async Task A_ready_VERA_opens_on_the_apps()
+    public async Task A_ready_VERA_opens_on_the_front_page_and_starts_with_the_apps()
     {
         await _app.StartAsync();
 
+        var home = _app.Page.ShouldBeOfType<HomeViewModel>();
+        (_app.HasMenu, _app.HasTopBar).ShouldBe((false, false));
+        await home.StartCommand.RunAsync();
         var page = _app.Page.ShouldBeOfType<PickAppViewModel>();
         page.Apps.Select(a => a.Name).ShouldBe(["Opera", "Word"]);
     }
@@ -66,7 +69,7 @@ public sealed class FlowTests : IDisposable
     {
         _vera.Missing.Add(new PermissionInfo("Input Monitoring", "", Needed: false, Allowed: false, () => { }));
         await _app.StartAsync();
-        _app.Page.ShouldBeOfType<PickAppViewModel>();
+        _app.Page.ShouldBeOfType<HomeViewModel>();
 
         _vera.Missing.Add(new PermissionInfo("Accessibility", "", Needed: true, Allowed: false, () => { }));
         await _app.StartAsync();

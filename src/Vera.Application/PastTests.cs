@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Vera.Application;
 
@@ -22,6 +23,10 @@ public sealed record PastTest(
     string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null,
     IReadOnlyList<TalkLine>? Talk = null)
 {
+    /// <summary>Where it is saved; null when it isn't.</summary>
+    [JsonIgnore]
+    public string? File { get; init; }
+
     /// <summary>The steps to run again; null when VERA doesn't know one of them.</summary>
     public IReadOnlyList<StepCommand>? Commands()
     {
@@ -61,6 +66,49 @@ public sealed class PastTests(string folder)
         File.WriteAllText(path, JsonSerializer.Serialize(test, Options));
     }
 
+    /// <summary>Deletes the test, and the pictures and the record of its run. It can't be undone.</summary>
+    /// <exception cref="IOException">A file couldn't be deleted. The test is then still listed, so it can be tried again.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file can't be deleted by this user.</exception>
+    public void Delete(PastTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        foreach (var run in test.Steps.Select(s => RunFolder(s.Screenshot)).OfType<string>().Distinct().Where(Directory.Exists))
+        {
+            // Only what VERA writes there: anything else in the folder isn't VERA's to delete.
+            foreach (var file in Directory.EnumerateFiles(run).Where(f => IsPicture(Path.GetFileName(f)) || Path.GetFileName(f) == "run.json").ToList())
+            {
+                File.Delete(file);
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(run).Any())
+            {
+                Directory.Delete(run);
+            }
+        }
+
+        if (test.File is { } saved)
+        {
+            File.Delete(saved);
+        }
+    }
+
+    // The path comes from a file, so only a folder directly in the runs' own folder counts.
+    private string? RunFolder(string? picture)
+    {
+        if (picture is null || Path.GetDirectoryName(Path.GetFullPath(picture)) is not { } run)
+        {
+            return null;
+        }
+
+        var steps = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, "steps");
+        var name = Path.GetRelativePath(steps, run);
+        return name is not ("." or "..") && !Path.IsPathRooted(name) && Path.GetFileName(name) == name ? run : null;
+    }
+
+    // 01.png, 02.png and so on.
+    private static bool IsPicture(string name) =>
+        Path.GetExtension(name) == ".png" && Path.GetFileNameWithoutExtension(name) is { Length: > 0 } number && number.All(char.IsAsciiDigit);
+
     /// <summary>Every run, newest first. Files that can't be read are skipped.</summary>
     public IReadOnlyList<PastTest> List()
     {
@@ -79,7 +127,7 @@ public sealed class PastTests(string folder)
         {
             // A file from something else can leave any of them out.
             return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
-                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false ? test : null;
+                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false ? test with { File = path } : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {

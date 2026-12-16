@@ -4,7 +4,7 @@ namespace Vera.Application.Tests;
 
 public sealed class PastTestsTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "vera-past-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "vera-past-tests", Guid.NewGuid().ToString("N"), "tests");
 
     [Fact]
     public void A_saved_test_comes_back_with_its_steps()
@@ -16,7 +16,7 @@ public sealed class PastTestsTests : IDisposable
 
         var loaded = past.List().ShouldHaveSingleItem();
         loaded.Steps.ShouldBe(test.Steps);
-        (loaded with { Steps = test.Steps }).ShouldBe(test);
+        (loaded with { Steps = test.Steps, File = null }).ShouldBe(test);
         loaded.Commands()!.Select(c => c.ToString()).ShouldBe(["click Insert", "type \"{{secret:pin}}\" into the box"]);
     }
 
@@ -52,6 +52,38 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void A_deleted_test_takes_its_pictures_with_it_and_nothing_else()
+    {
+        var past = new PastTests(_folder);
+        var (first, second, record) = (Put("steps", "1", "01.png"), Put("steps", "1", "02.png"), Put("steps", "1", "run.json"));
+        var other = Put("steps", "2", "01.png");
+        past.Save(Test("One", "Word", 9) with { Steps = [new PastStep("click Insert", "Done", null, first)] });
+        past.Save(Test("Two", "Word", 10) with { Steps = [new PastStep("click Insert", "Done", null, other)] });
+
+        past.Delete(past.List()[1]);
+
+        past.List().ShouldHaveSingleItem().Name.ShouldBe("Two");
+        new[] { first, second, record }.ShouldAllBe(f => !File.Exists(f));
+        Directory.Exists(Path.GetDirectoryName(first)).ShouldBeFalse();
+        File.Exists(other).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Files_that_arent_a_runs_own_are_never_deleted()
+    {
+        var past = new PastTests(_folder);
+        string[] mine = [Put("holiday", "01.png"), Put("steps", "01.png"), Put("steps", "1", "deeper", "01.png"), Put("steps", "1", "notes.txt")];
+        var picture = Put("steps", "1", "01.png");
+        past.Save(Test("One", "Word", 9) with { Steps = [.. mine.Append(picture).Select(f => new PastStep("click Insert", "Done", null, f))] });
+
+        past.Delete(past.List()[0]);
+
+        past.List().ShouldBeEmpty();
+        File.Exists(picture).ShouldBeFalse();
+        mine.ShouldAllBe(f => File.Exists(f));
+    }
+
+    [Fact]
     public void Two_tests_in_the_same_second_are_both_kept()
     {
         var past = new PastTests(_folder);
@@ -81,10 +113,20 @@ public sealed class PastTestsTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_folder))
+        if (Directory.Exists(Runs))
         {
-            Directory.Delete(_folder, recursive: true);
+            Directory.Delete(Runs, recursive: true);
         }
+    }
+
+    private string Runs => Path.GetDirectoryName(_folder)!;
+
+    private string Put(params string[] path)
+    {
+        var file = Path.Combine([Runs, .. path]);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "made up");
+        return file;
     }
 
     private static PastTest Test(string name, string app, int hour) => new(

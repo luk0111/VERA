@@ -36,6 +36,10 @@ public sealed class ViewTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Themes))]
+    public Task Home(bool dark) => ShowAsync("0-home", dark, app => app.StartAsync());
+
+    [Theory]
+    [MemberData(nameof(Themes))]
     public Task Setup(bool dark) => ShowAsync("1-setup", dark, async app =>
     {
         _vera.Status = new ConnectionStatus(ConnectionStatusKind.Unauthorized, "Add your Gemini key to use this AI.");
@@ -197,6 +201,10 @@ public sealed class ViewTests : IDisposable
         app.Page.ShouldBeOfType<PastTestsViewModel>().Past.ShouldHaveSingleItem();
         Press(window, "Settings");
         app.Page.ShouldBeOfType<SettingsViewModel>();
+        Press(window, "VERA");
+        app.Page.ShouldBeOfType<HomeViewModel>();
+        Press(window, "Start testing");
+        app.Page.ShouldBeOfType<PickAppViewModel>();
         window.Close();
     });
 
