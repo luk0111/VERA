@@ -35,7 +35,7 @@
       <TextBlock Classes="quiet" IsVisible="{Binding LooksAgain}"
                  Text="After these steps VERA looks at the app again and adds the next ones." />
       <TextBlock Classes="warning" Text="{Binding Warning}" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <TextBlock Classes="quiet" Text="VERA uses your mouse and keyboard while it runs. To watch it, leave some free space beside the app's window." />
+      <TextBlock Classes="quiet" Text="VERA uses your mouse and keyboard while it runs." />
 
       <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
         <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />

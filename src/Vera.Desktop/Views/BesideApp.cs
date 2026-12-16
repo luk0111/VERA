@@ -4,7 +4,7 @@ namespace Vera.Desktop.Views;
 
 /// <summary>
 /// Finds room for VERA's window during a test. Pictures of the app copy what is on the screen and clicks land on what is in front,
-/// so VERA's window is never put over the app.
+/// so VERA's normal window is never put over the app. Without room <see cref="FloatingRunWindow"/> is, which takes care of both.
 /// </summary>
 internal static class BesideApp
 {
@@ -44,6 +44,15 @@ internal static class BesideApp
         }
 
         return null;
+    }
+
+    /// <summary>The bottom right corner of an app that leaves no room beside it: menus and toolbars are at the top.</summary>
+    public static PixelRect Over(PixelRect app, IReadOnlyList<PixelRect> screens, int width, int height)
+    {
+        var screen = screens.OrderByDescending(s => Area(s.Intersect(app))).FirstOrDefault(app);
+        var part = screen.Intersect(app) is var seen && Area(seen) > 0 ? seen : screen;
+        var tall = Math.Min(height, part.Height - (2 * Gap));
+        return new PixelRect(Math.Max(part.X, part.Right - Gap - width), part.Bottom - Gap - tall, width, tall);
     }
 
     private static long Area(PixelRect r) => r.Width <= 0 || r.Height <= 0 ? 0 : (long)r.Width * r.Height;

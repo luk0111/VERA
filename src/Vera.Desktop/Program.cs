@@ -36,7 +36,9 @@ internal static class Program
                 // Each tester's own overrides. Ignored by git.
                 .AddJsonFile("appsettings.Local.json", optional: true)
                 .Build();
-            var services = new ServiceCollection().AddVeraApplication(config).BuildServiceProvider();
+            var parts = new ServiceCollection().AddVeraApplication(config);
+            FloatingScreen.AddTo(parts);
+            var services = parts.BuildServiceProvider();
 
             // Before there is a window thread, so waiting here can't block one.
             App.Vera = VeraService.StartAsync(services, new UserSettingsStore(UserSettingsStore.DefaultPath)).GetAwaiter().GetResult();

@@ -25,6 +25,13 @@ public sealed class PlaceTests
     [Fact]
     public void Without_room_there_is_no_place() => BesideApp.Find(Screen, [Screen], 380, 500).ShouldBeNull();
 
+    [Fact]
+    public void Over_an_app_VERA_sits_in_the_bottom_right_corner_on_the_screen()
+    {
+        BesideApp.Over(Screen, [Screen], 380, 240).ShouldBe(new PixelRect(1208, 678, 380, 240));
+        BesideApp.Over(new PixelRect(0, 0, 1600, 960), [Screen], 380, 2000).ShouldBe(new PixelRect(1208, 42, 380, 876));
+    }
+
     [Theory]
     [InlineData(1190, 100, 1500)]
     [InlineData(900, 880, 400)]

@@ -1,0 +1,71 @@
+using System.ComponentModel;
+
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Threading;
+
+using Vera.Core;
+using Vera.Desktop.Services;
+using Vera.Desktop.ViewModels;
+
+namespace Vera.Desktop.Views;
+
+/// <summary>The running test in a see-through window over an app that fills the screen.</summary>
+public partial class FloatingRunWindow : Window, IFloatingWindow
+{
+    // The screen has to be drawn without the window before a picture is taken.
+    private static readonly TimeSpan UntilDrawn = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan UntilApplied = TimeSpan.FromMilliseconds(30);
+
+    private readonly AppViewModel? _app;
+
+    // For the XAML loader and the IDE previewer.
+    public FloatingRunWindow() => InitializeComponent();
+
+    public FloatingRunWindow(AppViewModel app, RunViewModel run)
+    {
+        _app = app;
+        DataContext = app;
+        InitializeComponent();
+        Run.DataContext = run;
+        Handle.PointerPressed += (_, e) => BeginMoveDrag(e);
+        app.PropertyChanged += OnAppChanged;
+        Closed += (_, _) => app.PropertyChanged -= OnAppChanged;
+        Opened += (_, _) => FloatingNative.KeepOnTop(Native);
+    }
+
+    public ScreenRect Place => Dispatcher.UIThread.Invoke(() => OnScreen(new Rect(ClientSize)));
+
+    public ScreenRect Mark => Dispatcher.UIThread.Invoke(() =>
+        OnScreen(new Rect(Label.TranslatePoint(default, this) ?? default, Label.Bounds.Size)));
+
+    private nint Native => TryGetPlatformHandle()?.Handle ?? 0;
+
+    public Task LeaveOutAsync(bool yes) => DoAsync(() => FloatingNative.LeaveOut(Native, yes), UntilApplied);
+
+    public Task ShowAsync(bool yes) => DoAsync(() => Everything.Opacity = yes ? 1 : 0, yes ? TimeSpan.Zero : UntilDrawn);
+
+    public Task LetClicksThroughAsync(bool yes) => DoAsync(() => FloatingNative.LetClicksThrough(Native, yes), yes ? UntilApplied : TimeSpan.Zero);
+
+    private static async Task DoAsync(Action action, TimeSpan wait)
+    {
+        await Dispatcher.UIThread.InvokeAsync(action);
+        await Task.Delay(wait).ConfigureAwait(false);
+    }
+
+    // Windows counts in pixels, a Mac in points.
+    private ScreenRect OnScreen(Rect part)
+    {
+        var scale = DesktopScaling;
+        return new ScreenRect(
+            Position.X + (int)(part.X * scale), Position.Y + (int)(part.Y * scale), (int)(part.Width * scale), (int)(part.Height * scale));
+    }
+
+    private void OnAppChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppViewModel.HasQuestion) && _app?.HasQuestion == true)
+        {
+            Activate();
+        }
+    }
+}

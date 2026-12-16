@@ -21,6 +21,17 @@ public sealed class MacRunningAppsTests
         MacRunningApps.PlaceOf(9, windows).ShouldBeNull();
     }
 
+    // An app in full screen while VERA is in front: its window isn't on the screen.
+    [Fact]
+    public void An_app_on_another_desktop_is_where_its_biggest_window_is() =>
+        MacRunningApps.PlaceElsewhere(
+            2,
+            [
+                new(2, "Word", "", 0, Height: 500, Bounds: new ScreenRect(0, 456, 500, 500)),
+                new(2, "Word", "Document1", 0, Height: 956, Bounds: new ScreenRect(0, 0, 1470, 956)),
+                new(3, "Safari", "Apple", 0, Height: 2000, Bounds: new ScreenRect(0, 0, 3000, 2000)),
+            ]).ShouldBe(new ScreenRect(0, 0, 1470, 956));
+
     [Fact]
     public void One_row_is_kept_per_app_with_its_first_title()
     {

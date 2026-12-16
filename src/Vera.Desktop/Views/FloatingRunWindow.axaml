@@ -1,0 +1,35 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Vera.Desktop.ViewModels"
+        xmlns:views="using:Vera.Desktop.Views"
+        x:Class="Vera.Desktop.Views.FloatingRunWindow"
+        x:DataType="vm:AppViewModel"
+        Title="VERA" WindowDecorations="None" CanResize="False" Topmost="True" ShowInTaskbar="False" ShowActivated="False"
+        WindowStartupLocation="Manual"
+        TransparencyLevelHint="Transparent" Background="Transparent"
+        Foreground="{DynamicResource TextBrush}">
+  <Window.Resources>
+    <ResourceDictionary>
+      <!-- Grey text needs more contrast here: the app shows through behind it. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark"><SolidColorBrush x:Key="MutedBrush" Color="#C9D1D9" /></ResourceDictionary>
+        <ResourceDictionary x:Key="Light"><SolidColorBrush x:Key="MutedBrush" Color="#3D444D" /></ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <!-- The tester sees the app through it. The text itself stays solid, so it can be read over anything. -->
+  <Border Name="Everything" Background="{DynamicResource SeeThroughBrush}" BorderBrush="{StaticResource OrangeBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <Panel>
+      <DockPanel IsEnabled="{Binding !HasQuestion}">
+        <Border Name="Handle" DockPanel.Dock="Top" Background="Transparent" Padding="18,14,18,0" Cursor="SizeAll" ToolTip.Tip="Drag to move">
+          <Border Name="Label" Classes="label accent" Padding="7,3" HorizontalAlignment="Left">
+            <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+          </Border>
+        </Border>
+        <views:RunView Name="Run" />
+      </DockPanel>
+      <views:QuestionView />
+    </Panel>
+  </Border>
+</Window>

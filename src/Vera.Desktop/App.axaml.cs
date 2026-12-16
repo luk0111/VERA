@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
@@ -31,7 +32,10 @@ public partial class App : Avalonia.Application
             if (Vera is { } vera)
             {
                 var app = new AppViewModel(vera, theme, action => Dispatcher.UIThread.Post(action));
-                desktop.MainWindow = new MainWindow(app, vera.PlaceOf);
+                desktop.MainWindow = new MainWindow(app, vera.PlaceOf, vera.Screen);
+
+                // The window is hidden while a test floats over a full-screen app; that must not end VERA.
+                desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 _ = app.StartAsync();
             }
             else

@@ -89,6 +89,9 @@ public sealed class VeraService : IVera
     /// <summary>Where the app's window is, in the units <see cref="Views.BesideApp"/> works in; null when it can't be known.</summary>
     public ScreenRect? PlaceOf(RunningAppInfo app) => _services.GetRequiredService<Func<RunningAppInfo, ScreenRect?>>()(app);
 
+    /// <summary>What tests see and click through.</summary>
+    public FloatingScreen Screen => _services.GetRequiredService<FloatingScreen>();
+
     public IReadOnlyList<PermissionInfo> Permissions()
     {
 #if WINDOWS

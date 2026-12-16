@@ -16,6 +16,7 @@ internal static partial class MacNative
     private const string CoreFoundationLibrary = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string ApplicationServicesLibrary = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string CoreGraphicsLibrary = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    private const string ImageIoLibrary = "/System/Library/Frameworks/ImageIO.framework/ImageIO";
     private const int NumberSInt64 = 4;
     private const int NumberDouble = 13;
 
@@ -27,6 +28,16 @@ internal static partial class MacNative
     {
         public double First;
         public double Second;
+    }
+
+    /// <summary>A CGRect.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Area
+    {
+        public double X;
+        public double Y;
+        public double Width;
+        public double Height;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -174,6 +185,59 @@ internal static partial class MacNative
     [return: MarshalAs(UnmanagedType.U1)]
     public static partial bool CGRequestScreenCaptureAccess();
 
+    /// <summary>
+    /// A picture of the screen without what is above one window. Apple wants new apps to use ScreenCaptureKit instead, so it may be gone one day:
+    /// null then, or when nothing can be captured. The area is in points.
+    /// </summary>
+    public static byte[]? PngBelow(uint window, double left, double top, double width, double height)
+    {
+        const uint OnScreenBelowWindow = 4;
+        IntPtr image;
+        try
+        {
+            image = CGWindowListCreateImage(new Area { X = left, Y = top, Width = width, Height = height }, OnScreenBelowWindow, window, 0);
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return null;
+        }
+
+        if (image == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        var data = CFDataCreateMutable(IntPtr.Zero, 0);
+        var target = CGImageDestinationCreateWithData(data, Key("public.png"), 1, IntPtr.Zero);
+        try
+        {
+            if (target == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            CGImageDestinationAddImage(target, image, IntPtr.Zero);
+            if (!CGImageDestinationFinalize(target))
+            {
+                return null;
+            }
+
+            var png = new byte[CFDataGetLength(data)];
+            Marshal.Copy(CFDataGetBytePtr(data), png, 0, png.Length);
+            return png;
+        }
+        finally
+        {
+            if (target != IntPtr.Zero)
+            {
+                CFRelease(target);
+            }
+
+            CFRelease(data);
+            CFRelease(image);
+        }
+    }
+
     /// <summary>The run loop mode a recording runs in. Not owned by the caller.</summary>
     public static IntPtr RunLoopDefaultMode()
     {
@@ -241,6 +305,28 @@ internal static partial class MacNative
     [LibraryImport(ApplicationServicesLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static partial bool AXIsProcessTrustedWithOptions(IntPtr options);
+
+    [LibraryImport(CoreGraphicsLibrary)]
+    private static partial IntPtr CGWindowListCreateImage(Area area, uint options, uint window, uint imageOptions);
+
+    [LibraryImport(ImageIoLibrary)]
+    private static partial IntPtr CGImageDestinationCreateWithData(IntPtr data, IntPtr type, nuint count, IntPtr options);
+
+    [LibraryImport(ImageIoLibrary)]
+    private static partial void CGImageDestinationAddImage(IntPtr destination, IntPtr image, IntPtr properties);
+
+    [LibraryImport(ImageIoLibrary)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static partial bool CGImageDestinationFinalize(IntPtr destination);
+
+    [LibraryImport(CoreFoundationLibrary)]
+    private static partial IntPtr CFDataCreateMutable(IntPtr allocator, nint capacity);
+
+    [LibraryImport(CoreFoundationLibrary)]
+    private static partial nint CFDataGetLength(IntPtr data);
+
+    [LibraryImport(CoreFoundationLibrary)]
+    private static partial IntPtr CFDataGetBytePtr(IntPtr data);
 
     [LibraryImport(CoreFoundationLibrary)]
     private static partial nuint CFGetTypeID(IntPtr value);

@@ -10,6 +10,7 @@
           <SolidColorBrush x:Key="ProblemBackBrush" Color="#3C1618" />
           <SolidColorBrush x:Key="WarningBackBrush" Color="#33270F" />
           <SolidColorBrush x:Key="DialogBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="SeeThroughBrush" Color="#DB0D1117" />
         </ResourceDictionary>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="ProblemBrush" Color="#CF222E" />
@@ -18,6 +19,7 @@
           <SolidColorBrush x:Key="ProblemBackBrush" Color="#FFEBE9" />
           <SolidColorBrush x:Key="WarningBackBrush" Color="#FFF4DC" />
           <SolidColorBrush x:Key="DialogBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SeeThroughBrush" Color="#DBFFFFFF" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
       <StreamGeometry x:Key="IconDone">M6.2,12.6 L1.8,8.2 L3.2,6.8 L6.2,9.8 L12.8,3.2 L14.2,4.6 Z</StreamGeometry>

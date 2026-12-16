@@ -219,6 +219,66 @@ public sealed class ViewTests : IDisposable
         window.Close();
     });
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task Over_a_full_screen_app_a_see_through_window_shows_the_test(bool dark, bool details) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        _vera.Settings = new UserSettings(ShowDetails: details);
+        var app = _vera.NewApp();
+        var goOn = new TaskCompletionSource();
+        var picture = Picture();
+        _vera.Session.Run = async (plan, screen, ct) =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0], picture) with { Message = "clicked tab \"Insert\"" });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding));
+            await goOn.Task;
+            await screen.AskAsync("VERA is about to click button \"Delete\". Go ahead?", ct);
+            return FakeSession.Passed(plan);
+        };
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 5000, 5000), guard);
+        window.Show();
+
+        app.RunTest(_vera.Session, Name, Plan);
+        await FlowTests.Until(() => (app.Page as RunViewModel)?.Steps[1].State == StepState.Running);
+        Dispatcher.UIThread.RunJobs();
+
+        window.IsVisible.ShouldBeFalse();
+        var floating = guard.Window.ShouldBeOfType<FloatingRunWindow>();
+        floating.IsVisible.ShouldBeTrue();
+        floating.Mark.Width.ShouldBeGreaterThan(20);
+        floating.Place.Width.ShouldBe(390);
+        Save(floating, $"9-floating-{(details ? "open" : "hidden")}-{(dark ? "dark" : "light")}");
+
+        goOn.SetResult();
+        await FlowTests.Until(() => app.HasQuestion);
+        Dispatcher.UIThread.RunJobs();
+        Save(floating, $"9-floating-question-{(details ? "open" : "hidden")}-{(dark ? "dark" : "light")}");
+        floating.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+
+        guard.Window.ShouldBeNull();
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    private static void Save(Window window, string name)
+    {
+        using var frame = window.CaptureRenderedFrame();
+        frame.ShouldNotBeNull();
+        if (Environment.GetEnvironmentVariable("VERA_UI_PICTURES") is { Length: > 0 } folder)
+        {
+            Directory.CreateDirectory(folder);
+            frame.Save(Path.Combine(folder, $"{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+    }
+
     private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 920, int height = 700) => Ui.RunAsync(async () =>
     {
         Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
@@ -233,14 +293,7 @@ public sealed class ViewTests : IDisposable
             (window.Width, window.Height) = (width, height);
             Dispatcher.UIThread.RunJobs();
 
-            using var frame = window.CaptureRenderedFrame();
-            frame.ShouldNotBeNull();
-            if (Environment.GetEnvironmentVariable("VERA_UI_PICTURES") is { Length: > 0 } folder)
-            {
-                Directory.CreateDirectory(folder);
-                frame.Save(Path.Combine(folder, $"{name}-{(dark ? "dark" : "light")}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
-            }
-
+            Save(window, $"{name}-{(dark ? "dark" : "light")}");
             window.Close();
         }
         finally

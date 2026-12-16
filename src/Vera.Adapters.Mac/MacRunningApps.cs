@@ -72,8 +72,14 @@ public sealed class MacRunningApps(MacPickedWindows? picked = null) : IRunningAp
         return own.FirstOrDefault(w => !string.IsNullOrWhiteSpace(w.Title) && picked?.IsAnother(processId, w.Number, open) != true)?.Title;
     }
 
-    /// <summary>Where the app's front window is, in points; null when none is on the screen.</summary>
-    public static ScreenRect? PlaceOf(int processId) => PlaceOf(processId, Windows(MacNative.WindowListOnScreenOnly));
+    /// <summary>Where the app's front window is, in points; null when it has none. In full screen it is on a desktop of its own, so not on the screen yet.</summary>
+    public static ScreenRect? PlaceOf(int processId) =>
+        PlaceOf(processId, Windows(MacNative.WindowListOnScreenOnly)) ?? PlaceElsewhere(processId, Windows(MacNative.WindowListAll));
+
+    // Not front to back, and with windows the tester never sees: the biggest one is the app's.
+    internal static ScreenRect? PlaceElsewhere(int processId, IEnumerable<MacWindowInfo> windows) =>
+        windows.Where(w => w.ProcessId == processId && w.Layer == NormalWindowLayer && w.Height >= SmallestWindow)
+            .MaxBy(w => (long)(w.Bounds?.Width ?? 0) * (w.Bounds?.Height ?? 0))?.Bounds;
 
     internal static ScreenRect? PlaceOf(int processId, IEnumerable<MacWindowInfo> windows) =>
         windows.FirstOrDefault(w => w.ProcessId == processId && w.Layer == NormalWindowLayer && w.Height >= SmallestWindow)?.Bounds;
