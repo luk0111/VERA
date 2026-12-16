@@ -16,6 +16,21 @@ public sealed class FlowTests : IDisposable
 
     public void Dispose() => _vera.Dispose();
 
+    // The window has no such menu: the help is right above the message.
+    [Theory]
+    [InlineData("There is no Gemini API key yet. Add it in Settings → Connect your API key.", "There is no Gemini API key yet.")]
+    [InlineData("Gemini rejected the API key. Connect a valid key in Settings → Connect your API key.", "Gemini rejected the API key.")]
+    [InlineData("Could not reach Gemini. Check your connection.", "Could not reach Gemini. Check your connection.")]
+    public async Task A_key_problem_never_names_the_terminal_apps_menu(string message, string shown)
+    {
+        _vera.Status = new ConnectionStatus(ConnectionStatusKind.Unauthorized, message);
+        var model = new ModelViewModel(_vera);
+
+        await model.CheckAsync();
+
+        model.Status.ShouldBe(shown);
+    }
+
     [Fact]
     public async Task A_ready_VERA_opens_on_the_apps()
     {

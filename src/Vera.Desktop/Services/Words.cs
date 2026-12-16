@@ -56,4 +56,10 @@ internal static class Words
         StepPhase.Waiting => "Waiting for the app…",
         _ => "Doing it…",
     };
+
+    /// <summary>Leaves out the sentence that sends the tester to a menu only the terminal app has.</summary>
+    public static string WithoutTerminalMenu(string message) =>
+        string.Join(". ", message.Split(". ").Where(s => !s.Contains("Settings →", StringComparison.Ordinal))) is { Length: > 0 } rest
+            ? rest.TrimEnd('.') + "."
+            : message;
 }

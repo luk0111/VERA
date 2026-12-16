@@ -56,7 +56,7 @@ public sealed class ModelViewModel : ObservableObject
     /// <summary>On a Mac the key can't be typed here.</summary>
     public bool NeedsVariable => Selected.Model.NeedsApiKey && !_vera.CanSaveKey;
 
-    public string VariableHelp => $"On a Mac, VERA reads the key from {_vera.KeyVariable}. Start VERA from the terminal where it is set.";
+    public string VariableHelp => $"On a Mac, VERA gets the key from the terminal it was started from ({_vera.KeyVariable}). Close VERA, set the key there, and start VERA again.";
 
     public string Key
     {
@@ -116,7 +116,7 @@ public sealed class ModelViewModel : ObservableObject
             return;
         }
 
-        (_problem, IsConnected) = (status.Message, status.Kind == ConnectionStatusKind.Connected);
+        (_problem, IsConnected) = (Words.WithoutTerminalMenu(status.Message), status.Kind == ConnectionStatusKind.Connected);
         IsChecking = false;
         Raise(nameof(Status));
         Checked?.Invoke(this, EventArgs.Empty);
