@@ -21,7 +21,7 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
-    public void The_newest_run_of_each_test_is_listed_first()
+    public void Every_run_is_listed_newest_first()
     {
         var past = new PastTests(_folder);
         past.Save(Test("Insert a rectangle", "Word", 8));
@@ -30,7 +30,25 @@ public sealed class PastTestsTests : IDisposable
         past.Save(Test("Insert a rectangle", "Pages", 7));
 
         past.List().Select(t => (t.Name, t.App, t.Verdict)).ShouldBe([
-            ("Insert a rectangle", "Word", "Failed"), ("Search cats", "Opera", "Passed"), ("Insert a rectangle", "Pages", "Passed")]);
+            ("Insert a rectangle", "Word", "Failed"), ("Search cats", "Opera", "Passed"),
+            ("Insert a rectangle", "Word", "Passed"), ("Insert a rectangle", "Pages", "Passed")]);
+    }
+
+    [Fact]
+    public void What_was_said_is_kept_and_older_files_have_none()
+    {
+        var past = new PastTests(_folder);
+        TalkLine[] talk = [new(false, "Insert a rectangle", DateTimeOffset.UnixEpoch), new(true, "1. click Insert", DateTimeOffset.UnixEpoch)];
+        past.Save(Test("New", "Word", 10) with { Talk = talk });
+        File.WriteAllText(
+            Path.Combine(_folder, "old.json"),
+            """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert"}],"ProposedByVera":true}""");
+
+        var tests = past.List();
+
+        tests[0].Talk.ShouldBe(talk);
+        tests[1].Name.ShouldBe("Old");
+        tests[1].Talk.ShouldBeNull();
     }
 
     [Fact]

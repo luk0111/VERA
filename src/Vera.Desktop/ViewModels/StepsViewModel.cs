@@ -155,7 +155,9 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 
         // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
         var same = steps.SequenceEqual(_plan.Steps);
-        _app.RunTest(_session, Name, new TestPlan([.. steps.OfType<StepCommand>()], _plan.LookAgain, _plan.ProposedByVera && same));
+        var now = steps.OfType<StepCommand>().ToList();
+        _app.Talk.Tester(same ? "Run the test." : $"I changed the steps. Run these:\n{Conversation.Numbered(now)}");
+        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same));
     }
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()

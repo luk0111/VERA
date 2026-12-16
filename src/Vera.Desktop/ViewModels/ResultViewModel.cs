@@ -12,6 +12,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     private ITestSession? _session;
     private StepLine? _selected;
     private string? _notice;
+    private bool _showsTalk;
 
     /// <param name="session">The test that just ran; null for one from the past.</param>
     /// <param name="notice">Something the tester should know besides the result.</param>
@@ -69,6 +70,28 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
 
     public bool HasNoPicture => Picture is null;
 
+    /// <summary>What the tester and VERA said, from the first question to the result.</summary>
+    public IReadOnlyList<TalkLine> Talk => _test.Talk ?? [];
+
+    public bool HasTalk => Talk.Count > 0;
+
+    /// <summary>In place of the steps and the picture.</summary>
+    public bool ShowsTalk
+    {
+        get => _showsTalk;
+        private set
+        {
+            if (Set(ref _showsTalk, value))
+            {
+                Raise(nameof(TalkButton));
+            }
+        }
+    }
+
+    public string TalkButton => ShowsTalk ? "See the steps" : "See the conversation";
+
+    public Command TalkCommand => field ??= new Command(() => ShowsTalk = !ShowsTalk);
+
     public string? Notice
     {
         get => _notice;
@@ -80,6 +103,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     {
         if (_session is not null && Plan() is { } plan)
         {
+            _app.Talk.Tester("Run the test again.");
             _app.RunTest(_session, Name, plan);
         }
         else

@@ -102,6 +102,24 @@
     <Setter Property="TextDecorations" Value="Underline" />
   </Style>
 
+  <!-- What was said: the tester on the right, VERA on the left -->
+  <Style Selector="StackPanel.talk">
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+  <Style Selector="StackPanel.talk.vera">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.talk">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="14,10" />
+  </Style>
+  <Style Selector="Border.talk.vera">
+    <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
   <!-- The menu on the left -->
   <Style Selector="Button.menu">
     <Setter Property="Background" Value="Transparent" />

@@ -9,12 +9,18 @@ namespace Vera.Application;
 /// <param name="Screenshot">The picture's path; null when there is none.</param>
 public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot);
 
+/// <summary>One thing that was said while a test was made and ran.</summary>
+/// <param name="ByVera">False for the tester.</param>
+public sealed record TalkLine(bool ByVera, string Text, DateTimeOffset When);
+
 /// <summary>A test that ran, so the tester can look at it and run it again.</summary>
 /// <param name="Name">What the tester asked VERA to check.</param>
 /// <param name="Verdict">A <see cref="Vera.Core.Verdict"/>.</param>
 /// <param name="Problem">Why it ended early, when no step says it.</param>
+/// <param name="Talk">What the tester and VERA said; null for a test from before this was kept.</param>
 public sealed record PastTest(
-    string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null)
+    string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null,
+    IReadOnlyList<TalkLine>? Talk = null)
 {
     /// <summary>The steps to run again; null when VERA doesn't know one of them.</summary>
     public IReadOnlyList<StepCommand>? Commands()
@@ -55,7 +61,7 @@ public sealed class PastTests(string folder)
         File.WriteAllText(path, JsonSerializer.Serialize(test, Options));
     }
 
-    /// <summary>The last run of each test of each app, newest first. Files that can't be read are skipped.</summary>
+    /// <summary>Every run, newest first. Files that can't be read are skipped.</summary>
     public IReadOnlyList<PastTest> List()
     {
         if (!Directory.Exists(folder))
@@ -64,8 +70,7 @@ public sealed class PastTests(string folder)
         }
 
         return [.. Directory.EnumerateFiles(folder, "*.json").Select(Read).OfType<PastTest>()
-            .OrderByDescending(t => t.When)
-            .DistinctBy(t => (t.Name, t.App))];
+            .OrderByDescending(t => t.When)];
     }
 
     private static PastTest? Read(string path)
@@ -74,7 +79,7 @@ public sealed class PastTests(string folder)
         {
             // A file from something else can leave any of them out.
             return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
-                && test.Steps.All(s => s?.Text is not null) ? test : null;
+                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false ? test : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {

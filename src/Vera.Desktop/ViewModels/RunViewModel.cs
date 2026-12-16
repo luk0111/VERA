@@ -132,6 +132,11 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     public void Stop()
     {
+        if (!IsStopping)
+        {
+            _app.Talk.Tester("Stop.");
+        }
+
         _stop.Cancel();
         Raise(nameof(IsStopping));
         Raise(nameof(Activity));
@@ -158,6 +163,9 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath)))],
             _plan.ProposedByVera, result.StoppedByTester, result.Problem);
+        var ended = new ResultViewModel(_app, test, _session);
+        _app.Talk.Vera($"{ended.Headline}. {ended.Details}");
+        test = test with { Talk = _app.Talk.Lines };
         string? notSaved = null;
         try
         {
@@ -203,9 +211,23 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         Raise(nameof(Activity));
     });
 
-    void ITestScreen.MoreSteps(IReadOnlyList<StepCommand> steps) => _app.Post(() => AddSteps(steps));
+    void ITestScreen.MoreSteps(IReadOnlyList<StepCommand> steps)
+    {
+        _app.Talk.Vera($"I looked at the app again. The next steps:\n{Conversation.Numbered(steps)}");
+        _app.Post(() => AddSteps(steps));
+    }
 
-    Task<bool> ITestScreen.AskAsync(string question, CancellationToken ct) => _app.AskAsync(question, ct: ct);
+    async Task<bool> ITestScreen.AskAsync(string question, CancellationToken ct)
+    {
+        _app.Talk.Vera(question);
+        var yes = await _app.AskAsync(question, ct: ct);
+        if (!ct.IsCancellationRequested)
+        {
+            _app.Talk.Tester(yes ? "Yes." : "No.");
+        }
+
+        return yes;
+    }
 
     private void AddSteps(IReadOnlyList<StepCommand> steps)
     {

@@ -34,6 +34,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public ThemeViewModel Theme { get; } = theme;
 
+    /// <summary>Of the test that is being made, runs or just ran.</summary>
+    internal Conversation Talk { get; private set; } = new();
+
     public ObservableObject? Page
     {
         get => _page;
@@ -124,6 +127,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         var write = new WriteTestViewModel(this, await Vera.OpenAsync(app));
         await write.LoadAsync();
+        Talk = new Conversation();
         Page = write;
     }
 
@@ -135,6 +139,13 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     internal void Show(ObservableObject page) => Page = page;
+
+    /// <summary>Goes on with a past test, and with what was said then.</summary>
+    internal void GoOn(PastTest test, StepsViewModel steps)
+    {
+        Talk = new Conversation(test.Talk);
+        Page = steps;
+    }
 
     internal void RefreshMenu()
     {

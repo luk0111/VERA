@@ -74,7 +74,7 @@ public sealed class PastTestsViewModel : ObservableObject
             return $"{name} isn't open. Open {name} first, then choose Run again.";
         }
 
-        app.Show(new StepsViewModel(app, await app.Vera.OpenAsync(running), test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera)));
+        app.GoOn(test, new StepsViewModel(app, await app.Vera.OpenAsync(running), test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera)));
         return null;
     }
 }

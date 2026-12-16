@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:app="using:Vera.Application"
              xmlns:views="using:Vera.Desktop.Views"
              xmlns:converters="using:Vera.Vision.Viewer.Converters"
              x:Class="Vera.Desktop.Views.ResultView"
@@ -34,7 +35,7 @@
       </Border>
     </StackPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="2*,20,3*" Margin="0,16">
+    <Grid Grid.Row="1" ColumnDefinitions="2*,20,3*" Margin="0,16" IsVisible="{Binding !ShowsTalk}">
       <ListBox Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
         <ListBox.ItemTemplate>
           <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
@@ -51,9 +52,29 @@
       </DockPanel>
     </Grid>
 
+    <ScrollViewer Name="Conversation" Grid.Row="1" Margin="0,16" IsVisible="{Binding ShowsTalk}">
+      <ItemsControl ItemsSource="{Binding Talk}" MaxWidth="820" Margin="0,0,14,0">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="app:TalkLine">
+            <StackPanel Classes="talk" Classes.vera="{Binding ByVera}" Spacing="4" Margin="0,0,0,12">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Classes="dim" Text="VERA" IsVisible="{Binding ByVera}" />
+                <TextBlock Classes="dim" Text="You" IsVisible="{Binding !ByVera}" />
+                <TextBlock Classes="dim" Text="{Binding When.LocalDateTime, StringFormat={}{0:HH:mm}}" />
+              </StackPanel>
+              <Border Classes="talk" Classes.vera="{Binding ByVera}" MaxWidth="560">
+                <TextBlock Classes="body" Text="{Binding Text}" />
+              </Border>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
     <WrapPanel Grid.Row="2">
       <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
       <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
+      <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />
       <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" />
     </WrapPanel>
   </Grid>

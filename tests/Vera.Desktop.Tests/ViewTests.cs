@@ -149,6 +149,23 @@ public sealed class ViewTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Themes))]
+    public Task Conversation(bool dark) => ShowAsync("7-conversation", dark, app =>
+    {
+        var talk = new Conversation();
+        talk.Tester(Name);
+        talk.Vera("I'll use the document that is open.\n1. click the Insert tab\n2. click Shapes\n3. click Rectangle\n4. expect the rectangle in the document");
+        talk.Tester("Run the test.");
+        talk.Vera("VERA is about to click button \"Delete\". Go ahead?");
+        talk.Tester("No.");
+        talk.Vera("Found a problem. The rectangle isn't on the screen.");
+        var result = new ResultViewModel(app, new PastTest(
+            Name, "Word", DateTimeOffset.Now, "Failed", [new PastStep("click the Insert tab", "Done", "done", null)], true, Problem: "The rectangle isn't on the screen.", Talk: talk.Lines), session: null);
+        app.Show(result);
+        return result.TalkCommand.RunAsync();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
     public Task Settings(bool dark) => ShowAsync("8-settings", dark, app =>
     {
         app.PickApp();

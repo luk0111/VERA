@@ -188,6 +188,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         var what = Text.Trim();
         using var stop = new CancellationTokenSource();
         _stop = stop;
+        _app.Talk.Tester(what);
         IsWorking = true;
         try
         {
@@ -195,19 +196,23 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             var proposal = await Task.Run(() => _session.WriteStepsAsync(what, stop.Token), stop.Token);
             if (stop.IsCancellationRequested)
             {
+                _app.Talk.Tester("Stop.");
                 return;
             }
 
             if (proposal.Problem is not null)
             {
                 Error = "VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.";
+                _app.Talk.Vera(Error);
             }
             else if (proposal.Steps.Count == 0)
             {
                 Answer = proposal.Text.Length > 0 ? proposal.Text : "VERA had no steps for that. Say what to do and what should happen.";
+                _app.Talk.Vera(Answer);
             }
             else
             {
+                _app.Talk.Vera($"{proposal.Text}\n{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
                 _app.Show(new StepsViewModel(_app, _session, what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true)));
             }
         }
@@ -218,6 +223,11 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             if (!stop.IsCancellationRequested)
             {
                 Error = ModelErrors.Describe(e, _app.Vera.Model);
+                _app.Talk.Vera(Error);
+            }
+            else
+            {
+                _app.Talk.Tester("Stop.");
             }
         }
         finally
