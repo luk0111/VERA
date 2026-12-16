@@ -7,6 +7,7 @@ Run from the repo root.
 ```powershell
 dotnet build Vera.slnx
 dotnet run --project src/Vera.Cli
+dotnet run --project src/Vera.Desktop
 dotnet test --solution Vera.slnx
 dotnet test --solution Vera.slnx -- --filter-not-trait "Category=Integration"
 dotnet run --project tools/Vera.Input.Harness
@@ -39,7 +40,7 @@ Rebuild after creating or changing it, because it is copied to the build output.
 - Warnings are errors, and nullable is on.
 - Add a setting only together with the feature that uses it.
 - Package versions go in `Directory.Packages.props`, never in a `.csproj`.
-- Windows-only projects target `$(VeraWindowsTfm)`, all others `$(VeraTfm)`. `Vera.Cli`, `Vera.Application` and `Vera.Application.Tests` target `$(VeraHostTfm)`, which is the Windows target on Windows and `$(VeraTfm)` elsewhere. Their Windows-only code goes inside `#if WINDOWS`.
+- Windows-only projects target `$(VeraWindowsTfm)`, all others `$(VeraTfm)`. `Vera.Cli`, `Vera.Desktop`, `Vera.Application` and their tests target `$(VeraHostTfm)`, which is the Windows target on Windows and `$(VeraTfm)` elsewhere. Their Windows-only code goes inside `#if WINDOWS`.
 
 ## macOS
 
