@@ -96,12 +96,31 @@ public sealed class FloatingScreenTests
     [Fact]
     public void The_adapters_get_it_in_place_of_the_real_screen()
     {
-        var services = new ServiceCollection().AddSingleton<IScreen>(_ => _desk);
+        var services = new ServiceCollection().AddSingleton<IScreen>(_ => _desk).AddSingleton<IFrontWindow, Front>();
 
         FloatingScreen.AddTo(services);
 
         using var provider = services.BuildServiceProvider();
         provider.GetRequiredService<IScreen>().ShouldBeSameAs(provider.GetRequiredService<FloatingScreen>());
+        provider.GetRequiredService<IFrontWindow>().ShouldBeOfType<FloatingFront>();
+    }
+
+    [Fact]
+    public void While_the_window_floats_no_other_window_gets_the_front_back()
+    {
+        var front = new FloatingFront(new Front(), _screen);
+        front.Current().ShouldBeNull();
+
+        _screen.Window = null;
+
+        front.Current().ShouldBe(new FrontWindow(7));
+    }
+
+    private sealed class Front : IFrontWindow
+    {
+        public FrontWindow? Current() => new(7);
+
+        public Task<bool> BringBackAsync(FrontWindow window, CancellationToken ct) => Task.FromResult(true);
     }
 
     private static bool HasWindow(ScreenFrame picture) => ColorAt(picture, 100, 100) != SKColors.White;

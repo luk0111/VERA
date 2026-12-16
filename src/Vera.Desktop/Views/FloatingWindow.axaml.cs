@@ -7,11 +7,12 @@ using Avalonia.Threading;
 using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Desktop.ViewModels;
+using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.Views;
 
-/// <summary>The running test in a see-through window over an app that fills the screen.</summary>
-public partial class FloatingRunWindow : Window, IFloatingWindow
+/// <summary>What VERA is doing, in a see-through window on top of everything while the app being tested is in front.</summary>
+public partial class FloatingWindow : Window, IFloatingWindow
 {
     // The screen has to be drawn without the window before a picture is taken.
     private static readonly TimeSpan UntilDrawn = TimeSpan.FromMilliseconds(120);
@@ -20,14 +21,14 @@ public partial class FloatingRunWindow : Window, IFloatingWindow
     private readonly AppViewModel? _app;
 
     // For the XAML loader and the IDE previewer.
-    public FloatingRunWindow() => InitializeComponent();
+    public FloatingWindow() => InitializeComponent();
 
-    public FloatingRunWindow(AppViewModel app, RunViewModel run)
+    public FloatingWindow(AppViewModel app, ObservableObject doing)
     {
         _app = app;
         DataContext = app;
         InitializeComponent();
-        Run.DataContext = run;
+        Doing.Content = doing;
         Handle.PointerPressed += (_, e) => BeginMoveDrag(e);
         app.PropertyChanged += OnAppChanged;
         Closed += (_, _) => app.PropertyChanged -= OnAppChanged;

@@ -1,0 +1,15 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.WritingView"
+             x:DataType="vm:WriteTestViewModel">
+  <!-- What the tester follows while VERA looks at the app and writes the steps. -->
+  <ScrollViewer>
+    <StackPanel Margin="20,18" Spacing="12">
+      <TextBlock Classes="title" Text="{Binding Text}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+      <TextBlock Classes="body" Text="{Binding Working}" />
+      <ProgressBar IsIndeterminate="True" MinWidth="0" />
+      <Button Name="Stop" Classes="plain" HorizontalAlignment="Left" Content="Stop" Command="{Binding BackCommand}" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -3,8 +3,7 @@ using Avalonia;
 namespace Vera.Desktop.Views;
 
 /// <summary>
-/// Finds room for VERA's window during a test. Pictures of the app copy what is on the screen and clicks land on what is in front,
-/// so VERA's normal window is never put over the app. Without room <see cref="FloatingRunWindow"/> is, which takes care of both.
+/// Finds the place of <see cref="FloatingWindow"/>: beside the app being tested when there is room, so it covers nothing, else over its corner.
 /// </summary>
 internal static class BesideApp
 {

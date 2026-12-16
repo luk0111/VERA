@@ -118,6 +118,8 @@ internal sealed class FakeSession(RunningAppInfo app) : ITestSession
 
     public string? Waiting { get; set; }
 
+    public bool IsWriting { get; set; }
+
     public List<string> Asked { get; } = [];
 
     public List<TestPlan> Plans { get; } = [];

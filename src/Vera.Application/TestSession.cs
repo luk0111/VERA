@@ -40,6 +40,9 @@ public interface ITestSession
     /// <summary>E.g. <c>The model is busy, trying again in 15 s</c>; null when VERA isn't waiting for it.</summary>
     string? Waiting { get; }
 
+    /// <summary>During <see cref="WriteStepsAsync"/>: the app was read, and the model is writing the steps.</summary>
+    bool IsWriting { get; }
+
     /// <summary>Reads the app and asks the model for the steps. The proposal has a problem when the model's second try can't be used either, and no steps when it only answered.</summary>
     /// <exception cref="InvalidOperationException">The app's window can't be read; the message says why.</exception>
     Task<StepProposal> WriteStepsAsync(string what, CancellationToken ct);
@@ -57,15 +60,20 @@ public sealed class TestSession(
 {
     private readonly RiskRules _rules = rules ?? RiskRules.Default;
     private readonly StepRequest _steps = new(chat, apiKeyNames, rules);
+    private volatile bool _isWriting;
 
     public RunningAppInfo App => app;
 
     public string? Waiting => runner.Busy?.Now;
 
+    public bool IsWriting => _isWriting;
+
     public async Task<StepProposal> WriteStepsAsync(string what, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(what);
+        _isWriting = false;
         await ReadAppAsync(ct).ConfigureAwait(false);
+        _isWriting = true;
 
         // In a window everything the tester writes is a test; the chat would also take it as a question.
         return await _steps.AskAsync($"Write the steps to test this in the app, with a check at the end: {what.Trim()}", ct).ConfigureAwait(false)

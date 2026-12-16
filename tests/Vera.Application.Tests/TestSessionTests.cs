@@ -34,7 +34,10 @@ public sealed class TestSessionTests : IDisposable
     {
         var client = new FakeChatClient(TwoSteps);
 
-        var proposal = await Session(client).WriteStepsAsync("Search for cats", Ct);
+        var session = Session(client);
+        session.IsWriting.ShouldBeFalse();
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+        session.IsWriting.ShouldBeTrue();
 
         proposal.Steps.Count.ShouldBe(2);
         client.Calls[0][0].Text.ShouldContain("Shop - cats");

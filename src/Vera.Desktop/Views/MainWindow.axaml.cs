@@ -7,18 +7,18 @@ using Avalonia.Threading;
 using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Desktop.ViewModels;
+using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.Views;
 
-/// <summary>VERA's window. During a test it moves beside the app and back afterwards. Without room a see-through one floats over the app instead.</summary>
+/// <summary>VERA's window. While VERA works in the app being tested, a see-through <see cref="FloatingWindow"/> takes its place, at one side of the app.</summary>
 public partial class MainWindow : Window
 {
     private const double NarrowWidth = 760;
-    private const double RunWidth = 390;
-    private const double SmallRunHeight = 300;
-    private const double OpenRunHeight = 760;
-    private const double SmallFloatHeight = 264;
-    private const double OpenFloatHeight = 560;
+    private const double FloatWidth = 390;
+    private const double SmallHeight = 264;
+    private const double OpenBesideHeight = 760;
+    private const double OpenOverHeight = 560;
 
     private static readonly TimeSpan TickTime = TimeSpan.FromSeconds(1);
 
@@ -26,9 +26,8 @@ public partial class MainWindow : Window
     private readonly Func<RunningAppInfo, ScreenRect?> _placeOf;
     private readonly FloatingScreen? _screen;
     private readonly DispatcherTimer _timer;
-    private FloatingRunWindow? _floating;
-    private (PixelPoint Position, Size Size, WindowState State)? _before;
-    private RunViewModel? _run;
+    private FloatingWindow? _floating;
+    private ObservableObject? _followed;
     private bool _isClosed;
 
     // For the XAML loader and the IDE previewer.
@@ -38,7 +37,7 @@ public partial class MainWindow : Window
     }
 
     /// <param name="placeOf">Where the app's window is: in pixels on Windows, in points on a Mac.</param>
-    /// <param name="screen">What the test sees and clicks through, told about the window that floats over the app.</param>
+    /// <param name="screen">What the test sees and clicks through, told about the floating window.</param>
     public MainWindow(AppViewModel app, Func<RunningAppInfo, ScreenRect?> placeOf, FloatingScreen? screen = null)
     {
         (_app, _placeOf, _screen) = (app, placeOf, screen);
@@ -59,7 +58,7 @@ public partial class MainWindow : Window
             // Closing VERA must not leave a test clicking in the app.
             _timer.Stop();
             _isClosed = true;
-            _run?.Stop();
+            (_followed as RunViewModel)?.Stop();
             StopFloating();
         };
     }
@@ -82,7 +81,7 @@ public partial class MainWindow : Window
         switch (e.PropertyName)
         {
             case nameof(AppViewModel.Page):
-                FollowRun(_app.Page as RunViewModel);
+                Follow();
                 break;
             case nameof(AppViewModel.HasQuestion) when _app.HasQuestion && _floating is null:
                 // The app being tested may be in front of VERA. VERA raises it again itself before the next step.
@@ -91,68 +90,68 @@ public partial class MainWindow : Window
         }
     }
 
-    private void FollowRun(RunViewModel? run)
+    // While VERA writes the steps or runs them, the app is in front and the tester follows VERA in the floating window.
+    private void Follow()
     {
-        if (_run is not null)
+        if (_followed is not null)
         {
-            _run.PropertyChanged -= OnRunChanged;
-            StopFloating();
-            Activate(); // The test is over: show how it went.
+            _followed.PropertyChanged -= OnFollowedChanged;
         }
 
-        _run = run;
-        if (run is not null)
+        _followed = _app.Page is RunViewModel or WriteTestViewModel ? _app.Page : null;
+        if (_followed is not null)
         {
-            run.PropertyChanged += OnRunChanged;
-            MoveBeside(run);
+            _followed.PropertyChanged += OnFollowedChanged;
         }
-        else if (_before is { } before)
+
+        FloatOrStop();
+    }
+
+    private void OnFollowedChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RunViewModel.ShowsDetails) or nameof(WriteTestViewModel.IsWorking))
         {
-            (Position, Width, Height, WindowState) = (before.Position, before.Size.Width, before.Size.Height, before.State);
-            _before = null;
+            FloatOrStop();
         }
     }
 
-    private void OnRunChanged(object? sender, PropertyChangedEventArgs e)
+    private void FloatOrStop()
     {
-        if (e.PropertyName == nameof(RunViewModel.ShowsDetails) && sender is RunViewModel run && (_before is not null || _floating is not null))
+        switch (_followed)
         {
-            MoveBeside(run);
+            case RunViewModel run:
+                Float(run, run.App, run.ShowsDetails);
+                break;
+            case WriteTestViewModel { IsWorking: true } write:
+                Float(write, write.App, isOpen: false);
+                break;
+            default:
+                if (_floating is not null)
+                {
+                    StopFloating();
+                    Activate(); // The steps are ready, or the test is over.
+                }
+
+                break;
         }
     }
 
-    private void MoveBeside(RunViewModel run)
+    private void Float(ObservableObject doing, RunningAppInfo app, bool isOpen)
     {
-        if (_placeOf(run.App) is not { } app)
-        {
-            return;
-        }
-
         // The window's own units: a Mac counts in points, Windows in pixels.
         var scale = DesktopScaling;
-        var place = BesideApp.Find(
-            new PixelRect(app.X, app.Y, app.Width, app.Height), [.. Screens.All.Select(s => s.WorkingArea)],
-            (int)(RunWidth * scale), (int)((run.ShowsDetails ? OpenRunHeight : SmallRunHeight) * scale));
-        if (_floating is not null || place is not { } found)
-        {
-            Float(run, new PixelRect(app.X, app.Y, app.Width, app.Height), scale);
-            return;
-        }
+        var screens = Screens.All.Select(s => s.WorkingArea).ToList();
 
-        _before ??= (Position, ClientSize, WindowState);
-        WindowState = WindowState.Normal;
-        (Width, Height) = (found.Width / scale, found.Height / scale);
-        Position = found.Position;
-    }
-
-    private void Float(RunViewModel run, PixelRect app, double scale)
-    {
-        var place = BesideApp.Over(
-            app, [.. Screens.All.Select(s => s.WorkingArea)], (int)(RunWidth * scale), (int)((run.ShowsDetails ? OpenFloatHeight : SmallFloatHeight) * scale));
+        // An app whose place can't be known is most likely where VERA is.
+        var over = _placeOf(app) is { } place ? new PixelRect(place.X, place.Y, place.Width, place.Height)
+            : Screens.ScreenFromWindow(this)?.WorkingArea ?? screens.FirstOrDefault();
+        var width = (int)(FloatWidth * scale);
+        var found = BesideApp.Find(over, screens, width, (int)((isOpen ? OpenBesideHeight : SmallHeight) * scale))
+            ?? BesideApp.Over(over, screens, width, (int)((isOpen ? OpenOverHeight : SmallHeight) * scale));
         if (_floating is null)
         {
             FloatingNative.Begin();
-            _floating = new FloatingRunWindow(_app, run);
+            _floating = new FloatingWindow(_app, doing);
             if (_screen is not null)
             {
                 _screen.Window = _floating;
@@ -161,8 +160,8 @@ public partial class MainWindow : Window
             Hide();
         }
 
-        (_floating.Width, _floating.Height) = (place.Width / scale, place.Height / scale);
-        _floating.Position = place.Position;
+        (_floating.Width, _floating.Height) = (found.Width / scale, found.Height / scale);
+        _floating.Position = found.Position;
         if (!_floating.IsVisible)
         {
             _floating.Show();

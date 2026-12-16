@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Vera.Desktop.ViewModels"
         xmlns:views="using:Vera.Desktop.Views"
-        x:Class="Vera.Desktop.Views.FloatingRunWindow"
+        x:Class="Vera.Desktop.Views.FloatingWindow"
         x:DataType="vm:AppViewModel"
         Title="VERA" WindowDecorations="None" CanResize="False" Topmost="True" ShowInTaskbar="False" ShowActivated="False"
         WindowStartupLocation="Manual"
@@ -36,12 +36,16 @@
             <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
           </Border>
         </Border>
-        <views:RunView Name="Run">
+        <ContentControl Name="Doing">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:RunViewModel"><views:RunView /></DataTemplate>
+            <DataTemplate DataType="vm:WriteTestViewModel"><views:WritingView /></DataTemplate>
+          </ContentControl.DataTemplates>
           <!-- A halo around the letters, so they can be read over any text of the app. -->
-          <views:RunView.Effect>
+          <ContentControl.Effect>
             <DropShadowEffect BlurRadius="5" OffsetX="0" OffsetY="0" Opacity="1" Color="{DynamicResource Halo}" />
-          </views:RunView.Effect>
-        </views:RunView>
+          </ContentControl.Effect>
+        </ContentControl>
       </DockPanel>
       <views:QuestionView />
     </Panel>

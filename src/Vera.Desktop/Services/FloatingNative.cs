@@ -6,7 +6,7 @@ using Vera.Adapters.Mac;
 
 namespace Vera.Desktop.Services;
 
-/// <summary>What the computer has to do for <see cref="Views.FloatingRunWindow"/>. Called on the window's thread; a handle of 0 (tests) does nothing.</summary>
+/// <summary>What the computer has to do for <see cref="Views.FloatingWindow"/>. Called on the window's thread; a handle of 0 (tests) does nothing.</summary>
 internal static class FloatingNative
 {
     /// <summary>Before the window is made.</summary>

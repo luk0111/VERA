@@ -204,7 +204,7 @@ public sealed class ViewTests : IDisposable
     });
 
     [Fact]
-    public Task During_a_test_the_window_moves_beside_the_app_and_back() => Ui.RunAsync(async () =>
+    public Task With_room_the_see_through_window_is_beside_the_app() => Ui.RunAsync(async () =>
     {
         var app = _vera.NewApp();
         var goOn = new TaskCompletionSource();
@@ -214,24 +214,73 @@ public sealed class ViewTests : IDisposable
             return FakeSession.Passed(plan);
         };
         app.PickApp();
-        var window = Open(app, place: new ScreenRect(0, 0, 1000, 700));
-        var (size, position) = (window.ClientSize, window.Position);
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 1000, 700), guard);
+        window.Show();
 
         app.RunTest(_vera.Session, Name, Plan);
         Dispatcher.UIThread.RunJobs();
-        window.Position.X.ShouldBeGreaterThanOrEqualTo(1000);
-        window.ClientSize.Width.ShouldBe(390);
-        var small = window.ClientSize.Height;
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        floating.Position.X.ShouldBeGreaterThanOrEqualTo(1000);
+        var small = floating.ClientSize.Height;
 
         await ((RunViewModel)app.Page!).DetailsCommand.RunAsync();
         Dispatcher.UIThread.RunJobs();
-        window.ClientSize.Height.ShouldBeGreaterThan(small);
+        floating.ClientSize.Height.ShouldBeGreaterThan(small);
 
         goOn.SetResult();
         await FlowTests.Until(() => app.Page is ResultViewModel);
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public Task While_VERA_writes_the_steps_the_tester_follows_her_over_the_app(bool dark, bool works) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var app = _vera.NewApp();
+        var reply = new TaskCompletionSource<StepProposal>();
+        _vera.Session.Write = (_, _) => reply.Task;
+        await app.WriteTestAsync(FakeVera.Word);
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => null, guard);
+        window.Show();
+        var write = (WriteTestViewModel)app.Page!;
+        write.Text = Name;
+
+        // The window opened with the page already there; a tester gets to it from the list of apps.
+        app.PickApp();
+        app.Show(write);
+        guard.Window.ShouldBeNull();
+        var making = write.MakeStepsCommand.RunAsync();
         Dispatcher.UIThread.RunJobs();
-        window.ClientSize.ShouldBe(size);
-        window.Position.ShouldBe(position);
+
+        window.IsVisible.ShouldBeFalse();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        write.Working.ShouldBe("VERA is looking at Word…");
+        _vera.Session.IsWriting = true;
+        write.Tick();
+        write.Working.ShouldBe("VERA is writing the steps…");
+        Save(floating, $"9-floating-writing-{(dark ? "dark" : "light")}");
+
+        if (works)
+        {
+            reply.SetResult(new StepProposal("", Plan.Steps));
+        }
+        else
+        {
+            await write.BackCommand.RunAsync(); // Stop
+            reply.SetCanceled();
+        }
+
+        await making;
+        Dispatcher.UIThread.RunJobs();
+        guard.Window.ShouldBeNull();
+        window.IsVisible.ShouldBeTrue();
+        app.Page.ShouldBeOfType(works ? typeof(StepsViewModel) : typeof(WriteTestViewModel));
         window.Close();
     });
 
@@ -265,7 +314,7 @@ public sealed class ViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
 
         window.IsVisible.ShouldBeFalse();
-        var floating = guard.Window.ShouldBeOfType<FloatingRunWindow>();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
         floating.IsVisible.ShouldBeTrue();
         floating.Mark.Width.ShouldBeGreaterThan(20);
         floating.Place.Width.ShouldBe(390);

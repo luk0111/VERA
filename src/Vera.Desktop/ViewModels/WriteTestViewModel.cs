@@ -1,4 +1,5 @@
 using Vera.Application;
+using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Llm;
 using Vera.Vision.Viewer.ViewModels;
@@ -51,6 +52,8 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         AppName = Words.AppName(session.App.Name);
     }
 
+    public RunningAppInfo App => _session.App;
+
     public string AppName { get; }
 
     public string Question => $"What should VERA check in {AppName}?";
@@ -96,7 +99,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
 
     public bool CanWrite => !IsWorking;
 
-    public string Working => _session.Waiting ?? $"VERA is looking at {AppName} and writing the steps…";
+    public string Working => _session.Waiting ?? (_session.IsWriting ? "VERA is writing the steps…" : $"VERA is looking at {AppName}…");
 
     /// <summary>What is covered, in a sentence; null for a model on this computer, which no picture leaves.</summary>
     public string? Covered

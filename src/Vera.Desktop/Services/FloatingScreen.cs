@@ -42,7 +42,7 @@ public sealed class FloatingScreen(IScreen screen) : IScreen
     private IFloatingWindow? _window;
     private bool? _leftOut;
 
-    /// <summary>The window over the app now; null when it is beside it.</summary>
+    /// <summary>The window that floats now; null when there is none.</summary>
     public IFloatingWindow? Window
     {
         get => _window;
@@ -52,11 +52,20 @@ public sealed class FloatingScreen(IScreen screen) : IScreen
     /// <summary>Puts this in place of the screen VERA's adapters use.</summary>
     public static void AddTo(IServiceCollection services)
     {
-        var real = services.Last(s => s.ServiceType == typeof(IScreen));
-        services.Remove(real);
-        services.AddSingleton(sp => new FloatingScreen((IScreen)(real.ImplementationFactory?.Invoke(sp) ?? real.ImplementationInstance
-            ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!))));
+        var screen = Take<IScreen>(services);
+        services.AddSingleton(sp => new FloatingScreen(screen(sp)));
         services.AddSingleton<IScreen>(sp => sp.GetRequiredService<FloatingScreen>());
+
+        var front = Take<IFrontWindow>(services);
+        services.AddSingleton<IFrontWindow>(sp => new FloatingFront(front(sp), sp.GetRequiredService<FloatingScreen>()));
+    }
+
+    // Removes the real one from the services; what it returns makes it.
+    private static Func<IServiceProvider, T> Take<T>(IServiceCollection services)
+    {
+        var real = services.Last(s => s.ServiceType == typeof(T));
+        services.Remove(real);
+        return sp => (T)(real.ImplementationFactory?.Invoke(sp) ?? real.ImplementationInstance ?? ActivatorUtilities.CreateInstance(sp, real.ImplementationType!));
     }
 
     public Task<ScreenFrame> ScreenshotAsync(double? scale = null, CancellationToken ct = default) =>
@@ -194,4 +203,15 @@ public sealed class FloatingScreen(IScreen screen) : IScreen
         // Nothing to compare says nothing.
         return all == 0 ? 1 : (double)different / all;
     }
+}
+
+/// <summary>
+/// While VERA's window floats, the app stays in front: the window is above it anyway, and its normal window is hidden,
+/// so what would get the front back could be any other app, over the one being tested.
+/// </summary>
+public sealed class FloatingFront(IFrontWindow front, FloatingScreen screen) : IFrontWindow
+{
+    public FrontWindow? Current() => screen.Window is null ? front.Current() : null;
+
+    public Task<bool> BringBackAsync(FrontWindow window, CancellationToken ct) => front.BringBackAsync(window, ct);
 }
