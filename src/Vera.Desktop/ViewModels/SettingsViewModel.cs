@@ -19,25 +19,7 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ThemeViewModel Theme => _app.Theme;
 
-    public bool UsesButtons
-    {
-        get => !Settings.PictureOnly;
-        set => PictureOnly = !value;
-    }
-
-    public bool PictureOnly
-    {
-        get => Settings.PictureOnly;
-        set
-        {
-            if (value != PictureOnly)
-            {
-                Save(Settings with { PictureOnly = value });
-                Raise();
-                Raise(nameof(UsesButtons));
-            }
-        }
-    }
+    public LookViewModel Look => field ??= new LookViewModel(_app.Vera);
 
     public bool AskBeforeRisky
     {

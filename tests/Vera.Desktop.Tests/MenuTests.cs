@@ -39,7 +39,7 @@ public sealed class MenuTests : IDisposable
         await _app.SettingsCommand.RunAsync();
         var opened = _vera.Opened;
 
-        ((SettingsViewModel)_app.Page!).PictureOnly = true;
+        ((SettingsViewModel)_app.Page!).Look.ComputerVision = true;
         await _app.TestCommand.RunAsync();
 
         _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe("half a sentence");
@@ -53,7 +53,7 @@ public sealed class MenuTests : IDisposable
     {
         _app.Show(new StepsViewModel(_app, _vera.Session, "Insert a rectangle", new TestPlan(FakeSession.Steps("click Insert"), looksAgain, true)));
         await _app.SettingsCommand.RunAsync();
-        ((SettingsViewModel)_app.Page!).PictureOnly = true;
+        ((SettingsViewModel)_app.Page!).Look.ComputerVision = true;
 
         await _app.TestCommand.RunAsync();
 
@@ -104,5 +104,23 @@ public sealed class MenuTests : IDisposable
         _app.IsPast.ShouldBeTrue();
         await _app.PastCommand.RunAsync();
         _app.Page.ShouldBeOfType<PastTestsViewModel>();
+    }
+
+    [Fact]
+    public async Task Classic_or_computer_vision_is_chosen_with_the_app_and_is_the_same_in_Settings()
+    {
+        _app.PickApp();
+        var look = ((PickAppViewModel)_app.Page!).Look;
+        look.Classic.ShouldBeTrue();
+
+        look.ComputerVision = true;
+
+        _vera.Settings.PictureOnly.ShouldBeTrue();
+        await _app.SettingsCommand.RunAsync();
+        var settings = ((SettingsViewModel)_app.Page!).Look;
+        settings.ComputerVision.ShouldBeTrue();
+        settings.Classic = true;
+        await _app.TestCommand.RunAsync();
+        ((PickAppViewModel)_app.Page!).Look.Classic.ShouldBeTrue();
     }
 }

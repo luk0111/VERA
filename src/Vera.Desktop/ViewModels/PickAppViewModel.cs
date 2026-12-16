@@ -49,6 +49,9 @@ public sealed class PickAppViewModel : ObservableObject
 
     public string? Notice { get; }
 
+    /// <summary>For the app picked next.</summary>
+    public LookViewModel Look => field ??= new LookViewModel(_app.Vera);
+
     public Command RefreshCommand => field ??= new Command(Refresh);
 
     private void Refresh()

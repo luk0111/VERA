@@ -14,6 +14,25 @@
         <Button Grid.Column="1" Classes="plain" Padding="12,6" Content="Refresh" Command="{Binding RefreshCommand}" ToolTip.Tip="Look for open apps again" />
       </Grid>
 
+      <StackPanel Spacing="8">
+        <TextBlock Classes="title" Text="How should VERA look at it?" />
+        <WrapPanel>
+          <RadioButton GroupName="PickLook" Margin="0,0,28,0" IsChecked="{Binding Look.Classic}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Classic" />
+              <TextBlock Classes="dim" Text="Asks the app for its buttons. Faster" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="PickLook" IsChecked="{Binding Look.ComputerVision}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Computer vision" />
+              <TextBlock Classes="dim" Text="Only looks at the picture. For games and apps Classic can't read" />
+            </StackPanel>
+          </RadioButton>
+        </WrapPanel>
+      </StackPanel>
+
+      <TextBlock Classes="title" Text="Pick the app" Margin="0,4,0,-4" IsVisible="{Binding !HasNoApps}" />
       <TextBlock Classes="quiet" Text="Open the app you want to test, then choose Refresh." IsVisible="{Binding HasNoApps}" />
 
       <ItemsControl ItemsSource="{Binding Apps}">
