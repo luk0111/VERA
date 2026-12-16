@@ -105,6 +105,82 @@ public sealed class IdCardTests
         IsCovered(picture, name.Bounds).ShouldBeTrue();
     }
 
+    // Seen on 15 Dec: "CARTE DE [hidden]". The title says what kind of card it is, not whose.
+    [Theory]
+    [InlineData("ROMÂNIA CARTE DE IDENTITATÈ")]
+    [InlineData("ROMÂNIA CARTE DE IDENTITATE2")]
+    [InlineData("CARTE DE IDENTITAT")]
+    [InlineData("CARTE DE IDENTITATIE")]
+    [InlineData("IDENTITATE")]
+    [InlineData("IDENTITV CARD")]
+    [InlineData("*RO")]
+    [InlineData("FRO")]
+    [InlineData("5)")]
+    [InlineData("CNP / P/N")]
+    [InlineData("CNP /P1N")]
+    [InlineData("Nume /Sumame")]
+    [InlineData("Semnätura titularului / Holder's signat")]
+    [InlineData("Semnätura titularului / Holder's signatt")]
+    [InlineData("Semnätura titularului / Holder's signati")]
+    public void What_is_printed_on_every_card_stays_when_it_is_misread(string text) => IdCards.Details(Line(text, 300, 120)).ShouldBeEmpty();
+
+    [Theory]
+    [InlineData("IDENTITATE POPESCU")]
+    [InlineData("ROMANA")]
+    [InlineData("NUMA")]
+    [InlineData("Sex / Sex F")]
+    [InlineData("CNP 2900703123456")]
+    [InlineData("SP123456")]
+    [InlineData("D Manole")]
+    public void A_detail_is_never_taken_for_a_misread_word(string text) => IdCards.Details(Line(text, 300, 120)).ShouldNotBeEmpty();
+
+    // "[hidden]" on top of "[hidden]" can't be read.
+    [Fact]
+    public void The_boxes_on_a_card_dont_overlap()
+    {
+        var parts = IdCards.Parts(Card, [Face], [.. Printed, .. Private]);
+
+        var overlaps = parts.SelectMany((a, i) => parts.Skip(i + 1).Where(b => Overlap(Grown(a.Area), Grown(b.Area))).Select(b => (a, b)));
+        overlaps.ShouldBeEmpty();
+
+        static ScreenRect Grown(ScreenRect r) => new(r.X - 3, r.Y - 3, r.Width + 6, r.Height + 6);
+        static bool Overlap(ScreenRect a, ScreenRect b) => a.X < b.X + b.Width && b.X < a.X + a.Width && a.Y < b.Y + b.Height && b.Y < a.Y + a.Height;
+    }
+
+    // Zoomed in, the card is most of the window and the finder gives only the face; Windows' finder never gives cards. The words on it still say it is one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_card_the_finder_didnt_give_is_known_by_its_words(bool face)
+    {
+        using var picture = await CoveredAsync([.. Printed, .. Private], null, face ? [Face] : [], then: Printed);
+
+        Private.Where(t => !IsCovered(picture, t.Bounds)).Select(t => t.Text).ShouldBeEmpty();
+        Printed.Where(t => IsTouched(picture, t.Bounds)).Select(t => t.Text).ShouldBeEmpty();
+        IsCovered(picture, new ScreenRect(130, 200, 160, 240)).ShouldBe(face);
+    }
+
+    [Fact]
+    public void The_details_on_a_card_known_by_its_words_are_hidden_in_the_text_too()
+    {
+        ScreenText[] lines = [.. Printed, .. Private, Line("Dear Maria", 360, 620)];
+        UiElement[] elements = [Window, .. lines.Select((t, i) => new UiElement(i + 1, "Text", t.Text, t.Bounds, true, $"Text:{t.Text}", t.Text, ElementSource.Vision))];
+
+        ScreenPrivacy.HideValues(elements, lines, []).Select(e => e.Name)
+            .ShouldBe(["Letter", .. Printed.Select(t => t.Text), .. Enumerable.Repeat("[hidden]", Private.Length), "Dear Maria"]);
+    }
+
+    // A form asks for the same things, but no form has an ID card's title, its labels and a place to sign all at once.
+    [Fact]
+    public async Task A_form_with_a_name_and_a_birth_date_is_not_a_card()
+    {
+        ScreenText[] form = [Line("New customer", 360, 120), Line("Surname", 360, 170), Line("Given names", 360, 220), Line("Nationality", 360, 290), Line("Delivery notes", 360, 330)];
+
+        using var picture = await CoveredAsync(form, null, [], then: form);
+
+        form.Where(t => IsTouched(picture, t.Bounds)).Select(t => t.Text).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task Text_outside_the_card_is_left_alone()
     {
@@ -124,6 +200,29 @@ public sealed class IdCardTests
         using var picture = await CoveredAsync([.. Printed, .. Private], Card, [Face], then: [.. Printed, late]);
 
         IsCovered(picture, late.Bounds).ShouldBeTrue();
+    }
+
+    // With boxes drawn beside them, labels are read in pieces: "Cetă", "enie". They were read whole the first time.
+    [Fact]
+    public async Task A_label_read_worse_by_the_check_stays_but_a_number_there_doesnt()
+    {
+        ScreenText[] pieces = [Line("Cetx", 440, 290), Line("ate", 620, 290), Line("Hold3r 990101", 450, 410)];
+
+        using var picture = await CoveredAsync([.. Printed, .. Private], Card, [Face], then: pieces);
+
+        IsTouched(picture, pieces[0].Bounds).ShouldBeFalse();
+        IsTouched(picture, pieces[1].Bounds).ShouldBeFalse();
+        IsTouched(picture, new ScreenRect(450, 410, 30, 10)).ShouldBeFalse();
+        IsCovered(picture, new ScreenRect(485, 410, 30, 10)).ShouldBeTrue();
+    }
+
+    // A single letter isn't read at some sizes, and is close under its label: the top of an "F" says what it is.
+    [Fact]
+    public async Task An_unread_value_close_under_its_label_is_covered_to_its_top()
+    {
+        using var picture = await CoveredAsync([.. Printed], Card, Face);
+
+        IsCovered(picture, new ScreenRect(360, 300, 9, 14)).ShouldBeTrue();
     }
 
     [Fact]
@@ -166,7 +265,7 @@ public sealed class IdCardTests
 
     private static Task<SKBitmap> CoveredAsync(ScreenText[] read, ScreenRect card, params ScreenRect[] faces) => CoveredAsync(read, card, faces, then: read);
 
-    private static async Task<SKBitmap> CoveredAsync(ScreenText[] read, ScreenRect card, ScreenRect[] faces, ScreenText[] then)
+    private static async Task<SKBitmap> CoveredAsync(ScreenText[] read, ScreenRect? card, ScreenRect[] faces, ScreenText[] then)
     {
         var screen = new ScreenState("Letter", [Window], MagentaPng(), []) { Texts = read };
 
@@ -183,11 +282,11 @@ public sealed class IdCardTests
         return reader;
     }
 
-    private static IPictureFinder Finds(ScreenRect card, params ScreenRect[] faces)
+    private static IPictureFinder Finds(ScreenRect? card, params ScreenRect[] faces)
     {
         var finder = Substitute.For<IPictureFinder>();
         finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
-            .Returns([.. faces.Select(f => new FoundPicture(PictureKind.Face, f)), new FoundPicture(PictureKind.Document, card)]);
+            .Returns([.. faces.Select(f => new FoundPicture(PictureKind.Face, f)), .. card is null ? Array.Empty<FoundPicture>() : [new FoundPicture(PictureKind.Document, card)]]);
         return finder;
     }
 

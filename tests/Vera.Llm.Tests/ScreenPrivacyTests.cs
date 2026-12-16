@@ -408,6 +408,14 @@ public sealed class ScreenPrivacyTests
         ScreenPrivacy.Tidy([(new ScreenRect(10, 10, 100, 20), "[email]"), (new ScreenRect(300, 10, 100, 20), "[phone]")]).Count.ShouldBe(2);
     }
 
+    // Two boxes lying on each other write over each other; but one around both must not hide much more than they did.
+    [Fact]
+    public void Boxes_that_lie_on_each_other_become_one_unless_that_hides_much_more()
+    {
+        ScreenPrivacy.Tidy([(new ScreenRect(475, 290, 165, 18), "[hidden]"), (new ScreenRect(500, 285, 147, 55), "[code]")]).ShouldBe([(new ScreenRect(475, 285, 172, 55), "[code]")]);
+        ScreenPrivacy.Tidy([(new ScreenRect(0, 0, 400, 20), "[hidden]"), (new ScreenRect(0, 10, 20, 300), "[code]")]).Count.ShouldBe(2);
+    }
+
     [Fact]
     public async Task A_face_is_covered_when_faces_are_ticked()
     {

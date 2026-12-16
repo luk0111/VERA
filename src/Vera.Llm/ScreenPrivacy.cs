@@ -73,7 +73,7 @@ public static partial class ScreenPrivacy
         List<Box> boxes = [.. Boxes(screen with { Texts = texts }, tools.HideWords, kinds), .. PictureBoxes(pictures, texts, kinds),
             .. kinds.HasFlag(CoverKinds.Photos) ? Photos(screen with { Texts = texts }) : []];
         var covered = boxes.Count == 0 ? screen : screen with { ScreenshotPng = Paint(screen.ScreenshotPng, screen.Elements[0].Bounds, boxes) };
-        return (MustRead(kinds) ? await CheckAsync(covered, kinds, tools, boxes, pictures, ct).ConfigureAwait(false) : covered, texts, pictures);
+        return (MustRead(kinds) ? await CheckAsync(covered, kinds, tools, boxes, pictures, texts, ct).ConfigureAwait(false) : covered, texts, pictures);
     }
 
     /// <summary>
@@ -236,7 +236,8 @@ public static partial class ScreenPrivacy
         var hidden = PrivateValues(elements, [.. texts, .. unread], hideWords);
 
         // Only lines of text: a detail can be as short as "F", which is in the name of many buttons.
-        var onCards = (pictures ?? []).Where(p => p.Kind == PictureKind.Document).SelectMany(p => IdCards.PrivateLines(p.Bounds, texts)).Select(t => t.Bounds).ToHashSet();
+        var onCards = (pictures ?? []).Where(p => p.Kind == PictureKind.Document).SelectMany(p => IdCards.PrivateLines(p.Bounds, texts))
+            .Concat(CardsByWords(pictures ?? [], texts).SelectMany(card => IdCards.PrivateLines(card, texts))).Select(t => t.Bounds).ToHashSet();
         return hidden.Count == 0 && onCards.Count == 0 ? elements : [.. elements.Select(e => e.Id < 1 ? e : Hide(e))];
 
         UiElement Hide(UiElement e)
@@ -443,7 +444,7 @@ public static partial class ScreenPrivacy
 
     // The covered copy, read once more: a line still private gets its private words covered, or all of it when they can't be placed.
     private static async Task<ScreenState> CheckAsync(
-        ScreenState covered, CoverKinds kinds, CoverTools tools, List<Box> painted, IReadOnlyList<FoundPicture> pictures, CancellationToken ct)
+        ScreenState covered, CoverKinds kinds, CoverTools tools, List<Box> painted, IReadOnlyList<FoundPicture> pictures, IReadOnlyList<ScreenText> texts, CancellationToken ct)
     {
         if (await ReadAsync(covered, kinds, tools.Reader, ct).ConfigureAwait(false) is not { } read)
         {
@@ -453,10 +454,13 @@ public static partial class ScreenPrivacy
         // By the same rules, so a value beside its label counts here too. VERA's own words on the boxes aren't private.
         var lines = InScreenSpace(read, covered);
         var own = lines.Where(line => IsOwnLabel(line.Text, tools.HideWords)).ToList();
+
+        // A card's label that was read well the first time can be read in pieces beside a box: it still isn't private.
+        var labels = Cards(pictures, texts, kinds).SelectMany(card => texts.Where(t => Holds(card, t.Bounds)).Except(IdCards.PrivateLines(card, texts))).Select(t => t.Bounds).ToList();
         var areas = Boxes(covered with { Texts = lines }, tools.HideWords, kinds & (CoverKinds.PrivateText | CoverKinds.Numbers), textOnly: true)
             .Where(box => !own.Any(line => Holds(line.Bounds, box.Area)))
-            .Concat(Cards(pictures, kinds).SelectMany(card => lines.Where(l => Holds(card, l.Bounds) && !painted.Any(p => Holds(p.Area, l.Bounds))))
-                .SelectMany(IdCards.Details).Select(area => new Box(area, PersonalData.Hidden)))
+            .Concat(Cards(pictures, texts, kinds).SelectMany(card => lines.Where(l => Holds(card, l.Bounds) && !painted.Any(p => Holds(p.Area, l.Bounds))))
+                .SelectMany(l => IdCards.Details(l, labels)).Select(area => new Box(area, PersonalData.Hidden)))
             .ToList();
         return areas.Count == 0 ? covered : covered with { ScreenshotPng = Paint(covered.ScreenshotPng, covered.Elements[0].Bounds, areas) };
     }
@@ -507,8 +511,13 @@ public static partial class ScreenPrivacy
         }
     }
 
-    private static IEnumerable<ScreenRect> Cards(IReadOnlyList<FoundPicture> pictures, CoverKinds kinds) =>
-        kinds.HasFlag(CoverKinds.Documents) ? pictures.Where(p => p.Kind == PictureKind.Document).Select(p => p.Bounds) : [];
+    private static IEnumerable<ScreenRect> Cards(IReadOnlyList<FoundPicture> pictures, IReadOnlyList<ScreenText> texts, CoverKinds kinds) =>
+        kinds.HasFlag(CoverKinds.Documents) ? CardsFound(pictures).Concat(CardsByWords(pictures, texts)) : [];
+
+    private static IEnumerable<ScreenRect> CardsFound(IReadOnlyList<FoundPicture> pictures) => pictures.Where(p => p.Kind == PictureKind.Document).Select(p => p.Bounds);
+
+    private static IReadOnlyList<ScreenRect> CardsByWords(IReadOnlyList<FoundPicture> pictures, IReadOnlyList<ScreenText> texts) =>
+        IdCards.KnownByWords(texts, [.. pictures.Where(p => p.Kind == PictureKind.Face).Select(p => p.Bounds)], [.. CardsFound(pictures)]);
 
     private static List<Box> PictureBoxes(IReadOnlyList<FoundPicture> pictures, IReadOnlyList<ScreenText> texts, CoverKinds kinds)
     {
@@ -516,7 +525,10 @@ public static partial class ScreenPrivacy
         return
         [
             .. kinds.HasFlag(CoverKinds.Faces) ? faces.Select(f => new Box(f, IdCards.Face)) : [],
-            .. Cards(pictures, kinds).SelectMany(card => IdCards.Parts(card, faces, texts)).Select(p => new Box(p.Area, p.Label)),
+            .. kinds.HasFlag(CoverKinds.Documents)
+                ? CardsFound(pictures).SelectMany(card => IdCards.Parts(card, faces, texts))
+                    .Concat(CardsByWords(pictures, texts).SelectMany(card => IdCards.Parts(card, faces, texts, byWords: true))).Select(p => new Box(p.Area, p.Label))
+                : [],
             .. kinds.HasFlag(CoverKinds.Codes) ? pictures.Where(p => p.Kind == PictureKind.Code).Select(p => new Box(p.Bounds, "[barcode]")) : [],
         ];
     }
@@ -590,9 +602,17 @@ public static partial class ScreenPrivacy
         return tidy;
 
         static bool Joins(ScreenRect a, ScreenRect b) =>
-            Inside(a, b) || Inside(b, a)
+            Inside(a, b) || Inside(b, a) || LieOnEachOther(a, b)
             || (SameRow(a, b) && Math.Max(a.Height, b.Height) <= 2 * Math.Min(a.Height, b.Height)
                 && Math.Max(a.X, b.X) - Math.Min(a.X + a.Width, b.X + b.Width) <= Math.Min(a.Height, b.Height) * 2 / 3);
+
+        // One box around both hides at most a quarter more than the two do.
+        static bool LieOnEachOther(ScreenRect a, ScreenRect b)
+        {
+            var width = Math.Min(a.X + a.Width, b.X + b.Width) - Math.Max(a.X, b.X);
+            var height = Math.Min(a.Y + a.Height, b.Y + b.Height) - Math.Max(a.Y, b.Y);
+            return width > 0 && height > 0 && Size(Union(a, b)) * 4 <= (Size(a) + Size(b) - ((long)width * height)) * 5;
+        }
 
         static bool Inside(ScreenRect a, ScreenRect b) => a.X >= b.X && a.Y >= b.Y && a.X + a.Width <= b.X + b.Width && a.Y + a.Height <= b.Y + b.Height;
 
