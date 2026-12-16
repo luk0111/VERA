@@ -22,7 +22,7 @@ internal static partial class SettingsScreen
         Back,
     }
 
-    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, IApiKeyStore keys, Func<string, ChatSession> newChat)
+    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, IApiKeyStore keys, Func<string, ChatSession> newChat, UserSettingsStore saved)
     {
         while (true)
         {
@@ -51,7 +51,7 @@ internal static partial class SettingsScreen
             switch (option)
             {
                 case Option.ChooseModel:
-                    await ChooseModelAsync(settings, keys, newChat);
+                    await ChooseModelAsync(settings, keys, newChat, saved);
                     break;
                 case Option.ConnectApi:
                     await ConnectApiAsync(settings, keys, newChat);
@@ -119,7 +119,7 @@ internal static partial class SettingsScreen
             // .AddRow("Save screenshots", YesNo(settings.SaveScreenshots));
     }
 
-    private static async Task ChooseModelAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat)
+    private static async Task ChooseModelAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat, UserSettingsStore saved)
     {
         var choices = settings.ConfiguredModels.Select(m => new ModelChoice(m, null))
             .Concat(AppSettings.UpcomingModels.Select(name => new ModelChoice(null, name)))
@@ -154,7 +154,7 @@ internal static partial class SettingsScreen
 
         settings.SelectedModel = chosen;
         await RefreshApiKeyStateAsync(settings, keys);
-        await UserSettingsStore.SaveSelectedProfileAsync(chosen.ProfileName, CancellationToken.None);
+        await saved.SaveAsync(await saved.LoadAsync(CancellationToken.None) with { SelectedProfile = chosen.ProfileName }, CancellationToken.None);
         await Ui.CheckModelAsync(settings, newChat(chosen.ProfileName));
     }
 

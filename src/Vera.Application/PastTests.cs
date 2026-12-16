@@ -1,0 +1,84 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace Vera.Application;
+
+/// <summary>One step of a past test.</summary>
+/// <param name="Text">The step as it is written, with <c>{{secret:name}}</c> and never the secret.</param>
+/// <param name="Outcome">A <see cref="StepOutcome"/>; null when the step wasn't reached.</param>
+/// <param name="Screenshot">The picture's path; null when there is none.</param>
+public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot);
+
+/// <summary>A test that ran, so the tester can look at it and run it again.</summary>
+/// <param name="Name">What the tester asked VERA to check.</param>
+/// <param name="Verdict">A <see cref="Vera.Core.Verdict"/>.</param>
+/// <param name="Problem">Why it ended early, when no step says it.</param>
+public sealed record PastTest(
+    string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null)
+{
+    /// <summary>The steps to run again; null when VERA doesn't know one of them.</summary>
+    public IReadOnlyList<StepCommand>? Commands()
+    {
+        try
+        {
+            var commands = Steps.Select(s => StepParser.Parse(s.Text)).OfType<StepCommand>().ToList();
+            return commands.Count > 0 && commands.Count == Steps.Count ? commands : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>Keeps the window's tests as files in one folder, one per run.</summary>
+public sealed class PastTests(string folder)
+{
+    /// <summary>Beside the runs' own folders.</summary>
+    public const string DefaultFolder = "runs/tests";
+
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    /// <exception cref="IOException">The file couldn't be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The folder can't be written to.</exception>
+    public void Save(PastTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        Directory.CreateDirectory(folder);
+        var name = test.When.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var path = Path.Combine(folder, name + ".json");
+        for (var i = 2; File.Exists(path); i++)
+        {
+            path = Path.Combine(folder, $"{name}-{i}.json");
+        }
+
+        File.WriteAllText(path, JsonSerializer.Serialize(test, Options));
+    }
+
+    /// <summary>The last run of each test of each app, newest first. Files that can't be read are skipped.</summary>
+    public IReadOnlyList<PastTest> List()
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        return [.. Directory.EnumerateFiles(folder, "*.json").Select(Read).OfType<PastTest>()
+            .OrderByDescending(t => t.When)
+            .DistinctBy(t => (t.Name, t.App))];
+    }
+
+    private static PastTest? Read(string path)
+    {
+        try
+        {
+            // A file from something else can leave any of them out.
+            return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
+                && test.Steps.All(s => s?.Text is not null) ? test : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+}
