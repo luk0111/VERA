@@ -37,6 +37,16 @@ public sealed class ModelElementDetectorTests
     }
 
     [Fact]
+    public async Task Finding_the_elements_asks_for_no_thinking()
+    {
+        var chat = new RecordingChatClient(OneButton);
+
+        await Detector(chat).DetectAsync(SetOfMarksTests.WhitePng(200, 200), "App", Ct);
+
+        chat.Calls[0].Options!.Reasoning.ShouldNotBeNull().Effort.ShouldBe(ReasoningEffort.None);
+    }
+
+    [Fact]
     public async Task Boxes_land_on_screen_pixels_through_a_resize()
     {
         var found = await Detector(new RecordingChatClient(OneButton)).DetectAsync(SetOfMarksTests.WhitePng(2560, 1440), "App", Ct);

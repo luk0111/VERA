@@ -19,8 +19,8 @@ namespace Vera.Llm.Detection;
 /// <param name="frames">Where the picture sent is saved, with the boxes found, for Vision Lab.</param>
 internal sealed class ModelElementDetector(IChatClient chat, BoxFormat format, int maxElements, ImagePipeline pipeline, IFrameSink frames) : IElementDetector
 {
-
-    private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json };
+    // Finding controls is looking, not reasoning: thinking only makes it slower (Google advises the same).
+    private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json, Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None } };
 
     /// <summary>The instructions for a model that writes boxes in <paramref name="format"/>.</summary>
     internal static string Prompt(BoxFormat format)

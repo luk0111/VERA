@@ -7,6 +7,7 @@ using SkiaSharp;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
+using Vera.Vision;
 using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
@@ -52,7 +53,7 @@ public sealed class ApplicationServiceCollectionExtensionsTests
     {
         using var provider = Build(ValidConfig);
 
-        provider.GetRequiredService<ITextReader>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
+        provider.GetRequiredService<ITextReader>().ShouldBeOfType<SamePictureTextReader>().Inner.GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
     }
 
     [Fact]
@@ -60,7 +61,7 @@ public sealed class ApplicationServiceCollectionExtensionsTests
     {
         using var provider = Build(ValidConfig);
 
-        provider.GetRequiredService<IPictureFinder>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsPictureFinder" : "MacPictureFinder");
+        provider.GetRequiredService<IPictureFinder>().ShouldBeOfType<SamePictureFinder>().Inner.GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsPictureFinder" : "MacPictureFinder");
     }
 
     // The leak found on 24 Nov, with the real text recognition: once a password is shown, it is read. Names and passwords are made up.

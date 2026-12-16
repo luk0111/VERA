@@ -101,6 +101,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddVeraMacScreenAdapter();
 #endif
         services.AddSingleton<SecretTrail>();
+        services.AddSingleton(new ModelBusy(TimeProvider.System));
         services.AddSingleton<PrivacyChoice>();
         services.AddSingleton(hideWords);
         services.AddSingleton(new PrivacyChoices(
@@ -128,13 +129,15 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
             trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
-            hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
+            hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            busy: sp.GetRequiredService<ModelBusy>()));
         services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
             front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules,
             textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
-            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
+            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            busy: sp.GetRequiredService<ModelBusy>()));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);

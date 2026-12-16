@@ -1372,6 +1372,81 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Duration.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(50));
     }
 
+    // Pure Computer Vision asks the model for the elements of every screen: when one is called what the step says, a second question which one is meant only takes time.
+    [Theory]
+    [InlineData("click Insert", 5)]
+    [InlineData("click the insert tab", 5)]
+    [InlineData("click the Insert TabItem", 5)]
+    [InlineData("click shapes", 6)]
+    [InlineData("double click the shapes button", 6)]
+    [InlineData("hover over Shapes", 6)]
+    public async Task An_element_called_what_the_step_says_is_used_without_asking(string line, int id)
+    {
+        ScreenShows(Window, Seen(5, "TabItem", "Insert"), Seen(6, "Button", "Shapes"), Seen(7, "Button", "Insert picture"));
+
+        var result = await RunAsync(line);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps[0].Message.ShouldEndWith($"(element {id})");
+        await ModelWasAsked(0);
+    }
+
+    [Theory]
+    [InlineData("click Share")]
+    [InlineData("click the share button")]
+    [InlineData("click the green insert")]
+    [InlineData("click the insert button")]
+    [InlineData("expect Insert")]
+    [InlineData("type \"cats\" into Insert")]
+    public async Task When_the_name_doesnt_settle_it_the_model_is_asked(string line)
+    {
+        ScreenShows(Window, Seen(5, "TabItem", "Insert"), Seen(6, "Button", "Share"), Seen(7, "Button", "Share"));
+
+        await RunAsync(line);
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task Typing_goes_into_the_field_with_the_name_not_the_button()
+    {
+        ScreenShows(Window, Seen(5, "Button", "Search"), Seen(6, "Edit", "Search"));
+
+        await RunAsync("type \"cats\" into search");
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(6), "cats", Arg.Any<CancellationToken>());
+        await ModelWasAsked(0);
+    }
+
+    // The system's list can hold hidden and repeated names, so there the model still decides.
+    [Fact]
+    public async Task Elements_the_system_listed_still_go_to_the_model()
+    {
+        ScreenShows(Window, new UiElement(5, "TabItem", "Insert", new ScreenRect(110, 110, 60, 20), true, "i"));
+
+        await RunAsync("click Insert");
+
+        await ModelWasAsked(1);
+    }
+
+    // The app gets its time to react while the screenshot is covered and saved, not after it.
+    [Fact]
+    public async Task The_screenshot_is_saved_while_the_app_reacts()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            await Task.Delay(150, Ct);
+            return (IReadOnlyList<ScreenText>)[];
+        });
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.FromMilliseconds(1000), TimeSpan.Zero, textReader: reader, hideWords: []);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("press enter"), null, null, null, Ct);
+
+        result.Steps[0].ScreenshotPath.ShouldNotBeNull();
+        result.Steps[0].Duration.ShouldBeInRange(TimeSpan.FromMilliseconds(990), TimeSpan.FromMilliseconds(1140));
+    }
+
     [Fact]
     public async Task A_closed_app_throws_before_any_step()
     {
@@ -1448,6 +1523,9 @@ public sealed class StepRunnerTests : IDisposable
         _reader = Substitute.For<ITextReader>();
         _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText(text, new ScreenRect(10, 250, 200, 16), 0.9)]);
     }
+
+    private static UiElement Seen(int id, string role, string name) =>
+        new(id, role, name, new ScreenRect(110 + (id * 20), 110, 18, 20), true, $"vision:{role}:{name}", role == "Edit" ? "" : null, ElementSource.Vision);
 
     private static UiElement TextLine(string text, int width = 200) =>
         new(5, TextLines.Role, text, new ScreenRect(110, 350, width, 16), true, $"Text:{text}", text, ElementSource.Vision);

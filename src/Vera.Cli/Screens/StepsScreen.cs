@@ -773,7 +773,7 @@ internal static class StepsScreen
         AnsiConsole.WriteLine();
 
         // The running step and what VERA is doing in it (#59); cleared before anything else is written.
-        var status = new StepStatusLine(steps.Count);
+        var status = new StepStatusLine(steps.Count, runner.Busy);
         Func<string, Task<bool>>? approveRisky = settings.AskBeforeRiskyActions
             ? what =>
             {

@@ -27,12 +27,16 @@ namespace Vera.Application;
 /// <param name="hideWords">For a model that doesn't run on this computer: the saved screenshots are covered like the model's (#31). Null covers nothing.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
 /// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
+/// <param name="busy">Told by the model's client while it waits for a busy model.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
     ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree,
-    PrivacyChoice? privacy = null, IPictureFinder? pictures = null)
+    PrivacyChoice? privacy = null, IPictureFinder? pictures = null, ModelBusy? busy = null)
 {
+    /// <summary>Says when the model is busy and VERA waits to ask it again.</summary>
+    public ModelBusy? Busy => busy;
+
     /// <summary>The pause after each action in the app.</summary>
     public static readonly TimeSpan DefaultPause = TimeSpan.FromSeconds(1);
 
@@ -252,7 +256,8 @@ public sealed class StepRunner(
 
     private static ElementRecord Recorded(UiElement e) => new(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height);
 
-    private Task PauseAsync(CancellationToken ct) => pause > TimeSpan.Zero ? Task.Delay(pause, ct) : Task.CompletedTask;
+    // `since`: how long ago VERA acted.
+    private Task PauseAsync(CancellationToken ct, TimeSpan since = default) => pause > since ? Task.Delay(pause - since, ct) : Task.CompletedTask;
 
     // Ten readings over the wait: every 0.5 s for 5 s.
     private TimeSpan ReadEvery => _wait / 10;
@@ -269,6 +274,9 @@ public sealed class StepRunner(
         private readonly List<ElementLookup> _found = [];
         private ScreenState? _screen;
         private UiElement? _element;
+
+        // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
+        private TimeSpan? _acted;
 
         public async Task<StepResult> ExecuteAsync()
         {
@@ -303,6 +311,11 @@ public sealed class StepRunner(
             }
 
             var screenshot = await SaveAsync().ConfigureAwait(false);
+            if (_acted is { } acted)
+            {
+                await runner.PauseAsync(ct, since: _clock.Elapsed - acted).ConfigureAwait(false);
+            }
+
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found]);
         }
 
@@ -323,7 +336,7 @@ public sealed class StepRunner(
 
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"clicked {ElementFinder.Describe(button)} (element {button.Id})");
 
                 case TypeStep type:
@@ -353,7 +366,7 @@ public sealed class StepRunner(
 
                     Tell(StepPhase.Acting);
                     await adapter.TypeAsync(ActionTarget.Element(field.Id), text, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"typed into {ElementFinder.Describe(field)} (element {field.Id})");
 
                 case PressStep press:
@@ -364,7 +377,7 @@ public sealed class StepRunner(
 
                     Tell(StepPhase.Acting);
                     await adapter.PressKeyAsync(press.Keys, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"pressed {press.Keys}");
 
                 case ScrollStep scroll:
@@ -379,7 +392,7 @@ public sealed class StepRunner(
                     };
                     Tell(StepPhase.Acting);
                     await adapter.ScrollAsync(ActionTarget.Element(area.Id), down, right, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done,
                         $"scrolled {scroll.Direction.ToString().ToLowerInvariant()} {scroll.Notches} in {(wholeWindow ? "the window" : $"{ElementFinder.Describe(area)} (element {area.Id})")}");
 
@@ -409,7 +422,7 @@ public sealed class StepRunner(
 
                     Tell(StepPhase.Acting);
                     await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done,
                         $"dragged {ElementFinder.Describe(dragged)} (element {dragged.Id}) to {ElementFinder.Describe(drop)} (element {drop.Id})");
 
@@ -418,7 +431,7 @@ public sealed class StepRunner(
                     var clicked = await FoundAsync(rightClick.Target).ConfigureAwait(false);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"right-clicked {ElementFinder.Describe(clicked)} (element {clicked.Id})");
 
                 // A double click acts like a click, so it's checked the same way.
@@ -433,7 +446,7 @@ public sealed class StepRunner(
 
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
-                    await runner.PauseAsync(ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
 
                 case HoverStep hover:
@@ -810,6 +823,11 @@ public sealed class StepRunner(
             {
                 // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
+            }
+            else if (step is ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep
+                && ElementFinder.Named(screen.Elements, description, step is TypeStep ? FindElementService.AcceptsText : _ => true) is { } named)
+            {
+                (element, reason) = (named, "It is called what the step says.");
             }
             else
             {

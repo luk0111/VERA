@@ -41,7 +41,7 @@ public static class LlmServiceCollectionExtensions
                 throw new ArgumentException("Provider 'Gemini' needs an 'ApiKeyName' (the name of the secret that holds the key, e.g. gemini).");
             }
 
-            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<IApiKeyStore>()), profile, words));
+            services.AddKeyedSingleton(key, (sp, _) => ProtectIfHosted(GeminiChatClientFactory.Create(profile, sp.GetRequiredService<IApiKeyStore>(), sp.GetService<ModelBusy>()), profile, words));
             services.AddKeyedSingleton<IConnectionChecker>(key, (sp, _) =>
                 new GeminiConnectionChecker(new HttpClient { BaseAddress = BaseAddress(profile.Endpoint) }, sp.GetRequiredService<IApiKeyStore>()));
         }

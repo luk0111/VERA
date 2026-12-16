@@ -66,6 +66,72 @@ public sealed class GeminiChatClientFactoryTests
         recorder.Requests[0].Body.ShouldNotContain("reasoning_effort");
     }
 
+    // Finding buttons is looking, not reasoning: Google recommends "minimal" for it, and it is the fastest.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_question_that_needs_no_thinking_asks_for_minimal(bool think)
+    {
+        var recorder = new Recorder(_ => Ok());
+        using var client = Create(Profile(think), recorder);
+
+        await client.GetResponseAsync("hi", NoThinking(), Ct);
+
+        recorder.Requests.ShouldHaveSingleItem().Body.ShouldContain("\"reasoning_effort\":\"minimal\"");
+    }
+
+    // Some Gemini models refuse "minimal" with a 400: VERA asks again with "low" and doesn't try "minimal" any more.
+    [Fact]
+    public async Task A_model_that_refuses_minimal_thinking_is_asked_with_low()
+    {
+        var recorder = new Recorder(n => n == 1 ? Reply(HttpStatusCode.BadRequest, """[{"error":{"code":400,"message":"Invalid reasoning_effort: minimal","status":"INVALID_ARGUMENT"}}]""") : Ok());
+        using var client = Create(Profile(), recorder);
+
+        (await client.GetResponseAsync("hi", NoThinking(), Ct)).Text.ShouldBe("hello");
+        await client.GetResponseAsync("hi", NoThinking(), Ct);
+
+        recorder.Requests.Count.ShouldBe(3);
+        recorder.Requests.Skip(1).ShouldAllBe(r => r.Body.Contains("\"reasoning_effort\":\"low\""));
+    }
+
+    [Fact]
+    public async Task A_request_refused_for_another_reason_doesnt_give_up_minimal_thinking()
+    {
+        var recorder = new Recorder(n => n <= 2 ? Reply(HttpStatusCode.BadRequest, """{"error":{"code":400,"message":"Picture too big"}}""") : Ok());
+        using var client = Create(Profile(), recorder);
+
+        await Should.ThrowAsync<Exception>(() => client.GetResponseAsync("hi", NoThinking(), Ct));
+        await client.GetResponseAsync("hi", NoThinking(), Ct);
+
+        recorder.Requests[^1].Body.ShouldContain("\"reasoning_effort\":\"minimal\"");
+    }
+
+    [Fact]
+    public async Task While_a_busy_server_is_waited_for_VERA_can_say_so()
+    {
+        var time = new FakeTimeProvider();
+        var busy = new ModelBusy(time);
+        var recorder = new Recorder(n => n == 1 ? Reply(HttpStatusCode.ServiceUnavailable, "") : Ok());
+        using var client = GeminiChatClientFactory.Create(Profile(), new FakeSecretStore(("gemini", TestKey)), recorder.Handler, time, busy);
+
+        var call = client.GetResponseAsync("hi", cancellationToken: Ct);
+        while (busy.Now is null)
+        {
+            await Task.Delay(2, Ct);
+        }
+
+        time.Advance(TimeSpan.FromSeconds(2));
+        busy.Now.ShouldBe("The model is busy, trying again in 3 s");
+        while (!call.IsCompleted)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(2, Ct);
+        }
+
+        (await call).Text.ShouldBe("hello");
+        busy.Now.ShouldBeNull();
+    }
+
     [Fact]
     public async Task Without_a_key_nothing_is_sent()
     {
@@ -215,6 +281,8 @@ public sealed class GeminiChatClientFactoryTests
         text.ToString().ShouldBe("hello");
         outputTokens.ShouldBe(2);
     }
+
+    private static ChatOptions NoThinking() => new() { Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None } };
 
     private static IChatClient Create(LlmProfile profile, Recorder recorder, FakeSecretStore? secrets = null, TimeProvider? time = null) =>
         GeminiChatClientFactory.Create(profile, secrets ?? new FakeSecretStore(("gemini", TestKey)), recorder.Handler, time ?? TimeProvider.System);

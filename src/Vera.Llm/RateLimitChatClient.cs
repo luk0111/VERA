@@ -9,13 +9,16 @@ namespace Vera.Llm;
 /// at most <see cref="MaxRetries"/> times. It waits as long as the provider asked (at most <see cref="MaxDelay"/>), or 5, 15 and 30 seconds.
 /// A daily quota or a rejected key is never retried. A stream is retried only before its first update, so no text is ever repeated.
 /// </summary>
-internal sealed class RateLimitChatClient(IChatClient inner, TimeProvider time) : DelegatingChatClient(inner)
+/// <param name="busy">Told while it waits, so a screen can show it.</param>
+internal sealed class RateLimitChatClient(IChatClient inner, TimeProvider time, ModelBusy? busy = null) : DelegatingChatClient(inner)
 {
     internal const int MaxRetries = 3;
 
     internal static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(60);
 
     private static readonly TimeSpan[] FallbackDelays = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)];
+
+    private readonly ModelBusy _busy = busy ?? new ModelBusy(time);
 
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -28,7 +31,7 @@ internal sealed class RateLimitChatClient(IChatClient inner, TimeProvider time) 
             }
             catch (LlmRateLimitException e) when (attempt < MaxRetries)
             {
-                await Task.Delay(DelayFor(e, attempt), time, cancellationToken).ConfigureAwait(false);
+                await _busy.WaitAsync(e, DelayFor(e, attempt), cancellationToken).ConfigureAwait(false);
             }
         }
     }
@@ -47,7 +50,7 @@ internal sealed class RateLimitChatClient(IChatClient inner, TimeProvider time) 
             catch (LlmRateLimitException e) when (attempt < MaxRetries)
             {
                 await updates.DisposeAsync().ConfigureAwait(false);
-                await Task.Delay(DelayFor(e, attempt), time, cancellationToken).ConfigureAwait(false);
+                await _busy.WaitAsync(e, DelayFor(e, attempt), cancellationToken).ConfigureAwait(false);
                 continue;
             }
             catch
