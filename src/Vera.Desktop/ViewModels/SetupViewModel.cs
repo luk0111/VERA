@@ -29,6 +29,10 @@ public sealed class SetupViewModel : ObservableObject
 
     public bool IsReady => Model.IsConnected && Permissions.All(p => p.Allowed || !p.Needed);
 
+    public string RestartHelp => _app.Vera.IsOwnApp
+        ? "Turn on VERA in the list. Then close VERA and open it again: a Mac only notices it then."
+        : "Turn on the app you started VERA from, e.g. Terminal or Rider. Then close that app and start VERA again: a Mac only notices it then.";
+
     /// <summary>macOS tells an app about a new permission only after it starts again.</summary>
     public bool NeedsRestart => Permissions.Any(p => p.Needed && !p.Allowed);
 

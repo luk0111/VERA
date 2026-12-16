@@ -42,6 +42,12 @@ public sealed class VeraService : IVera
 
     public bool MayUncover => _choices.AllowUncovered;
 
+#if WINDOWS
+    public bool IsOwnApp => true;
+#else
+    public bool IsOwnApp => MacHost.IsApp;
+#endif
+
     public PastTests Past { get; } = new(PastTests.DefaultFolder);
 
     public bool CanSaveKey => _keys is not EnvironmentSecretStore;

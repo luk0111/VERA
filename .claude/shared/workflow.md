@@ -18,6 +18,10 @@ The fourth command is the set CI runs: it skips tests marked `[Trait("Category",
 
 Close any running VERA before building. Otherwise the build fails with "The file is locked by: Vera.Cli".
 
+## VERA as an app
+
+`tools/make-app.sh` (on a Mac) makes `dist/VERA.app`; `tools/make-app.sh windows` makes the folder `dist/windows/VERA` with `VERA.exe`. .NET is inside. Opened that way, VERA keeps runs and past tests in its own folder (`WorkFolder`), not in the repo. On a Mac the permissions go to VERA itself, and they have to be given again after each new build, because the app is signed only for this computer.
+
 ## Local settings
 
 `src/Vera.Cli/appsettings.json` is shared. To change settings only for yourself, such as using another Ollama model, create `src/Vera.Cli/appsettings.Local.json` next to it. Git ignores it, and its values override the shared file. For example, to add a profile and make it your default:

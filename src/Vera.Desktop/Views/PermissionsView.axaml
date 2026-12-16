@@ -22,7 +22,7 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
       <TextBlock Classes="warning" IsVisible="{Binding NeedsRestart}"
-                 Text="Turn on the app you started VERA from, e.g. Terminal or Rider. Then close that app and start VERA again: a Mac only notices it then." />
+                 Text="{Binding RestartHelp}" />
     </StackPanel>
   </Border>
 </UserControl>

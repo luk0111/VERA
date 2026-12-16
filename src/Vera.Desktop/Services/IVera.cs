@@ -25,6 +25,9 @@ public interface IVera
     /// <summary>False when the company requires private text to stay covered.</summary>
     bool MayUncover { get; }
 
+    /// <summary>Opened as an app of its own on a Mac, not from a terminal: permissions are given to VERA itself.</summary>
+    bool IsOwnApp { get; }
+
     PastTests Past { get; }
 
     /// <summary>False where there is no password store (Linux): the key comes from the environment variable <see cref="KeyVariable"/>.</summary>

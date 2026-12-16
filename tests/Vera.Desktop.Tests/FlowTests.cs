@@ -74,6 +74,9 @@ public sealed class FlowTests : IDisposable
         _vera.Missing.Add(new PermissionInfo("Accessibility", "", Needed: true, Allowed: false, () => { }));
         await _app.StartAsync();
         _app.Page.ShouldBeOfType<SetupViewModel>().NeedsRestart.ShouldBeTrue();
+        ((SetupViewModel)_app.Page!).RestartHelp.ShouldContain("Terminal");
+        _vera.IsOwnApp = true;
+        ((SetupViewModel)_app.Page!).RestartHelp.ShouldStartWith("Turn on VERA in the list.");
     }
 
     [Fact]

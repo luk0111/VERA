@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Vera.Desktop.Views.ProblemWindow"
-        Title="VERA" Width="560" SizeToContent="Height" CanResize="False"
+        Title="VERA" Icon="/Assets/vera.ico" Width="560" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource TextBrush}">

@@ -89,7 +89,7 @@ public sealed class MacScreenshotSource : IScreenshotSource
             MacNative.CGRequestScreenCaptureAccess();
             throw new ScreenUnavailableException(
                 ScreenUnavailableReason.NoInteractiveSession,
-                "VERA can't see the screen yet. In System Settings, open Privacy & Security > Screen & System Audio Recording, turn on the app you started VERA from (Terminal or Rider), then restart it.");
+                $"VERA can't see the screen yet. In System Settings, open Privacy & Security > Screen & System Audio Recording, turn on {MacHost.ToTurnOn}, then restart it.");
         }
     }
 

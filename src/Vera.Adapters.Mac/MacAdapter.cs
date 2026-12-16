@@ -17,8 +17,8 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
     private const string WindowGone = "The app is closed or has no window open. Open one in the app, then try again.";
     private const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     private const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
-    private const string AccessibilityMissing =
-        "VERA can't read app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on the app you started VERA from (Terminal or Rider), then restart it.";
+    private static readonly string AccessibilityMissing =
+        $"VERA can't read app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on {MacHost.ToTurnOn}, then restart it.";
 
     /// <summary>Stops a read from running for minutes on apps with huge trees, such as browsers.</summary>
     private const int MaxNodes = 5000;
