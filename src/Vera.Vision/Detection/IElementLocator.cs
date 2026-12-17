@@ -1,0 +1,61 @@
+using Vera.Core;
+
+namespace Vera.Vision.Detection;
+
+/// <summary>How careful a lookup must be about what it finds.</summary>
+public enum LocateCare
+{
+    /// <summary>The step acts on the element: pick the best match.</summary>
+    Act,
+
+    /// <summary>The step checks that the element is there: only an element that really matches counts.</summary>
+    MustMatch,
+
+    /// <summary>The step checks that the element is gone: only say it is not there when it truly is not.</summary>
+    MustBeGone,
+}
+
+/// <summary>A line of text read from the picture that might be the element, marked with a number.</summary>
+/// <param name="Number">The number drawn next to it on the picture.</param>
+/// <param name="Text">The text that was read.</param>
+/// <param name="Bounds">Where it is, in pixels of the picture.</param>
+public sealed record LocateCandidate(int Number, string Text, ScreenRect Bounds);
+
+/// <summary>The question "where is this element?" about one picture.</summary>
+/// <param name="ScreenshotPng">The picture, without marks.</param>
+/// <param name="WindowTitle">The title of the window it shows.</param>
+/// <param name="What">The element in the tester's words, e.g. "the Save button".</param>
+/// <param name="Care">How careful the answer must be.</param>
+/// <param name="Candidates">The marked lines of text that might be it. Empty when none matched.</param>
+/// <param name="WantsField">True when the tester means the field next to a label, not the label itself.</param>
+public sealed record LocateQuestion(
+    ReadOnlyMemory<byte> ScreenshotPng,
+    string WindowTitle,
+    string What,
+    LocateCare Care,
+    IReadOnlyList<LocateCandidate> Candidates,
+    bool WantsField);
+
+/// <summary>What the model answered to a <see cref="LocateQuestion"/>.</summary>
+/// <param name="Reason">Why, in the model's words.</param>
+public abstract record LocateAnswer(string Reason);
+
+/// <summary>It is one of the marked candidates.</summary>
+public sealed record Picked(int Number, string Reason) : LocateAnswer(Reason);
+
+/// <summary>It is a box the model drew itself.</summary>
+/// <param name="Element">The element, with its box in pixels of the picture.</param>
+public sealed record Boxed(DetectedElement Element, string Reason) : LocateAnswer(Reason);
+
+/// <summary>The element is not on the picture.</summary>
+public sealed record NotThere(string Reason) : LocateAnswer(Reason);
+
+/// <summary>The model could not tell.</summary>
+public sealed record GaveUp(string Reason) : LocateAnswer(Reason);
+
+/// <summary>Finds one element on a picture by asking "where is X?".</summary>
+public interface IElementLocator
+{
+    /// <summary>Answers the question about the picture.</summary>
+    Task<LocateAnswer> LocateAsync(LocateQuestion question, CancellationToken ct);
+}
