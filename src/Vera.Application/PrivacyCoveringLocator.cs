@@ -5,7 +5,7 @@ namespace Vera.Application;
 
 /// <summary>
 /// Covers what the tester ticked on the picture sent with "where is X?" (#31), for a model that doesn't run on this computer, like <see cref="PrivacyCoveringDetector"/>.
-/// Only the picture is covered here: the candidates' text goes to the model as text, which the hosted model's chat client already hides personal data in.
+/// Only the picture is covered here: the question carries no text from the screen (the candidates go as numbers), so there is nothing else to hide.
 /// </summary>
 internal sealed class PrivacyCoveringLocator(IElementLocator inner, PrivacyChoice choice, CoverTools tools) : IElementLocator
 {

@@ -410,6 +410,26 @@ public sealed class FindElementServiceTests : IDisposable
         saved.GetPixel(150, 60).ShouldNotBe(SKColors.White);
     }
 
+    [Theory]
+    [InlineData("email field", true)]
+    [InlineData("Search BOX", true)]
+    [InlineData("the name input", true)]
+    [InlineData("notes text area", true)]
+    [InlineData("settings icon", false)]
+    public async Task Find_in_pure_vision_asks_for_a_field_when_the_description_ends_in_a_field_word(string what, bool wantsField)
+    {
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window));
+        locating.Latest.Returns(Screen(Window));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "None.", false));
+
+        await new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision).FindAsync(1234, "App", what, Ct);
+
+        await locating.Received(1).LocateAsync(Arg.Any<string>(), LocateCare.Act, wantsField, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Find_in_pure_vision_says_why_when_the_locator_gave_up()
     {

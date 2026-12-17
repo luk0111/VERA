@@ -10,8 +10,9 @@ namespace Vera.Vision.Detection;
 public static partial class LocateCandidates
 {
     /// <summary>
-    /// The read lines whose text contains the description, top-left first, at most <paramref name="max"/>.
-    /// Case, accents and spaces are ignored, because OCR may read "ă" as "ä" or split a word.
+    /// The read lines that might be the described element, at most <paramref name="max"/>: lines that are just the name first, then lines with the name as a whole word,
+    /// then lines that only contain it; top-left first in each group. Case and accents are ignored, because OCR may read "ă" as "ä".
+    /// A name of 4 or more letters also matches a word OCR split in two. When nothing was read as text (the model listed the elements), the detected elements' names are matched instead.
     /// </summary>
     public static IReadOnlyList<UiElement> Match(IReadOnlyList<UiElement> elements, string description, int max = 8)
     {
@@ -21,19 +22,49 @@ public static partial class LocateCandidates
             return [];
         }
 
+        var pool = elements.Any(e => e.Id >= 1 && e.Role == VisionRoles.ReadText)
+            ? elements.Where(e => e.Id >= 1 && e.Role == VisionRoles.ReadText)
+            : elements.Where(e => e.Id >= 1 && e.Source == ElementSource.Vision);
         var packed = Squash(name);
-        return [.. elements
-            .Where(e => e.Id >= 1 && e.Role == VisionRoles.ReadText)
-            .Where(e => Fold(e.Name).Contains(name, StringComparison.Ordinal) || Squash(Fold(e.Name)).Contains(packed, StringComparison.Ordinal))
-            .OrderBy(e => e.Bounds.Y)
-            .ThenBy(e => e.Bounds.X)
+        var word = new Regex($@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.CultureInvariant);
+        return [.. pool
+            .Select(e => (Element: e, Rank: Rank(Fold(e.Name), name, packed, word)))
+            .Where(x => x.Rank >= 0)
+            .OrderBy(x => x.Rank)
+            .ThenBy(x => x.Element.Bounds.Y)
+            .ThenBy(x => x.Element.Bounds.X)
+            .Select(x => x.Element)
             .Take(max)];
+    }
+
+    // 0: the whole line, 1: a whole word of it, 2: only a part; -1: no match.
+    private static int Rank(string line, string name, string packed, Regex word)
+    {
+        if (line == name)
+        {
+            return 0;
+        }
+
+        if (word.IsMatch(line))
+        {
+            return 1;
+        }
+
+        if (line.Contains(name, StringComparison.Ordinal) || (packed.Length >= 4 && Squash(line).Contains(packed, StringComparison.Ordinal)))
+        {
+            return 2;
+        }
+
+        return -1;
     }
 
     private static string Clean(string description)
     {
         var text = Article().Replace(description.Trim(), "");
+        text = text.Trim('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019', ' ');
+        text = LeadingRoleWord().Replace(text, "");
         text = RoleWord().Replace(text, "");
+        text = text.Trim('"', '\'', '\u201C', '\u201D', '\u2018', '\u2019', ' ');
         return Fold(text);
     }
 
@@ -57,8 +88,11 @@ public static partial class LocateCandidates
     [GeneratedRegex(@"^(?:the|an?)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Article();
 
-    [GeneratedRegex(@"\s+(?:button|field|link|tab|menu|icon|checkbox)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\s+(?:button|field|link|tab|menu|icon|checkbox|text|item|combo|radio|text\s+area)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RoleWord();
+
+    [GeneratedRegex(@"^(?:button|field|link|tab|menu|icon|checkbox|text\s+area|text|item|combo|radio)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LeadingRoleWord();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex Whitespace();

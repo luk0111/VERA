@@ -51,9 +51,59 @@ public sealed class LocateCandidatesTests
     }
 
     [Fact]
-    public void Other_roles_are_not_candidates()
+    public void Other_roles_are_not_candidates_while_there_are_read_lines()
     {
-        LocateCandidates.Match([Line(1, "Save", role: "Button")], "Save").ShouldBeEmpty();
+        LocateCandidates.Match([Line(1, "Save", role: "Button"), Line(2, "Saved", 10, 50)], "Save").Select(e => e.Id).ShouldBe([2]);
+    }
+
+    [Theory]
+    [InlineData("text \"Save\"")]
+    [InlineData("button \"Save\"")]
+    [InlineData("the \"Save\" button")]
+    [InlineData("\"Save\"")]
+    public void The_forms_Describe_and_testers_write_find_the_line(string description)
+    {
+        LocateCandidates.Match([Line(1, "Save"), Line(2, "Cancel")], description).Select(e => e.Id).ShouldBe([1]);
+    }
+
+    [Fact]
+    public void An_exact_line_comes_before_a_line_that_only_contains_the_name()
+    {
+        var lines = Enumerable.Range(1, 10).Select(i => Line(i, "Look and book", 10, i * 20)).ToList();
+        lines.Add(Line(11, "OK", 500, 900));
+
+        var found = LocateCandidates.Match(lines, "OK button");
+
+        found.Count.ShouldBe(8);
+        found[0].Id.ShouldBe(11);
+    }
+
+    [Fact]
+    public void A_whole_word_comes_before_a_part_of_a_word()
+    {
+        var found = LocateCandidates.Match([Line(1, "Token", 10, 10), Line(2, "Press OK now", 10, 200)], "OK");
+
+        found.Select(e => e.Id).ShouldBe([2, 1]);
+    }
+
+    [Fact]
+    public void A_short_name_doesnt_match_across_words()
+    {
+        LocateCandidates.Match([Line(1, "Go Kart")], "OK").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Without_read_lines_the_detected_elements_whose_name_matches_are_candidates()
+    {
+        UiElement[] elements =
+        [
+            new(0, "Window", "App", new ScreenRect(0, 0, 500, 500), true, "window"),
+            new(1, "Button", "Save", new ScreenRect(10, 10, 50, 20), true, "vision:1", Source: ElementSource.Vision),
+            new(2, "Button", "Cancel", new ScreenRect(80, 10, 50, 20), true, "vision:2", Source: ElementSource.Vision),
+            new(3, "Button", "Save", new ScreenRect(10, 60, 50, 20), true, "Button:Save"),
+        ];
+
+        LocateCandidates.Match(elements, "the Save button").Select(e => e.Id).ShouldBe([1]);
     }
 
     [Fact]

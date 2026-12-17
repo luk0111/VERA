@@ -92,6 +92,14 @@ public sealed class FindElementService(
         }
     }
 
+    // "email field", "search box": the tester means the thing to type into, not the label next to it.
+    private static bool WantsField(string what)
+    {
+        var text = what.Trim().TrimEnd('"', '\'', '.').ToLowerInvariant();
+        return text.EndsWith(" field", StringComparison.Ordinal) || text.EndsWith(" box", StringComparison.Ordinal) || text.EndsWith(" input", StringComparison.Ordinal)
+            || text.EndsWith(" textbox", StringComparison.Ordinal) || text.EndsWith(" text area", StringComparison.Ordinal);
+    }
+
     // Asks the model where the element is; a box it drew is in the adapter's latest reading, which gets the secrets hidden again and keeps the text read.
     private async Task<(ScreenState Screen, UiElement? Element, string Reason)> LocateAsync(ILocatingAdapter locating, int processId, ScreenState screen, string what, CancellationToken ct)
     {
@@ -99,7 +107,7 @@ public sealed class FindElementService(
         string reason;
         try
         {
-            (element, reason) = await ElementFinder.LocateAsync(locating, what, ElementFinder.Care.Act, wantsField: false, ct).ConfigureAwait(false);
+            (element, reason) = await ElementFinder.LocateAsync(locating, what, ElementFinder.Care.Act, WantsField(what), ct).ConfigureAwait(false);
         }
         catch (ModelGaveUpException e)
         {

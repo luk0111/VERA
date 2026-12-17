@@ -156,14 +156,14 @@ internal static partial class ElementFinder
         var exact = elements
             .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e) == Locators.WithoutCount(found))
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
-        if (exact is not null || found.Source != ElementSource.Vision || TextLines.Is(found))
+        if (exact is not null || found.Source != ElementSource.Vision || TextLines.Is(found) || found.Role == VisionRoles.ReadText)
         {
             return exact;
         }
 
         // The model names a detected box differently each time ("OK", "Ok button"), so the box is all that stays the same.
         return elements
-            .Where(e => e.Id >= 1 && e.Source == ElementSource.Vision && !TextLines.Is(e))
+            .Where(e => e.Id >= 1 && e.Source == ElementSource.Vision && !TextLines.Is(e) && e.Role != VisionRoles.ReadText)
             .Select(e => (Element: e, Iou: Overlap(e.Bounds, found.Bounds)))
             .Where(x => x.Iou >= 0.5)
             .OrderByDescending(x => x.Iou)
