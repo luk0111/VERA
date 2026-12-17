@@ -1,0 +1,53 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Vera.Desktop.ViewModels"
+        xmlns:views="using:Vera.Desktop.Views"
+        x:Class="Vera.Desktop.Views.FloatingWindow"
+        x:DataType="vm:AppViewModel"
+        Title="VERA" WindowDecorations="None" CanResize="False" Topmost="True" ShowInTaskbar="False" ShowActivated="False"
+        WindowStartupLocation="Manual"
+        TransparencyLevelHint="Transparent" Background="Transparent"
+        Foreground="{DynamicResource TextBrush}">
+  <Window.Resources>
+    <ResourceDictionary>
+      <!-- Grey text needs more contrast here: the app shows through behind it. -->
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="MutedBrush" Color="#E1E6EB" />
+          <SolidColorBrush x:Key="InputBrush" Color="#A00D1117" />
+          <Color x:Key="Halo">#000000</Color>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="MutedBrush" Color="#24292F" />
+          <SolidColorBrush x:Key="InputBrush" Color="#B0FFFFFF" />
+          <SolidColorBrush x:Key="CardBrush" Color="#80FFFFFF" />
+          <Color x:Key="Halo">#FFFFFF</Color>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Window.Resources>
+
+  <!-- The tester sees the app through it. The text itself stays solid, so it can be read over anything. -->
+  <Border Name="Everything" Background="{DynamicResource SeeThroughBrush}" BorderBrush="{StaticResource OrangeBrush}" BorderThickness="1" CornerRadius="12" ClipToBounds="True">
+    <Panel>
+      <DockPanel IsEnabled="{Binding !HasQuestion}">
+        <Border Name="Handle" DockPanel.Dock="Top" Background="Transparent" Padding="18,14,18,0" Cursor="SizeAll" ToolTip.Tip="Drag to move">
+          <Border Name="Label" Classes="label accent" Padding="7,3" HorizontalAlignment="Left">
+            <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+          </Border>
+        </Border>
+        <ContentControl Name="Doing">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:RunViewModel"><views:RunView /></DataTemplate>
+            <DataTemplate DataType="vm:WriteTestViewModel"><views:WritingView /></DataTemplate>
+          </ContentControl.DataTemplates>
+          <!-- A halo around the letters, so they can be read over any text of the app. -->
+          <ContentControl.Effect>
+            <DropShadowEffect BlurRadius="5" OffsetX="0" OffsetY="0" Opacity="1" Color="{DynamicResource Halo}" />
+          </ContentControl.Effect>
+        </ContentControl>
+      </DockPanel>
+      <views:QuestionView />
+    </Panel>
+  </Border>
+</Window>

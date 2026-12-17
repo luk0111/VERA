@@ -22,7 +22,9 @@ internal static partial class SettingsScreen
         Back,
     }
 
-    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, IApiKeyStore keys, Func<string, ChatSession> newChat)
+    private static string PasswordStore => OperatingSystem.IsMacOS() ? "your Mac's Keychain" : "Windows Credential Manager";
+
+    public static async Task ShowAsync(AppSettings settings, ISecretStore secrets, IApiKeyStore keys, Func<string, ChatSession> newChat, UserSettingsStore saved)
     {
         while (true)
         {
@@ -51,7 +53,7 @@ internal static partial class SettingsScreen
             switch (option)
             {
                 case Option.ChooseModel:
-                    await ChooseModelAsync(settings, keys, newChat);
+                    await ChooseModelAsync(settings, keys, newChat, saved);
                     break;
                 case Option.ConnectApi:
                     await ConnectApiAsync(settings, keys, newChat);
@@ -119,7 +121,7 @@ internal static partial class SettingsScreen
             // .AddRow("Save screenshots", YesNo(settings.SaveScreenshots));
     }
 
-    private static async Task ChooseModelAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat)
+    private static async Task ChooseModelAsync(AppSettings settings, IApiKeyStore keys, Func<string, ChatSession> newChat, UserSettingsStore saved)
     {
         var choices = settings.ConfiguredModels.Select(m => new ModelChoice(m, null))
             .Concat(AppSettings.UpcomingModels.Select(name => new ModelChoice(null, name)))
@@ -154,7 +156,7 @@ internal static partial class SettingsScreen
 
         settings.SelectedModel = chosen;
         await RefreshApiKeyStateAsync(settings, keys);
-        await UserSettingsStore.SaveSelectedProfileAsync(chosen.ProfileName, CancellationToken.None);
+        await saved.SaveAsync(await saved.LoadAsync(CancellationToken.None) with { SelectedProfile = chosen.ProfileName }, CancellationToken.None);
         await Ui.CheckModelAsync(settings, newChat(chosen.ProfileName));
     }
 
@@ -185,7 +187,7 @@ internal static partial class SettingsScreen
         {
             await keys.SetAsync(model.ApiKeyName, key.Trim(), CancellationToken.None);
         }
-        catch (NotSupportedException e)
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException)
         {
             AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(e.Message)}[/]");
             Ui.Pause();
@@ -193,7 +195,7 @@ internal static partial class SettingsScreen
         }
 
         settings.IsApiKeyConnected = true;
-        AnsiConsole.MarkupLine("[green]API key saved to Windows Credential Manager.[/] [grey]It stays there for the next runs.[/]");
+        AnsiConsole.MarkupLine($"[green]API key saved to {PasswordStore}.[/] [grey]It stays there for the next runs.[/]");
         await Ui.CheckModelAsync(settings, newChat(model.ProfileName));
         if (settings.ConnectionState != ConnectionState.Connected)
         {
@@ -242,14 +244,14 @@ internal static partial class SettingsScreen
         {
             await secrets.SetAsync(name, value, CancellationToken.None);
         }
-        catch (NotSupportedException e)
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException)
         {
             AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(e.Message)}[/]");
             Ui.Pause();
             return;
         }
 
-        AnsiConsole.MarkupLine($"[green]Saved {Markup.Escape(name)} to Windows Credential Manager.[/] " +
+        AnsiConsole.MarkupLine($"[green]Saved {Markup.Escape(name)} to {PasswordStore}.[/] " +
             Markup.Escape($"Use it in a step as \"{{{{secret:{name}}}}}\"."));
         Ui.Pause();
     }

@@ -187,6 +187,9 @@ DocProject/Help/html
 # Click-Once directory
 publish/
 
+# VERA as an app, made by tools/make-app.sh
+/dist/
+
 # Publish Web Output
 *.[Pp]ublish.xml
 *.azurePubxml

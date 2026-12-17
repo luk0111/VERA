@@ -104,6 +104,9 @@ internal static partial class ObjC
     public static partial void SendSetFlag(IntPtr receiver, IntPtr selector, byte value);
 
     [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
+    public static partial byte SendIsKind(IntPtr receiver, IntPtr selector, IntPtr type);
+
+    [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]
     public static partial byte SendPerform(IntPtr receiver, IntPtr selector, IntPtr requests, IntPtr error);
 
     [LibraryImport(ObjCLibrary, EntryPoint = "objc_msgSend")]

@@ -1,0 +1,137 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Vera.Application;
+
+/// <summary>One step of a past test.</summary>
+/// <param name="Text">The step as it is written, with <c>{{secret:name}}</c> and never the secret.</param>
+/// <param name="Outcome">A <see cref="StepOutcome"/>; null when the step wasn't reached.</param>
+/// <param name="Screenshot">The picture's path; null when there is none.</param>
+public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot);
+
+/// <summary>One thing that was said while a test was made and ran.</summary>
+/// <param name="ByVera">False for the tester.</param>
+public sealed record TalkLine(bool ByVera, string Text, DateTimeOffset When);
+
+/// <summary>A test that ran, so the tester can look at it and run it again.</summary>
+/// <param name="Name">What the tester asked VERA to check.</param>
+/// <param name="Verdict">A <see cref="Vera.Core.Verdict"/>.</param>
+/// <param name="Problem">Why it ended early, when no step says it.</param>
+/// <param name="Talk">What the tester and VERA said; null for a test from before this was kept.</param>
+public sealed record PastTest(
+    string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null,
+    IReadOnlyList<TalkLine>? Talk = null)
+{
+    /// <summary>Where it is saved; null when it isn't.</summary>
+    [JsonIgnore]
+    public string? File { get; init; }
+
+    /// <summary>The steps to run again; null when VERA doesn't know one of them.</summary>
+    public IReadOnlyList<StepCommand>? Commands()
+    {
+        try
+        {
+            var commands = Steps.Select(s => StepParser.Parse(s.Text)).OfType<StepCommand>().ToList();
+            return commands.Count > 0 && commands.Count == Steps.Count ? commands : null;
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>Keeps the window's tests as files in one folder, one per run.</summary>
+public sealed class PastTests(string folder)
+{
+    /// <summary>Beside the runs' own folders.</summary>
+    public const string DefaultFolder = "runs/tests";
+
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    /// <exception cref="IOException">The file couldn't be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The folder can't be written to.</exception>
+    public void Save(PastTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        Directory.CreateDirectory(folder);
+        var name = test.When.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var path = Path.Combine(folder, name + ".json");
+        for (var i = 2; File.Exists(path); i++)
+        {
+            path = Path.Combine(folder, $"{name}-{i}.json");
+        }
+
+        File.WriteAllText(path, JsonSerializer.Serialize(test, Options));
+    }
+
+    /// <summary>Deletes the test, and the pictures and the record of its run. It can't be undone.</summary>
+    /// <exception cref="IOException">A file couldn't be deleted. The test is then still listed, so it can be tried again.</exception>
+    /// <exception cref="UnauthorizedAccessException">A file can't be deleted by this user.</exception>
+    public void Delete(PastTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        foreach (var run in test.Steps.Select(s => RunFolder(s.Screenshot)).OfType<string>().Distinct().Where(Directory.Exists))
+        {
+            // Only what VERA writes there: anything else in the folder isn't VERA's to delete.
+            foreach (var file in Directory.EnumerateFiles(run).Where(f => IsPicture(Path.GetFileName(f)) || Path.GetFileName(f) == "run.json").ToList())
+            {
+                File.Delete(file);
+            }
+
+            if (!Directory.EnumerateFileSystemEntries(run).Any())
+            {
+                Directory.Delete(run);
+            }
+        }
+
+        if (test.File is { } saved)
+        {
+            File.Delete(saved);
+        }
+    }
+
+    // The path comes from a file, so only a folder directly in the runs' own folder counts.
+    private string? RunFolder(string? picture)
+    {
+        if (picture is null || Path.GetDirectoryName(Path.GetFullPath(picture)) is not { } run)
+        {
+            return null;
+        }
+
+        var steps = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(folder))!, "steps");
+        var name = Path.GetRelativePath(steps, run);
+        return name is not ("." or "..") && !Path.IsPathRooted(name) && Path.GetFileName(name) == name ? run : null;
+    }
+
+    // 01.png, 02.png and so on.
+    private static bool IsPicture(string name) =>
+        Path.GetExtension(name) == ".png" && Path.GetFileNameWithoutExtension(name) is { Length: > 0 } number && number.All(char.IsAsciiDigit);
+
+    /// <summary>Every run, newest first. Files that can't be read are skipped.</summary>
+    public IReadOnlyList<PastTest> List()
+    {
+        if (!Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        return [.. Directory.EnumerateFiles(folder, "*.json").Select(Read).OfType<PastTest>()
+            .OrderByDescending(t => t.When)];
+    }
+
+    private static PastTest? Read(string path)
+    {
+        try
+        {
+            // A file from something else can leave any of them out.
+            return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
+                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false ? test with { File = path } : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
+}

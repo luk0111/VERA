@@ -39,3 +39,9 @@ DwmGetWindowAttribute
 // The screen adapter: where the window is and whether it is minimized, without UI Automation
 GetWindowRect
 IsIconic
+
+// VERA's window over an app that fills the screen: not in pictures, and clicks go through it
+SetWindowDisplayAffinity
+GetWindowLong
+SetWindowLong
+WINDOW_EX_STYLE

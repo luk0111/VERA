@@ -14,8 +14,8 @@ namespace Vera.Adapters.Mac;
 internal sealed class MacWindowGeometry(MacPickedWindows? picked = null) : IWindowGeometry
 {
     internal const string WindowGone = "The app is closed or has no window open. Open one in the app, then try again.";
-    internal const string AccessibilityMissing =
-        "VERA can't find app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on the app you started VERA from (Terminal or Rider), then restart it.";
+    internal static readonly string AccessibilityMissing =
+        $"VERA can't find app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on {MacHost.ToTurnOn}, then restart it.";
 
     /// <summary>How long an unresponsive app can hold up one question.</summary>
     private const float AppTimeoutSeconds = 2;

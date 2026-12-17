@@ -51,9 +51,17 @@ public static class ApplicationServiceCollectionExtensions
 #if WINDOWS
         services.AddVeraSecrets();
 #else
-        services.AddSingleton<EnvironmentSecretStore>();
-        services.AddSingleton<ISecretStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
-        services.AddSingleton<IApiKeyStore>(sp => sp.GetRequiredService<EnvironmentSecretStore>());
+        // One store for both, as on Windows.
+        if (OperatingSystem.IsMacOS())
+        {
+            services.AddSingleton<ISecretStore>(new MacKeychainSecretStore());
+        }
+        else
+        {
+            services.AddSingleton<ISecretStore>(new EnvironmentSecretStore());
+        }
+
+        services.AddSingleton(sp => (IApiKeyStore)sp.GetRequiredService<ISecretStore>());
 #endif
 
         foreach (var profile in profiles)
@@ -138,6 +146,17 @@ public static class ApplicationServiceCollectionExtensions
             textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
             hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
             busy: sp.GetRequiredService<ModelBusy>()));
+
+        // Where the app's window is, so VERA's own window can stay beside it: in pixels on Windows, in points on a Mac.
+#if WINDOWS
+        services.AddSingleton<Func<RunningAppInfo, ScreenRect?>>(app => WindowsRunningApps.PlaceOf(app.Window));
+#else
+        services.AddSingleton<Func<RunningAppInfo, ScreenRect?>>(app => MacRunningApps.PlaceOf(app.ProcessId));
+#endif
+        services.AddSingleton<Func<ConfiguredModel, InteractionMode, RunningAppInfo, ITestSession>>(sp => (model, mode, app) => new TestSession(
+            sp.GetRequiredService<Func<string, ChatSession>>()(model.ProfileName),
+            sp.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(model.ProfileName, mode),
+            sp.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(model.ProfileName, mode), app, model, apiKeyNames, rules));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);

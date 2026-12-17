@@ -1,0 +1,20 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.QuestionView"
+             x:DataType="vm:AppViewModel"
+             IsVisible="{Binding HasQuestion}">
+  <Border Background="#99000000">
+    <Border Background="{DynamicResource DialogBrush}" BorderBrush="{StaticResource OrangeBrush}" BorderThickness="1" CornerRadius="10"
+            Padding="22" Margin="16" MaxWidth="440" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <StackPanel Spacing="18" DataContext="{Binding Question}" x:DataType="vm:QuestionViewModel">
+        <TextBlock Classes="body" FontSize="16" LineHeight="23" Text="{Binding Text}" />
+        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+          <!-- No is the safe answer, so Enter and Esc both mean it. -->
+          <Button Name="NoButton" Classes="plain" Content="{Binding No}" Command="{Binding NoCommand}" IsCancel="True" />
+          <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Border>
+</UserControl>
