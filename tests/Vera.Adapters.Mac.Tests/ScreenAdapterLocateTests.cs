@@ -58,6 +58,45 @@ public sealed class ScreenAdapterLocateTests
         _locator.Questions.ShouldHaveSingleItem().Shown.ShouldNotBeNull().ShouldContain(new LocateCandidate(cancel.Id, "Cancel", new ScreenRect(140, 20, 100, 40)));
     }
 
+    // OCR reads a menu bar as one line: "File" is clicked on its own word, not in the line's middle ("Selection").
+    [Fact]
+    public async Task The_word_a_description_names_is_clicked_not_the_middle_of_its_line()
+    {
+        var screen = new FakeScreen();
+        var cache = new VisionReadingCache();
+        IReadOnlyList<TextPiece> words =
+        [
+            new(0, 4, new ScreenRect(20, 20, 30, 16)), new(5, 4, new ScreenRect(60, 20, 30, 16)),
+            new(10, 9, new ScreenRect(100, 20, 70, 16)), new(20, 4, new ScreenRect(180, 20, 30, 16)),
+        ];
+        var menu = new FakeDetector(new DetectedElement(VisionRoles.ReadText, "File Edit Selection View", new ScreenRect(20, 20, 190, 16), words));
+        await using var adapter = await StartedAsync(screen, menu, cache);
+        var line = (await ReadAsync(adapter)).Elements.Single(e => e.Id == 1);
+
+        var file = adapter.Narrow(line, "File").ShouldNotBeNull();
+        await adapter.ClickAsync(ActionTarget.Element(file.Id), ClickKind.Left, Ct);
+
+        file.Bounds.ShouldBe(new ScreenRect(120, 220, 30, 16));
+        file.Name.ShouldBe("File");
+        file.Role.ShouldBe(VisionRoles.ReadText);
+        screen.Clicks.ShouldBe([(35, 28)]);
+        adapter.Narrow(line, "File Edit Selection View").ShouldBeNull();
+
+        // Another adapter reusing the reading of the same picture knows the words too.
+        await using var second = await StartedAsync(screen, menu, cache);
+        var again = (await ReadAsync(second)).Elements.Single(e => e.Id == 1);
+        second.Narrow(again, "View").ShouldNotBeNull().Bounds.ShouldBe(new ScreenRect(280, 220, 30, 16));
+    }
+
+    [Fact]
+    public async Task A_line_without_word_places_is_not_narrowed()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        var save = (await ReadAsync(adapter)).Elements.Single(e => e.Name == "Save");
+
+        adapter.Narrow(save, "Save").ShouldBeNull();
+    }
+
     [Fact]
     public async Task A_box_becomes_a_new_numbered_element_that_can_be_clicked()
     {

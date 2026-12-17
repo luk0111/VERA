@@ -501,6 +501,21 @@ public sealed class FindElementServiceTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // The tester chose to click what Find showed: something else the model points at on the changed picture is not clicked.
+    [Fact]
+    public async Task Find_then_click_does_nothing_when_the_model_finds_something_else()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5, Name = "Delete" }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct));
+
+        e.Message.ShouldBe("What VERA found changed since (now button \"Delete\"), so it did nothing. Find it again.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
     [Fact]
     public async Task Find_then_click_on_a_drawn_box_asks_again_with_what_the_tester_typed()
     {
@@ -546,6 +561,27 @@ public sealed class FindElementServiceTests : IDisposable
 
         await locating.DidNotReceive().LocateAsync("", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // OCR read the menu bar as one line: Click acts on the word the tester typed, not on the line's middle.
+    [Fact]
+    public async Task Find_then_click_on_a_word_of_a_line_clicks_that_word()
+    {
+        var bar = new UiElement(1, VisionRoles.ReadText, "File Edit Selection View", new ScreenRect(110, 110, 160, 14), true, "vision:ReadText:File Edit Selection View", "File Edit Selection View", ElementSource.Vision);
+        var file = bar with { Id = 2, Name = "File", Value = "File", Bounds = new ScreenRect(110, 110, 30, 14), Locator = "vision:ReadText:File" };
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, bar));
+        locating.Latest.Returns(Screen(Window, bar));
+        locating.LocateAsync("File", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(new LocateResult(bar, "The menu bar", false));
+        locating.Narrow(bar, "File").Returns(file);
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "File", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct, what: "File");
+
+        clicked.ShouldBe(file);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     // Find in Pure Computer Vision draws a box for the gear; every new reading is of a changed picture, without the box.

@@ -351,6 +351,7 @@ public sealed class StepRunner(
                         button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
+                    button = Narrowed(button, click.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -438,6 +439,7 @@ public sealed class StepRunner(
                         drop = await StillThereAsync(drop, drag.Destination, mustBeEnabled: false).ConfigureAwait(false);
                     }
 
+                    (dragged, drop) = (Narrowed(dragged, drag.Source), Narrowed(drop, drag.Destination));
                     Tell(StepPhase.Acting);
                     await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -446,7 +448,7 @@ public sealed class StepRunner(
 
                 // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
                 case RightClickStep rightClick:
-                    var clicked = await FoundAsync(rightClick.Target).ConfigureAwait(false);
+                    var clicked = Narrowed(await FoundAsync(rightClick.Target).ConfigureAwait(false), rightClick.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -462,13 +464,14 @@ public sealed class StepRunner(
                         target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
+                    target = Narrowed(target, twice.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
 
                 case HoverStep hover:
-                    var hovered = await FoundAsync(hover.Target).ConfigureAwait(false);
+                    var hovered = Narrowed(await FoundAsync(hover.Target).ConfigureAwait(false), hover.Target);
                     Tell(StepPhase.Acting);
                     await adapter.HoverAsync(ActionTarget.Element(hovered.Id), ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"hovered over {ElementFinder.Describe(hovered)} (element {hovered.Id})");
@@ -532,6 +535,9 @@ public sealed class StepRunner(
             }
         }
 
+        // OCR reads a menu bar as one line: the words the step names are acted on, not the line's middle. Done just before acting, on the latest reading.
+        private UiElement Narrowed(UiElement element, string description) => Locating?.Narrow(element, description) ?? element;
+
         // A field found by the text in it (its placeholder) has only that text's box, and a longer secret typed there shows past it:
         // the row is covered from the text's left to near the window's right edge, half a line higher, so a later picture doesn't show the secret.
         private ScreenRect? RowOfPlaceholder(UiElement field, ScreenRect? window)
@@ -580,12 +586,15 @@ public sealed class StepRunner(
 
         // A menu closes when its app is no longer in front. Then what opened it is done once more, but only for a menu:
         // doing a step twice could otherwise do something twice, e.g. put two of a thing in a cart.
+        // Read as a picture, a menu's item is a line of text or a box the model drew, not a MenuItem: gone after the question, it was in a menu too.
         private async Task<UiElement> AfterAskingAsync(UiElement element, string description)
         {
-            if (element.Role == "MenuItem" && await FollowAsync(element, description).ConfigureAwait(false) is null
+            if ((element.Role == "MenuItem" || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element))))
+                && await FollowAsync(element, description).ConfigureAwait(false) is null
                 && opener is { _element: { } opened, _lookedFor: { } openedAs }
                 && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
             {
+                NeverDo(again);
                 if (opener.Step is HoverStep)
                 {
                     await adapter.HoverAsync(ActionTarget.Element(again.Id), ct).ConfigureAwait(false);
@@ -612,12 +621,19 @@ public sealed class StepRunner(
         }
 
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
+        // Asked again on a changed picture, the model may point at something else: only what the tester approved is acted on.
         private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true)
         {
             _element = await FollowAsync(element, description).ConfigureAwait(false);
-            return _element is not null && (_element.IsEnabled || !mustBeEnabled)
+            if (_element is null || !(_element.IsEnabled || !mustBeEnabled))
+            {
+                throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
+            }
+
+            NeverDo(_element);
+            return _element.Role == element.Role && _element.Name == element.Name
                 ? _element
-                : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
+                : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
         }
 
         // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed;
@@ -879,9 +895,10 @@ public sealed class StepRunner(
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
             else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
-                && (ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) ?? (IsCheck ? null : PutBack(screen, remembered).Element)) is { } again)
+                && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
             {
-                // Remembered from a run that passed (#37). Gone from this screen, a drawn box in a window of another size, or a drawn box for a check: the AI is asked, as without memory.
+                // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
+                // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
             else if (Locating is { } locating)

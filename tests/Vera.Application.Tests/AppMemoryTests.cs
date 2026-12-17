@@ -157,20 +157,37 @@ public sealed class AppMemoryTests : IDisposable
         Directory.Exists(Memory).ShouldBeFalse();
     }
 
+    // A remembered box is only a place: put back without looking, a click could land on whatever is there now. The model is asked, as without memory.
     [Fact]
-    public async Task Memory_finds_a_located_box_again_without_the_model()
+    public async Task A_remembered_box_is_not_clicked_without_looking()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var gone = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+
+        var again = await LocatingRunAsync(gone.Adapter);
+
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        gone.Remembered.ShouldBeEmpty();
+        await gone.Adapter.Received().LocateAsync("the delete icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await gone.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_remembered_box_is_found_again_by_the_model()
     {
         var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
         first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
         (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
         var moved = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+        moved.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(350, 140, 20, 20)));
 
         var again = await LocatingRunAsync(moved.Adapter);
 
         again.Verdict.ShouldBe(Verdict.Passed);
-        again.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeTrue();
-        moved.Remembered.ShouldHaveSingleItem().Bounds.ShouldBe(new ScreenRect(350, 140, 20, 20));
-        await moved.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+        again.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeFalse();
+        moved.Remembered.ShouldBeEmpty();
         await moved.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 

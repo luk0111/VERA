@@ -189,6 +189,25 @@ public sealed class ModelElementLocatorTests
         boxed.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(100, 80, 300, 80));
     }
 
+    // After the reminder, only the same line counts as inside the field: another number is some other text, never the field.
+    [Fact]
+    public async Task Another_line_picked_after_the_field_reminder_is_asked_once_more()
+    {
+        var label = new LocateCandidate(1, "Email", new ScreenRect(100, 100, 100, 50));
+        var other = new LocateCandidate(2, "Sign in", new ScreenRect(100, 300, 100, 50));
+
+        var stubborn = new RecordingChatClient("""{"pick": 1}""", """{"pick": 2}""", """{"pick": 2}""");
+        var answer = await Locator(stubborn).LocateAsync(Question("the email field", candidates: [label, other], wantsField: true), Ct);
+
+        stubborn.Calls.Count.ShouldBe(3);
+        answer.ShouldBeOfType<GaveUp>();
+
+        var corrected = new RecordingChatClient("""{"pick": 1}""", """{"pick": 2}""", """{"pick": 1}""");
+        var field = await Locator(corrected).LocateAsync(Question("the email field", candidates: [label, other], wantsField: true), Ct);
+
+        field.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(label.Bounds);
+    }
+
     [Fact]
     public async Task A_field_box_without_a_role_is_a_field()
     {

@@ -126,15 +126,16 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             throw new UnreadableAnswerException("The model's answer to where the element is could not be read. Try again.");
         }
 
-        if (question.WantsField && answer is Picked)
+        if (question.WantsField && answer is Picked first)
         {
             // A label's text is what the reader saw, but typing goes into the field next to it: ask once more for the field.
+            // Only the same number means "the text is inside the field"; another number is other text, never the field, so it is asked once more.
             messages.Add(new ChatMessage(ChatRole.Assistant, text));
             messages.Add(new ChatMessage(ChatRole.User, FieldReminder));
-            (answer, _) = await AskAsync(messages, width, height, numbers, ct, role).ConfigureAwait(false);
+            (answer, _) = await AskAsync(messages, width, height, [first.Number], ct, role).ConfigureAwait(false);
             if (answer is null)
             {
-                throw new UnreadableAnswerException("The model's answer to where the field is could not be read. Try again.");
+                return new GaveUp("The model pointed at text, but couldn't say where the field to type into is.");
             }
 
             if (answer is Picked again)

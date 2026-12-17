@@ -19,8 +19,9 @@ internal sealed class OcrElementDetector(ITextReader reader, IFrameSink frames) 
     {
         var read = await reader.ReadAsync(screenshotPng, ct).ConfigureAwait(false);
         var lines = read.Where(t => !string.IsNullOrWhiteSpace(t.Text)).Select(t => t.Trimmed()).ToList();
+        // The words' places go with a line only while it says what was read: a value hidden next to a login label has other text.
         var found = ScreenTextReading.Listable(windowTitle, lines)
-            .Select(t => new DetectedElement(VisionRoles.ReadText, t.Text, t.Bounds))
+            .Select(t => new DetectedElement(VisionRoles.ReadText, t.Text, t.Bounds, lines.Any(l => l.Bounds == t.Bounds && l.Text == t.Text) ? t.Words : null))
             .ToList();
 
         Save(screenshotPng, windowTitle, found);

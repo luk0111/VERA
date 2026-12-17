@@ -127,4 +127,47 @@ public sealed class LocateCandidatesTests
     {
         LocateCandidates.Match([Line(0, "Save")], "Save").ShouldBeEmpty();
     }
+
+    // "File Edit Selection View" is one line to OCR: clicking its middle would click "Selection".
+    private static readonly IReadOnlyList<TextPiece> MenuWords =
+    [
+        new(0, 4, new ScreenRect(10, 10, 30, 16)), new(5, 4, new ScreenRect(50, 10, 30, 16)),
+        new(10, 9, new ScreenRect(90, 10, 70, 16)), new(20, 4, new ScreenRect(170, 10, 30, 16)),
+    ];
+
+    [Theory]
+    [InlineData("File", 0, 0)]
+    [InlineData("the File menu", 0, 0)]
+    [InlineData("edit selection", 1, 2)]
+    [InlineData("\"View\"", 3, 3)]
+    public void The_words_a_description_names_are_found_in_a_line(string description, int first, int last)
+    {
+        LocateCandidates.NamedWords("File Edit Selection View", MenuWords, description).ShouldBe((first, last));
+    }
+
+    [Theory]
+    [InlineData("File Edit Selection View")]
+    [InlineData("Fil")]
+    [InlineData("Help")]
+    [InlineData("")]
+    public void A_description_of_the_whole_line_or_of_no_words_names_no_part(string description)
+    {
+        LocateCandidates.NamedWords("File Edit Selection View", MenuWords, description).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_word_shown_twice_names_no_part()
+    {
+        IReadOnlyList<TextPiece> words = [new(0, 4, new ScreenRect(10, 10, 30, 16)), new(5, 4, new ScreenRect(50, 10, 30, 16)), new(10, 4, new ScreenRect(90, 10, 30, 16))];
+
+        LocateCandidates.NamedWords("Save Open Save", words, "Save").ShouldBeNull();
+    }
+
+    [Fact]
+    public void Punctuation_next_to_a_word_doesnt_matter()
+    {
+        IReadOnlyList<TextPiece> words = [new(0, 6, new ScreenRect(10, 10, 40, 16)), new(7, 2, new ScreenRect(60, 10, 20, 16))];
+
+        LocateCandidates.NamedWords("Total: 42", words, "total").ShouldBe((0, 0));
+    }
 }

@@ -221,6 +221,19 @@ public sealed class FindElementService(
                 throw new InvalidOperationException(description.Length > 0 ? $"\"{description}\" is no longer on the screen." : "The element is no longer on the screen.");
             }
 
+            // Asked again on a changed picture, the model may point at something else: only what the tester chose to act on is.
+            // Asked for a field to type into, the same thing may come back as a field.
+            if (same.Name != found.Name || (same.Role != found.Role && !(wantsField && AcceptsText(same))))
+            {
+                throw new InvalidOperationException($"What VERA found changed since (now {ElementFinder.Describe(same)}), so it did nothing. Find it again.");
+            }
+
+            // OCR reads a menu bar as one line: the words the tester typed are acted on, not the line's middle.
+            if (adapter is ILocatingAdapter { CanLocate: true } locating && locating.Narrow(same, description) is { } part)
+            {
+                same = part;
+            }
+
             await act(adapter, same.Id).ConfigureAwait(false);
             return same;
         }

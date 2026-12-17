@@ -1671,6 +1671,23 @@ public sealed class StepRunnerTests : IDisposable
         locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
     }
 
+    // Asked again after the approval, the model may point at something else: VERA does only what was approved.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_the_model_finds_something_else_after_approval()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 20, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var other = new UiElement(1, "Button", "Delete account", new ScreenRect(300, 200, 80, 20), true, "Button:Delete account", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, other);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("What VERA found changed after the question (now button \"Delete account\"), so it did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
     [Fact]
     public async Task A_drag_to_a_drawn_box_works()
     {
@@ -1798,6 +1815,46 @@ public sealed class StepRunnerTests : IDisposable
             .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
 
         trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(10, 100, 200, 24)]);
+    }
+
+    // OCR read the menu bar as one line: the step clicks the word it names, not the line's middle ("Selection").
+    [Fact]
+    public async Task A_click_on_a_word_of_a_line_read_with_ocr_clicks_that_word()
+    {
+        var bar = ReadLine(1, "File Edit Selection View");
+        var file = bar with { Id = 9, Name = "File", Bounds = bar.Bounds with { Width = 12 } };
+        var locating = Locating(bar);
+        LocatorFinds(locating, "File", bar);
+        locating.Narrow(bar, "File").Returns(file);
+
+        var result = await RunLocatingAsync(locating, "click File");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked text \"File\" (element 9)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(9), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // Read with OCR, a menu's items are lines of text, not MenuItems: the question closes the menu, so what opened it is done once more.
+    [Fact]
+    public async Task A_risky_menu_line_read_with_ocr_is_clicked_after_its_menu_is_opened_again()
+    {
+        var file = ReadLine(1, "report.txt");
+        var delete = ReadLine(2, "Delete");
+        var open = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Files", open ? [Window, file, delete] : [Window, file]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("the file", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(file, "The file", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => open ? new LocateResult(delete, "In the menu", false) : new LocateResult(null, "No menu", false));
+        locating.ClickAsync(ActionTarget.Element(1), ClickKind.Right, Arg.Any<CancellationToken>()).Returns(_ => { open = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { open = false; return Task.FromResult(true); }, "right click the file", "click Delete");
+
+        result.Steps[1].Message.ShouldBe("clicked text \"Delete\" (element 2)");
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Right, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.

@@ -26,6 +26,13 @@ public interface ILocatingAdapter : IAppAdapter
     /// </summary>
     bool Remember(UiElement element, int windowWidth, int windowHeight);
 
+    /// <summary>
+    /// The words of a line of text read with OCR that <paramref name="what"/> names, e.g. "File" in the menu bar "File Edit Selection View", added to the latest
+    /// reading so they can be acted on instead of the line's middle. Null when the element isn't such a line of the latest reading, its words' places aren't known,
+    /// or the description names the whole line.
+    /// </summary>
+    UiElement? Narrow(UiElement element, string what);
+
     /// <summary>The latest reading, including the elements found by <see cref="LocateAsync"/>. Null before the first reading.</summary>
     ScreenState? Latest { get; }
 }

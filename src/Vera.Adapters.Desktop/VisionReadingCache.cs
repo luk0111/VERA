@@ -16,6 +16,9 @@ public sealed class VisionReadingCache
     private readonly Lock _lock = new();
     private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading)> _readings = [];
 
+    // Where the words of each line read with OCR are, by the line's number, for each window's current reading. Replaced or forgotten with the reading.
+    private readonly Dictionary<nint, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>>> _words = [];
+
     // The model's answers on each window's current reading, by question: the element, or null with why it isn't there and a hash of the picture it was asked on.
     // Replaced or forgotten with the reading.
     private readonly Dictionary<nint, Dictionary<string, (UiElement? Element, string Reason, string? Picture)>> _located = [];
@@ -49,19 +52,33 @@ public sealed class VisionReadingCache
         {
             _readings.Clear();
             _located.Clear();
+            _words.Clear();
         }
     }
 
     /// <summary>Keeps the elements read for the window, in place of its earlier reading.</summary>
+    /// <param name="words">Where the words of its lines of text are, by the line's number; none when null.</param>
     /// <returns>Which reading it is, as <see cref="TryGet"/> gives it.</returns>
-    public long Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements)
+    public long Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>>? words = null)
     {
         lock (_lock)
         {
             var reading = ++_lastReading;
             _readings[window] = (bounds, png, elements, reading);
             _located.Remove(window);
+            _words[window] = words ?? new Dictionary<int, IReadOnlyList<TextPiece>>();
             return reading;
+        }
+    }
+
+    /// <summary>Where the words of the lines of the window's reading <paramref name="reading"/> are, as given to <see cref="Put"/>; empty for another reading.</summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> WordsOf(nint window, long reading)
+    {
+        lock (_lock)
+        {
+            return _readings.TryGetValue(window, out var kept) && kept.Reading == reading && _words.TryGetValue(window, out var words)
+                ? words
+                : new Dictionary<int, IReadOnlyList<TextPiece>>();
         }
     }
 

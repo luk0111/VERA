@@ -37,6 +37,33 @@ public static partial class LocateCandidates
             .Take(max)];
     }
 
+    /// <summary>
+    /// The words of a read line that the description names, e.g. "File" in "File Edit Selection View", as the first and last word's index in <paramref name="words"/>.
+    /// Case, accents and punctuation at a word's ends are ignored. Null when the description names the whole line, no run of its words, or a run shown twice:
+    /// then the line is acted on as a whole.
+    /// </summary>
+    /// <param name="line">The line's text, which the words point into.</param>
+    /// <param name="words">Where each word of the line is.</param>
+    public static (int First, int Last)? NamedWords(string line, IReadOnlyList<TextPiece> words, string description)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        ArgumentNullException.ThrowIfNull(words);
+        ArgumentNullException.ThrowIfNull(description);
+        var wanted = Whitespace().Split(Clean(description)).Select(Bare).Where(w => w.Length > 0).ToList();
+        if (wanted.Count == 0 || wanted.Count >= words.Count)
+        {
+            return null;
+        }
+
+        var shown = words.Select(w => w.Start >= 0 && w.Length > 0 && w.Start + w.Length <= line.Length ? Bare(Fold(line.Substring(w.Start, w.Length))) : null).ToList();
+        var found = Enumerable.Range(0, words.Count - wanted.Count + 1)
+            .Where(i => wanted.Select((w, k) => shown[i + k] == w).All(same => same))
+            .ToList();
+        return found.Count == 1 ? (found[0], found[0] + wanted.Count - 1) : null;
+
+        static string Bare(string word) => word.Trim().Trim([.. word.Where(c => !char.IsLetterOrDigit(c))]);
+    }
+
     // 0: the whole line, 1: a whole word of it, 2: only a part; -1: no match.
     private static int Rank(string line, string name, string packed, Regex word)
     {
