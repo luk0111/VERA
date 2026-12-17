@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -261,6 +262,79 @@ public sealed class ChatAppContextReaderTests
         app.Elements.ShouldBe([Window, Save]);
     }
 
+    // Read with OCR, the window's elements are its lines already: the same lines must not be listed again as text.
+    [Fact]
+    public async Task Reading_with_ocr_doesnt_list_the_lines_twice()
+    {
+        var locating = OcrReading(Png(200, 100), Window, Total);
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(
+            [new ScreenText("Total: 42 lei", new ScreenRect(10, 60, 90, 14), 0.9), new ScreenText("Pay now", new ScreenRect(10, 80, 60, 14), 0.9)]);
+
+        var app = await new ChatAppContextReader(_ => locating, _runningApps, textReader: reader, mode: InteractionMode.Vision).ReadAsync(1234, "Shop", "Picker title", Ct);
+
+        app.Elements.ShouldBe([Window, Total]);
+        app.Elements.Where(TextLines.Is).ShouldBeEmpty();
+        app.Texts.Select(t => t.Text).ShouldBe(["Total: 42 lei", "Pay now"]);
+    }
+
+    // Read with OCR, the model never lists the window; asking for everything on it lists it with the model, once, for that request.
+    [Fact]
+    public async Task Asking_the_chat_for_everything_on_the_screen_lists_it_with_the_model()
+    {
+        var picture = Png(200, 100);
+        var window = Window with { Bounds = new ScreenRect(300, 200, 200, 100) };
+        var locating = OcrReading(picture, window, Total);
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(
+        [
+            new DetectedElement("Button", "Pay", new ScreenRect(120, 70, 50, 20)),
+            new DetectedElement("Button", "Settings", new ScreenRect(170, 5, 20, 20)),
+            new DetectedElement("Button", "Pay", new ScreenRect(10, 70, 50, 20)),
+        ]);
+        var listedFor = new List<int>();
+        var reader = new ChatAppContextReader(_ => locating, _runningApps, mode: InteractionMode.Vision, listAll: id => { listedFor.Add(id); return model; });
+
+        var app = await reader.ReadAllAsync(1234, "Shop", "Picker title", Ct);
+
+        listedFor.ShouldBe([1234]);
+        await model.Received(1).DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), "Fresh title", Arg.Any<CancellationToken>());
+        app.Elements[0].ShouldBe(window);
+        app.Elements.Skip(1).Select(e => (e.Id, e.Role, e.Name, e.Bounds, e.Locator, e.Source)).ShouldBe(
+        [
+            (1, "Button", "Settings", new ScreenRect(470, 205, 20, 20), "vision:Button:Settings", ElementSource.Vision),
+            (2, "Button", "Pay", new ScreenRect(310, 270, 50, 20), "vision:Button:Pay", ElementSource.Vision),
+            (3, "Button", "Pay", new ScreenRect(420, 270, 50, 20), "vision:Button:Pay#2", ElementSource.Vision),
+        ]);
+        app.ElementCount.ShouldBe(3);
+
+        // An ordinary read afterwards doesn't ask the model to list the window again.
+        await reader.ReadAsync(1234, "Shop", "Picker title", Ct);
+        await model.Received(1).DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    // When the model lists the elements anyway (the UI tree, or Vision:Reading ModelList), everything is already there.
+    [Fact]
+    public async Task Asking_for_everything_without_ocr_reading_reads_as_always()
+    {
+        ScreenShows("Fresh title", Window, Save);
+        var model = Substitute.For<IElementDetector>();
+
+        var app = await new ChatAppContextReader(_ => _adapter, _runningApps, listAll: _ => model).ReadAllAsync(1234, "Notepad", "Picker title", Ct);
+
+        app.Elements.ShouldBe([Window, Save]);
+        await model.DidNotReceive().DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    private static readonly UiElement Total = new(1, VisionRoles.ReadText, "Total: 42 lei", new ScreenRect(10, 60, 90, 14), true, "vision:ReadText:Total: 42 lei", Source: ElementSource.Vision);
+
+    private static ILocatingAdapter OcrReading(byte[] picture, params UiElement[] elements)
+    {
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Fresh title", elements, picture, []));
+        return locating;
+    }
 
     private ChatAppContextReader NewReader(ITextReader? reader = null) => new(_ => _adapter, _runningApps, textReader: reader);
 }

@@ -1,5 +1,6 @@
 using Vera.Core;
 using Vera.Llm;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -13,9 +14,11 @@ namespace Vera.Application;
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="pictures">Finds ID cards in the window, on this computer, so their details can be kept from a model elsewhere (#31).</param>
 /// <param name="forgetReadings">Drops the readings Pure Computer Vision keeps for unchanged windows; null when nothing is kept.</param>
+/// <param name="listAll">For a process id, the model that lists every element on the window's picture, with typed secrets and private data covered,
+/// for <see cref="ReadAllAsync"/> when the window is read with OCR; null lists nothing more.</param>
 public sealed class ChatAppContextReader(
     Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
-    InteractionMode mode = InteractionMode.UiTree, Action? forgetReadings = null, IPictureFinder? pictures = null)
+    InteractionMode mode = InteractionMode.UiTree, Action? forgetReadings = null, IPictureFinder? pictures = null, Func<int, IElementDetector>? listAll = null)
 {
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
@@ -25,7 +28,14 @@ public sealed class ChatAppContextReader(
     /// </summary>
     /// <param name="window">The picked window (<see cref="RunningAppInfo.Window"/>); 0 finds it by <paramref name="windowTitle"/>.</param>
     public Task<ChatAppContext> ReadAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0) =>
-        FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, ct));
+        FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, all: false, ct));
+
+    /// <summary>
+    /// Like <see cref="ReadAsync"/>, for when the tester asks for everything on the screen. Read with OCR (Pure Computer Vision), the window's elements are only its
+    /// lines of text, so the model lists every element on the picture, once, for this request. Otherwise the elements are all there already and the window is read as always.
+    /// </summary>
+    public Task<ChatAppContext> ReadAllAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0) =>
+        FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, all: true, ct));
 
     /// <summary>Like <see cref="ReadAsync"/>, but never reuses an earlier reading: the tester asked to read the window again, e.g. after a poor detection.</summary>
     public Task<ChatAppContext> ReadAgainAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0)
@@ -34,7 +44,7 @@ public sealed class ChatAppContextReader(
         return ReadAsync(processId, name, windowTitle, ct, window);
     }
 
-    private async Task<ChatAppContext> ReadWindowAsync(int processId, string name, string windowTitle, nint window, CancellationToken ct)
+    private async Task<ChatAppContext> ReadWindowAsync(int processId, string name, string windowTitle, nint window, bool all, CancellationToken ct)
     {
         // Taken before the read, so a change during the read is noticed on the next check.
         var listedTitle = ListedTitle(processId, window);
@@ -44,15 +54,23 @@ public sealed class ChatAppContextReader(
         try
         {
             ScreenState screen;
+            bool readWithOcr;
             var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);
                 screen = _trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+                readWithOcr = adapter is ILocatingAdapter { CanLocate: true };
             }
 
-            // Read after the secrets are painted over, so they can't be read back.
-            screen = await ScreenTextReading.AddAsync(textReader, screen, ct).ConfigureAwait(false);
+            if (all && readWithOcr && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty)
+            {
+                screen = await ListAllAsync(listAll(processId), screen, ct).ConfigureAwait(false);
+                readWithOcr = false;
+            }
+
+            // Read after the secrets are painted over, so they can't be read back. Read with OCR, the elements are the lines already: they aren't listed twice.
+            screen = await ScreenTextReading.AddAsync(textReader, screen, ct, listLines: !readWithOcr).ConfigureAwait(false);
 
             var found = screen.Texts.Count == 0 ? [] : await ScreenPrivacy.FindPicturesAsync(screen, CoverKinds.Documents, pictures, ct).ConfigureAwait(false);
 
@@ -65,6 +83,26 @@ public sealed class ChatAppContextReader(
         {
             return new ChatAppContext(processId, name, windowTitle, [], e.Message, listedTitle, window);
         }
+    }
+
+    // The model's elements in place of the OCR lines, numbered top to bottom like the screen adapter numbers them, and placed where the window is.
+    // Element 0 (the window) stays; its corner is where the picture's pixels start.
+    private static async Task<ScreenState> ListAllAsync(IElementDetector model, ScreenState screen, CancellationToken ct)
+    {
+        var detected = await model.DetectAsync(screen.ScreenshotPng, screen.WindowTitle, ct).ConfigureAwait(false);
+        var window = screen.Elements[0];
+        var elements = new List<UiElement> { window };
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var d in detected.Where(d => d.Bounds.Width > 0 && d.Bounds.Height > 0).OrderBy(d => d.Bounds.Y).ThenBy(d => d.Bounds.X))
+        {
+            var locator = $"{d.Role}:{d.Name}";
+            seen[locator] = seen.GetValueOrDefault(locator) + 1;
+            var bounds = d.Bounds with { X = d.Bounds.X + window.Bounds.X, Y = d.Bounds.Y + window.Bounds.Y };
+            elements.Add(new UiElement(
+                elements.Count, d.Role, d.Name, bounds, IsEnabled: true, "vision:" + Locators.Counted(locator, seen[locator]), Source: ElementSource.Vision, Occurrence: seen[locator]));
+        }
+
+        return screen with { Elements = elements };
     }
 
     /// <summary>

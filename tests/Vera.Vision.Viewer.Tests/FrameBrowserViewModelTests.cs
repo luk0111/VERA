@@ -138,6 +138,36 @@ public sealed class FrameBrowserViewModelTests : IDisposable
         new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull().IsModel.ShouldBeTrue();
     }
 
+    // A lookup's frame went to the model with the OCR lines as candidates; an OCR reading never left this computer.
+    [Fact]
+    public void Locate_and_ocr_frames_show_their_source()
+    {
+        Write("located", FrameSources.Locate, BoundaryOrigins.Ocr);
+        var located = new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull();
+
+        located.Source.ShouldBe("locate");
+        located.IsModel.ShouldBeTrue();
+        located.BoundariesText.ShouldBe("2 boundaries · read with OCR");
+
+        Write("read", FrameSources.Detection, BoundaryOrigins.Ocr);
+        var read = new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull();
+
+        read.IsModel.ShouldBeFalse();
+        read.BoundariesText.ShouldBe("2 boundaries · read with OCR");
+        read.NotSentText.ShouldBe("Read with OCR: not sent to the model");
+    }
+
+    [Fact]
+    public void A_preview_says_it_was_not_sent()
+    {
+        Write("first", FrameSources.Preview);
+
+        var shown = new FrameBrowserViewModel(_folder).Selected.ShouldNotBeNull();
+
+        shown.IsModel.ShouldBeFalse();
+        shown.NotSentText.ShouldBe("Preview: not sent to the model");
+    }
+
     [Fact]
     public void A_missing_folder_gives_no_frames_and_no_error()
     {
@@ -188,7 +218,7 @@ public sealed class FrameBrowserViewModelTests : IDisposable
         browser.IsStages.ShouldBeTrue();
     }
 
-    private string Write(string title, string source = FrameSources.Model)
+    private string Write(string title, string source = FrameSources.Model, string origin = BoundaryOrigins.UiTree)
     {
         _time.Advance(TimeSpan.FromSeconds(1));
         return _sink.Write(new FrameDraft(
@@ -200,7 +230,7 @@ public sealed class FrameBrowserViewModelTests : IDisposable
             ],
             Png(),
             PixelTransform.Identity,
-            BoundaryOrigins.UiTree,
+            origin,
             [
                 new FrameBoundary(3, "Button", "Save", new ScreenRect(10, 20, 80, 24)),
                 new FrameBoundary(4, "Button", "Cancel", new ScreenRect(100, 20, 80, 24)),

@@ -37,7 +37,8 @@ public static partial class ApplicationServiceCollectionExtensions
     /// <see cref="Func{T, TResult}"/> that creates one for any profile name), which saves its screenshots under <c>runs/find</c>,
     /// and <see cref="StepRunner"/> (the same way as Find: the model finds each element), which saves its screenshots under <c>runs/steps</c>.
     /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs use, also registered for the console app.
-    /// Pure Computer Vision reads a window as <c>Vision:Reading</c> says (OCR by default, or <c>ModelList</c>), and with OCR asks the model "where is X?", zooming on boxes under <c>Vision:Locate:ZoomBelow</c> pixels.
+    /// Pure Computer Vision reads a window as <c>Vision:Reading</c> says (OCR by default, or <c>ModelList</c>), and with OCR asks the model "where is X?", zooming on boxes under <c>Vision:Locate:ZoomBelow</c> pixels;
+    /// the chat's list of everything on the screen still comes from the model. When OCR can't run, the tester is told through <see cref="TesterNotices"/>.
     /// </summary>
     /// <exception cref="VeraConfigurationException">The <c>Llm</c> section or a profile is missing or invalid, or the <c>Files</c> or <c>Safety</c> section is invalid.</exception>
     public static IServiceCollection AddVeraApplication(this IServiceCollection services, IConfiguration config)
@@ -107,6 +108,7 @@ public static partial class ApplicationServiceCollectionExtensions
 #endif
         services.AddSingleton<SecretTrail>();
         services.AddSingleton(new ModelBusy(TimeProvider.System));
+        services.AddSingleton<TesterNotices>();
         services.AddSingleton<PrivacyChoice>();
         services.AddSingleton(hideWords);
         services.AddSingleton(new PrivacyChoices(
@@ -158,7 +160,8 @@ public static partial class ApplicationServiceCollectionExtensions
                 lastProfile = name;
                 return new ChatAppContextReader(
                     ChooserFor(sp, name, reuseThreshold, reading), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-                    sp.GetService<ITextReader>(), mode, forget, sp.GetService<IPictureFinder>());
+                    sp.GetService<ITextReader>(), mode, forget, sp.GetService<IPictureFinder>(),
+                    processId => new SecretCoveringDetector(DetectorFor(sp, name), sp.GetRequiredService<SecretTrail>(), processId));
             };
         });
         services.AddSingleton(new StepFileStore("steps"));
@@ -203,8 +206,15 @@ public static partial class ApplicationServiceCollectionExtensions
         }
 
         var logger = sp.GetService<ILoggerFactory>()?.CreateLogger(typeof(OcrElementDetector)) ?? NullLogger.Instance;
+        var notices = sp.GetService<TesterNotices>();
         return new OcrUnavailableFallbackDetector(
-            new OcrElementDetector(reader, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance), model, why => LogOcrUnavailable(logger, why));
+            new OcrElementDetector(reader, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance), model, why =>
+            {
+                LogOcrUnavailable(logger, why);
+
+                // The console app has no logging provider: the tester reads it on the screen.
+                notices?.Tell($"Text can't be read on this computer, so the model lists the elements instead: {why}");
+            });
     }
 
     // "Where is X?" goes to the profile's model; the picture is covered like the detector's (see DetectorFor).
