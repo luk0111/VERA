@@ -39,19 +39,19 @@ public static class MacAdapterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers a <see cref="Func{IElementDetector, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> (Pure Computer Vision) with the given
-    /// detector and reuse threshold, and one <see cref="VisionReadingCache"/> all of them share, like <c>AddVeraScreenAdapter</c> on Windows.
+    /// Registers a <see cref="Func{IElementDetector, IElementLocator, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> (Pure Computer Vision) with the given
+    /// detector, locator (or none) and reuse threshold, and one <see cref="VisionReadingCache"/> all of them share, like <c>AddVeraScreenAdapter</c> on Windows.
     /// Needs <see cref="AddVeraMacAdapter"/> first. The caller disposes each adapter.
     /// </summary>
     public static IServiceCollection AddVeraMacScreenAdapter(this IServiceCollection services)
     {
         services.AddSingleton<VisionReadingCache>();
-        return services.AddSingleton<Func<IElementDetector, double, IAppAdapter>>(sp =>
+        return services.AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
             var cache = sp.GetRequiredService<VisionReadingCache>();
             var picked = sp.GetRequiredService<MacPickedWindows>();
-            return (detector, reuseThreshold) => new ScreenAdapter(screen, detector, cache, reuseThreshold, new MacWindowGeometry(picked), TimeProvider.System);
+            return (detector, locator, reuseThreshold) => new ScreenAdapter(screen, detector, locator, cache, reuseThreshold, new MacWindowGeometry(picked), TimeProvider.System);
         });
     }
 }

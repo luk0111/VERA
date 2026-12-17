@@ -86,7 +86,7 @@ public sealed class ScreenAdapterRetinaTests
 
     private async Task<ScreenAdapter> StartedAsync()
     {
-        var adapter = new ScreenAdapter(_screen, new FakeDetector(new DetectedElement("Button", "Save", new ScreenRect(20, 20, 100, 40))), new VisionReadingCache(), 2.0, _geometry, _time);
+        var adapter = new ScreenAdapter(_screen, new FakeDetector(new DetectedElement("Button", "Save", new ScreenRect(20, 20, 100, 40))), null, new VisionReadingCache(), 2.0, _geometry, _time);
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         return adapter;
     }

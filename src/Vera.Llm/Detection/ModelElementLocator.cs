@@ -24,6 +24,9 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
     /// <summary>How much the close-up enlarges its part of the screenshot.</summary>
     internal const int ZoomScale = 3;
 
+    /// <summary>The larger side, in pixels of the screenshot, under which a drawn box gets a close-up.</summary>
+    internal int ZoomBelow => zoomBelow;
+
     // Finding an element is looking, not reasoning: thinking only makes it slower.
     private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json, Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None } };
 

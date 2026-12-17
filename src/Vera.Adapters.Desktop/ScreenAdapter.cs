@@ -35,6 +35,9 @@ public sealed partial class ScreenAdapter : IAppAdapter
 
     private readonly IScreen _screen;
     private readonly IElementDetector _detector;
+
+    // Asks the model "where is X?" when the window was read with OCR; null when the model lists the elements itself.
+    private readonly IElementLocator? _locator;
     private readonly VisionReadingCache _cache;
     private readonly double _reuseThreshold;
     private readonly IWindowGeometry _geometry;
@@ -46,8 +49,9 @@ public sealed partial class ScreenAdapter : IAppAdapter
     private ScreenRect? _windowPixels;
     private ScreenRect? _windowBounds;
 
+    /// <param name="locator">Finds one element by asking "where is X?"; null when the detector's model lists the elements.</param>
     /// <param name="reuseThreshold">How different a window's picture may be from the cached one and still reuse its elements, as in <see cref="ScreenSimilarity.AlmostSame"/>.</param>
-    internal ScreenAdapter(IScreen screen, IElementDetector detector, VisionReadingCache cache, double reuseThreshold, IWindowGeometry geometry, TimeProvider time)
+    internal ScreenAdapter(IScreen screen, IElementDetector detector, IElementLocator? locator, VisionReadingCache cache, double reuseThreshold, IWindowGeometry geometry, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(detector);
@@ -56,6 +60,7 @@ public sealed partial class ScreenAdapter : IAppAdapter
         ArgumentNullException.ThrowIfNull(time);
         _screen = screen;
         _detector = detector;
+        _locator = locator;
         _cache = cache;
         _reuseThreshold = reuseThreshold;
         _geometry = geometry;

@@ -188,7 +188,7 @@ public sealed class ScreenAdapterTests
 
     private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache, IElementDetector? detector = null)
     {
-        var adapter = new ScreenAdapter(screen, detector ?? _detector, cache, 2.0, _geometry, _time);
+        var adapter = new ScreenAdapter(screen, detector ?? _detector, null, cache, 2.0, _geometry, _time);
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         return adapter;
     }
