@@ -74,6 +74,18 @@ public sealed class OcrElementDetectorTests
         told.ShouldBe(["no OCR language"]);
     }
 
+    // The screen adapter keeps a reading of a window with no text only when OCR read it: a model that listed nothing failed.
+    [Fact]
+    public async Task What_the_model_listed_instead_of_ocr_says_so()
+    {
+        var fallback = new OcrUnavailableFallbackDetector(
+            new OcrElementDetector(new FakeReader(new InvalidOperationException("no OCR language")), NullFrameSink.Instance), new FakeDetector(() => { }), _ => { });
+        var read = new OcrUnavailableFallbackDetector(new OcrElementDetector(new FakeReader([]), NullFrameSink.Instance), new FakeDetector(() => { }), _ => { });
+
+        (await fallback.DetectAsync(Png(), "App", Ct)).ShouldBeOfType<ModelListedElements>().ShouldBeEmpty();
+        (await read.DetectAsync(Png(), "App", Ct)).ShouldNotBeOfType<ModelListedElements>();
+    }
+
     [Fact]
     public async Task The_frame_has_the_original_picture_and_numbered_ocr_boundaries()
     {

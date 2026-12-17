@@ -104,11 +104,13 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
             if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading))
             {
-                elements = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
+                bool listedByModel;
+                (elements, listedByModel) = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
                 // Read with OCR, a window may truly have no text (icons only, a login splash): the locator still finds things on it.
-                reading = _locator is not null || elements.Count > 1 ? _cache.Put(_window, bounds, png, elements) : 0;
+                // Listed by the model because OCR couldn't run, nothing is a failed reading again.
+                reading = elements.Count > 1 || (_locator is not null && !listedByModel) ? _cache.Put(_window, bounds, png, elements) : 0;
             }
 
             var state = new ScreenState(title, elements, png, []);
@@ -225,7 +227,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         var reading = _reading;
 
         // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
-        if (_cache.TryGetLocated(_window, reading, key, out var known, out var why))
+        if (_cache.TryGetLocated(_window, reading, key, state.ScreenshotPng, out var known, out var why))
         {
             if (known is null)
             {
@@ -273,14 +275,14 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
                 break;
 
             case Boxed boxed:
-                element = Append(state, boxed.Element.Role, boxed.Element.Name, boxed.Element.Bounds with { X = boxed.Element.Bounds.X + window.X, Y = boxed.Element.Bounds.Y + window.Y });
-                break;
+                element = Append(state, reading, key, boxed.Element.Role, boxed.Element.Name, boxed.Element.Bounds with { X = boxed.Element.Bounds.X + window.X, Y = boxed.Element.Bounds.Y + window.Y });
+                return new LocateResult(element, answer.Reason, false);
 
             case GaveUp gaveUp:
                 return new LocateResult(null, gaveUp.Reason, true);
 
             default:
-                _cache.AddNotThere(_window, reading, key, answer.Reason);
+                _cache.AddNotThere(_window, reading, key, answer.Reason, state.ScreenshotPng);
                 return new LocateResult(null, answer.Reason, false);
         }
 
@@ -366,8 +368,8 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
     private Task<ScreenFrame> ScreenshotAsync(ScreenRect bounds, CancellationToken ct) =>
         _screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height, ct);
 
-    // `window` is in the screenshot's pixels.
-    private async Task<IReadOnlyList<UiElement>> DetectAsync(string title, ScreenRect window, ReadOnlyMemory<byte> png, CancellationToken ct)
+    // `window` is in the screenshot's pixels. ListedByModel: the model listed the elements because OCR couldn't run.
+    private async Task<(IReadOnlyList<UiElement> Elements, bool ListedByModel)> DetectAsync(string title, ScreenRect window, ReadOnlyMemory<byte> png, CancellationToken ct)
     {
         // One overall limit: retries and rate-limit waits inside the model client could otherwise hold the tester for many minutes.
         using var limit = new CancellationTokenSource(ReadLimit, _time);
@@ -384,21 +386,29 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         }
 
         // The detector's boxes are in the screenshot's pixels; elements are placed where the window is, like the system adapters' elements.
+        // A line of text read with OCR is its own value, so "expect the total contains 42" can be checked on it.
         var raws = detected
-            .Select(d => new RawElement(d.Role, d.Name, d.Bounds with { X = d.Bounds.X + window.X, Y = d.Bounds.Y + window.Y }, true, false, "", null))
+            .Select(d => new RawElement(
+                d.Role, d.Name, d.Bounds with { X = d.Bounds.X + window.X, Y = d.Bounds.Y + window.Y }, true, false, "", d.Role == VisionRoles.ReadText ? d.Name : null))
             .ToList();
-        return ElementNumbering.Number(title, window, raws)
+        var elements = ElementNumbering.Number(title, window, raws)
             .Select(e => e with { Source = ElementSource.Vision, Locator = "vision:" + e.Locator })
             .ToList();
+        return (elements, detected is ModelListedElements);
     }
 
-    // A box the model drew, numbered after the latest reading's elements and named like DetectAsync names them, e.g. "vision:Button:Close#2" for the second Close.
-    private UiElement Append(ScreenState state, string role, string name, ScreenRect bounds)
+    // A box the model drew, named like DetectAsync names them, e.g. "vision:Button:Close#2" for the second Close. The cache numbers it under its lock,
+    // after every element of the reading, so another adapter on the same reading can't give its own box the same number; the latest state then
+    // gets the reading's elements it didn't have yet, e.g. a box another adapter added.
+    private UiElement Append(ScreenState state, long reading, string key, string role, string name, ScreenRect bounds)
     {
         var occurrence = state.Elements.Count(e => e.Id >= 1 && e.Role == role && e.Name == name) + 1;
-        var element = new UiElement(
-            NextId(state), role, name, bounds, IsEnabled: true, "vision:" + Locators.Counted($"{role}:{name}", occurrence), Source: ElementSource.Vision, Occurrence: occurrence);
-        _state = state with { Elements = [.. state.Elements, element] };
+        var drawn = new UiElement(
+            0, role, name, bounds, IsEnabled: true, "vision:" + Locators.Counted($"{role}:{name}", occurrence), Source: ElementSource.Vision, Occurrence: occurrence);
+        var (element, cached) = _cache.AddDrawn(_window, reading, key, drawn, state.Elements.Select(e => e.Id));
+        var ids = state.Elements.Select(e => e.Id).ToHashSet();
+        IEnumerable<UiElement> added = cached is null ? [element] : cached.Where(e => !ids.Contains(e.Id));
+        _state = state with { Elements = [.. state.Elements, .. added] };
         return element;
     }
 

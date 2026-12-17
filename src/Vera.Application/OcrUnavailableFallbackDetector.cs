@@ -26,7 +26,8 @@ internal sealed class OcrUnavailableFallbackDetector(IElementDetector ocr, IElem
                 tell(e.Message);
             }
 
-            return await model.DetectAsync(screenshotPng, windowTitle, ct).ConfigureAwait(false);
+            // Marked, so a model that found nothing isn't kept as a window without text.
+            return new ModelListedElements(await model.DetectAsync(screenshotPng, windowTitle, ct).ConfigureAwait(false));
         }
     }
 }

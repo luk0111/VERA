@@ -1612,6 +1612,21 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps.ShouldHaveSingleItem().Message.ShouldBe("\"Saved\" is shown");
     }
 
+    // The screen adapter gives a line of text read with OCR its text as its value.
+    [Fact]
+    public async Task In_pure_vision_contains_is_checked_on_a_line_of_text()
+    {
+        var total = ReadLine(1, "Total: 42 lei") with { Value = "Total: 42 lei" };
+        var locating = Locating(total);
+        LocatorAnswers(locating, "the total", total);
+
+        var result = await RunLocatingAsync(locating, "expect the total contains \"42\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldContain("contains \"42\"");
+    }
+
     [Fact]
     public async Task In_pure_vision_a_late_icon_is_found_on_a_later_read()
     {

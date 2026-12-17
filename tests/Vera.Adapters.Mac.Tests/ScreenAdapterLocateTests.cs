@@ -177,6 +177,90 @@ public sealed class ScreenAdapterLocateTests
         onOld.Element.ShouldBeNull();
     }
 
+    // A small icon that appears keeps the window "almost the same", so its reading is reused; a "not there" about the old picture must not be.
+    [Fact]
+    public async Task Not_there_is_asked_again_when_a_small_part_of_the_picture_changed()
+    {
+        var cache = new VisionReadingCache();
+        var screen = new FakeScreen();
+        await using var adapter = await StartedAsync(screen, cache: cache);
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("There is no badge"));
+        await adapter.LocateAsync("the red badge", LocateCare.MustMatch, wantsField: false, Ct);
+
+        screen.Square = new SKRectI(300, 100, 312, 112);
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Image", "Badge", new ScreenRect(300, 100, 12, 12)), "The red dot"));
+        var result = await adapter.LocateAsync("the red badge", LocateCare.MustMatch, wantsField: false, Ct);
+
+        _detector.Calls.ShouldBe(1);
+        _locator.Questions.Count.ShouldBe(2);
+        result.Element.ShouldNotBeNull().Name.ShouldBe("Badge");
+    }
+
+    [Fact]
+    public async Task Two_adapters_on_the_same_reading_never_give_two_boxes_one_number()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await using var second = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        await ReadAsync(second);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Menu", new ScreenRect(10, 10, 20, 20)), ""));
+
+        var close = (await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+        var menu = (await second.LocateAsync("the menu icon", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+
+        menu.Id.ShouldNotBe(close.Id);
+        second.Latest.ShouldNotBeNull().Elements.Select(e => e.Id).ShouldBeUnique();
+        second.Latest!.Elements.ShouldContain(close);
+        await using var third = await StartedAsync(new FakeScreen(), cache: cache);
+        var state = await ReadAsync(third);
+        state.Elements.Select(e => e.Id).ShouldBeUnique();
+        state.Elements.ShouldContain(close);
+        state.Elements.ShouldContain(menu);
+        _detector.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_line_of_text_carries_its_text_as_its_value()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+
+        var state = await ReadAsync(adapter);
+
+        state.Elements.Single(e => e.Name == "Save").Value.ShouldBe("Save");
+        state.Elements[0].Value.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_window_the_model_listed_nothing_for_is_read_again()
+    {
+        // OCR couldn't run and the model, asked instead, found nothing: that is a failed reading, not a window without text.
+        var listed = new FakeDetector(new ModelListedElements([]));
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), listed, cache);
+        await ReadAsync(first);
+        await using var second = await StartedAsync(new FakeScreen(), listed, cache);
+        await ReadAsync(second);
+
+        listed.Calls.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task A_window_the_model_listed_elements_for_is_reused()
+    {
+        var listed = new FakeDetector(new ModelListedElements([new DetectedElement("Button", "OK", new ScreenRect(10, 10, 40, 20))]));
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), listed, cache);
+        await ReadAsync(first);
+        await using var second = await StartedAsync(new FakeScreen(), listed, cache);
+        await ReadAsync(second);
+
+        listed.Calls.ShouldBe(1);
+    }
+
     [Fact]
     public async Task A_changed_picture_asks_again()
     {
@@ -319,14 +403,19 @@ public sealed class ScreenAdapterLocateTests
         return await task;
     }
 
-    private sealed class FakeDetector(params DetectedElement[] elements) : IElementDetector
+    private sealed class FakeDetector(IReadOnlyList<DetectedElement> elements) : IElementDetector
     {
+        public FakeDetector(params DetectedElement[] elements)
+            : this((IReadOnlyList<DetectedElement>)elements)
+        {
+        }
+
         public int Calls { get; private set; }
 
         public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
         {
             Calls++;
-            return Task.FromResult<IReadOnlyList<DetectedElement>>(elements);
+            return Task.FromResult(elements);
         }
     }
 
@@ -374,12 +463,22 @@ public sealed class ScreenAdapterLocateTests
 
         public List<(int X, int Y)> Clicks { get; } = [];
 
+        /// <summary>A small black square drawn on the window, in the screenshot's pixels; none when null.</summary>
+        public SKRectI? Square { get; set; }
+
         public Task<ScreenFrame> ScreenshotAsync(double? scale = null, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<ScreenFrame> ScreenshotAreaAsync(int left, int top, int width, int height, CancellationToken ct = default)
         {
             using var bitmap = new SKBitmap(width * scale, height * scale);
             bitmap.Erase(colour ?? SKColors.White);
+            if (Square is { } square)
+            {
+                using var canvas = new SKCanvas(bitmap);
+                using var paint = new SKPaint { Color = SKColors.Black };
+                canvas.DrawRect(square, paint);
+            }
+
             using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
             return Task.FromResult(new ScreenFrame(width * scale, height * scale, scale, width * scale, height * scale, data.ToArray(), DateTimeOffset.UnixEpoch, ++_sequence));
         }

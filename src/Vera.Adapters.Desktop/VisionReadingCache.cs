@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+
 using Vera.Core;
 using Vera.Vision;
 
@@ -6,15 +8,17 @@ namespace Vera.Adapters.Desktop;
 /// <summary>
 /// The latest elements found in each window's picture, so an unchanged window isn't sent to the model again,
 /// e.g. by the next adapter a chat or a step run makes. Keeps one reading per window. Safe to use from several threads.
-/// With a reading it keeps the model's answers about that picture, found (see <see cref="AddLocated"/>) or not there (see <see cref="AddNotThere"/>), and drops them with it.
+/// With a reading it keeps the model's answers about that picture, found (see <see cref="AddLocated"/> and <see cref="AddDrawn"/>) or not there (see <see cref="AddNotThere"/>), and drops them with it.
+/// A reading is reused for a picture that is almost the same, but "not there" only for the very same picture: a small icon that appeared must be asked about.
 /// </summary>
 public sealed class VisionReadingCache
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading)> _readings = [];
 
-    // The model's answers on each window's current reading, by question: the element, or null with why it isn't there. Replaced or forgotten with the reading.
-    private readonly Dictionary<nint, Dictionary<string, (UiElement? Element, string Reason)>> _located = [];
+    // The model's answers on each window's current reading, by question: the element, or null with why it isn't there and a hash of the picture it was asked on.
+    // Replaced or forgotten with the reading.
+    private readonly Dictionary<nint, Dictionary<string, (UiElement? Element, string Reason, string? Picture)>> _located = [];
 
     // Numbers the readings, so an answer is only kept for, and given about, the reading it was asked on.
     private long _lastReading;
@@ -82,7 +86,38 @@ public sealed class VisionReadingCache
                 _readings[window] = kept with { Elements = [.. kept.Elements, element] };
             }
 
-            Answers(window)[key] = (element, "");
+            Answers(window)[key] = (element, "", null);
+        }
+    }
+
+    /// <summary>
+    /// Keeps a box the model drew for the question <paramref name="key"/> on the window's reading, numbered after every element of that reading
+    /// and of <paramref name="taken"/>, so two adapters on the same reading never give two boxes one number.
+    /// </summary>
+    /// <param name="element">The box; its number is replaced.</param>
+    /// <param name="taken">The numbers the asking adapter already uses, e.g. for a box it put back.</param>
+    /// <returns>
+    /// The box numbered, and the reading's elements with it; when the window's reading is no longer <paramref name="reading"/>, the box numbered after
+    /// <paramref name="taken"/> alone, not kept, and no elements.
+    /// </returns>
+    /// <inheritdoc cref="AddLocated" path="/param"/>
+    public (UiElement Element, IReadOnlyList<UiElement>? Elements) AddDrawn(nint window, long reading, string key, UiElement element, IEnumerable<int> taken)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(taken);
+        var next = taken.Select(id => id + 1).DefaultIfEmpty(0).Max();
+        lock (_lock)
+        {
+            if (!_readings.TryGetValue(window, out var kept) || kept.Reading != reading)
+            {
+                return (element with { Id = next }, null);
+            }
+
+            var numbered = element with { Id = Math.Max(next, kept.Elements.Select(e => e.Id + 1).DefaultIfEmpty(0).Max()) };
+            IReadOnlyList<UiElement> elements = [.. kept.Elements, numbered];
+            _readings[window] = kept with { Elements = elements };
+            Answers(window)[key] = (numbered, "", null);
+            return (numbered, elements);
         }
     }
 
@@ -90,28 +125,36 @@ public sealed class VisionReadingCache
     /// Keeps that the model said the element asked for with <paramref name="key"/> is not on the window's reading, and why,
     /// so the unchanged window isn't asked about it again. Does nothing when the window's reading is no longer <paramref name="reading"/>.
     /// </summary>
+    /// <param name="png">The picture the model was asked on: the answer is given again only for this very picture.</param>
     /// <inheritdoc cref="AddLocated" path="/param"/>
-    public void AddNotThere(nint window, long reading, string key, string reason)
+    public void AddNotThere(nint window, long reading, string key, string reason, ReadOnlyMemory<byte> png)
     {
         ArgumentNullException.ThrowIfNull(reason);
+        var picture = Hash(png);
         lock (_lock)
         {
             if (_readings.TryGetValue(window, out var kept) && kept.Reading == reading)
             {
-                Answers(window)[key] = (null, reason);
+                Answers(window)[key] = (null, reason, picture);
             }
         }
     }
 
-    /// <summary>The model's answer to the question <paramref name="key"/> on the window's reading <paramref name="reading"/>: the element, or null and why it isn't there.</summary>
-    public bool TryGetLocated(nint window, long reading, string key, out UiElement? element, out string reason)
+    /// <summary>
+    /// The model's answer to the question <paramref name="key"/> on the window's reading <paramref name="reading"/>: the element, or null and why it isn't there.
+    /// "Not there" counts only on the very picture it was asked on.
+    /// </summary>
+    /// <param name="png">The picture the answer is wanted for.</param>
+    public bool TryGetLocated(nint window, long reading, string key, ReadOnlyMemory<byte> png, out UiElement? element, out string reason)
     {
+        var picture = Hash(png);
         lock (_lock)
         {
             if (_readings.TryGetValue(window, out var kept) && kept.Reading == reading
-                && _located.TryGetValue(window, out var answers) && answers.TryGetValue(key, out var answer))
+                && _located.TryGetValue(window, out var answers) && answers.TryGetValue(key, out var answer)
+                && (answer.Element is not null || answer.Picture == picture))
             {
-                (element, reason) = answer;
+                (element, reason) = (answer.Element, answer.Reason);
                 return true;
             }
         }
@@ -121,11 +164,14 @@ public sealed class VisionReadingCache
         return false;
     }
 
-    private Dictionary<string, (UiElement? Element, string Reason)> Answers(nint window)
+    // Screenshots of the same pixels encode to the same bytes.
+    private static string Hash(ReadOnlyMemory<byte> png) => Convert.ToHexString(SHA256.HashData(png.Span));
+
+    private Dictionary<string, (UiElement? Element, string Reason, string? Picture)> Answers(nint window)
     {
         if (!_located.TryGetValue(window, out var answers))
         {
-            answers = new Dictionary<string, (UiElement? Element, string Reason)>(StringComparer.Ordinal);
+            answers = new Dictionary<string, (UiElement? Element, string Reason, string? Picture)>(StringComparer.Ordinal);
             _located[window] = answers;
         }
 
