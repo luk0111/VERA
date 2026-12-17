@@ -11,6 +11,12 @@ public sealed record LocateResult(UiElement? Element, string Reason, bool GaveUp
 /// <summary>An adapter that can find one named element on its window by itself.</summary>
 public interface ILocatingAdapter : IAppAdapter
 {
+    /// <summary>
+    /// Whether <see cref="LocateAsync"/> works: true when the window is read with OCR and a model is asked where each element is,
+    /// false when the model lists every element itself.
+    /// </summary>
+    bool CanLocate { get; }
+
     /// <summary>Finds the element the tester describes on the current window.</summary>
     Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct);
 

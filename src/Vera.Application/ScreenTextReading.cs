@@ -23,8 +23,10 @@ internal static partial class ScreenTextReading
     /// <summary>How many lines after one that mentions a code a bare number still counts as that code: mail often puts it on a line of its own.</summary>
     private const int LinesAfterCodeWord = 3;
 
+    /// <param name="listLines">False when the window's elements are its lines of text already (read with OCR in Pure Computer Vision):
+    /// then the text only goes to <see cref="ScreenState.Texts"/>, for exact-text checks, and nothing is listed twice.</param>
     /// <returns>The screen with its text, or the same screen when there is no reader, nothing to read, or the system can't read text.</returns>
-    public static async Task<ScreenState> AddAsync(ITextReader? reader, ScreenState screen, CancellationToken ct)
+    public static async Task<ScreenState> AddAsync(ITextReader? reader, ScreenState screen, CancellationToken ct, bool listLines = true)
     {
         ArgumentNullException.ThrowIfNull(screen);
         if (reader is null || screen.Elements.Count == 0 || PngWidth(screen.ScreenshotPng.Span) is not { } pictureWidth)
@@ -53,7 +55,7 @@ internal static partial class ScreenTextReading
                 window.X + Scaled(b.X, scale), window.Y + Scaled(b.Y, scale), Scaled(b.Width, scale), Scaled(b.Height, scale))))
             .ToList();
 
-        if (InvolvesPassword(screen.WindowTitle, screen.Elements, texts))
+        if (!listLines || InvolvesPassword(screen.WindowTitle, screen.Elements, texts))
         {
             return screen with { Texts = texts };
         }

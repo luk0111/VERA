@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 using Vera.Core;
 using Vera.Llm;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -78,6 +79,26 @@ internal static partial class ElementFinder
             : null;
         return (found, action.Reason);
     }
+
+    /// <summary>
+    /// Asks an adapter that reads the window with OCR where the element is: one question about it, not a list of every element.
+    /// The element is null when the model says it isn't there. A box the model drew is added to <see cref="ILocatingAdapter.Latest"/>.
+    /// </summary>
+    /// <param name="wantsField">The step types into it: a field, not the label next to it.</param>
+    /// <exception cref="ModelGaveUpException">The model couldn't tell, which is different from "not there".</exception>
+    public static async Task<(UiElement? Element, string Reason)> LocateAsync(ILocatingAdapter adapter, string what, Care care, bool wantsField, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(adapter);
+        var located = await adapter.LocateAsync(what, ToLocate(care), wantsField, ct).ConfigureAwait(false);
+        return located.GaveUp ? throw new ModelGaveUpException(located.Reason) : (located.Element, located.Reason);
+    }
+
+    private static LocateCare ToLocate(Care care) => care switch
+    {
+        Care.MustMatch => LocateCare.MustMatch,
+        Care.MustBeGone => LocateCare.MustBeGone,
+        _ => LocateCare.Act,
+    };
 
     /// <summary>
     /// The only element the description names word for word, e.g. <c>Insert</c> or <c>the insert tab</c>. No model call. Null when none or more than one could be meant.
@@ -197,6 +218,7 @@ internal static partial class ElementFinder
             "ComboBox" => "combo",
             "RadioButton" => "radio",
             "SplitButton" => "button",
+            VisionRoles.ReadText => "text",
             _ => element.Role.ToLowerInvariant(),
         };
         return $"{role} {StepCommand.Quote(element.Name)}";

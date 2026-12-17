@@ -219,7 +219,16 @@ public sealed class ScreenAdapterLocateTests
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         await ReadAsync(adapter);
 
+        adapter.CanLocate.ShouldBeFalse();
         await Should.ThrowAsync<NotSupportedException>(() => adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct));
+    }
+
+    [Fact]
+    public async Task With_a_locator_locate_is_supported()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+
+        adapter.CanLocate.ShouldBeTrue();
     }
 
     [Fact]

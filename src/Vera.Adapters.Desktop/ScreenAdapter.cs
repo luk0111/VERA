@@ -201,6 +201,9 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
     /// <inheritdoc/>
     public ScreenState? Latest => _state;
 
+    /// <inheritdoc/>
+    public bool CanLocate => _locator is not null;
+
     /// <summary>
     /// Asks the locator where the element is on the latest reading's picture, with the read lines of text that might be it marked by their numbers.
     /// The same question on the same reading is answered from the cache, without the model. A box the model drew becomes a new numbered element.

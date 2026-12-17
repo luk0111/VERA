@@ -1,6 +1,7 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -371,6 +372,58 @@ public sealed class FindElementServiceTests : IDisposable
         await service.FindAsync(1234, "App", "Log in button", Ct);
 
         seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
+    [Fact]
+    public async Task Find_in_pure_vision_boxes_the_located_element()
+    {
+        // Read with OCR, the window has one line; the locator draws a box for the icon and adds it to its reading.
+        var line = new UiElement(1, VisionRoles.ReadText, "Welcome", new ScreenRect(110, 110, 80, 14), true, "ReadText:Welcome", null, ElementSource.Vision);
+        var gear = new UiElement(2, "Button", "Settings", new ScreenRect(250, 160, 20, 20), true, "Button:Settings", null, ElementSource.Vision);
+        var read = Screen(Window, line);
+        var latest = read;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(read);
+        locating.Latest.Returns(_ => latest);
+        bool? disposedWhenLocating = null;
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            disposedWhenLocating = locating.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IAsyncDisposable.DisposeAsync));
+            latest = read with { Elements = [Window, line, gear] };
+            return new LocateResult(gear, "The gear", false);
+        });
+
+        var result = await new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision).FindAsync(1234, "App", "settings icon", Ct);
+
+        result.Found.ShouldBeTrue();
+        result.Element.ShouldBe(gear);
+        result.Reason.ShouldBe("The gear");
+        await _llm.DidNotReceiveWithAnyArgs().DecideNextActionAsync(default!, default!, default!, Ct);
+
+        // The adapter is kept until the element is found: the box lives in its reading.
+        disposedWhenLocating.ShouldBe(false);
+        await locating.Received(1).DisposeAsync();
+
+        // The box is drawn around the gear: (250, 160) on the screen is (150, 60) on the window's picture.
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(150, 60).ShouldNotBe(SKColors.White);
+    }
+
+    [Fact]
+    public async Task Find_in_pure_vision_says_why_when_the_locator_gave_up()
+    {
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window));
+        locating.Latest.Returns(Screen(Window));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "The window is blank.", true));
+
+        var result = await new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision).FindAsync(1234, "App", "settings icon", Ct);
+
+        result.Found.ShouldBeFalse();
+        result.Reason.ShouldBe("The AI gave up: The window is blank.");
     }
 
     private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);

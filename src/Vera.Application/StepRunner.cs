@@ -6,6 +6,7 @@ using Vera.Input;
 using Vera.Llm;
 using Vera.Replay;
 using Vera.Reporting;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -606,7 +607,7 @@ public sealed class StepRunner(
             await SettleAsync().ConfigureAwait(false);
             do
             {
-                if (_screen!.Elements.Count <= 1)
+                if (_screen!.Elements.Count <= 1 && Locating is null)
                 {
                     throw new StepNotDoneException(ElementFinder.NoElementsReason);
                 }
@@ -628,7 +629,7 @@ public sealed class StepRunner(
             string? asked = null;
             do
             {
-                if (_screen!.Elements.Count <= 1)
+                if (_screen!.Elements.Count <= 1 && Locating is null)
                 {
                     throw new StepNotDoneException(ElementFinder.NoElementsReason);
                 }
@@ -748,7 +749,7 @@ public sealed class StepRunner(
                 }
 
                 var seen = ElementFinder.Seen(_screen!);
-                if (element is null && _screen!.Elements.Count > 1 && seen != asked)
+                if (element is null && (_screen!.Elements.Count > 1 || Locating is not null) && seen != asked)
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -765,7 +766,8 @@ public sealed class StepRunner(
             _element = element;
 
             // Nothing to look at is not a failed check: the window may be minimized or its elements can't be read.
-            if (_screen!.Elements.Count <= 1)
+            // Read with OCR, a window may just have no text (only icons, a login splash): the model was asked anyway.
+            if (_screen!.Elements.Count <= 1 && Locating is null)
             {
                 throw new StepNotDoneException(ElementFinder.NoElementsReason);
             }
@@ -823,6 +825,18 @@ public sealed class StepRunner(
                 // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
+            else if (Locating is { } locating)
+            {
+                // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
+                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct).ConfigureAwait(false);
+
+                // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
+                if (locating.Latest is { } latest)
+                {
+                    _screen = runner.Trail.Hide(ProcessId, latest) with { Texts = screen.Texts };
+                    element = element is null ? null : _screen.Elements.FirstOrDefault(e => e.Id == element.Id) ?? element;
+                }
+            }
             else if (step is ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep
                 && ElementFinder.Named(screen.Elements, description, step is TypeStep ? FindElementService.AcceptsText : _ => true) is { } named)
             {
@@ -837,6 +851,9 @@ public sealed class StepRunner(
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
             return (element, reason);
         }
+
+        // Read with OCR in Pure Computer Vision: the model is asked where each element is, and a window with no text at all can still have it.
+        private ILocatingAdapter? Locating => adapter is ILocatingAdapter { CanLocate: true } locating ? locating : null;
 
         // The element to click or type into: found, and enabled.
         private async Task<UiElement> UsableAsync(string description)
@@ -858,7 +875,7 @@ public sealed class StepRunner(
         private async Task<ScreenState> ReadAsync()
         {
             var screen = runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
-            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct).ConfigureAwait(false) : screen;
+            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct, listLines: Locating is null).ConfigureAwait(false) : screen;
         }
 
         private int ProcessId => target.ProcessId ?? 0;

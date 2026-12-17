@@ -1,6 +1,7 @@
 using Vera.Core;
 using Vera.Llm;
 using Vera.Reporting;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -29,29 +30,44 @@ public sealed class FindElementService(
         var target = Target(processId, windowTitle, window);
 
         // Back to VERA right after the reading: asking the model can take a while, and the tester watches VERA meanwhile.
-        var screen = await FocusReturn.AroundAsync(front, async () =>
-        {
-            var adapter = newAdapter(target);
-            await using (adapter.ConfigureAwait(false))
-            {
-                await adapter.StartAsync(target, ct).ConfigureAwait(false);
-                return Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
-            }
-        }).ConfigureAwait(false);
-
-        // Read after the secrets are painted over, so they can't be read back.
-        screen = await ScreenTextReading.AddAsync(textReader, screen, ct).ConfigureAwait(false);
-
+        // Read with OCR, the adapter is kept until the element is found: a box the model draws lives in its reading.
+        ILocatingAdapter? locating = null;
+        ScreenState screen;
         UiElement? element;
         string reason;
         try
         {
-            (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+            screen = await FocusReturn.AroundAsync(front, async () =>
+            {
+                var adapter = newAdapter(target);
+                try
+                {
+                    await adapter.StartAsync(target, ct).ConfigureAwait(false);
+                    var read = Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+                    locating = adapter is ILocatingAdapter { CanLocate: true } kept ? kept : null;
+                    return read;
+                }
+                finally
+                {
+                    if (locating is null)
+                    {
+                        await adapter.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
+            }).ConfigureAwait(false);
+
+            // Read after the secrets are painted over, so they can't be read back. Read with OCR, the lines are the elements already.
+            screen = await ScreenTextReading.AddAsync(textReader, screen, ct, listLines: locating is null).ConfigureAwait(false);
+            (screen, element, reason) = locating is null
+                ? await AskAsync(screen, target, what, ct).ConfigureAwait(false)
+                : await LocateAsync(locating, processId, screen, what, ct).ConfigureAwait(false);
         }
-        catch (ModelGaveUpException e)
+        finally
         {
-            // In Find it is the same as not finding it; the message says why.
-            (element, reason) = (null, e.Message);
+            if (locating is not null)
+            {
+                await locating.DisposeAsync().ConfigureAwait(false);
+            }
         }
 
         // The model covers its own copy; this one is for the tester.
@@ -59,6 +75,44 @@ public sealed class FindElementService(
         var image = element is null ? shown : ElementHighlight.DrawBox(shown, screen.Elements[0].Bounds, element.Bounds);
         var sameNameElsewhere = element is not null && screen.Elements.Count(e => e.Id >= 1 && e.Role == element.Role && e.Name == element.Name) > 1;
         return new FindResult(element is not null, element, reason, await SaveAsync(image, ct).ConfigureAwait(false), sameNameElsewhere);
+    }
+
+    // Lists the elements for the model and asks which one it is.
+    private async Task<(ScreenState Screen, UiElement? Element, string Reason)> AskAsync(ScreenState screen, AppTarget target, string what, CancellationToken ct)
+    {
+        try
+        {
+            var (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+            return (screen, element, reason);
+        }
+        catch (ModelGaveUpException e)
+        {
+            // In Find it is the same as not finding it; the message says why.
+            return (screen, null, e.Message);
+        }
+    }
+
+    // Asks the model where the element is; a box it drew is in the adapter's latest reading, which gets the secrets hidden again and keeps the text read.
+    private async Task<(ScreenState Screen, UiElement? Element, string Reason)> LocateAsync(ILocatingAdapter locating, int processId, ScreenState screen, string what, CancellationToken ct)
+    {
+        UiElement? element;
+        string reason;
+        try
+        {
+            (element, reason) = await ElementFinder.LocateAsync(locating, what, ElementFinder.Care.Act, wantsField: false, ct).ConfigureAwait(false);
+        }
+        catch (ModelGaveUpException e)
+        {
+            return (screen, null, e.Message);
+        }
+
+        if (locating.Latest is not { } latest)
+        {
+            return (screen, element, reason);
+        }
+
+        var shown = Trail.Hide(processId, latest) with { Texts = screen.Texts };
+        return (shown, element is null ? null : shown.Elements.FirstOrDefault(e => e.Id == element.Id) ?? element, reason);
     }
 
     /// <summary>
