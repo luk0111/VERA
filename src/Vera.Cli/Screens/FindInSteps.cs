@@ -63,6 +63,13 @@ internal static class FindInSteps
         }
 
         AnsiConsole.MarkupLine($"[grey]Saved: {Markup.Escape(result.ImagePath)}[/]");
+
+        // People looked here for the black boxes (#31): say that this picture is covered like the model's.
+        if (!settings.IsLocalModel)
+        {
+            AnsiConsole.MarkupLine("[grey]Private things are blacked out on this picture, as on the one the AI got.[/]");
+        }
+
         Open(result.ImagePath);
         return result.Element is { } found ? await ChooseAsync(settings, app, service, result, found, what) : (null, false);
     }

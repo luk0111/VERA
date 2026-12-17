@@ -1,4 +1,5 @@
 using Vera.Application;
+using Vera.Cli.Screens;
 
 namespace Vera.Cli;
 
@@ -18,6 +19,9 @@ internal sealed class AppSettings
 
     /// <summary>What asks first, and what VERA never does in steps the AI proposed, from the <c>Safety</c> section of appsettings.json. Set in Program.cs.</summary>
     public RiskRules Rules { get; set; } = RiskRules.Default;
+
+    /// <summary>What to cover on pictures of the app tested now (#31). Set in Program.cs.</summary>
+    public required PrivacySettings Privacy { get; init; }
 
     /// <summary>True when the selected model runs locally and needs no API key.</summary>
     public bool IsLocalModel => SelectedModel is { NeedsApiKey: false };

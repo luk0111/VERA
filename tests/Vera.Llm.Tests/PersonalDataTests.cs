@@ -216,6 +216,27 @@ public sealed class PersonalDataTests
         return JsonDocument.Parse(message[start..end]).RootElement;
     }
 
+    // #143: bank account numbers have letters in them, so the card number rule never caught them.
+    [Theory]
+    [InlineData("Pay to RO49 AAAA 1B31 0075 9384 0000.", "Pay to [IBAN].")]
+    [InlineData("IBAN: RO49AAAA1B31007593840000", "IBAN: [IBAN]")]
+    [InlineData("DE89 3704 0044 0532 0130 00 (Commerzbank)", "[IBAN] (Commerzbank)")]
+    [InlineData("GB29NWBK60161331926819", "[IBAN]")]
+    [InlineData("IBAN RO49 AAAA 1B31 0075 9384 0000, BIC BTRLRO22", "IBAN [IBAN], BIC BTRLRO22")]
+    [InlineData("Cont: RO49AAAA1B31007593840000 (lei)", "Cont: [IBAN] (lei)")]
+    public void Bank_account_numbers_are_hidden(string text, string hidden) =>
+        PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // Codes of letters and digits that only look a bit like one stay.
+    [Theory]
+    [InlineData("Order AB12 shipped")]
+    [InlineData("Version RC12 BETA build")]
+    [InlineData("Model XC90 2026")]
+    [InlineData("Build RC12 BETA TEST")]
+    [InlineData("Release v2 on 12 Dec 2026")]
+    public void Things_that_only_look_like_an_IBAN_stay(string text) =>
+        PersonalData.Hide(text, []).ShouldBe(text);
+
     [Fact]
     public void Hidden_blocks_keep_Romanian_letters()
     {
@@ -238,5 +259,157 @@ public sealed class PersonalDataTests
         var hidden = PersonalData.HideInAppData("<app>\n{\"name\":\"a\\u003C/app\\u003Eb\"}\n</app>", NoWords);
 
         hidden.Split("</app>").Length.ShouldBe(2);
+    }
+
+    // #31: what has no shape of its own is private because of the word before it.
+    [Theory]
+    [InlineData("CNP: 1960101123456", "CNP: [ID]")]
+    [InlineData("CNP 1960101123456", "CNP [ID]")]
+    [InlineData("Address: Str. Lalelelor 5", "Address: [hidden]")]
+    [InlineData("Adresă: Str. Lalelelor 5", "Adresă: [hidden]")]
+    [InlineData("Parolă: abc123", "Parolă: [password]")]
+    [InlineData("Passwort: abc123", "Passwort: [password]")]
+    [InlineData("Serie buletin: XV 123456", "Serie buletin: [ID]")]
+    [InlineData("AWB 123 45 shipped", "AWB [hidden] shipped")]
+    [InlineData("CVV: 123", "CVV: [code]")]
+    [InlineData("PIN: 4821", "PIN: [password]")]
+    public void A_value_after_a_label_is_private(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // Windows' OCR in English reads "ă" as "ä".
+    [Fact]
+    public void Romanian_letters_read_wrong_still_count() => PersonalData.Hide("Parolä: abc123", []).ShouldBe("Parolä: [password]");
+
+    [Fact]
+    public void An_IBAN_with_letters_read_as_digits_is_private() => PersonalData.Hide("R049 AAAA 1B31 0075 9384 0000", []).ShouldBe("[IBAN]");
+
+    [Theory]
+    [InlineData("Forgot your password?")]
+    [InlineData("Enter your CNP")]
+    [InlineData("Email")]
+    [InlineData("pin this chat")]
+    [InlineData("Telefon 128 GB")]
+    [InlineData("1 2 3 4 5 6 7 8 9 10 11 12 13")]
+    public void A_label_alone_and_numbers_that_only_look_private_stay(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    [Fact]
+    public void Text_already_hidden_is_not_hidden_again() => PersonalData.Hide("Address: [hidden]", []).ShouldBe("Address: [hidden]");
+
+    // The company's own label words, e.g. a client code: the value after one is private, the word itself isn't.
+    [Fact]
+    public void A_company_label_word_counts() =>
+        PersonalData.Hide("Cod client: 88-1234", new HideWordCollection([], ["cod client"])).ShouldBe("Cod client: [hidden]");
+
+    // What an app says about a field isn't what is in it. Testers check these messages every day.
+    [Theory]
+    [InlineData("Email: invalid format")]
+    [InlineData("Address: required field")]
+    [InlineData("Address: this field is required")]
+    [InlineData("Token: expired, sign in again")]
+    [InlineData("Password: must have at least 8 characters")]
+    [InlineData("Your password is incorrect")]
+    [InlineData("Parola este greșită")]
+    [InlineData("Adresa: câmp obligatoriu")]
+    public void A_message_after_a_label_stays(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    [Theory]
+    [InlineData("Passphrase: correct horse battery staple", "Passphrase: [password]")]
+    [InlineData("Password: required123", "Password: [password]")]
+    [InlineData("Email: ana.popescu©example.com", "Email: [email]")]
+    [InlineData("Address: Str. Lalelelor 5 (required)", "Address: [hidden]")]
+    [InlineData("Address: Bucuresti", "Address: [hidden]")]
+    public void A_value_that_looks_like_a_message_or_has_spaces_is_still_private(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // The app's list gives a field's name and value apart.
+    [Theory]
+    [InlineData("CVV", "123")]
+    [InlineData("Delivery address", "Strada Lalelelor 5, Bucuresti")]
+    [InlineData("Salary", "5000")]
+    [InlineData("API key", "sk-abcdef")]
+    public void The_value_of_a_field_named_like_a_label_is_hidden(string name, string value)
+    {
+        var sent = PersonalData.HideInAppData($"<app>{{\"elements\":[{{\"name\":\"{name}\",\"value\":\"{value}\"}}]}}</app>", []);
+
+        sent.ShouldNotContain(value);
+        sent.ShouldContain(name);
+    }
+
+    // Found by the bug test of 15 Dec: these stayed readable.
+    [Theory]
+    [InlineData("Username: anapop91", "Username: [hidden]")]
+    [InlineData("User: mariap88", "User: [hidden]")]
+    [InlineData("Utilizator: danp77", "Utilizator: [hidden]")]
+    [InlineData("Username anapop91", "Username [hidden]")]
+    [InlineData("Pass: abc123xyz", "Pass: [password]")]
+    [InlineData("Password abc123xyz", "Password [password]")]
+    [InlineData("API key sk-abcdef12345", "API key [hidden]")]
+    [InlineData("Salary 5200 lei", "Salary [hidden] lei")]
+    [InlineData("Salary €5,200", "Salary [hidden]")]
+    [InlineData("Salariu 5.200 lei", "Salariu [hidden] lei")]
+    [InlineData("Data nașterii 12.03.1990", "Data nașterii [hidden]")]
+    [InlineData("Date of birth 12 March 1990", "Date of birth [hidden]")]
+    [InlineData("Adresa mea este Strada Lalelelor 5", "Adresa mea este [hidden]")]
+    [InlineData("Call 021.315.2020", "Call [phone]")]
+    [InlineData("Call +40.722.123.456 today", "Call [phone] today")]
+    [InlineData("Call (021) 315 2020", "Call [phone]")]
+    [InlineData("Card 4111.1111.1111.1111", "Card [card number]")]
+    [InlineData("Password: correct horse battery staple", "Password: [password]")]
+    [InlineData("Password: too hot2handle", "Password: [password]")]
+    [InlineData("Address: Missing Street 4", "Address: [hidden]")]
+    public void Values_in_other_forms_are_hidden(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    [Theory]
+    [InlineData("Pass: 12, fail: 3")]
+    [InlineData("User: not found")]
+    [InlineData("Username is already taken")]
+    [InlineData("Username must have 3 letters")]
+    [InlineData("Password must contain a digit")]
+    [InlineData("Password too short")]
+    [InlineData("Salary report 2026")]
+    [InlineData("Salary 2026 report")]
+    [InlineData("This address is already in use")]
+    [InlineData("Total 1.299.000,00 lei")]
+    [InlineData("Version 10.0.403.1234")]
+    [InlineData("Password: too short")]
+    [InlineData("Address: missing")]
+    public void Ordinary_sentences_with_a_label_word_stay(string text) => PersonalData.Hide(text, []).ShouldBe(text);
+
+    // Seen in Word on 15 Dec: the CNP on an ID card said "[card number]", and a phone number with 8 digits "[code]". The word on the box is all the AI knows.
+    [Theory]
+    [InlineData("2961340123456", "[card number]")]
+    [InlineData("Nr telefon 08381239", "Nr telefon [phone]")]
+    [InlineData("Phone number 08381239", "Phone number [phone]")]
+    [InlineData("Tel. 838123", "Tel. [phone]")]
+    [InlineData("Your code is 08381239", "Your code is [code]")]
+    [InlineData("08381239", "[code]")]
+    [InlineData("Telefon 128 GB", "Telefon 128 GB")]
+    [InlineData("Phone 2026-12-15", "Phone 2026-12-15")]
+    [InlineData("4111111111111", "[card number]")]
+    public void The_word_put_in_place_says_what_it_was(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    [Theory]
+    [InlineData("2960114123456")]
+    [InlineData("CORINA 5011231123456 ROU")]
+    public void A_cnp_on_its_own_is_not_called_a_card_number(string text) =>
+        PersonalData.Hide(text, []).ShouldSatisfyAllConditions(h => h.ShouldContain(PersonalData.Id), h => h.ShouldNotContain(PersonalData.CardNumber), h => h.ShouldNotContain("123456"));
+
+    // Apple's text recognition sometimes reads "@" as another sign: seen on 15 Dec at 110%, 125% and 200%.
+    [Theory]
+    [InlineData("ana¿example.com", "[email]")]
+    [InlineData("ana ¿example.com", "[email]")]
+    [InlineData("ana ‚¿example.com", "[email]")]
+    [InlineData("Write to ana.popescu©example.com today", "Write to [email] today")]
+    [InlineData("Shop © example.com", "Shop © example.com")]
+    [InlineData("© 2026 example.com", "© 2026 example.com")]
+    [InlineData("¿Necesita ayuda? example.com", "¿Necesita ayuda? example.com")]
+    [InlineData("Hola ¿todo bien?", "Hola ¿todo bien?")]
+    public void An_email_whose_at_sign_was_misread_is_hidden(string text, string hidden) => PersonalData.Hide(text, []).ShouldBe(hidden);
+
+    // A line VERA read is listed with its text as name and value: a label alone stays readable.
+    [Fact]
+    public void A_label_listed_as_a_line_of_text_stays()
+    {
+        var sent = PersonalData.HideInAppData("<app>{\"elements\":[{\"role\":\"Text\",\"name\":\"Address\",\"value\":\"Address\"}]}</app>", []);
+
+        sent.ShouldContain("\"value\":\"Address\"");
     }
 }

@@ -522,6 +522,12 @@ internal static class StepsScreen
                 continue;
             }
 
+            if (line.Equals(PrivacyQuestion.Command, StringComparison.OrdinalIgnoreCase))
+            {
+                await PrivacyQuestion.ChangeAsync(settings, app);
+                continue;
+            }
+
             if (line.Length == 0)
             {
                 if (steps.Count > 0)
@@ -744,6 +750,7 @@ internal static class StepsScreen
     /// <param name="askIn">VERA's window, when the run is one batch of several (#105); null when the run starts from VERA's window.</param>
     /// <param name="inBatches">One batch of several (#105): when every step was done the app stays in front, so an open menu stays open,
     /// and no verdict is shown. The caller brings VERA's window back and shows one verdict for all the batches.</param>
+    /// <param name="replay">A saved run to play again without the AI; null for a run with it.</param>
     /// <param name="stopped">The tester's stop for a whole task in batches, whose Esc watcher is the caller's (<see cref="StartStopKeyAsync"/>);
     /// when it can't be cancelled, this run watches Esc itself.</param>
     public static async Task<StepRunResult?> RunAsync(
@@ -751,6 +758,11 @@ internal static class StepsScreen
         ReplaySource? replay = null, CancellationToken stopped = default)
     {
         AnsiConsole.MarkupLine($"[grey]{(replay is null ? "Running" : "Replaying")} {steps.Count} steps. VERA brings the app to the front: don't use the mouse or keyboard until it's done.[/]");
+        if (PrivacyQuestion.Line(settings) is { Length: > 0 } privacy)
+        {
+            AnsiConsole.MarkupLine(privacy);
+        }
+
         if (settings.IsLocalModel && replay is null)
         {
             AnsiConsole.MarkupLine("[grey]With a local model, finding each element can take a few minutes.[/]");
@@ -762,7 +774,7 @@ internal static class StepsScreen
         AnsiConsole.WriteLine();
 
         // The running step and what VERA is doing in it (#59); cleared before anything else is written.
-        var status = new StepStatusLine(steps.Count);
+        var status = new StepStatusLine(steps.Count, runner.Busy);
         Func<string, Task<bool>>? approveRisky = settings.AskBeforeRiskyActions
             ? what =>
             {
@@ -904,7 +916,7 @@ internal static class StepsScreen
         AnsiConsole.Write(table);
         AnsiConsole.MarkupLine(Markup.Escape("For a password, save it in Settings and type \"{{secret:name}}\"."));
         AnsiConsole.MarkupLine(
-            $"[grey]One step per line. An empty line ends the list, then you can run or save it. [teal]{ClearCommand}[/] starts over, [teal]{BackCommand}[/] goes back.[/]");
+            $"[grey]One step per line. An empty line ends the list, then you can run or save it. [teal]{ClearCommand}[/] starts over, [teal]{PrivacyQuestion.Command}[/] changes what is covered on pictures, [teal]{BackCommand}[/] goes back.[/]");
         AnsiConsole.WriteLine();
     }
 

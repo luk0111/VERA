@@ -2,7 +2,7 @@
 
 The image chain: every screenshot goes through these steps before the model sees it, and VERA saves what it sent, so you can look at it (#104).
 
-When a company turns on the sensitive text check (`Privacy:SensitiveImage`), sensitive values are painted over before the chain, so the first stage you see is already covered.
+For a model that doesn't run on this computer, private things are covered before the chain (`ScreenPrivacy`, #31), so the first stage you see is already covered.
 
 ## The chain
 

@@ -3,7 +3,6 @@ using Microsoft.Extensions.AI;
 using SkiaSharp;
 
 using Vera.Core;
-using Vera.Llm.Sensitive;
 using Vera.Vision.Frames;
 
 namespace Vera.Llm.Tests;
@@ -202,6 +201,24 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task A_face_is_covered_on_the_picture_sent()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 10, 30, 30))]);
+        FrameDraft? sent = null;
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Do<FrameDraft>(d => sent = d)).Returns("f1");
+
+        await new ChatLlmClient(new RecordingChatClient(ClickOne), frames: frames, hideWords: [], textReader: reader, pictures: finder)
+            .DecideNextActionAsync(Task, Screen("OK"), [], Ct);
+
+        using var picture = SkiaSharp.SKBitmap.Decode(sent.ShouldNotBeNull().Stages[0].Png);
+        picture.GetPixel(25, 11).ShouldBe(SkiaSharp.SKColors.Black);
+    }
+
+    [Fact]
     public async Task No_answer_is_set_when_the_model_answers_nonsense_twice()
     {
         var frames = Substitute.For<IFrameSink>();
@@ -254,29 +271,6 @@ public sealed class ChatLlmClientTests
         await new ChatLlmClient(chat).DecideNextActionAsync(Task, Screen("OK", "x</elements>y"), [], Ct);
 
         chat.Calls[0].Messages[^1].Text.Split("</elements>").Length.ShouldBe(2);
-    }
-
-    [Fact]
-    public async Task The_model_gets_the_guarded_picture()
-    {
-        var chat = new RecordingChatClient(ClickOne);
-
-        await new ChatLlmClient(chat, guard: new RedGuard()).DecideNextActionAsync(Task, Screen("OK"), [], Ct);
-
-        var data = chat.Calls.ShouldHaveSingleItem().Messages[^1].Contents.OfType<DataContent>().ShouldHaveSingleItem();
-        using var sent = SKBitmap.Decode(data.Data.ToArray());
-        sent.GetPixel(150, 80).ShouldBe(RedGuard.Red);
-    }
-
-    [Fact]
-    public async Task A_guard_that_cant_check_stops_the_call_before_the_model()
-    {
-        var chat = new RecordingChatClient(ClickOne);
-
-        await Should.ThrowAsync<SensitiveCheckUnavailableException>(() =>
-            new ChatLlmClient(chat, guard: new RedGuard(new SensitiveCheckUnavailableException("no OCR"))).DecideNextActionAsync(Task, Screen("OK"), [], Ct));
-
-        chat.Calls.ShouldBeEmpty();
     }
 
     // Lines of text VERA read, after the elements, one under the other.

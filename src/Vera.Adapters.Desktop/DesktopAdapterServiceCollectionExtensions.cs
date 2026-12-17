@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Vera.Core;
 using Vera.Input;
 using Vera.Vision.Detection;
+using Vera.Vision;
 
 namespace Vera.Adapters.Desktop;
 
@@ -15,7 +16,10 @@ public static class DesktopAdapterServiceCollectionExtensions
     public static IServiceCollection AddVeraDesktopAdapter(this IServiceCollection services)
     {
         // Reads the text in screenshots on this PC.
-        services.AddSingleton<ITextReader, WindowsTextReader>();
+        services.AddSingleton<ITextReader>(_ => new SamePictureTextReader(new WindowsTextReader()));
+
+        // Finds the faces to cover in them.
+        services.AddSingleton<IPictureFinder>(_ => new SamePictureFinder(new WindowsPictureFinder()));
         return services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

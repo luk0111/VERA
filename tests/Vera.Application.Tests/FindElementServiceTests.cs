@@ -47,6 +47,54 @@ public sealed class FindElementServiceTests : IDisposable
         TextLines.Is(result.Element).ShouldBeTrue();
     }
 
+    // #31: the tester took Find's picture for what the model saw; for a model elsewhere it is covered the same way.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_saved_picture_is_covered_only_for_a_model_elsewhere(bool hosted)
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Write to ana@example.com", new ScreenRect(10, 70, 120, 14), 0.9)]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var service = new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: hosted ? [] : null);
+        var result = await service.FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(60, 69).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
+    // The picture is read once more as it is about to be saved and sent: what the first covering missed is covered too (#31).
+    [Fact]
+    public async Task Finds_picture_is_checked_before_it_is_saved()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(
+            [new ScreenText("Item added to cart", new ScreenRect(10, 70, 120, 14), 0.9)],
+            [new ScreenText("Write to ana@example.com", new ScreenRect(10, 40, 150, 14), 0.9)]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var result = await new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: []).FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(60, 47).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task A_face_is_covered_on_the_saved_picture()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 40, 60, 30))]);
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(7), null, "It says Log in"));
+
+        var result = await new FindElementService(_ => _adapter, _llm, _output, textReader: reader, hideWords: [], pictures: finder).FindAsync(1234, "App", "Log in button", Ct);
+
+        using var saved = SKBitmap.Decode(result.ImagePath);
+        saved.GetPixel(40, 42).ShouldBe(SKColors.Black);
+    }
+
     [Fact]
     public async Task Found_text_is_not_clicked()
     {

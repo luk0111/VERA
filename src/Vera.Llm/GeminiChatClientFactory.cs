@@ -20,10 +20,10 @@ internal static class GeminiChatClientFactory
 
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(2);
 
-    public static IChatClient Create(LlmProfile profile, IApiKeyStore secrets) =>
-        Create(profile, secrets, new HttpClientHandler(), TimeProvider.System);
+    public static IChatClient Create(LlmProfile profile, IApiKeyStore secrets, ModelBusy? busy = null) =>
+        Create(profile, secrets, new HttpClientHandler(), TimeProvider.System, busy);
 
-    internal static IChatClient Create(LlmProfile profile, IApiKeyStore secrets, HttpMessageHandler innerHandler, TimeProvider time)
+    internal static IChatClient Create(LlmProfile profile, IApiKeyStore secrets, HttpMessageHandler innerHandler, TimeProvider time, ModelBusy? busy = null)
     {
         var handler = new GeminiApiKeyHandler(secrets, profile.ApiKeyName)
         {
@@ -41,16 +41,18 @@ internal static class GeminiChatClientFactory
         };
         var chat = new OpenAIClient(new ApiKeyCredential(PlaceholderKey), options).GetChatClient(profile.Model).AsIChatClient();
 
-        // Gemini 3 models can't turn thinking off ("none" is 2.5-only), so Think=false asks for the lowest effort.
+        // Gemini 3 models can't turn thinking off ("none" is 2.5-only), so Think=false asks for low effort. A question that needs no thinking asks for even less.
         return new ChatClientBuilder(chat)
-            .Use(inner => new RateLimitChatClient(inner, time))
+            .Use(inner => new RateLimitChatClient(inner, time, busy))
+            .Use(inner => new ToolCallRetryChatClient(inner))
             .ConfigureOptions(o =>
             {
-                if (!profile.Think)
+                if (!profile.Think && o.Reasoning is null)
                 {
-                    o.Reasoning ??= new ReasoningOptions { Effort = ReasoningEffort.Low };
+                    o.Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low };
                 }
             })
+            .Use(inner => new MinimalThinkingChatClient(inner))
             .Build();
     }
 

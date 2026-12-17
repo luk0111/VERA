@@ -15,7 +15,6 @@ using Vera.Adapters.Mac;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
-using Vera.Llm.Sensitive;
 using Vera.Vision;
 using Vera.Vision.Detection;
 using Vera.Vision.Frames;
@@ -45,10 +44,9 @@ public static class ApplicationServiceCollectionExtensions
         var (profiles, defaultName) = ReadProfiles(config);
 
         // Personal, so it belongs in the git-ignored appsettings.Local.json, e.g. { "Privacy": { "HideWords": [ "Alex", "alex123" ] } }.
-        var hideWords = config.GetSection("Privacy:HideWords").Get<string[]>() ?? [];
-
-        // The company's choice to cover sensitive text in screenshots sent to models that don't run on this computer.
-        var sensitiveImage = config.GetSection(SensitiveImageOptions.SectionName).Get<SensitiveImageOptions>() ?? new SensitiveImageOptions();
+        // Labels are the company's words before a private value, so they go in appsettings.json: { "Privacy": { "Labels": [ "cod client" ] } } (#31).
+        var hideWords = new HideWordCollection(config.GetSection("Privacy:HideWords").Get<string[]>() ?? [], config.GetSection("Privacy:Labels").Get<string[]>() ?? []);
+        var allowUncovered = ReadAllowUncovered(config);
 
 #if WINDOWS
         services.AddVeraSecrets();
@@ -62,7 +60,7 @@ public static class ApplicationServiceCollectionExtensions
         {
             try
             {
-                services.AddVeraLlm(profile, asDefault: profile.Name == defaultName, hideWords, sensitiveImage);
+                services.AddVeraLlm(profile, asDefault: profile.Name == defaultName, hideWords);
             }
             catch (Exception e) when (e is NotSupportedException or ArgumentException)
             {
@@ -89,7 +87,8 @@ public static class ApplicationServiceCollectionExtensions
             sp.GetRequiredKeyedService<IChatClient>(name),
             sp.GetRequiredKeyedService<LlmProfile>(name),
             sp.GetRequiredKeyedService<IConnectionChecker>(name),
-            sp.GetRequiredService<IFileReader>()));
+            sp.GetRequiredService<IFileReader>(),
+            hideWords));
         services.AddLogging();
 #if WINDOWS
         services.AddVeraInput(config);
@@ -102,34 +101,43 @@ public static class ApplicationServiceCollectionExtensions
         services.AddVeraMacScreenAdapter();
 #endif
         services.AddSingleton<SecretTrail>();
+        services.AddSingleton(new ModelBusy(TimeProvider.System));
+        services.AddSingleton<PrivacyChoice>();
+        services.AddSingleton(hideWords);
+        services.AddSingleton(new PrivacyChoices(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VERA", "privacy.json"), allowUncovered));
         services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            textReader: sp.GetService<ITextReader>()));
+            sp.GetService<ITextReader>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddTransient(sp => new VisionPreviewService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
             sp.GetRequiredService<LlmProfile>().MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            guard: sp.GetRequiredService<IImageGuard>()));
+            sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
         var reuseThreshold = VisionSettings.ReadReuseThreshold(config);
         services.AddSingleton<Func<string, InteractionMode, VisionPreviewService>>(sp => (name, mode) => new VisionPreviewService(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<ImagePipeline>(), sp.GetRequiredService<IFrameSink>(),
-            sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode,
-            sp.GetRequiredKeyedService<IImageGuard>(name)));
+            sp.GetRequiredKeyedService<LlmProfile>(name).MaxElements, sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
+            sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), mode, sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            textReader: sp.GetService<ITextReader>()));
+            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddSingleton<Func<string, InteractionMode, FindElementService>>(sp => (name, mode) => new FindElementService(
-            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode,
-            sp.GetService<ITextReader>()));
+            ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
+            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode, sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
-            trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory"));
+            trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
+            hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            busy: sp.GetRequiredService<ModelBusy>()));
         services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
             ChooserFor(sp, name, reuseThreshold), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
-            front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules, mode: mode,
-            textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory"));
+            front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules,
+            textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
+            hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            busy: sp.GetRequiredService<ModelBusy>()));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);
@@ -144,8 +152,8 @@ public static class ApplicationServiceCollectionExtensions
 
                 lastProfile = name;
                 return new ChatAppContextReader(
-                    ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(), mode, forget,
-                    sp.GetService<ITextReader>());
+                    ChooserFor(sp, name, reuseThreshold), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
+                    sp.GetService<ITextReader>(), mode, forget, sp.GetService<IPictureFinder>());
             };
         });
         services.AddSingleton(new StepFileStore("steps"));
@@ -165,8 +173,27 @@ public static class ApplicationServiceCollectionExtensions
         return target => AdapterChooser.Create(
             thisSystem,
             screen is null ? null : () => screen(
-                new SecretCoveringDetector(sp.GetRequiredKeyedService<IElementDetector>(profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
+                new SecretCoveringDetector(DetectorFor(sp, profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
                 reuseThreshold))(target);
+    }
+
+    // The company's lock: { "Privacy": { "AllowUncovered": false } } keeps private text covered, whatever a tester ticks.
+    private static bool ReadAllowUncovered(IConfiguration config) => config["Privacy:AllowUncovered"] switch
+    {
+        null or "" => true,
+        var text when bool.TryParse(text, out var allowed) => allowed,
+        var text => throw new VeraConfigurationException($"'Privacy:AllowUncovered' in appsettings.json must be true or false, not '{text}'."),
+    };
+
+    // Typed secrets are painted over first, on every model's picture; what the tester ticked, only for a model that doesn't run on this computer.
+    private static IElementDetector DetectorFor(IServiceProvider sp, string profile)
+    {
+        var model = sp.GetRequiredKeyedService<IElementDetector>(profile);
+        return sp.GetRequiredKeyedService<LlmProfile>(profile).RunsOnThisComputer
+            ? model
+            : new PrivacyCoveringDetector(
+                model, sp.GetRequiredService<PrivacyChoice>(),
+                new CoverTools(sp.GetRequiredService<HideWordCollection>(), sp.GetService<ITextReader>(), sp.GetService<IPictureFinder>()));
     }
 
     // The console app has no host, so the options are not checked at start. Check the Files section here to report a mistake in it as a configuration error.

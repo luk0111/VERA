@@ -261,5 +261,6 @@ public sealed class ChatAppContextReaderTests
         app.Elements.ShouldBe([Window, Save]);
     }
 
+
     private ChatAppContextReader NewReader(ITextReader? reader = null) => new(_ => _adapter, _runningApps, textReader: reader);
 }

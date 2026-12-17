@@ -207,6 +207,18 @@ public sealed class ChatSessionTests
         ChatSession.SystemPrompt.ShouldNotContain("Steps on a screen that opens later are a guess");
     }
 
+    // Seen on 15 Dec: "press insert then shapes then select a rectangle", with the Insert tab closed, was answered with "I don't see a shapes button",
+    // and "you will see it after you press illustrations" too. The rules for what isn't on the screen must leave out what a click brings up.
+    [Fact]
+    public void What_shows_up_only_after_a_click_is_no_reason_to_refuse()
+    {
+        ChatSession.SystemPrompt.ShouldNotContain("if the one the tester needs is missing, say so and ask them to check the app");
+        ChatSession.SystemPrompt.ShouldContain("Something the tester reaches through a click is not missing");
+        ChatSession.SystemPrompt.ShouldContain("If the tester says something is there now but it isn't in <app>");
+        ChatSession.SystemPrompt.ShouldContain("Tester: press Format, then Font, then pick Bold");
+        ChatSession.SystemPrompt.ShouldContain("Tester: you will see it after you press Text");
+    }
+
     [Fact]
     public void The_next_batch_request_says_the_window_was_read_again_and_how_to_end()
     {
@@ -696,13 +708,26 @@ public sealed class ChatSessionTests
         session.History[^1].Text.ShouldContain("\"outcome\":\"not run\"");
     }
 
+    // A word the prompt doesn't explain is one the model may take for the app's own text.
+    [Theory]
+    [InlineData("[email]")]
+    [InlineData("[phone]")]
+    [InlineData("[card number]")]
+    [InlineData("[IBAN]")]
+    [InlineData("[ID]")]
+    [InlineData("[code]")]
+    [InlineData("[password]")]
+    [InlineData("[hidden]")]
+    public void The_prompt_explains_every_word_put_in_place_of_a_private_value(string word) =>
+        ChatSession.SystemPrompt.Split('\n').Single(l => l.Contains("hidden on purpose for privacy", StringComparison.Ordinal)).ShouldContain(word);
+
     [Fact]
     public void The_examples_in_the_prompt_are_steps_VERA_can_run()
     {
         var examples = ChatSession.SystemPrompt[ChatSession.SystemPrompt.IndexOf("Should I test this?", StringComparison.Ordinal)..]
             .Split("</steps>").SkipLast(1).Select(e => e[e.IndexOf("<steps>", StringComparison.Ordinal)..] + "</steps>").ToList();
 
-        examples.Count.ShouldBe(4);
+        examples.Count.ShouldBe(6);
         foreach (var proposal in examples.Select(e => StepProposal.Read(e, [])))
         {
             proposal.Problem.ShouldBeNull();
@@ -834,5 +859,28 @@ public sealed class ChatSessionTests
     {
         ChatSession.SystemPrompt.ShouldContain("<find>the login button</find>");
         ChatSession.SystemPrompt.ShouldContain("in any language");
+    }
+
+    // Found by the bug test of 15 Dec: the picture covers an address beside its label, and the chat must not get it as text.
+    [Theory]
+    [InlineData("https://generativelanguage.googleapis.com", false)]
+    [InlineData("http://localhost:11434", true)]
+    public void A_value_beside_its_label_reaches_only_a_model_on_this_computer(string endpoint, bool told)
+    {
+        var session = new ChatSession(new FakeChatClient(), Profile with { Endpoint = endpoint }, Substitute.For<IConnectionChecker>(), Substitute.For<IFileReader>());
+        var (label, value) = (new ScreenRect(20, 40, 60, 16), new ScreenRect(150, 40, 140, 16));
+
+        session.SetApp(new ChatAppContext(1, "Safari", "Shop",
+        [
+            new UiElement(0, "Window", "Shop", new ScreenRect(0, 0, 900, 600), true, "window"),
+            TextLine(1, "Address", label),
+            TextLine(2, "Strada Lalelelor 5", value),
+        ])
+        {
+            Texts = [new ScreenText("Address", label, 1), new ScreenText("Strada Lalelelor 5", value, 1)],
+        });
+
+        session.History[0].Text.Contains("Lalelelor", StringComparison.Ordinal).ShouldBe(told);
+        session.History[0].Text.ShouldContain("\"text\":\"Address\"");
     }
 }

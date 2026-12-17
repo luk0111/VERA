@@ -4,6 +4,10 @@ public sealed class ChatFindTests
 {
     [Theory]
     [InlineData("find the search button", "the search button")]
+    [InlineData("find the promotions button and send me a screenshot", "the promotions button")]
+    [InlineData("find the cart and show me a screenshot of it", "the cart")]
+    [InlineData("Find the login link, then take a screenshot.", "the login link")]
+    [InlineData("find the menu and screenshot it", "the menu")]
     [InlineData("Find the cat.", "the cat")]
     [InlineData("find a \"Save\" button", "a \"Save\" button")]
     [InlineData("find the text field", "the text field")]
@@ -13,6 +17,9 @@ public sealed class ChatFindTests
     [InlineData("find the Terms and Conditions link", "the Terms and Conditions link")]
     [InlineData("find the Check out button", "the Check out button")]
     [InlineData("find the open button", "the open button")]
+    [InlineData("find promotions button and screenshot it", "promotions button")]
+    [InlineData("find Search field", "Search field")]
+    [InlineData("find login link", "login link")]
     public void A_short_find_shows_where_it_is(string message, string what) => ChatFind.Asked(message).ShouldBe(what);
 
     [Theory]
@@ -23,6 +30,9 @@ public sealed class ChatFindTests
     [InlineData("find the Save button and check that it works")]
     [InlineData("find the price in the file")]
     [InlineData("find a bug")]
+    [InlineData("find out why login fails")]
+    [InlineData("find bugs in the cart")]
+    [InlineData("find cheap tea")]
     [InlineData("find the problem with logging in")]
     [InlineData("find a way to check that login works")]
     [InlineData("find the save button?")]

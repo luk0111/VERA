@@ -5,7 +5,6 @@ using Microsoft.Extensions.AI;
 using SkiaSharp;
 
 using Vera.Core;
-using Vera.Llm.Sensitive;
 using Vera.Vision;
 using Vera.Vision.Detection;
 using Vera.Vision.Frames;
@@ -18,12 +17,10 @@ namespace Vera.Llm.Detection;
 /// <param name="format">Which way this model orders the numbers of a box.</param>
 /// <param name="maxElements">The most elements taken from one answer.</param>
 /// <param name="frames">Where the picture sent is saved, with the boxes found, for Vision Lab.</param>
-/// <param name="guard">Checks the screenshot before the image steps, e.g. covers sensitive text; none when null.</param>
-internal sealed class ModelElementDetector(IChatClient chat, BoxFormat format, int maxElements, ImagePipeline pipeline, IFrameSink frames, IImageGuard? guard = null) : IElementDetector
+internal sealed class ModelElementDetector(IChatClient chat, BoxFormat format, int maxElements, ImagePipeline pipeline, IFrameSink frames) : IElementDetector
 {
-    private readonly IImageGuard _guard = guard ?? NoImageGuard.Instance;
-
-    private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json };
+    // Finding controls is looking, not reasoning: thinking only makes it slower (Google advises the same).
+    private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json, Reasoning = new ReasoningOptions { Effort = ReasoningEffort.None } };
 
     /// <summary>The instructions for a model that writes boxes in <paramref name="format"/>.</summary>
     internal static string Prompt(BoxFormat format)
@@ -43,8 +40,7 @@ internal sealed class ModelElementDetector(IChatClient chat, BoxFormat format, i
 
     public async Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
     {
-        var guarded = await _guard.GuardAsync(screenshotPng, ct).ConfigureAwait(false);
-        var result = pipeline.Run(guarded.ToArray());
+        var result = pipeline.Run(screenshotPng.ToArray());
         int width, height;
         using (var final = SKBitmap.Decode(result.Final.Png))
         {

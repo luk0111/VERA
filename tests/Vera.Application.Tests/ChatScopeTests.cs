@@ -73,6 +73,37 @@ public sealed class ChatScopeTests
         StepProposal.Read(reply, []).ShouldSatisfyAllConditions(p => p.Problem.ShouldBeNull(reply), p => p.More.ShouldBeTrue(reply));
     }
 
+    // The tester's own words from 15 Dec, with the ribbon on another tab: nothing but Insert can be seen yet.
+    [Fact]
+    public async Task A_chain_of_clicks_starts_with_the_one_that_can_be_seen()
+    {
+        var session = NewSession(Gemini);
+        session.SetApp(Word("Home", "Insert", "Draw", "Design", "Layout"));
+
+        var reply = await ReplyAsync(session, "press insert then shapes then select a rectangle");
+
+        StepProposal.Read(reply, []).ShouldSatisfyAllConditions(p => p.Problem.ShouldBeNull(reply), p => p.More.ShouldBeTrue(reply));
+        reply.ShouldContain("insert", Case.Insensitive);
+        reply.ShouldNotContain("click the rectangle", Case.Insensitive);
+    }
+
+    [Fact]
+    public async Task What_the_tester_says_opens_after_a_click_is_clicked_first()
+    {
+        var session = NewSession(Gemini);
+        session.SetApp(Word("Home", "Insert", "Tables", "Illustrations", "Links"));
+
+        await ReplyAsync(session, "select a rectangle from the shapes");
+        var reply = await ReplyAsync(session, "you will see it after you press illustrations");
+
+        StepProposal.Read(reply, []).ShouldSatisfyAllConditions(p => p.Problem.ShouldBeNull(reply), p => p.More.ShouldBeTrue(reply));
+        reply.ShouldContain("illustrations", Case.Insensitive);
+    }
+
+    private static ChatAppContext Word(params string[] tabs) => new(
+        4321, "Microsoft Word", "Document1 - Word",
+        [.. tabs.Select((name, i) => new Vera.Core.UiElement(i + 1, "TabItem", name, new Vera.Core.ScreenRect(i * 60, 0, 50, 20), true, name))]);
+
     [Fact]
     public async Task After_the_window_changes_the_model_answers_about_the_new_page()
     {

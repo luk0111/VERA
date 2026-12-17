@@ -70,7 +70,7 @@ internal static class ChatScreen
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps, [teal]{ReplayCommand}[/] plays a saved run again without the AI.[/]");
         AnsiConsole.MarkupLine(
-            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
+            $"[grey]Type [teal]{RefreshCommand}[/] after the app's window changes, [teal]{ElementsCommand}[/] and [teal]{TextCommand}[/] to see what VERA reads in it, [teal]{PreviewCommand}[/] to save the picture the model would get, [teal]{PrivacyQuestion.Command}[/] to change what is covered on it, [teal]{ClearCommand}[/] to start over or [teal]{ExitCommand}[/] to return to the main menu.[/]");
         AnsiConsole.MarkupLine($"[grey]Attach a text or PDF file: [teal]{Markup.Escape(FileCommand.Usage)}[/][/]");
         AnsiConsole.WriteLine();
 
@@ -146,6 +146,13 @@ internal static class ChatScreen
                 continue;
             }
 
+            if (Is(message, PrivacyQuestion.Command))
+            {
+                await PrivacyQuestion.ChangeAsync(settings, app);
+                AnsiConsole.WriteLine();
+                continue;
+            }
+
             if (Is(message, RefreshCommand))
             {
                 await ReadAppAsync(settings, app, session, appReader, again: true);
@@ -203,7 +210,7 @@ internal static class ChatScreen
             if (message.StartsWith('/') && !message.Contains(' ', StringComparison.Ordinal))
             {
                 AnsiConsole.MarkupLine(
-                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{TextCommand}[/], [teal]{PreviewCommand}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
+                    $"[yellow]{Markup.Escape(message)} isn't a command.[/] [grey]Commands: [teal]{RefreshCommand}[/], [teal]{ElementsCommand}[/], [teal]{TextCommand}[/], [teal]{PreviewCommand}[/], [teal]{PrivacyQuestion.Command}[/], [teal]{FindCommand}[/], [teal]{StepsCommand}[/], [teal]{ClearCommand}[/], [teal]{FileCommand.Name}[/], [teal]{ExitCommand}[/].[/]");
                 AnsiConsole.WriteLine();
                 continue;
             }
@@ -785,8 +792,8 @@ internal static class ChatScreen
         {
             grid.AddRow(
                 "[grey]Privacy[/]",
-                $"[teal]Emails, phone and card numbers, codes, login fields and your hide list are hidden from {Markup.Escape(session.ProviderLabel)}.[/] "
-                + "[yellow]Screenshots are sent as they are.[/]");
+                $"[grey]In text, always hidden from {Markup.Escape(session.ProviderLabel)}:[/] [teal]emails, phone and card numbers, codes, login fields and your hide list[/]\n"
+                + $"[grey]On pictures, covered:[/] {PrivacyQuestion.Covered(settings)} [grey]({PrivacyQuestion.Command} changes it)[/]");
         }
 
         return new Panel(grid)

@@ -24,6 +24,23 @@ public sealed class RateLimitChatClientTests
     }
 
     [Fact]
+    public async Task A_stopped_wait_no_longer_says_the_model_is_busy()
+    {
+        var time = new FakeTimeProvider();
+        var busy = new ModelBusy(time);
+        var inner = new ScriptedChatClient(time, new LlmRateLimitException(GeminiErrorHandler.RateLimitMessage, TimeSpan.FromSeconds(37)));
+        using var client = new RateLimitChatClient(inner, time, busy);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+
+        var call = client.GetResponseAsync("hi", cancellationToken: stop.Token);
+        busy.Now.ShouldBe("The model's limit per minute is reached, trying again in 37 s");
+        await stop.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => call);
+        busy.Now.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task A_long_delay_is_capped_at_60_seconds()
     {
         var time = new FakeTimeProvider();

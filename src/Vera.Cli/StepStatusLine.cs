@@ -4,6 +4,7 @@ using System.Globalization;
 using Spectre.Console;
 
 using Vera.Application;
+using Vera.Llm;
 
 namespace Vera.Cli;
 
@@ -22,6 +23,7 @@ internal sealed class StepStatusLine : IDisposable
 
     private readonly Lock _lock = new();
     private readonly int _count;
+    private readonly ModelBusy? _busy;
     private readonly bool _enabled = !Console.IsOutputRedirected && AnsiConsole.Profile.Capabilities.Ansi;
     private readonly Stopwatch _clock = new();
     private readonly Timer _timer;
@@ -31,9 +33,11 @@ internal sealed class StepStatusLine : IDisposable
     private bool _shown;
 
     /// <param name="count">How many steps the run has.</param>
-    public StepStatusLine(int count)
+    /// <param name="busy">Says when the model is busy; shown instead of what VERA is doing.</param>
+    public StepStatusLine(int count, ModelBusy? busy)
     {
         _count = count;
+        _busy = busy;
         _timer = new Timer(_ => Redraw());
     }
 
@@ -146,7 +150,7 @@ internal sealed class StepStatusLine : IDisposable
         var spinner = Spinner[_frame % Spinner.Length];
         var title = Cut($"Step {activity.Number} of {_count}: {activity.Step}", width - 2);
         var seconds = $" {(int)_clock.Elapsed.TotalSeconds} s";
-        var doing = Cut(Doing(activity), width - 3 - seconds.Length);
+        var doing = Cut(_busy?.Now is { } wait ? $"{wait}…" : Doing(activity), width - 3 - seconds.Length);
 
         Erase();
         Console.Out.Write($"{Teal}{spinner}{Reset} {title}\n   {Grey}{doing}{seconds}{Reset}");

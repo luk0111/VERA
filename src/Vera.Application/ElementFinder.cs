@@ -79,6 +79,44 @@ internal static partial class ElementFinder
         return (found, action.Reason);
     }
 
+    /// <summary>
+    /// The only element the description names word for word, e.g. <c>Insert</c> or <c>the insert tab</c>. No model call. Null when none or more than one could be meant.
+    /// Only among elements a model found on the picture: the system's own list can hold hidden and repeated names.
+    /// </summary>
+    /// <param name="usable">Whether the step could use the element, e.g. type into it.</param>
+    public static UiElement? Named(IReadOnlyList<UiElement> elements, string description, Func<UiElement, bool> usable)
+    {
+        var seen = elements.Where(e => e.Id >= 1 && e.Source == ElementSource.Vision && !TextLines.Is(e) && usable(e)).ToList();
+        var name = Article().Replace(description.Trim(), "").Trim();
+
+        // "Insert" first: a button can be called "Next tab".
+        var called = seen.Where(e => IsCalled(e, name)).ToList();
+        if (called.Count == 0 && Kind().Match(name) is { Success: true } kind)
+        {
+            called = [.. seen.Where(e => IsCalled(e, name[..kind.Index]) && Kinds[kind.Groups[1].Value.ToLowerInvariant().Replace(" ", "", StringComparison.Ordinal)].Contains(e.Role))];
+        }
+
+        return called.Count == 1 ? called[0] : null;
+
+        static bool IsCalled(UiElement e, string name) => string.Equals(e.Name.Trim(), name.Trim().Trim('"'), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The tester's words for a kind of element, and the roles it can have.
+    private static readonly Dictionary<string, string[]> Kinds = new(StringComparer.Ordinal)
+    {
+        ["button"] = ["Button", "SplitButton"],
+        ["tab"] = ["TabItem"],
+        ["tabitem"] = ["TabItem"],
+        ["link"] = ["Hyperlink"],
+        ["menu"] = ["MenuItem"],
+        ["menuitem"] = ["MenuItem"],
+        ["field"] = ["Edit", "ComboBox"],
+        ["checkbox"] = ["CheckBox"],
+    };
+
+    [GeneratedRegex(@"\s+(button|tab|tab\s?item|link|menu|menu\s?item|field|check\s?box)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Kind();
+
     /// <summary>Whether the description means the whole window, e.g. <c>the page</c>. The model can't point at it: it has no number. Only a scroll uses it.</summary>
     public static bool MeansWindow(string description) => WholeWindow().IsMatch(description);
 

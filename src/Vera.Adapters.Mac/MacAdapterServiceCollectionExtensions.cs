@@ -4,6 +4,7 @@ using Vera.Adapters.Desktop;
 using Vera.Core;
 using Vera.Input;
 using Vera.Vision.Detection;
+using Vera.Vision;
 
 namespace Vera.Adapters.Mac;
 
@@ -24,7 +25,10 @@ public static class MacAdapterServiceCollectionExtensions
         services.AddSingleton<IFrontWindow, MacFrontWindow>();
 
         // Reads the text in screenshots on this Mac.
-        services.AddSingleton<ITextReader, MacTextReader>();
+        services.AddSingleton<ITextReader>(_ => new SamePictureTextReader(new MacTextReader()));
+
+        // Finds the faces, ID cards and codes to cover in them.
+        services.AddSingleton<IPictureFinder>(_ => new SamePictureFinder(new MacPictureFinder()));
         services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

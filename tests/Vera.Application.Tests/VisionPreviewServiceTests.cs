@@ -2,7 +2,6 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Input;
-using Vera.Llm.Sensitive;
 using Vera.Vision;
 using Vera.Vision.Frames;
 
@@ -125,6 +124,70 @@ public sealed class VisionPreviewServiceTests
         original.GetPixel(20, 20).ShouldBe(SKColors.Black);
     }
 
+    // For a model that doesn't run on this computer, the preview is covered as the model call would be (#31).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_preview_is_covered_only_for_a_model_elsewhere(bool hosted)
+    {
+        ScreenShows(Window, Password, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: hosted ? [] : null, textReader: NothingToRead()).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        // Near the field's top edge: the box's label is written in the middle.
+        original.GetPixel(20, 11).ShouldBe(hosted ? SKColors.Black : SKColors.White);
+    }
+
+    // A picture the model wouldn't get has no preview either; the tester reads why (#31).
+    [Fact]
+    public async Task A_picture_that_cant_be_read_has_no_preview_and_says_why()
+    {
+        ScreenShows(Window, Save);
+
+        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: []).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.Problem.ShouldNotBeNull().ShouldContain("was not sent");
+        _frames.DidNotReceiveWithAnyArgs().Write(default!);
+    }
+
+    private static ITextReader NothingToRead()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<ScreenText>());
+        return reader;
+    }
+
+    [Fact]
+    public async Task The_preview_covers_text_with_personal_data_like_a_model_call()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns([new ScreenText("jane.doe@example.com", new ScreenRect(10, 100, 200, 20), 1)]);
+        ScreenShows(Window, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: [], textReader: reader).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(100, 101).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task The_preview_covers_a_face_like_a_model_call()
+    {
+        var finder = Substitute.For<IPictureFinder>();
+        finder.FindAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new FoundPicture(PictureKind.Face, new ScreenRect(10, 100, 60, 60))]);
+        ScreenShows(Window, Save);
+
+        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, hideWords: [], textReader: NothingToRead(), pictures: finder).PreviewAsync(App, "Shop", 0, Ct);
+
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        using var original = SKBitmap.Decode(draft.Stages[0].Png);
+        original.GetPixel(40, 102).ShouldBe(SKColors.Black);
+    }
+
     [Fact]
     public async Task A_preview_in_vision_mode_reads_with_a_vision_target()
     {
@@ -134,45 +197,6 @@ public sealed class VisionPreviewServiceTests
         await new VisionPreviewService(t => { seen = t; return _adapter; }, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
 
         seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
-    }
-
-    [Fact]
-    public async Task The_preview_saves_the_guarded_picture()
-    {
-        ScreenShows(Window, Password, Save);
-
-        await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, guard: new GreenGuard()).PreviewAsync(App, "Shop", 0, Ct);
-
-        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
-        using var original = SKBitmap.Decode(draft.Stages[0].Png);
-        original.GetPixel(350, 250).ShouldBe(SKColors.Lime);
-    }
-
-    [Fact]
-    public async Task A_guard_that_cant_check_gives_a_problem_and_no_frame()
-    {
-        ScreenShows(Window, Password, Save);
-
-        var result = await new VisionPreviewService(_ => _adapter, ImagePipeline.Default, _frames, 80, guard: new GreenGuard(fail: true)).PreviewAsync(App, "Shop", 0, Ct);
-
-        result.Problem.ShouldNotBeNull().ShouldContain("can't read text");
-        _frames.DidNotReceiveWithAnyArgs().Write(default!);
-    }
-
-    private sealed class GreenGuard(bool fail = false) : IImageGuard
-    {
-        public Task<ReadOnlyMemory<byte>> GuardAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
-        {
-            if (fail)
-            {
-                throw new SensitiveCheckUnavailableException("no OCR language");
-            }
-
-            using var bitmap = SKBitmap.Decode(png.ToArray());
-            bitmap.Erase(SKColors.Lime);
-            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
-            return Task.FromResult<ReadOnlyMemory<byte>>(data.ToArray());
-        }
     }
 
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);

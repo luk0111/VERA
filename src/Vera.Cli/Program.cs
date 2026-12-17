@@ -5,6 +5,7 @@ using Vera.Application;
 using Vera.Cli;
 using Vera.Cli.Screens;
 using Vera.Core;
+using Vera.Llm;
 
 ServiceProvider provider;
 try
@@ -37,6 +38,7 @@ var settings = new AppSettings
 {
     ConfiguredModels = models,
     Rules = services.GetRequiredService<RiskRules>(),
+    Privacy = new PrivacySettings(services.GetRequiredService<PrivacyChoices>(), services.GetRequiredService<PrivacyChoice>()),
     SelectedModel = models.FirstOrDefault(m => m.ProfileName == savedProfile) ?? models[0],
 };
 var secrets = services.GetRequiredService<ISecretStore>();

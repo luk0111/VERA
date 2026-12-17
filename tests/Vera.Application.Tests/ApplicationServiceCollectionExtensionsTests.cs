@@ -7,7 +7,8 @@ using SkiaSharp;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
-using Vera.Llm.Sensitive;
+using Vera.Vision;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -48,46 +49,19 @@ public sealed class ApplicationServiceCollectionExtensionsTests
     }
 
     [Fact]
-    public void The_sensitive_check_is_read_from_the_Privacy_section()
-    {
-        var values = new Dictionary<string, string?>(ValidConfig)
-        {
-            ["Llm:Profiles:gemini:Provider"] = "Gemini",
-            ["Llm:Profiles:gemini:DisplayName"] = "Gemini",
-            ["Llm:Profiles:gemini:Endpoint"] = "https://generativelanguage.googleapis.com",
-            ["Llm:Profiles:gemini:Model"] = "gemini-3.5-flash-lite",
-            ["Llm:Profiles:gemini:ApiKeyName"] = "gemini",
-            ["Privacy:SensitiveImage:Enabled"] = "true",
-            ["Privacy:SensitiveImage:Keywords:0"] = "cod client",
-        };
-        using var provider = Build(values);
-
-        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeOfType<SensitiveImageGuard>();
-        provider.GetRequiredKeyedService<IImageGuard>("local").ShouldBeSameAs(NoImageGuard.Instance);
-    }
-
-    [Fact]
-    public void Without_a_Privacy_section_the_sensitive_check_is_off()
-    {
-        var values = new Dictionary<string, string?>(ValidConfig)
-        {
-            ["Llm:Profiles:gemini:Provider"] = "Gemini",
-            ["Llm:Profiles:gemini:DisplayName"] = "Gemini",
-            ["Llm:Profiles:gemini:Endpoint"] = "https://generativelanguage.googleapis.com",
-            ["Llm:Profiles:gemini:Model"] = "gemini-3.5-flash-lite",
-            ["Llm:Profiles:gemini:ApiKeyName"] = "gemini",
-        };
-        using var provider = Build(values);
-
-        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeSameAs(NoImageGuard.Instance);
-    }
-
-    [Fact]
     public void This_system_reads_text_in_screenshots()
     {
         using var provider = Build(ValidConfig);
 
-        provider.GetRequiredService<ITextReader>().GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
+        provider.GetRequiredService<ITextReader>().ShouldBeOfType<SamePictureTextReader>().Inner.GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsTextReader" : "MacTextReader");
+    }
+
+    [Fact]
+    public void This_system_finds_faces_in_screenshots()
+    {
+        using var provider = Build(ValidConfig);
+
+        provider.GetRequiredService<IPictureFinder>().ShouldBeOfType<SamePictureFinder>().Inner.GetType().Name.ShouldBe(OperatingSystem.IsWindows() ? "WindowsPictureFinder" : "MacPictureFinder");
     }
 
     // The leak found on 24 Nov, with the real text recognition: once a password is shown, it is read. Names and passwords are made up.
@@ -341,6 +315,64 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
         provider.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
         provider.GetRequiredService<Func<string, InteractionMode, VisionPreviewService>>()(profile, InteractionMode.Vision).ShouldNotBeNull();
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void A_company_can_forbid_leaving_private_text_uncovered(string? setting, bool allowed)
+    {
+        var config = WithGemini(ValidConfig);
+        config["Privacy:AllowUncovered"] = setting;
+        using var provider = Build(config);
+
+        provider.GetRequiredService<PrivacyChoices>().AllowUncovered.ShouldBe(allowed);
+    }
+
+    // Read as "allowed", a mistake in the lock would leave private text uncovered without anyone knowing.
+    [Fact]
+    public void A_mistake_in_the_lock_is_a_clear_error()
+    {
+        var config = WithGemini(ValidConfig);
+        config["Privacy:AllowUncovered"] = "no";
+
+        Should.Throw<VeraConfigurationException>(() => Build(config)).Message.ShouldContain("Privacy:AllowUncovered");
+    }
+
+    // Computer vision's own picture: covered for a model elsewhere, sent as it is to one on this computer (#31).
+    [Theory]
+    [InlineData("gemini", true)]
+    [InlineData("local", false)]
+    public async Task The_picture_computer_vision_sends_is_covered_only_for_a_model_elsewhere(string profile, bool covered)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("ana@example.com", new ScreenRect(20, 40, 150, 16), 1)]);
+        byte[]? seen = null;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Do<ReadOnlyMemory<byte>>(png => seen = png.ToArray()), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<DetectedElement>());
+        IElementDetector? given = null;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(WithGemini(ValidConfig)).Build();
+        using var provider = new ServiceCollection().AddVeraApplication(config)
+            .AddSingleton(reader)
+            .AddKeyedSingleton(profile, model)
+            .AddSingleton<Func<IElementDetector, double, IAppAdapter>>((detector, _) =>
+            {
+                given = detector;
+                throw new InvalidOperationException("Only the detector matters here.");
+            })
+            .BuildServiceProvider();
+        var find = provider.GetRequiredService<Func<string, InteractionMode, FindElementService>>()(profile, InteractionMode.Vision);
+        await Should.ThrowAsync<InvalidOperationException>(() => find.FindAsync(1234, "Shop", "OK", ct));
+
+        using var white = new SKBitmap(400, 300);
+        white.Erase(SKColors.White);
+        using var data = white.Encode(SKEncodedImageFormat.Png, 100);
+        await given.ShouldNotBeNull().DetectAsync(data.ToArray(), "Shop", ct);
+
+        using var picture = SKBitmap.Decode(seen);
+        picture.GetPixel(100, 41).ShouldBe(covered ? SKColors.Black : SKColors.White);
     }
 
     private static ServiceProvider Build(Dictionary<string, string?> values)

@@ -23,6 +23,12 @@ public sealed record ChatAppContext(
     nint Window = 0,
     bool ScreenTextKeptBack = false)
 {
+    /// <summary>All the text read in the window, also what <see cref="Elements"/> leaves out: a label there says the value beside it is private (#31).</summary>
+    public IReadOnlyList<ScreenText> Texts { get; init; } = [];
+
+    /// <summary>Faces and ID cards found in the window, in the elements' space: what a card says about its owner isn't told to a model elsewhere (#31).</summary>
+    public IReadOnlyList<FoundPicture> Pictures { get; init; } = [];
+
     /// <summary>The elements the model can see, without the window itself and the text VERA read.</summary>
     public int ElementCount => Elements.Count(e => e.Id > 0 && !TextLines.Is(e));
 

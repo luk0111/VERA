@@ -2,7 +2,6 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
-using Vera.Llm.Sensitive;
 
 namespace Vera.Llm.Tests;
 
@@ -67,38 +66,6 @@ public sealed class LlmServiceCollectionExtensionsTests
 
         error.Message.ShouldBe("Provider 'Anthropic' is not implemented yet.");
     }
-
-    [Fact]
-    public void A_hosted_model_gets_the_sensitive_check_when_it_is_on()
-    {
-        using var provider = Build(new SensitiveImageOptions { Enabled = true });
-
-        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeOfType<SensitiveImageGuard>();
-    }
-
-    [Fact]
-    public void A_model_on_this_computer_never_gets_the_sensitive_check()
-    {
-        using var provider = Build(new SensitiveImageOptions { Enabled = true });
-
-        provider.GetRequiredKeyedService<IImageGuard>("local").ShouldBeSameAs(NoImageGuard.Instance);
-        provider.GetRequiredService<IImageGuard>().ShouldBeSameAs(NoImageGuard.Instance);
-    }
-
-    [Fact]
-    public void The_sensitive_check_is_off_by_default()
-    {
-        using var provider = Build();
-
-        provider.GetRequiredKeyedService<IImageGuard>("gemini").ShouldBeSameAs(NoImageGuard.Instance);
-    }
-
-    private static ServiceProvider Build(SensitiveImageOptions sensitiveImage) =>
-        new ServiceCollection()
-            .AddSingleton<IApiKeyStore>(new FakeSecretStore())
-            .AddVeraLlm(Local, asDefault: true, sensitiveImage: sensitiveImage)
-            .AddVeraLlm(Gemini, asDefault: false, sensitiveImage: sensitiveImage)
-            .BuildServiceProvider();
 
     private static ServiceProvider Build() =>
         new ServiceCollection()

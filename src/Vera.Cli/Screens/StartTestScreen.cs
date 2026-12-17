@@ -22,7 +22,11 @@ internal static class StartTestScreen
 
         if (ProcessPicker.Pick(settings, runningApps, "Start testing an app") is { } app)
         {
-            await ChatScreen.ShowAsync(settings, app, newChatSession(), newReader(mode), newFind(mode), newSteps(mode), newPreview(mode), store, mode);
+            var session = newChatSession();
+
+            // The chat reads the app at once, and Pure CV sends a picture to do it, so this comes first.
+            await PrivacyQuestion.StartAsync(settings, app, session.HidesPersonalData);
+            await ChatScreen.ShowAsync(settings, app, session, newReader(mode), newFind(mode), newSteps(mode), newPreview(mode), store, mode);
         }
     }
 
