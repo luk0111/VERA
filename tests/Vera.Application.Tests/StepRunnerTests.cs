@@ -1688,6 +1688,23 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // Asked again, the model may write the same name another way: "Delete" and "delete " are the same button, a link called "Delete" is not.
+    [Theory]
+    [InlineData("Button", "delete ", true)]
+    [InlineData("Hyperlink", "Delete", false)]
+    public async Task A_risky_click_goes_on_when_the_model_names_the_same_thing_another_way(string role, string name, bool clicked)
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var again = bin with { Role = role, Name = name };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, again);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(clicked ? StepOutcome.Done : StepOutcome.NotDone);
+        await locating.Received(clicked ? 1 : 0).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task A_drag_to_a_drawn_box_works()
     {
@@ -1801,6 +1818,29 @@ public sealed class StepRunnerTests : IDisposable
         await locating.Received(1).TypeAsync(ActionTarget.Element(2), "a-very-long-secret-value", Arg.Any<CancellationToken>());
     }
 
+    // The row is covered a little to the left of the placeholder and to the right as far as a long secret goes (three times the placeholder, at least 320 pixels),
+    // but no further than the window: a button further along the row stays in sight for the rest of the run.
+    [Theory]
+    [InlineData(10, 20, 2, 348)] // short: 320 pixels past the placeholder
+    [InlineData(10, 60, 2, 388)] // 320 pixels past it, still in the 400-wide window
+    [InlineData(10, 120, 2, 398)] // long: three times as far as it is long, but no further than the window's edge
+    [InlineData(4, 20, 0, 344)] // near the window's left edge
+    public async Task A_secret_typed_into_a_field_found_by_its_placeholder_covers_the_row_up_to_a_point(int x, int width, int left, int coverWidth)
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("a-very-long-secret-value");
+        var placeholder = ReadLine(1, "Password") with { Bounds = new ScreenRect(100 + x, 140, width, 16) };
+        var field = new UiElement(2, "Edit", "Password", placeholder.Bounds, true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(placeholder);
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        // The line is 16 high at y 40 in the window: a quarter line more above and below.
+        trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(left, 36, coverWidth, 24)]);
+    }
+
     // A box the model drew around the field is the field: it is covered as it is.
     [Fact]
     public async Task A_secret_typed_into_a_drawn_field_covers_that_field()
@@ -1854,6 +1894,55 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Steps[1].Message.ShouldBe("clicked text \"Delete\" (element 2)");
         await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Right, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // Read with OCR, a line gone after the question may have been on the page, not in a menu: a left click is not done twice (e.g. two of a thing in a cart).
+    [Fact]
+    public async Task A_risky_line_read_with_ocr_gone_after_the_question_does_not_repeat_a_left_click()
+    {
+        var item = ReadLine(1, "Blue mug");
+        var delete = ReadLine(2, "Delete");
+        var shown = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Shop", shown ? [Window, item, delete] : [Window, item]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("Blue mug", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(item, "The mug", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? new LocateResult(delete, "On the page", false) : new LocateResult(null, "Not there", false));
+        locating.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>()).Returns(_ => { shown = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { shown = false; return Task.FromResult(true); }, "click Blue mug", "click Delete");
+
+        result.Steps[1].Outcome.ShouldNotBe(StepOutcome.Done);
+        result.Steps[1].Message.ShouldContain("isn't there any more after the question");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.DidNotReceive().ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // A hover opens a menu too: it is done once more.
+    [Fact]
+    public async Task A_risky_menu_line_read_with_ocr_is_clicked_after_hovering_again()
+    {
+        var file = ReadLine(1, "Edit");
+        var delete = ReadLine(2, "Delete");
+        var open = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Files", open ? [Window, file, delete] : [Window, file]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("Edit", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(file, "The menu", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => open ? new LocateResult(delete, "In the menu", false) : new LocateResult(null, "No menu", false));
+        locating.HoverAsync(ActionTarget.Element(1), Arg.Any<CancellationToken>()).Returns(_ => { open = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { open = false; return Task.FromResult(true); }, "hover over Edit", "click Delete");
+
+        result.Steps[1].Message.ShouldBe("clicked text \"Delete\" (element 2)");
+        await locating.Received(2).HoverAsync(ActionTarget.Element(1), Arg.Any<CancellationToken>());
         await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 

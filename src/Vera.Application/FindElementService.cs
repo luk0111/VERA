@@ -229,7 +229,7 @@ public sealed class FindElementService(
 
             // Asked again on a changed picture, the model may point at something else: only what the tester chose to act on is.
             // Asked for a field to type into, the same thing may come back as a field.
-            if (same.Name != found.Name || (same.Role != found.Role && !(wantsField && AcceptsText(same))))
+            if (!ElementFinder.SameName(same, found) || (same.Role != found.Role && !(wantsField && AcceptsText(same))))
             {
                 throw new InvalidOperationException($"What VERA found changed since (now {ElementFinder.Describe(same)}), so it did nothing. Find it again.");
             }

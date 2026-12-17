@@ -516,6 +516,20 @@ public sealed class FindElementServiceTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // Asked again, the model may write the same name another way: "Settings" and "settings " are the same gear.
+    [Fact]
+    public async Task Find_then_click_goes_on_when_the_model_names_the_same_thing_another_way()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5, Name = "settings " }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        await service.ClickAsync(1234, "App", found.Element!, Ct);
+
+        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
     // Find asked for a field; asked again before the click, the model must be asked the same way, or it may answer with the label next to it.
     [Theory]
     [InlineData("the email field")]

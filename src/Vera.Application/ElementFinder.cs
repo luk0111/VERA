@@ -246,6 +246,10 @@ internal static partial class ElementFinder
     [GeneratedRegex(@"^(the|a|an)\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Article();
 
+    /// <summary>Whether two elements have the same name, apart from case and the spaces around it ("OK" and "Ok "): the model asked again may write it another way.</summary>
+    public static bool SameName(UiElement a, UiElement b) =>
+        string.Equals(a.Name.Trim(), b.Name.Trim(), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
     public static string Describe(UiElement element)
     {

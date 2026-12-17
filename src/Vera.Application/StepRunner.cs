@@ -543,7 +543,8 @@ public sealed class StepRunner(
         private UiElement Narrowed(UiElement element, string description) => Locating?.Narrow(element, description) ?? element;
 
         // A field found by the text in it (its placeholder) has only that text's box, and a longer secret typed there shows past it:
-        // the row is covered from the text's left to near the window's right edge, half a line higher, so a later picture doesn't show the secret.
+        // the row is covered from a little left of the text to as far as a long secret goes (three times the text, at least 320 pixels),
+        // half a line higher, so a later picture doesn't show the secret. Never past the window: a button further along the row stays in sight.
         private ScreenRect? RowOfPlaceholder(UiElement field, ScreenRect? window)
         {
             if (window is null || field.Source != ElementSource.Vision
@@ -553,10 +554,12 @@ public sealed class StepRunner(
             }
 
             const int Margin = 8;
+            const int SecretWidth = 320;
             var box = field.Bounds;
             var pad = (box.Height + 3) / 4;
-            var right = Math.Max(box.X + box.Width, window.X + window.Width - Margin);
-            return new ScreenRect(box.X, box.Y - pad, right - box.X, box.Height + (2 * pad));
+            var left = Math.Min(box.X, Math.Max(window.X, box.X - Margin));
+            var right = Math.Max(box.X + box.Width, Math.Min(window.X + window.Width, box.X + box.Width + Math.Max(3 * box.Width, SecretWidth)));
+            return new ScreenRect(left, box.Y - pad, right - left, box.Height + (2 * pad));
         }
 
         // The model may find "Pay now" for "the green button", so the element's own name is checked, not only the step's words.
@@ -590,10 +593,12 @@ public sealed class StepRunner(
 
         // A menu closes when its app is no longer in front. Then what opened it is done once more, but only for a menu:
         // doing a step twice could otherwise do something twice, e.g. put two of a thing in a cart.
-        // Read as a picture, a menu's item is a line of text or a box the model drew, not a MenuItem: gone after the question, it was in a menu too.
+        // Read as a picture, a menu's item is a line of text or a box the model drew, not a MenuItem. Those are on pages too,
+        // so they count as a menu's only when a right click or hover opened it: a left click may have put a thing in a cart.
         private async Task<UiElement> AfterAskingAsync(UiElement element, string description)
         {
-            if ((element.Role == "MenuItem" || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element))))
+            if ((element.Role == "MenuItem"
+                    || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element)) && opener?.Step is RightClickStep or HoverStep))
                 && await FollowAsync(element, description).ConfigureAwait(false) is null
                 && opener is { _element: { } opened, _lookedFor: { } openedAs }
                 && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
@@ -635,7 +640,7 @@ public sealed class StepRunner(
             }
 
             NeverDo(_element);
-            return _element.Role == element.Role && _element.Name == element.Name
+            return _element.Role == element.Role && ElementFinder.SameName(_element, element)
                 ? _element
                 : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
         }
