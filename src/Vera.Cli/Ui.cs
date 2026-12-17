@@ -111,6 +111,15 @@ internal static class Ui
             ? Markup.Escape($"{selected.DisplayName} · {selected.Model}")
             : Markup.Escape(settings.ModelLabel);
 
+    /// <summary>Shows the one-off messages no screen has shown yet, e.g. that this computer can't read text. Each is shown once.</summary>
+    public static void ShowNotices(AppSettings settings)
+    {
+        foreach (var notice in settings.Notices.Take())
+        {
+            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(notice)}[/]");
+        }
+    }
+
     public static void Title(string title)
     {
         AnsiConsole.Write(new Rule($"[teal]{Markup.Escape(title)}[/]").LeftJustified().RuleStyle(Color.Grey));

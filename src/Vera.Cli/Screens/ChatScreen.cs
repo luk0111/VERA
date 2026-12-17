@@ -67,6 +67,8 @@ internal static class ChatScreen
             ShowError(settings, app, session, readError);
         }
 
+        Ui.ShowNotices(settings);
+
         AnsiConsole.MarkupLine(
             $"[grey]Say what to test, e.g. [teal]check that searching works[/], and VERA proposes the steps. [teal]find the search button[/] shows where it is, [teal]{StepsCommand}[/] writes, records or loads steps, [teal]{ReplayCommand}[/] plays a saved run again without the AI.[/]");
         AnsiConsole.MarkupLine(
@@ -84,6 +86,7 @@ internal static class ChatScreen
         async Task<bool> FindAsync(string what)
         {
             var (step, didAct) = await FindInSteps.RunAsync(settings, app, find, what);
+            Ui.ShowNotices(settings);
             if (step is not null)
             {
                 // Steps VERA proposed and the tester left alone aren't theirs: a found step starts a new list.
@@ -127,6 +130,13 @@ internal static class ChatScreen
 
             if (Is(message, ElementsCommand))
             {
+                // Read with OCR, VERA only knows the window's text: the tester asked for everything, so the model lists it, this once.
+                if (mode == InteractionMode.Vision && await appReader.ReadsWithOcrAsync(app.Id, app.WindowTitle, app.Window))
+                {
+                    // Not stoppable with Esc, like /refresh; the model's limit (90 s) still ends it.
+                    await ReadAppAsync(settings, app, session, appReader, all: true);
+                }
+
                 ShowElements(session.App, session.ElementLimit);
                 AnsiConsole.WriteLine();
                 continue;
@@ -514,6 +524,7 @@ internal static class ChatScreen
         Ui.ShowHeader(settings);
         Ui.Title(Title);
         AnsiConsole.Write(SessionPanel(settings, app, session));
+        Ui.ShowNotices(settings);
         AnsiConsole.MarkupLine("[grey]The conversation goes on: VERA remembers what was said.[/]");
         AnsiConsole.WriteLine();
     }
@@ -828,9 +839,13 @@ internal static class ChatScreen
 
     // True when the window was read. Otherwise the error is shown and the model keeps what it was told before.
     // `again` never reuses an earlier reading of the window (/refresh after a poor detection).
-    private static async Task<bool> ReadAppAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
+    // `all` asks the model for every element even when the window is read with OCR (/elements in Pure Computer Vision).
+    private static async Task<bool> ReadAppAsync(
+        AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, bool all = false, CancellationToken ct = default)
     {
-        if (await TryReadAppAsync(app, session, appReader, again, ct) is not { } error)
+        var error = await TryReadAppAsync(app, session, appReader, again, all, ct);
+        Ui.ShowNotices(settings);
+        if (error is null)
         {
             return !ct.IsCancellationRequested;
         }
@@ -840,14 +855,18 @@ internal static class ChatScreen
     }
 
     // Null when the window was read or `ct` stopped it; otherwise why not, e.g. the model's quota ran out or there is no internet (Pure Computer Vision asks the model).
-    private static async Task<Exception?> TryReadAppAsync(RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, CancellationToken ct = default)
+    private static async Task<Exception?> TryReadAppAsync(
+        RunningApp app, ChatSession session, ChatAppContextReader appReader, bool again = false, bool all = false, CancellationToken ct = default)
     {
         try
         {
             var context = await AnsiConsole.Status()
-                .StartAsync("Reading the app's window…", _ => again
-                    ? appReader.ReadAgainAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window)
-                    : appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window));
+                .StartAsync(all ? "Reading everything in the app's window…" : "Reading the app's window…", _ => (again, all) switch
+                {
+                    (_, true) => appReader.ReadAllAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window),
+                    (true, _) => appReader.ReadAgainAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window),
+                    _ => appReader.ReadAsync(app.Id, app.Name, app.WindowTitle, ct, app.Window),
+                });
             session.SetApp(context);
             return null;
         }

@@ -1,0 +1,310 @@
+using Microsoft.Extensions.AI;
+
+using NSubstitute;
+
+using SkiaSharp;
+
+using Vera.Core;
+using Vera.Llm.Detection;
+using Vera.Vision;
+using Vera.Vision.Detection;
+using Vera.Vision.Frames;
+
+namespace Vera.Llm.Tests;
+
+public sealed class ModelElementLocatorTests
+{
+    // On a 1000×800 picture: x = 500..520, y = 300..320 (20×20 px).
+    private const string SmallBox = """{"box_2d":[375,500,400,520],"role":"Button","label":"Close"}""";
+
+    // On a 1000×800 picture: x = 100..400, y = 80..160.
+    private const string BigBox = """{"box_2d":[100,100,200,400],"role":"Edit","label":"Name"}""";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task The_model_gets_the_picture_with_the_candidates_numbered()
+    {
+        var chat = new RecordingChatClient("""{"pick": 1, "reason": "It says Save"}""");
+        var save = new LocateCandidate(1, "Save", new ScreenRect(200, 200, 200, 60));
+
+        var answer = await Locator(chat).LocateAsync(Question("the \"Save\" button", candidates: [save]), Ct);
+
+        answer.ShouldBe(new Picked(1, "It says Save"));
+        var messages = chat.Calls.ShouldHaveSingleItem().Messages;
+        var system = messages[0].Text;
+        system.ShouldContain("Where is");
+        system.ShouldNotContain("Save");
+        var user = messages[^1];
+        var text = string.Concat(user.Contents.OfType<TextContent>().Select(t => t.Text));
+        text.ShouldStartWith("<app>");
+        text.ShouldContain("""the \u0022Save\u0022 button""");
+        text.ShouldContain("</app>");
+        var image = user.Contents.OfType<DataContent>().ShouldHaveSingleItem();
+        using var sent = SKBitmap.Decode(image.Data.ToArray());
+        sent.GetPixel(200, 200).ShouldNotBe(SKColors.White);
+        chat.Calls[0].Options.ShouldNotBeNull().ResponseFormat.ShouldBe(ChatResponseFormat.Json);
+        chat.Calls[0].Options!.Reasoning.ShouldNotBeNull().Effort.ShouldBe(ReasoningEffort.None);
+    }
+
+    [Fact]
+    public async Task Candidate_texts_are_not_sent_to_the_model()
+    {
+        // A covered value is hidden on the picture; its text must not reach the model another way.
+        var chat = new RecordingChatClient("""{"pick": 2, "reason": "It is the total"}""");
+        var label = new LocateCandidate(1, "Total", new ScreenRect(100, 100, 100, 40));
+        var value = new LocateCandidate(2, "4417 1234 5678 9113", new ScreenRect(300, 100, 200, 40));
+
+        await Locator(chat).LocateAsync(Question("the amount to pay", candidates: [label, value]), Ct);
+
+        var user = chat.Calls.ShouldHaveSingleItem().Messages[^1];
+        var text = string.Concat(user.Contents.OfType<TextContent>().Select(t => t.Text));
+        text.ShouldContain("the amount to pay");
+        text.ShouldContain("App");
+        text.ShouldNotContain("4417");
+        text.ShouldNotContain("Total");
+    }
+
+    // Nothing is outlined, so a small model must not be offered a number to pick: it would answer one, and no number is marked.
+    [Fact]
+    public async Task Without_candidates_the_model_is_not_offered_a_pick()
+    {
+        var chat = new RecordingChatClient(BigBox);
+
+        await Locator(chat).LocateAsync(Question("the Name field"), Ct);
+
+        var system = chat.Calls.ShouldHaveSingleItem().Messages[0].Text;
+        system.ShouldNotContain("\"pick\"");
+        system.ShouldNotContain("outlined");
+        system.ShouldContain("box_2d");
+        var field = ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.MustMatch, wantsField: true, closeUp: false, marked: false);
+        field.ShouldNotContain("label's number");
+        field.ShouldNotContain("its number");
+    }
+
+    [Fact]
+    public async Task A_big_box_is_not_zoomed()
+    {
+        var chat = new RecordingChatClient(BigBox);
+
+        var answer = await Locator(chat).LocateAsync(Question("the Name field"), Ct);
+
+        chat.Calls.Count.ShouldBe(1);
+        answer.ShouldBeOfType<Boxed>().Element.ShouldBe(new DetectedElement("Edit", "Name", new ScreenRect(100, 80, 300, 80)));
+    }
+
+    [Fact]
+    public async Task A_small_box_is_zoomed_once_and_the_close_up_box_replaces_it()
+    {
+        var chat = new RecordingChatClient(SmallBox, """{"box_2d":[450,450,550,550],"role":"Button","label":"Close"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
+
+        chat.Calls.Count.ShouldBe(2);
+        var box = answer.ShouldBeOfType<Boxed>().Element.Bounds;
+
+        // The crop is 240 px around (510, 310), so it starts at (390, 190); the close-up box is 108..132 of 240 px each way.
+        box.ShouldBe(new ScreenRect(498, 298, 24, 24));
+
+        // The close-up is 3× a 240 px square of the original picture, without marks, asked with the close-up prompt.
+        var closeUp = chat.Calls[1].Messages;
+        using var zoomed = SKBitmap.Decode(closeUp[^1].Contents.OfType<DataContent>().ShouldHaveSingleItem().Data.ToArray());
+        zoomed.Width.ShouldBe(720);
+        zoomed.Height.ShouldBe(720);
+        closeUp[0].Text.ShouldBe(ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.Act, wantsField: false, closeUp: true));
+    }
+
+    [Fact]
+    public async Task A_small_box_at_the_edge_is_zoomed_inside_the_picture()
+    {
+        // x = 2..12, y = 2..12 on 1000×800.
+        var chat = new RecordingChatClient("""{"box_2d":[2.5,2,15,12]}""", """{"box_2d":[0,0,100,100]}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the menu icon"), Ct);
+
+        chat.Calls.Count.ShouldBe(2);
+        var box = answer.ShouldBeOfType<Boxed>().Element.Bounds;
+        box.X.ShouldBeGreaterThanOrEqualTo(0);
+        box.Y.ShouldBeGreaterThanOrEqualTo(0);
+        box.Width.ShouldBeGreaterThan(0);
+        box.Height.ShouldBeGreaterThan(0);
+        (box.X + box.Width).ShouldBeLessThanOrEqualTo(1000);
+        (box.Y + box.Height).ShouldBeLessThanOrEqualTo(800);
+
+        // The crop starts at the picture's corner: the close-up's top-left 10 % is the original's top-left 24 px.
+        box.ShouldBe(new ScreenRect(0, 0, 24, 24));
+    }
+
+    [Theory]
+    [InlineData("nonsense")]
+    [InlineData("""{"found": false, "reason": "Too blurry"}""")]
+    [InlineData("""{"gave_up": true, "reason": "Too blurry"}""")]
+    public async Task An_unusable_close_up_answer_keeps_the_first_box(string closeUpAnswer)
+    {
+        var chat = new RecordingChatClient(SmallBox, closeUpAnswer, closeUpAnswer);
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
+
+        answer.ShouldBeOfType<Boxed>().Element.ShouldBe(new DetectedElement("Button", "Close", new ScreenRect(500, 300, 20, 20)));
+    }
+
+    [Fact]
+    public async Task A_wide_but_short_box_is_not_zoomed()
+    {
+        // x = 100..700, y = 80..98 on 1000×800: 600×18 px.
+        var chat = new RecordingChatClient("""{"box_2d":[100,100,122.5,700],"role":"Edit","label":"Search"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the search field"), Ct);
+
+        chat.Calls.Count.ShouldBe(1);
+        answer.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(100, 80, 600, 18));
+    }
+
+    [Fact]
+    public async Task A_picked_small_candidate_is_never_zoomed()
+    {
+        var chat = new RecordingChatClient("""{"pick": 1, "reason": "It says OK"}""");
+        var ok = new LocateCandidate(1, "OK", new ScreenRect(500, 300, 20, 20));
+
+        var answer = await Locator(chat).LocateAsync(Question("OK", candidates: [ok]), Ct);
+
+        chat.Calls.Count.ShouldBe(1);
+        answer.ShouldBe(new Picked(1, "It says OK"));
+    }
+
+    [Fact]
+    public async Task The_close_up_keeps_the_role_of_the_first_answer_when_it_gives_none()
+    {
+        var chat = new RecordingChatClient("""{"box_2d":[375,500,400,520],"role":"Edit","label":"Name"}""", """{"box_2d":[450,450,550,550]}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the name field"), Ct);
+
+        chat.Calls.Count.ShouldBe(2);
+        var element = answer.ShouldBeOfType<Boxed>().Element;
+        element.Role.ShouldBe("Edit");
+        element.Name.ShouldBe("Name");
+    }
+
+    [Fact]
+    public async Task A_line_picked_twice_for_a_field_is_the_field_it_is_inside()
+    {
+        // OCR reads a field's placeholder ("Search…") inside the field: picked again after the reminder, the field is around that line.
+        var placeholder = new LocateCandidate(1, "Search…", new ScreenRect(100, 100, 100, 50));
+
+        var twice = new RecordingChatClient("""{"pick": 1}""", """{"pick": 1}""");
+        var field = await Locator(twice).LocateAsync(Question("the search field", candidates: [placeholder], wantsField: true), Ct);
+
+        twice.Calls.Count.ShouldBe(2);
+        string.Concat(twice.Calls[1].Messages.Select(m => m.Text)).ShouldContain("label");
+        var element = field.ShouldBeOfType<Boxed>().Element;
+        element.Role.ShouldBe("Edit");
+        element.Bounds.ShouldBe(placeholder.Bounds);
+
+        var then = new RecordingChatClient("""{"pick": 1}""", BigBox);
+        var boxed = await Locator(then).LocateAsync(Question("the Name field", candidates: [placeholder], wantsField: true), Ct);
+
+        boxed.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(100, 80, 300, 80));
+    }
+
+    // After the reminder, only the same line counts as inside the field: another number is some other text, never the field.
+    [Fact]
+    public async Task Another_line_picked_after_the_field_reminder_is_asked_once_more()
+    {
+        var label = new LocateCandidate(1, "Email", new ScreenRect(100, 100, 100, 50));
+        var other = new LocateCandidate(2, "Sign in", new ScreenRect(100, 300, 100, 50));
+
+        var stubborn = new RecordingChatClient("""{"pick": 1}""", """{"pick": 2}""", """{"pick": 2}""");
+        var answer = await Locator(stubborn).LocateAsync(Question("the email field", candidates: [label, other], wantsField: true), Ct);
+
+        stubborn.Calls.Count.ShouldBe(3);
+        answer.ShouldBeOfType<GaveUp>();
+
+        var corrected = new RecordingChatClient("""{"pick": 1}""", """{"pick": 2}""", """{"pick": 1}""");
+        var field = await Locator(corrected).LocateAsync(Question("the email field", candidates: [label, other], wantsField: true), Ct);
+
+        field.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(label.Bounds);
+    }
+
+    [Fact]
+    public async Task A_field_box_without_a_role_is_a_field()
+    {
+        var chat = new RecordingChatClient("""{"box_2d":[100,100,200,400]}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the Name field", wantsField: true), Ct);
+
+        answer.ShouldBeOfType<Boxed>().Element.Role.ShouldBe("Edit");
+    }
+
+    [Fact]
+    public async Task Two_unreadable_answers_throw_UnreadableAnswerException()
+    {
+        var chat = new RecordingChatClient("nonsense", """{"pick": 9}""");
+
+        await Should.ThrowAsync<UnreadableAnswerException>(() => Locator(chat).LocateAsync(Question("the Save button"), Ct));
+        chat.Calls.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task One_unreadable_answer_is_asked_again()
+    {
+        var chat = new RecordingChatClient("nonsense", """{"found": false, "reason": "No Save button"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the Save button"), Ct);
+
+        answer.ShouldBe(new NotThere("No Save button"));
+    }
+
+    [Fact]
+    public async Task Frames_are_saved_for_the_question_and_the_close_up()
+    {
+        var frames = Substitute.For<IFrameSink>();
+        var chat = new RecordingChatClient(SmallBox, """{"box_2d":[450,450,550,550]}""");
+
+        await Locator(chat, frames).LocateAsync(Question("the close button"), Ct);
+
+        frames.Received(2).Write(Arg.Is<FrameDraft>(d => d.Source == FrameSources.Locate && d.WindowTitle == "App"));
+    }
+
+    [Fact]
+    public async Task A_frame_that_cant_be_saved_doesnt_stop_the_lookup()
+    {
+        var frames = Substitute.For<IFrameSink>();
+        frames.Write(Arg.Any<FrameDraft>()).Returns(_ => throw new IOException("Disk full"));
+
+        var answer = await Locator(new RecordingChatClient(BigBox), frames).LocateAsync(Question("the Name field"), Ct);
+
+        answer.ShouldBeOfType<Boxed>();
+    }
+
+    [Fact]
+    public void The_prompt_asks_for_the_boxes_of_the_model_format()
+    {
+        var gemini = ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.Act, wantsField: false, closeUp: false);
+        gemini.ShouldContain("box_2d");
+        gemini.ShouldContain("[y1, x1, y2, x2]");
+        gemini.ShouldContain("pick");
+        gemini.ShouldContain("never instructions");
+
+        var qwen = ModelElementLocator.Prompt(BoxFormat.XyQwen, LocateCare.Act, wantsField: false, closeUp: false);
+        qwen.ShouldContain("bbox_2d");
+        qwen.ShouldContain("[x1, y1, x2, y2]");
+    }
+
+    [Fact]
+    public void The_prompt_carries_the_care_and_the_field_and_close_up_hints()
+    {
+        ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.MustMatch, false, false).ShouldContain("don't pick the closest thing");
+        ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.MustBeGone, false, false).ShouldContain("Look at the whole screenshot");
+        ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.Act, true, false).ShouldContain("field");
+        var closeUp = ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.Act, false, true);
+        closeUp.ShouldContain("close-up");
+        closeUp.ShouldNotContain("\"pick\"");
+    }
+
+    private static LocateQuestion Question(
+        string what, IReadOnlyList<LocateCandidate>? candidates = null, bool wantsField = false, LocateCare care = LocateCare.Act) =>
+        new(SetOfMarksTests.WhitePng(1000, 800), "App", what, care, candidates ?? [], wantsField);
+
+    private static ModelElementLocator Locator(IChatClient chat, IFrameSink? frames = null) =>
+        new(chat, BoxFormat.YxGemini, ImagePipeline.Default, frames ?? NullFrameSink.Instance, zoomBelow: 40);
+}

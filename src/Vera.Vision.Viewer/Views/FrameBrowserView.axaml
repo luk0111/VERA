@@ -77,7 +77,7 @@
               <TextBlock Classes="dim" Text="{Binding Selected.BoundariesText, FallbackValue=''}" />
               <TextBlock FontSize="12" Foreground="{DynamicResource SuccessBrush}" IsVisible="{Binding Selected.HasAnswer, FallbackValue=False}"
                          Text="{Binding Selected.AnswerText, StringFormat='Model: {0}', FallbackValue=''}" TextTrimming="CharacterEllipsis" />
-              <TextBlock Classes="dim" IsVisible="{Binding !Selected.IsModel, FallbackValue=False}" Text="Preview: not sent to the model" />
+              <TextBlock Classes="dim" IsVisible="{Binding !Selected.IsModel, FallbackValue=False}" Text="{Binding Selected.NotSentText, FallbackValue=''}" />
             </StackPanel>
 
             <!-- Stages or Compare -->

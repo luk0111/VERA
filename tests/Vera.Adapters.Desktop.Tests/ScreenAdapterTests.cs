@@ -177,6 +177,54 @@ public sealed class ScreenAdapterTests
         error.Message.ShouldContain("took longer than");
     }
 
+    [Fact]
+    public async Task A_box_the_locator_draws_can_be_clicked()
+    {
+        var screen = new FakeScreen([White]);
+        var locator = new FakeLocator(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), "The X"));
+        await using var adapter = await StartedAsync(screen, new VisionReadingCache(), locator: locator);
+        await ReadAsync(adapter);
+
+        var result = await adapter.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+        await adapter.ClickAsync(ActionTarget.Element(3), ClickKind.Left, Ct);
+
+        result.Element.ShouldNotBeNull().ShouldSatisfyAllConditions(
+            e => e.Id.ShouldBe(3), e => e.Bounds.ShouldBe(new ScreenRect(400, 210, 20, 20)), e => e.Locator.ShouldBe("vision:Button:Close"));
+        screen.Actions[^1].ShouldBe(new Clicked(310, 20, MouseButton.Left, 1));
+    }
+
+    [Fact]
+    public async Task With_a_locator_a_window_with_no_text_is_read_once()
+    {
+        var cache = new VisionReadingCache();
+        var empty = new FakeDetector();
+        var locator = new FakeLocator(new NotThere("Nothing"));
+        await using var first = await StartedAsync(new FakeScreen([White]), cache, empty, locator);
+        await using var second = await StartedAsync(new FakeScreen([White]), cache, empty, locator);
+
+        await ReadAsync(first);
+        var state = await ReadAsync(second);
+        var result = await second.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
+
+        empty.Calls.ShouldBe(1);
+        state.Elements.ShouldHaveSingleItem();
+        result.ShouldBe(new LocateResult(null, "Nothing", false));
+        locator.Questions.ShouldHaveSingleItem().Candidates.ShouldBeEmpty();
+    }
+
+    private sealed class FakeLocator(params LocateAnswer[] answers) : IElementLocator
+    {
+        private readonly Queue<LocateAnswer> _answers = new(answers);
+
+        public List<LocateQuestion> Questions { get; } = [];
+
+        public Task<LocateAnswer> LocateAsync(LocateQuestion question, CancellationToken ct)
+        {
+            Questions.Add(question);
+            return Task.FromResult(_answers.Dequeue());
+        }
+    }
+
     private sealed class SilentDetector : IElementDetector
     {
         public async Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
@@ -186,9 +234,9 @@ public sealed class ScreenAdapterTests
         }
     }
 
-    private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache, IElementDetector? detector = null)
+    private async Task<ScreenAdapter> StartedAsync(IScreen screen, VisionReadingCache cache, IElementDetector? detector = null, IElementLocator? locator = null)
     {
-        var adapter = new ScreenAdapter(screen, detector ?? _detector, cache, 2.0, _geometry, _time);
+        var adapter = new ScreenAdapter(screen, detector ?? _detector, locator, cache, 2.0, _geometry, _time);
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         return adapter;
     }

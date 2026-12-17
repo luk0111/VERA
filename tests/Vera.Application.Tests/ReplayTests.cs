@@ -2,6 +2,7 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Replay;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -151,6 +152,73 @@ public sealed class ReplayTests : IDisposable
         ReplaySource.Load(first.Folder).Record.ProposedByVera.ShouldBeTrue();
     }
 
+    // The window moved between the runs: the box goes with it, and the model isn't asked where it is.
+    [Fact]
+    public async Task Replay_clicks_a_located_box_without_the_model_when_the_window_has_the_same_size()
+    {
+        var first = await LocatedRunAsync(new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300)));
+        var again = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+
+        var replay = await ReplayAsync(first, again.Adapter);
+
+        replay.Verdict.ShouldBe(Verdict.Passed);
+        again.Remembered.ShouldHaveSingleItem().Bounds.ShouldBe(new ScreenRect(350, 140, 20, 20));
+        await again.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await again.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+        await ModelWasAsked(0);
+    }
+
+    [Fact]
+    public async Task Replay_of_a_located_box_fails_when_the_window_size_changed()
+    {
+        var first = await LocatedRunAsync(new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300)));
+        var bigger = new DrawnBoxWindow(new ScreenRect(100, 100, 500, 300));
+
+        var replay = await ReplayAsync(first, bigger.Adapter);
+
+        replay.Verdict.ShouldBe(Verdict.Inconclusive);
+        var step = replay.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("I can't find \"the delete icon\" on this screen. The window's size changed since the first run, so button \"Delete\" can't be found again without the AI.");
+        await bigger.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        await bigger.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    // Asking about a risky click reads the window again, and the drawn box isn't in the new reading: it is put back from the record, not looked for.
+    [Fact]
+    public async Task Replay_never_asks_the_model_to_follow_a_drawn_box()
+    {
+        var first = await LocatedRunAsync(new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300)));
+        var again = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        var source = ReplaySource.Load(first.Folder);
+
+        var replay = await NewRunner(again.Adapter)
+            .RunAsync(1234, "Shop - cats", source.Steps, _ => Task.FromResult(true), null, null, Ct, appName: "Shop", replay: source);
+
+        replay.Verdict.ShouldBe(Verdict.Passed);
+        again.Remembered.Count.ShouldBe(2);
+        await again.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+        await again.Adapter.Received(1).ClickAsync(Arg.Any<ActionTarget>(), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // A check looks at the screen: the box the first run drew is not put back for it, or an icon that went away would still be "shown".
+    [Fact]
+    public async Task Replay_of_a_check_on_a_drawn_box_looks_again()
+    {
+        var window = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        window.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        var first = await NewRunner(window.Adapter).RunAsync(1234, "Shop - cats", [StepParser.Parse("expect the delete icon")!], null, null, null, Ct, appName: "Shop");
+        first.Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var replay = await ReplayAsync(first, empty.Adapter);
+
+        replay.Verdict.ShouldNotBe(Verdict.Passed);
+        replay.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.CheckFailed);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("the delete icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
     private void Save(string name, string app, string? replayOf) =>
         RunRecordFile.Save(Path.Combine(_output, name), new RunRecord(app, "Title", DateTimeOffset.Now, "Failed", [new StepRecord(1, "click the search button", "Done", "ok", [], null)], replayOf));
 
@@ -163,6 +231,23 @@ public sealed class ReplayTests : IDisposable
     }
 
     private StepRunner NewRunner() => new(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero);
+
+    private StepRunner NewRunner(IAppAdapter adapter) => new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision);
+
+    // A run in Pure Computer Vision where the model drew the delete icon's box.
+    private async Task<StepRunResult> LocatedRunAsync(DrawnBoxWindow window)
+    {
+        window.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        var first = await NewRunner(window.Adapter).RunAsync(1234, "Shop - cats", [StepParser.Parse("click the delete icon")!], null, null, null, Ct, appName: "Shop");
+        first.Verdict.ShouldBe(Verdict.Passed);
+        return first;
+    }
+
+    private Task<StepRunResult> ReplayAsync(StepRunResult first, IAppAdapter adapter)
+    {
+        var source = ReplaySource.Load(first.Folder);
+        return NewRunner(adapter).RunAsync(1234, "Shop - cats", source.Steps, null, null, null, Ct, appName: "Shop", replay: source);
+    }
 
     private Task<StepRunResult> RunAsync(params string[] lines) =>
         NewRunner().RunAsync(1234, "Shop - cats", [.. lines.Select(l => StepParser.Parse(l)!)], null, null, null, Ct, appName: "Shop");

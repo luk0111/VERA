@@ -40,6 +40,7 @@ var settings = new AppSettings
     Rules = services.GetRequiredService<RiskRules>(),
     Privacy = new PrivacySettings(services.GetRequiredService<PrivacyChoices>(), services.GetRequiredService<PrivacyChoice>()),
     SelectedModel = models.FirstOrDefault(m => m.ProfileName == savedProfile) ?? models[0],
+    Notices = services.GetRequiredService<TesterNotices>(),
 };
 var secrets = services.GetRequiredService<ISecretStore>();
 var keys = services.GetRequiredService<IApiKeyStore>();

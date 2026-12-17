@@ -2,6 +2,7 @@ using Vera.Core;
 using Vera.Input;
 using Vera.Llm;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Application;
@@ -12,6 +13,7 @@ public sealed record PreviewResult(string? FrameFolder, string? Problem);
 
 /// <summary>
 /// <c>/preview</c>: reads the app's window and saves the image the model would get, after the image steps and the marks, without calling the model (#104).
+/// Read with OCR (Pure Computer Vision), the model never gets the list: the preview is the picture with the lines OCR found, as the frame of the reading is.
 /// Look at it in Vera.Vision.Lab.
 /// </summary>
 /// <param name="maxElements">The default model's share of the elements, so the marks match what a model call would draw.</param>
@@ -40,6 +42,7 @@ public sealed class VisionPreviewService(
     private async Task<PreviewResult> ReadAndSaveAsync(int processId, string windowTitle, nint window, CancellationToken ct)
     {
         ScreenState screen;
+        bool readWithOcr;
         try
         {
             var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
@@ -48,6 +51,7 @@ public sealed class VisionPreviewService(
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);
                 screen = _trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+                readWithOcr = adapter is ILocatingAdapter { CanLocate: true };
             }
         }
         catch (Exception e) when (e is InvalidOperationException or ScreenUnavailableException)
@@ -55,7 +59,8 @@ public sealed class VisionPreviewService(
             return new PreviewResult(null, e.Message);
         }
 
-        if (screen.Elements.Count <= 1 || screen.ScreenshotPng.IsEmpty)
+        // Read with OCR, a window with no text at all is a valid reading: the picture alone is still worth a look.
+        if (screen.ScreenshotPng.IsEmpty || screen.Elements.Count == 0 || (screen.Elements.Count == 1 && !readWithOcr))
         {
             return new PreviewResult(null, mode == InteractionMode.Vision ? NoElementsSeen : NoElements);
         }
@@ -74,12 +79,10 @@ public sealed class VisionPreviewService(
             }
         }
 
-        screen = screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] };
-
-        ModelImageResult image;
+        FrameDraft draft;
         try
         {
-            image = ModelImage.Build(screen, pipeline);
+            draft = readWithOcr ? OcrDraft(screen) : ModelDraft(screen with { Elements = [.. screen.Elements.Take(maxElements + 1)] });
         }
         catch (ArgumentException e)
         {
@@ -88,12 +91,29 @@ public sealed class VisionPreviewService(
 
         try
         {
-            var folder = frames.Write(ModelImage.ToDraft(image, FrameSources.Preview, screen.WindowTitle));
+            var folder = frames.Write(draft);
             return folder is null ? new PreviewResult(null, SavingOff) : new PreviewResult(folder, null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return new PreviewResult(null, $"The preview couldn't be saved: {e.Message}");
         }
+    }
+
+    // The same share and the same builder as a model call (ChatLlmClient).
+    private FrameDraft ModelDraft(ScreenState screen) =>
+        ModelImage.ToDraft(ModelImage.Build(screen, pipeline), FrameSources.Preview, screen.WindowTitle);
+
+    // The picture as read, unmarked, with the lines OCR found as boundaries in its pixels. Lines from the model, when this computer can't read text, say so.
+    private static FrameDraft OcrDraft(ScreenState screen)
+    {
+        var original = ImagePipeline.From([]).Run(screen.ScreenshotPng);
+        var window = screen.Elements[0].Bounds;
+        var lines = screen.Elements.Skip(1).ToList();
+        var boundaries = lines
+            .Select(e => new FrameBoundary(e.Id, e.Role, e.Name, original.Map.ToProcessed(new ScreenRect(e.Bounds.X - window.X, e.Bounds.Y - window.Y, e.Bounds.Width, e.Bounds.Height))))
+            .ToList();
+        var origin = lines.TrueForAll(e => e.Role == VisionRoles.ReadText) ? BoundaryOrigins.Ocr : BoundaryOrigins.Model;
+        return new FrameDraft(FrameSources.Preview, screen.WindowTitle, original.Stages, original.Final.Png, original.Map.Total, origin, boundaries);
     }
 }

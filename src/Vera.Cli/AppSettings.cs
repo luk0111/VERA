@@ -20,6 +20,9 @@ internal sealed class AppSettings
     /// <summary>What asks first, and what VERA never does in steps the AI proposed, from the <c>Safety</c> section of appsettings.json. Set in Program.cs.</summary>
     public RiskRules Rules { get; set; } = RiskRules.Default;
 
+    /// <summary>One-off messages for the tester from parts of VERA without a screen, e.g. that text can't be read here. Set in Program.cs; screens show them with <see cref="Ui.ShowNotices"/>.</summary>
+    public TesterNotices Notices { get; init; } = new();
+
     /// <summary>What to cover on pictures of the app tested now (#31). Set in Program.cs.</summary>
     public required PrivacySettings Privacy { get; init; }
 

@@ -353,11 +353,14 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         var model = Substitute.For<IElementDetector>();
         model.DetectAsync(Arg.Do<ReadOnlyMemory<byte>>(png => seen = png.ToArray()), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Array.Empty<DetectedElement>());
         IElementDetector? given = null;
-        var config = new ConfigurationBuilder().AddInMemoryCollection(WithGemini(ValidConfig)).Build();
+        // The model lists the elements only with "ModelList"; by default the window is read with OCR, which sends nothing.
+        var values = WithGemini(ValidConfig);
+        values["Vision:Reading"] = "ModelList";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         using var provider = new ServiceCollection().AddVeraApplication(config)
             .AddSingleton(reader)
             .AddKeyedSingleton(profile, model)
-            .AddSingleton<Func<IElementDetector, double, IAppAdapter>>((detector, _) =>
+            .AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>((detector, _, _) =>
             {
                 given = detector;
                 throw new InvalidOperationException("Only the detector matters here.");
@@ -373,6 +376,145 @@ public sealed class ApplicationServiceCollectionExtensionsTests
 
         using var picture = SKBitmap.Decode(seen);
         picture.GetPixel(100, 41).ShouldBe(covered ? SKColors.Black : SKColors.White);
+    }
+
+    [Fact]
+    public async Task Pure_vision_adapters_get_a_locator_when_reading_is_ocr()
+    {
+        var (detector, locator) = await AdapterPartsAsync("local", reading: null, Substitute.For<ITextReader>(), Substitute.For<IElementDetector>(), Substitute.For<IElementLocator>());
+
+        locator.ShouldBeOfType<SecretCoveringLocator>();
+        detector.ShouldBeOfType<SecretCoveringDetector>();
+    }
+
+    [Fact]
+    public async Task Reading_with_a_model_list_keeps_the_model_detector_and_gives_no_locator()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([new DetectedElement("Button", "OK", new ScreenRect(1, 2, 3, 4))]);
+        var reader = Substitute.For<ITextReader>();
+
+        var (detector, locator) = await AdapterPartsAsync("local", "ModelList", reader, model, Substitute.For<IElementLocator>());
+        var found = await detector.DetectAsync(WhitePng(), "Shop", ct);
+
+        locator.ShouldBeNull();
+        found.ShouldHaveSingleItem().Name.ShouldBe("OK");
+        await reader.DidNotReceiveWithAnyArgs().ReadAsync(default, ct);
+    }
+
+    // With OCR reading, the window's text is read on this computer: the model isn't asked to list anything.
+    [Fact]
+    public async Task Reading_with_ocr_lists_the_text_without_the_model()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var model = Substitute.For<IElementDetector>();
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Save", new ScreenRect(20, 40, 60, 16), 1)]);
+
+        var (detector, _) = await AdapterPartsAsync("local", "Ocr", reader, model, Substitute.For<IElementLocator>());
+        var found = await detector.DetectAsync(WhitePng(), "Shop", ct);
+
+        found.ShouldHaveSingleItem().ShouldBe(new DetectedElement(VisionRoles.ReadText, "Save", new ScreenRect(20, 40, 60, 16)));
+        await model.DidNotReceiveWithAnyArgs().DetectAsync(default, default!, ct);
+    }
+
+    // When the system can't read text, the model lists the elements instead, as before.
+    [Fact]
+    public async Task Reading_falls_back_to_the_model_when_text_cant_be_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([new DetectedElement("Button", "OK", new ScreenRect(1, 2, 3, 4))]);
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(Task.FromException<IReadOnlyList<ScreenText>>(new InvalidOperationException("No OCR language is installed.")));
+
+        var (detector, _) = await AdapterPartsAsync("local", "Ocr", reader, model, Substitute.For<IElementLocator>());
+        var found = await detector.DetectAsync(WhitePng(), "Shop", ct);
+
+        found.ShouldHaveSingleItem().Name.ShouldBe("OK");
+    }
+
+    // Without text recognition the model lists the elements while the locator is still there: a list that came back empty is a failed reading, never a window without text.
+    [Fact]
+    public async Task Without_a_text_reader_the_models_list_is_marked_as_the_models()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([]);
+
+        var (detector, locator) = await AdapterPartsAsync("local", "Ocr", null, model, Substitute.For<IElementLocator>());
+        var found = await detector.DetectAsync(WhitePng(), "Shop", ct);
+
+        locator.ShouldNotBeNull();
+        found.ShouldBeOfType<ModelListedElements>().ShouldBeEmpty();
+    }
+
+    // "Where is X?" sends a picture too: covered for a model elsewhere, sent as it is to one on this computer (#31).
+    [Theory]
+    [InlineData("gemini", true)]
+    [InlineData("local", false)]
+    public async Task The_picture_the_locator_sends_is_covered_only_for_a_model_elsewhere(string profile, bool covered)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("ana@example.com", new ScreenRect(20, 40, 150, 16), 1)]);
+        byte[]? seen = null;
+        var model = Substitute.For<IElementLocator>();
+        model.LocateAsync(Arg.Do<LocateQuestion>(q => seen = q.ScreenshotPng.ToArray()), Arg.Any<CancellationToken>()).Returns(new NotThere("Not there."));
+
+        var (_, locator) = await AdapterPartsAsync(profile, null, reader, Substitute.For<IElementDetector>(), model);
+        await locator.ShouldNotBeNull().LocateAsync(new LocateQuestion(WhitePng(), "Shop", "OK", LocateCare.Act, [], false), ct);
+
+        using var picture = SKBitmap.Decode(seen);
+        picture.GetPixel(100, 41).ShouldBe(covered ? SKColors.Black : SKColors.White);
+    }
+
+    // Builds the app with the given reading, a model's detector and locator for the profile, and returns what the screen adapter is made with.
+    private static async Task<(IElementDetector Detector, IElementLocator? Locator)> AdapterPartsAsync(
+        string profile, string? reading, ITextReader? reader, IElementDetector modelDetector, IElementLocator modelLocator)
+    {
+        var values = WithGemini(ValidConfig);
+        values["Vision:Reading"] = reading;
+        values["Vision:Frames:Save"] = "false";
+        IElementDetector? detector = null;
+        IElementLocator? locator = null;
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var services = new ServiceCollection().AddVeraApplication(config);
+        if (reader is null)
+        {
+            // No text recognition on this system.
+            foreach (var registered in services.Where(d => d.ServiceType == typeof(ITextReader)).ToList())
+            {
+                services.Remove(registered);
+            }
+        }
+        else
+        {
+            services.AddSingleton(reader);
+        }
+
+        using var provider = services
+            .AddKeyedSingleton(profile, modelDetector)
+            .AddKeyedSingleton(profile, modelLocator)
+            .AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>((d, l, _) =>
+            {
+                detector = d;
+                locator = l;
+                throw new InvalidOperationException("Only the detector and locator matter here.");
+            })
+            .BuildServiceProvider();
+        var find = provider.GetRequiredService<Func<string, InteractionMode, FindElementService>>()(profile, InteractionMode.Vision);
+        await Should.ThrowAsync<InvalidOperationException>(() => find.FindAsync(1234, "Shop", "OK", TestContext.Current.CancellationToken));
+        return (detector.ShouldNotBeNull(), locator);
+    }
+
+    private static byte[] WhitePng()
+    {
+        using var white = new SKBitmap(400, 300);
+        white.Erase(SKColors.White);
+        using var data = white.Encode(SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
     }
 
     private static ServiceProvider Build(Dictionary<string, string?> values)

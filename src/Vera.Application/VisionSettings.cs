@@ -7,8 +7,18 @@ using Vera.Vision.Frames;
 
 namespace Vera.Application;
 
+/// <summary>How Pure Computer Vision reads a window's elements.</summary>
+internal enum VisionReading
+{
+    /// <summary>With the system's text recognition, on this computer; the model is asked only "where is X?".</summary>
+    Ocr,
+
+    /// <summary>The model lists every element, as before OCR-first reading.</summary>
+    ModelList,
+}
+
 /// <summary>
-/// Reads the <c>Vision</c> section: the image steps every screenshot goes through before the model sees it, and where frames are saved (#104).
+/// Reads the <c>Vision</c> section: the image steps every screenshot goes through before the model sees it, where frames are saved (#104), and how Pure Computer Vision reads and locates.
 /// Try other steps in <c>appsettings.Local.json</c>, e.g. <c>{ "Vision": { "Steps": [ { "Name": "Grayscale" }, { "Name": "Resize", "MaxWidth": 1280 } ] } }</c>.
 /// </summary>
 internal static class VisionSettings
@@ -16,6 +26,8 @@ internal static class VisionSettings
     public const string DefaultFolder = "runs/vision";
 
     public const int DefaultKeep = 100;
+
+    public const int DefaultZoomBelow = Llm.LlmServiceCollectionExtensions.DefaultZoomBelow;
 
     /// <summary>The steps in <c>Vision:Steps</c>, in order; <see cref="ImagePipeline.Default"/> when the section is missing.</summary>
     /// <exception cref="VeraConfigurationException">A step is unknown, has no name, or has a bad parameter.</exception>
@@ -61,6 +73,44 @@ internal static class VisionSettings
         if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || value is < 0 or > 255)
         {
             throw new VeraConfigurationException($"Vision: Detection:ReuseThreshold must be a number from 0 to 255, not '{text}'.");
+        }
+
+        return value;
+    }
+
+    /// <summary>How Pure Computer Vision reads a window: <c>Vision:Reading</c>, <see cref="VisionReading.Ocr"/> when it is missing.</summary>
+    /// <exception cref="VeraConfigurationException">It is neither Ocr nor ModelList.</exception>
+    public static VisionReading ReadReading(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var text = config["Vision:Reading"];
+        if (text is null)
+        {
+            return VisionReading.Ocr;
+        }
+
+        // Enum.TryParse also takes numbers ("1"): only the names count.
+        return Enum.GetNames<VisionReading>().FirstOrDefault(n => string.Equals(n, text.Trim(), StringComparison.OrdinalIgnoreCase)) is { } name
+            ? Enum.Parse<VisionReading>(name)
+            : throw new VeraConfigurationException($"'Vision:Reading' in appsettings.json must be Ocr or ModelList, not '{text}'.");
+    }
+
+    /// <summary>
+    /// <c>Vision:Locate:ZoomBelow</c>: a box the model drew whose larger side is under this many pixels of the screenshot gets a close-up. 40 when it is missing; 0 turns the close-up off.
+    /// </summary>
+    /// <exception cref="VeraConfigurationException">It is not a whole number from 0 to 1000.</exception>
+    public static int ReadZoomBelow(IConfiguration config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var text = config["Vision:Locate:ZoomBelow"];
+        if (text is null)
+        {
+            return DefaultZoomBelow;
+        }
+
+        if (!int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) || value is < 0 or > 1000)
+        {
+            throw new VeraConfigurationException($"'Vision:Locate:ZoomBelow' in appsettings.json must be a whole number from 0 to 1000, not '{text}'.");
         }
 
         return value;

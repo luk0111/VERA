@@ -6,6 +6,8 @@ using Vera.Input;
 using Vera.Llm;
 using Vera.Replay;
 using Vera.Reporting;
+using Vera.Vision;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -209,7 +211,7 @@ public sealed class StepRunner(
         {
             if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
             {
-                memory.Remember(found.Description, Recorded(element));
+                memory.Remember(found.Description, Recorded(element, found.Window));
                 learned.Add(memory);
             }
         }
@@ -251,12 +253,26 @@ public sealed class StepRunner(
         }
     }
 
-    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e) : null, found.Reason);
+    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e, found.Window) : null, found.Reason);
 
-    private static ElementRecord Recorded(UiElement e) => new(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height);
+    // A box the model drew keeps its window's place and size, so a replay or memory can put it back without the model. Other elements are saved as before.
+    private static ElementRecord Recorded(UiElement e, ScreenRect? window)
+    {
+        var box = IsDrawnBox(e) ? window : null;
+        return new(
+            e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height,
+            e.Source == ElementSource.Vision ? nameof(ElementSource.Vision) : null, box?.Width, box?.Height, box?.X, box?.Y);
+    }
+
+    /// <summary>A box found in the window's picture that isn't a line of text VERA read: text is found again by what it says, a box only by its place.</summary>
+    internal static bool IsDrawnBox(UiElement e) => e.Source == ElementSource.Vision && e.Role != VisionRoles.ReadText && !TextLines.Is(e);
 
     // `since`: how long ago VERA acted.
     private Task PauseAsync(CancellationToken ct, TimeSpan since = default) => pause > since ? Task.Delay(pause - since, ct) : Task.CompletedTask;
+
+    // Read with OCR, a picture that keeps changing (an animation) is waited for this long, or this many readings, before a check goes on.
+    private static readonly TimeSpan SettleCap = TimeSpan.FromSeconds(3);
+    private const int SettleReads = 3;
 
     // Ten readings over the wait: every 0.5 s for 5 s.
     private TimeSpan ReadEvery => _wait / 10;
@@ -269,10 +285,16 @@ public sealed class StepRunner(
     {
         private StepCommand Step => step;
 
+        // What the first run found in this step, in a replay; null otherwise.
+        private IReadOnlyList<FoundRecord>? FirstRun => recorded;
+
         private readonly Stopwatch _clock = new();
         private readonly List<ElementLookup> _found = [];
         private ScreenState? _screen;
         private UiElement? _element;
+
+        // What _element was looked for as, so a later step (after a menu closed) can ask the model for it again.
+        private string? _lookedFor;
 
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
@@ -330,9 +352,10 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(button.Name))
                     {
                         await AskAsync($"click {ElementFinder.Describe(button)}", $"clicking {ElementFinder.Describe(button)}").ConfigureAwait(false);
-                        button = await AfterAskingAsync(button).ConfigureAwait(false);
+                        button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
+                    button = Narrowed(button, click.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -356,7 +379,8 @@ public sealed class StepRunner(
                     var text = await SecretPlaceholder.ResolveAsync(type.Text, used, ct).ConfigureAwait(false);
                     if (names.Count > 0)
                     {
-                        runner.Trail.Typed(ProcessId, field, used.Values, _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null);
+                        var window = _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null;
+                        runner.Trail.Typed(ProcessId, field, used.Values, window, RowOfPlaceholder(field, window));
                     }
                     else
                     {
@@ -403,7 +427,7 @@ public sealed class StepRunner(
                     var drop = await FoundAsync(drag.Destination).ConfigureAwait(false);
 
                     // Waiting for the drop target may have read the window again, so follow the dragged element into that reading.
-                    dragged = ElementFinder.Same(_screen!.Elements, dragged)
+                    dragged = await FollowAsync(dragged, drag.Source).ConfigureAwait(false)
                         ?? throw new StepNotDoneException($"{ElementFinder.Describe(dragged)} went away while VERA looked for \"{drag.Destination}\".");
                     if (drop.Id == dragged.Id)
                     {
@@ -415,10 +439,11 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(drop.Name))
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
-                        dragged = StillThere(dragged);
-                        drop = StillThere(drop, mustBeEnabled: false);
+                        dragged = await StillThereAsync(dragged, drag.Source).ConfigureAwait(false);
+                        drop = await StillThereAsync(drop, drag.Destination, mustBeEnabled: false).ConfigureAwait(false);
                     }
 
+                    (dragged, drop) = (Narrowed(dragged, drag.Source), Narrowed(drop, drag.Destination));
                     Tell(StepPhase.Acting);
                     await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -427,7 +452,7 @@ public sealed class StepRunner(
 
                 // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
                 case RightClickStep rightClick:
-                    var clicked = await FoundAsync(rightClick.Target).ConfigureAwait(false);
+                    var clicked = Narrowed(await FoundAsync(rightClick.Target).ConfigureAwait(false), rightClick.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -440,16 +465,17 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
                     {
                         await AskAsync($"double click {ElementFinder.Describe(target)}", $"double-clicking {ElementFinder.Describe(target)}").ConfigureAwait(false);
-                        target = await AfterAskingAsync(target).ConfigureAwait(false);
+                        target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
+                    target = Narrowed(target, twice.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
 
                 case HoverStep hover:
-                    var hovered = await FoundAsync(hover.Target).ConfigureAwait(false);
+                    var hovered = Narrowed(await FoundAsync(hover.Target).ConfigureAwait(false), hover.Target);
                     Tell(StepPhase.Acting);
                     await adapter.HoverAsync(ActionTarget.Element(hovered.Id), ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"hovered over {ElementFinder.Describe(hovered)} (element {hovered.Id})");
@@ -513,6 +539,29 @@ public sealed class StepRunner(
             }
         }
 
+        // OCR reads a menu bar as one line: the words the step names are acted on, not the line's middle. Done just before acting, on the latest reading.
+        private UiElement Narrowed(UiElement element, string description) => Locating?.Narrow(element, description) ?? element;
+
+        // A field found by the text in it (its placeholder) has only that text's box, and a longer secret typed there shows past it:
+        // the row is covered from a little left of the text to as far as a long secret goes (three times the text, at least 320 pixels),
+        // half a line higher, so a later picture doesn't show the secret. Never past the window: a button further along the row stays in sight.
+        private ScreenRect? RowOfPlaceholder(UiElement field, ScreenRect? window)
+        {
+            if (window is null || field.Source != ElementSource.Vision
+                || !_screen!.Elements.Any(e => e.Id >= 1 && e.Role == VisionRoles.ReadText && e.Bounds == field.Bounds))
+            {
+                return null;
+            }
+
+            const int Margin = 8;
+            const int SecretWidth = 320;
+            var box = field.Bounds;
+            var pad = (box.Height + 3) / 4;
+            var left = Math.Min(box.X, Math.Max(window.X, box.X - Margin));
+            var right = Math.Max(box.X + box.Width, Math.Min(window.X + window.Width, box.X + box.Width + Math.Max(3 * box.Width, SecretWidth)));
+            return new ScreenRect(left, box.Y - pad, right - left, box.Height + (2 * pad));
+        }
+
         // The model may find "Pay now" for "the green button", so the element's own name is checked, not only the step's words.
         private void NeverDo(UiElement element)
         {
@@ -544,11 +593,17 @@ public sealed class StepRunner(
 
         // A menu closes when its app is no longer in front. Then what opened it is done once more, but only for a menu:
         // doing a step twice could otherwise do something twice, e.g. put two of a thing in a cart.
-        private async Task<UiElement> AfterAskingAsync(UiElement element)
+        // Read as a picture, a menu's item is a line of text or a box the model drew, not a MenuItem. Those are on pages too,
+        // so they count as a menu's only when a right click or hover opened it: a left click may have put a thing in a cart.
+        private async Task<UiElement> AfterAskingAsync(UiElement element, string description)
         {
-            if (element.Role == "MenuItem" && ElementFinder.Same(_screen!.Elements, element) is null
-                && opener?._element is { } opened && ElementFinder.Same(_screen.Elements, opened) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
+            if ((element.Role == "MenuItem"
+                    || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element)) && opener?.Step is RightClickStep or HoverStep))
+                && await FollowAsync(element, description).ConfigureAwait(false) is null
+                && opener is { _element: { } opened, _lookedFor: { } openedAs }
+                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
             {
+                NeverDo(again);
                 if (opener.Step is HoverStep)
                 {
                     await adapter.HoverAsync(ActionTarget.Element(again.Id), ct).ConfigureAwait(false);
@@ -568,22 +623,30 @@ public sealed class StepRunner(
                 {
                     _screen = await ReadAsync().ConfigureAwait(false);
                 }
-                while (ElementFinder.Same(_screen.Elements, element) is null && await ReadAgainAsync().ConfigureAwait(false));
+                while (await FollowAsync(element, description).ConfigureAwait(false) is null && await ReadAgainAsync().ConfigureAwait(false));
             }
 
-            return StillThere(element);
+            return await StillThereAsync(element, description).ConfigureAwait(false);
         }
 
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
-        private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
+        // Asked again on a changed picture, the model may point at something else: only what the tester approved is acted on.
+        private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true)
         {
-            _element = ElementFinder.Same(_screen!.Elements, element);
-            return _element is not null && (_element.IsEnabled || !mustBeEnabled)
+            _element = await FollowAsync(element, description).ConfigureAwait(false);
+            if (_element is null || !(_element.IsEnabled || !mustBeEnabled))
+            {
+                throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
+            }
+
+            NeverDo(_element);
+            return _element.Role == element.Role && ElementFinder.SameName(_element, element)
                 ? _element
-                : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
+                : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
         }
 
-        // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed.
+        // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed;
+        // read with OCR, on every reading, since an icon can go without the text changing (the adapter answers again for the same picture without the model).
         // Exact text is looked for in what VERA read and in the elements' names and values, on the computer: nothing is sent,
         // and it still works for text the model never sees (#139).
         private async Task<(StepOutcome, string)> ExactTextShownAsync(string text)
@@ -606,7 +669,7 @@ public sealed class StepRunner(
             await SettleAsync().ConfigureAwait(false);
             do
             {
-                if (_screen!.Elements.Count <= 1)
+                if (_screen!.Elements.Count <= 1 && Locating is null)
                 {
                     throw new StepNotDoneException(ElementFinder.NoElementsReason);
                 }
@@ -628,13 +691,13 @@ public sealed class StepRunner(
             string? asked = null;
             do
             {
-                if (_screen!.Elements.Count <= 1)
+                if (_screen!.Elements.Count <= 1 && Locating is null)
                 {
                     throw new StepNotDoneException(ElementFinder.NoElementsReason);
                 }
 
                 var seen = ElementFinder.Seen(_screen);
-                if (seen != asked)
+                if (seen != asked || Locating is not null)
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -651,7 +714,7 @@ public sealed class StepRunner(
         }
 
         // Looks, scrolls the window a little and looks again, until the model sees the element, the page ends, or MaxScrolls.
-        // The model is asked only when the elements changed.
+        // The model is asked only when the elements changed; read with OCR, on every reading.
         private async Task<(StepOutcome, string)> ScrollUntilAsync(ScrollUntilStep until)
         {
             var direction = until.Direction.ToString().ToLowerInvariant();
@@ -670,7 +733,7 @@ public sealed class StepRunner(
 
                 var before = _screen;
                 var seen = ElementFinder.Seen(before);
-                if (seen != asked)
+                if (seen != asked || Locating is not null)
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -719,40 +782,55 @@ public sealed class StepRunner(
         }
 
         // A page that is still opening would be scrolled before its top is there. Waits until two readings show the same; no model call.
+        // Read with OCR, the text alone can stay the same while an icon or a spinner changes, so the pictures are compared;
+        // an animation never stops, so then it waits at most SettleCap or SettleReads more readings, not the whole wait.
         private async Task SettleAsync()
         {
-            string before;
+            var started = _clock.Elapsed;
+            var reads = 0;
+            ScreenState before;
             do
             {
-                before = ElementFinder.Seen(_screen!);
+                before = _screen!;
+                if (Locating is not null && (reads++ == SettleReads || _clock.Elapsed - started >= SettleCap))
+                {
+                    return;
+                }
             }
-            while (await ReadAgainAsync().ConfigureAwait(false) && ElementFinder.Seen(_screen!) != before);
+            while (await ReadAgainAsync().ConfigureAwait(false) && !Settled(before, _screen!));
         }
+
+        private bool Settled(ScreenState before, ScreenState now) => Locating is null || before.ScreenshotPng.IsEmpty || now.ScreenshotPng.IsEmpty
+            ? ElementFinder.Seen(now) == ElementFinder.Seen(before)
+            : ScreenSimilarity.AlmostSame(before.ScreenshotPng, now.ScreenshotPng, ScreenSimilarity.DefaultThreshold);
 
         private static string Because(string reason) => reason.Length == 0 ? "" : $" The model's last answer: {reason}";
 
         private static string Times(int count) => count == 1 ? "once" : string.Create(CultureInfo.InvariantCulture, $"{count} times");
 
         // The element the model picks for the description, waiting for the app until it's there and ready; or why there is none.
-        // The model is asked only when the window's elements changed since it was last asked; the element it found is followed without it.
+        // The model is asked only when the window's elements changed since it was last asked; read with OCR, on every reading, since an icon can come
+        // without the text changing. The element it found is followed without it.
         private async Task<(UiElement? Element, string NotFound)> WaitForAsync(string description, Func<UiElement, bool> ready, ElementFinder.Care care = ElementFinder.Care.Act)
         {
             UiElement? element = null;
             string? asked = null;
             var reason = "";
+            _lookedFor = description;
             do
             {
                 if (element is not null)
                 {
-                    element = ElementFinder.Same(_screen!.Elements, element);
+                    element = await FollowAsync(element, description, care).ConfigureAwait(false);
                 }
 
-                var seen = ElementFinder.Seen(_screen!);
-                if (element is null && _screen!.Elements.Count > 1 && seen != asked)
+                // Read with OCR, the adapter answers the same question on the same picture without the model, so it is just asked again.
+                var seen = Locating is null ? ElementFinder.Seen(_screen!) : null;
+                if (element is null && (seen is null || (_screen!.Elements.Count > 1 && seen != asked)))
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (element, reason) = await AskAsync(_screen, description, care).ConfigureAwait(false);
+                    (element, reason) = await AskAsync(_screen!, description, care).ConfigureAwait(false);
                 }
 
                 if (element is not null && ready(element))
@@ -765,7 +843,8 @@ public sealed class StepRunner(
             _element = element;
 
             // Nothing to look at is not a failed check: the window may be minimized or its elements can't be read.
-            if (_screen!.Elements.Count <= 1)
+            // Read with OCR, a window may just have no text (only icons, a login splash): the model was asked anyway.
+            if (_screen!.Elements.Count <= 1 && Locating is null)
             {
                 throw new StepNotDoneException(ElementFinder.NoElementsReason);
             }
@@ -808,20 +887,54 @@ public sealed class StepRunner(
             UiElement? element;
             string reason;
             var fromMemory = false;
-            if (recorded?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+
+            // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
+            // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
+            var used = recorded?.FirstOrDefault(f => f.Description == description)?.Element;
+            var usable = used is not null && (!IsCheck || !ReplaySource.IsDrawnBox(used) || ElementFinder.Same(screen.Elements, ReplaySource.Element(used)) is not null);
+            if (usable)
             {
-                var known = ReplaySource.Element(used);
+                var known = ReplaySource.Element(used!);
                 element = ElementFinder.Same(screen.Elements, known);
-                reason = element is null ? $"The {ElementFinder.Describe(known)} the first run used isn't there." : "The element the first run used.";
+                var resized = false;
+                if (element is null)
+                {
+                    (element, resized) = PutBack(screen, used!);
+                }
+
+                reason = element is not null ? "The element the first run used."
+                    : resized ? $"The window's size changed since the first run, so {ElementFinder.Describe(known)} can't be found again without the AI."
+                    : $"The {ElementFinder.Describe(known)} the first run used isn't there.";
             }
-            else if (recorded is not null && step is not (ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep))
+            else if (recorded is not null && !IsCheck)
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
-            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
+                && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
             {
-                // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
+                // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
+                // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
+            }
+            else if (Locating is { } locating)
+            {
+                // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
+                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct).ConfigureAwait(false);
+
+                // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
+                if (locating.Latest is { } latest)
+                {
+                    _screen = runner.Trail.Hide(ProcessId, latest) with { Texts = screen.Texts };
+                    var inScreen = element is null ? null : _screen.Elements.FirstOrDefault(e => e.Id == element.Id);
+                    if (element is not null && inScreen is null)
+                    {
+                        // Not in the reading VERA acts on, so not found. For "is gone" not found would pass a check that didn't hold.
+                        reason = care == ElementFinder.Care.MustBeGone ? throw new StepNotDoneException(ElementFinder.LostReason) : ElementFinder.LostReason;
+                    }
+
+                    element = inScreen;
+                }
             }
             else if (step is ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep
                 && ElementFinder.Named(screen.Elements, description, step is TypeStep ? FindElementService.AcceptsText : _ => true) is { } named)
@@ -834,9 +947,76 @@ public sealed class StepRunner(
             }
 
             _found.RemoveAll(f => f.Description == description);
-            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
+            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
             return (element, reason);
         }
+
+        // A check looks at the screen: it never trusts a box put back without looking.
+        private bool IsCheck => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
+
+        // A box the model drew in an earlier run, put back on the latest reading without the model, moved as far as the window moved since.
+        // Only when the window is as big as it was: in a window of another size the box may be somewhere else (Resized). Null for anything else.
+        private (UiElement? Element, bool Resized) PutBack(ScreenState screen, ElementRecord record)
+        {
+            if (!ReplaySource.IsDrawnBox(record) || adapter is not ILocatingAdapter locating || WindowOf(screen) is not { } window)
+            {
+                return (null, false);
+            }
+
+            var known = ReplaySource.Element(record);
+            var moved = known with { Bounds = known.Bounds with { X = known.Bounds.X + window.X - record.WindowX!.Value, Y = known.Bounds.Y + window.Y - record.WindowY!.Value } };
+            if (!locating.Remember(moved, record.WindowWidth!.Value, record.WindowHeight!.Value))
+            {
+                return (null, true);
+            }
+
+            if (locating.Latest is not { } latest)
+            {
+                return (null, false);
+            }
+
+            _screen = runner.Trail.Hide(ProcessId, latest) with { Texts = screen.Texts };
+            return (ElementFinder.Same(_screen.Elements, moved), false);
+        }
+
+        // The window on a reading: its element 0, in the elements' own units (on a Retina Mac read as a picture, pixels).
+        private static ScreenRect? WindowOf(ScreenState screen) => screen.Elements is [{ Id: 0 } window, ..] ? window.Bounds : null;
+
+        // The element found in an earlier reading, in the latest one. A box the model drew isn't in the reading of a changed picture:
+        // the model is asked again where the description is, and the step goes on with the adapter's reading, the secrets hidden again.
+        // opening: the element is what an earlier step clicked to open a menu, looked for as that step described it.
+        // A replay never asks the model: a drawn box the first run used is put back from its record, and anything else that went missing is gone.
+        private async Task<UiElement?> FollowAsync(UiElement element, string description, ElementFinder.Care care = ElementFinder.Care.Act, bool opening = false)
+        {
+            var before = _screen!;
+            UiElement? same;
+            if (recorded is not null)
+            {
+                same = ElementFinder.Same(before.Elements, element);
+                if (same is null && (opening || !IsCheck) && (opening ? opener?.FirstRun : recorded)?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+                {
+                    same = PutBack(before, used).Element;
+                }
+            }
+            else
+            {
+                (same, _screen) = await ElementFinder.FollowAsync(
+                    adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct).ConfigureAwait(false);
+            }
+
+            if (!opening && !ReferenceEquals(_screen, before))
+            {
+                // Asked again, or put back: the latest answer counts, as for any question about the element.
+                var reason = recorded is not null ? "The element the first run used." : same is null ? "Gone after the picture changed." : "Found again after the picture changed.";
+                _found.RemoveAll(f => f.Description == description);
+                _found.Add(new ElementLookup(description, same, reason, false, _screen!.WindowTitle, WindowOf(_screen)));
+            }
+
+            return same;
+        }
+
+        // Read with OCR in Pure Computer Vision: the model is asked where each element is, and a window with no text at all can still have it.
+        private ILocatingAdapter? Locating => adapter is ILocatingAdapter { CanLocate: true } locating ? locating : null;
 
         // The element to click or type into: found, and enabled.
         private async Task<UiElement> UsableAsync(string description)
@@ -858,7 +1038,7 @@ public sealed class StepRunner(
         private async Task<ScreenState> ReadAsync()
         {
             var screen = runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
-            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct).ConfigureAwait(false) : screen;
+            return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct, listLines: Locating is null).ConfigureAwait(false) : screen;
         }
 
         private int ProcessId => target.ProcessId ?? 0;

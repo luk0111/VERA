@@ -29,6 +29,20 @@ public sealed class ScreenTextReadingTests
     }
 
     [Fact]
+    public async Task Lines_that_are_already_the_elements_are_only_kept_as_text()
+    {
+        // Read with OCR in Pure Computer Vision, the window's elements are its lines already.
+        ReaderSees(new ScreenText("Item added to cart.", new ScreenRect(20, 100, 200, 16), 0.9));
+        var screen = Screen(400);
+
+        var read = await ScreenTextReading.AddAsync(_reader, screen, Ct, listLines: false);
+
+        read.Elements.ShouldBe(screen.Elements);
+        read.Elements.ShouldNotContain(e => e.Role == TextLines.Role);
+        read.Texts.ShouldHaveSingleItem().Bounds.ShouldBe(new ScreenRect(120, 150, 200, 16));
+    }
+
+    [Fact]
     public async Task A_line_that_is_a_buttons_own_label_is_not_listed_twice()
     {
         ReaderSees(new ScreenText("Log in", new ScreenRect(30, 25, 40, 14), 0.9), new ScreenText("Need help?", new ScreenRect(20, 200, 120, 14), 0.9));

@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -50,6 +51,24 @@ public sealed class ElementFinderSameTests
         var now = new UiElement(1, "Button", "Ok button", new ScreenRect(103, 97, 60, 20), true, "vision:1", Source: ElementSource.Vision);
 
         ElementFinder.Same([Frame, now], before).ShouldBe(now);
+    }
+
+    [Fact]
+    public void A_read_text_line_is_not_matched_by_place_when_its_text_changed()
+    {
+        var before = new UiElement(1, VisionRoles.ReadText, "Saved", new ScreenRect(100, 100, 60, 20), true, "ReadText:Saved", Source: ElementSource.Vision);
+        var other = before with { Name = "Failed", Locator = "ReadText:Failed" };
+
+        ElementFinder.Same([Frame, other], before).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_drawn_box_is_not_matched_to_a_text_line_under_it()
+    {
+        var box = new UiElement(1, "Button", "OK", new ScreenRect(100, 100, 60, 20), true, "vision:1", Source: ElementSource.Vision);
+        var line = new UiElement(1, VisionRoles.ReadText, "Done", box.Bounds, true, "ReadText:Done", Source: ElementSource.Vision);
+
+        ElementFinder.Same([Frame, line], box).ShouldBeNull();
     }
 
     [Fact]
