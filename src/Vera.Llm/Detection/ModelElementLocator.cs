@@ -14,11 +14,11 @@ namespace Vera.Llm.Detection;
 
 /// <summary>
 /// Asks a vision model where one element is. The model gets the picture after the image steps, with the lines of text
-/// that might be the element numbered on it. When the element it finds is small, it gets one close-up of that spot, 3 times bigger, to draw a tighter box.
+/// that might be the element numbered on it. When the box it draws is small (its larger side under <c>zoomBelow</c>), it gets one close-up of that spot, 3 times bigger, to draw a tighter box.
 /// </summary>
 /// <param name="format">Which way this model orders the numbers of a box.</param>
 /// <param name="frames">Where the pictures sent are saved, for Vision Lab.</param>
-/// <param name="zoomBelow">An element whose smaller side is under this many pixels of the screenshot gets a close-up.</param>
+/// <param name="zoomBelow">A box the model drew whose larger side is under this many pixels of the screenshot gets a close-up. A picked candidate never does: the OCR boxes are already tight.</param>
 internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, ImagePipeline pipeline, IFrameSink frames, int zoomBelow) : IElementLocator
 {
     /// <summary>How much the close-up enlarges its part of the screenshot.</summary>
@@ -151,23 +151,12 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
                 var element = boxed.Element with { Bounds = bounds };
                 return new Boxed(IsSmall(bounds) ? await CloseUpAsync(question, original, element, ct).ConfigureAwait(false) : element, boxed.Reason);
 
-            case Picked picked:
-                var candidate = question.Candidates.First(c => c.Number == picked.Number);
-                if (!IsSmall(candidate.Bounds))
-                {
-                    return picked;
-                }
-
-                var read = new DetectedElement(VisionRoles.ReadText, candidate.Text, candidate.Bounds);
-                var closer = await CloseUpAsync(question, original, read, ct).ConfigureAwait(false);
-                return new Boxed(closer with { Role = VisionRoles.ReadText, Name = candidate.Text }, picked.Reason);
-
             default:
                 return answer;
         }
     }
 
-    private bool IsSmall(ScreenRect box) => Math.Min(box.Width, box.Height) < zoomBelow;
+    private bool IsSmall(ScreenRect box) => Math.Max(box.Width, box.Height) < zoomBelow;
 
     /// <summary>Asks for <paramref name="element"/> again on an enlarged crop of the screenshot. Keeps <paramref name="element"/> when the answer is no box.</summary>
     private async Task<DetectedElement> CloseUpAsync(LocateQuestion question, StageImage original, DetectedElement element, CancellationToken ct)
@@ -193,7 +182,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             new(ChatRole.User, [new TextContent($"<app>{JsonSerializer.Serialize(new { window = question.WindowTitle, find = question.What })}</app>"), new DataContent(zoomed, "image/png")]),
         ];
 
-        var (answer, _) = await AskAsync(messages, size, size, [], ct).ConfigureAwait(false);
+        var (answer, _) = await AskAsync(messages, size, size, [], ct, element.Role).ConfigureAwait(false);
         if (answer is not null)
         {
             SetFrameAnswer(folder, answer);
@@ -221,7 +210,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
 
     /// <summary>The answer, or null when two answers in a row could not be read; and the text of the last answer.</summary>
     private async Task<(LocateAnswer? Answer, string Text)> AskAsync(
-        IReadOnlyList<ChatMessage> messages, int width, int height, IReadOnlyCollection<int> numbers, CancellationToken ct)
+        IReadOnlyList<ChatMessage> messages, int width, int height, IReadOnlyCollection<int> numbers, CancellationToken ct, string defaultRole = "Button")
     {
         // One retry: a small model sometimes answers in prose, or with a number that isn't marked.
         var text = "";
@@ -229,7 +218,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         {
             var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
             text = response.Text;
-            if (LocateAnswerParser.Parse(text, format, width, height, numbers) is { } answer)
+            if (LocateAnswerParser.Parse(text, format, width, height, numbers, defaultRole) is { } answer)
             {
                 return (answer, text);
             }

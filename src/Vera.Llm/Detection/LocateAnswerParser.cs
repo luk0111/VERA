@@ -16,8 +16,9 @@ internal static class LocateAnswerParser
     /// <param name="imageWidth">The width of the picture the model saw, for turning the box into pixels.</param>
     /// <param name="imageHeight">The height of the picture the model saw.</param>
     /// <param name="numbers">The numbers marked on the picture: a pick of any other number is not an answer.</param>
+    /// <param name="defaultRole">The role of a box the model gave no role for.</param>
     /// <returns>Null when the answer is not one of the four kinds, or points at nothing real (the caller may retry).</returns>
-    public static LocateAnswer? Parse(string answer, BoxFormat format, int imageWidth, int imageHeight, IReadOnlyCollection<int> numbers)
+    public static LocateAnswer? Parse(string answer, BoxFormat format, int imageWidth, int imageHeight, IReadOnlyCollection<int> numbers, string defaultRole = "Button")
     {
         ArgumentNullException.ThrowIfNull(answer);
         ArgumentNullException.ThrowIfNull(numbers);
@@ -34,7 +35,7 @@ internal static class LocateAnswerParser
         {
             using var json = JsonDocument.Parse(answer[start..(end + 1)]);
             var root = json.RootElement;
-            return root.ValueKind == JsonValueKind.Object ? Read(root, format, imageWidth, imageHeight, numbers) : null;
+            return root.ValueKind == JsonValueKind.Object ? Read(root, format, imageWidth, imageHeight, numbers, defaultRole) : null;
         }
         catch (JsonException)
         {
@@ -42,7 +43,7 @@ internal static class LocateAnswerParser
         }
     }
 
-    private static LocateAnswer? Read(JsonElement root, BoxFormat format, int width, int height, IReadOnlyCollection<int> numbers)
+    private static LocateAnswer? Read(JsonElement root, BoxFormat format, int width, int height, IReadOnlyCollection<int> numbers, string defaultRole)
     {
         var reason = Text(root, "reason") ?? "";
 
@@ -57,7 +58,7 @@ internal static class LocateAnswerParser
         if (root.TryGetProperty("box_2d", out var box) || root.TryGetProperty("bbox_2d", out box))
         {
             return ReadBox(box, format, width, height) is { } bounds
-                ? new Boxed(new DetectedElement(Text(root, "role") ?? "Button", Text(root, "label") ?? "", bounds), reason)
+                ? new Boxed(new DetectedElement(Text(root, "role") ?? defaultRole, Text(root, "label") ?? "", bounds), reason)
                 : null;
         }
 

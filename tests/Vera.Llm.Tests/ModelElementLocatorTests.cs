@@ -68,10 +68,9 @@ public sealed class ModelElementLocatorTests
 
         chat.Calls.Count.ShouldBe(2);
         var box = answer.ShouldBeOfType<Boxed>().Element.Bounds;
-        box.X.ShouldBeInRange(498, 520);
-        box.Y.ShouldBeInRange(298, 320);
-        (box.X + box.Width).ShouldBeInRange(500, 522);
-        (box.Y + box.Height).ShouldBeInRange(300, 322);
+
+        // The crop is 240 px around (510, 310), so it starts at (390, 190); the close-up box is 108..132 of 240 px each way.
+        box.ShouldBe(new ScreenRect(498, 298, 24, 24));
 
         // The close-up is 3× a 240 px square of the original picture, without marks, asked with the close-up prompt.
         var closeUp = chat.Calls[1].Messages;
@@ -116,18 +115,40 @@ public sealed class ModelElementLocatorTests
     }
 
     [Fact]
-    public async Task A_small_picked_candidate_is_zoomed_and_returned_as_a_box()
+    public async Task A_wide_but_short_box_is_not_zoomed()
     {
-        var chat = new RecordingChatClient("""{"pick": 1}""", """{"box_2d":[450,450,550,550]}""");
+        // x = 100..700, y = 80..98 on 1000×800: 600×18 px.
+        var chat = new RecordingChatClient("""{"box_2d":[100,100,122.5,700],"role":"Edit","label":"Search"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the search field"), Ct);
+
+        chat.Calls.Count.ShouldBe(1);
+        answer.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(100, 80, 600, 18));
+    }
+
+    [Fact]
+    public async Task A_picked_small_candidate_is_never_zoomed()
+    {
+        var chat = new RecordingChatClient("""{"pick": 1, "reason": "It says OK"}""");
         var ok = new LocateCandidate(1, "OK", new ScreenRect(500, 300, 20, 20));
 
         var answer = await Locator(chat).LocateAsync(Question("OK", candidates: [ok]), Ct);
 
+        chat.Calls.Count.ShouldBe(1);
+        answer.ShouldBe(new Picked(1, "It says OK"));
+    }
+
+    [Fact]
+    public async Task The_close_up_keeps_the_role_of_the_first_answer_when_it_gives_none()
+    {
+        var chat = new RecordingChatClient("""{"box_2d":[375,500,400,520],"role":"Edit","label":"Name"}""", """{"box_2d":[450,450,550,550]}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the name field"), Ct);
+
         chat.Calls.Count.ShouldBe(2);
         var element = answer.ShouldBeOfType<Boxed>().Element;
-        element.Role.ShouldBe(VisionRoles.ReadText);
-        element.Name.ShouldBe("OK");
-        element.Bounds.X.ShouldBeInRange(498, 520);
+        element.Role.ShouldBe("Edit");
+        element.Name.ShouldBe("Name");
     }
 
     [Fact]
