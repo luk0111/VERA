@@ -7,7 +7,9 @@ namespace Vera.Adapters.Desktop;
 /// A minimized window is restored first, so the tester can leave the app minimized while they work in VERA, e.g. a full-screen Remote Desktop (#155).
 /// </summary>
 /// <param name="waitPerTry">How long Windows gets to switch windows after each try. 300 ms if not given.</param>
-internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry = null)
+/// <param name="waitToRestore">How long a minimized window gets to come back. 2 s if not given: a busy app takes longer than a switch.</param>
+/// <param name="restoreAnimation">How long Windows animates a restored window. 400 ms if not given (measured: about 250 ms).</param>
+internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry = null, TimeSpan? waitToRestore = null, TimeSpan? restoreAnimation = null)
 {
     internal const string Refused = "VERA couldn't bring the app's window to the front. Click the window and try again.";
 
@@ -17,6 +19,10 @@ internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry 
 
     private readonly TimeSpan _waitPerTry = waitPerTry ?? TimeSpan.FromMilliseconds(300);
 
+    private readonly TimeSpan _waitToRestore = waitToRestore ?? TimeSpan.FromSeconds(2);
+
+    private readonly TimeSpan _restoreAnimation = restoreAnimation ?? TimeSpan.FromMilliseconds(400);
+
     /// <returns>False when the app was already in front, true when it was brought there or restored.</returns>
     /// <exception cref="InvalidOperationException">Windows refused every try, e.g. the app runs as administrator and VERA doesn't.</exception>
     public async Task<bool> BringToFrontAsync(nint window, CancellationToken ct)
@@ -25,11 +31,13 @@ internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry 
         if (api.IsMinimized(window))
         {
             api.Restore(window);
-            if (!await SoonAsync(() => !api.IsMinimized(window), ct).ConfigureAwait(false))
+            if (!await SoonAsync(() => !api.IsMinimized(window), _waitToRestore, ct).ConfigureAwait(false))
             {
                 throw new InvalidOperationException(NotRestored);
             }
 
+            // Until the animation ends, a screenshot shows the window still growing out of the taskbar.
+            await Task.Delay(_restoreAnimation, ct).ConfigureAwait(false);
             restored = true;
         }
 
@@ -52,7 +60,7 @@ internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry 
         foreach (var attempt in tries)
         {
             attempt();
-            if (await SoonAsync(() => api.IsInFront(window), ct).ConfigureAwait(false))
+            if (await SoonAsync(() => api.IsInFront(window), _waitPerTry, ct).ConfigureAwait(false))
             {
                 return true;
             }
@@ -61,7 +69,7 @@ internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry 
         throw new InvalidOperationException(Refused);
     }
 
-    private async Task<bool> SoonAsync(Func<bool> done, CancellationToken ct)
+    private static async Task<bool> SoonAsync(Func<bool> done, TimeSpan wait, CancellationToken ct)
     {
         for (var waited = TimeSpan.Zero; ; waited += CheckEvery)
         {
@@ -70,7 +78,7 @@ internal sealed class ForegroundSwitch(IForegroundApi api, TimeSpan? waitPerTry 
                 return true;
             }
 
-            if (waited >= _waitPerTry)
+            if (waited >= wait)
             {
                 return false;
             }

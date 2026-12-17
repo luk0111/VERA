@@ -30,7 +30,8 @@ internal sealed unsafe class Win32ForegroundApi : IForegroundApi
 
     public bool IsMinimized(nint window) => PInvoke.IsIconic(new HWND(window));
 
-    public void Restore(nint window) => PInvoke.ShowWindow(new HWND(window), SHOW_WINDOW_CMD.SW_RESTORE);
+    // The async call only posts the request: a hung app can't freeze VERA, and the switch waits for the window instead.
+    public void Restore(nint window) => PInvoke.ShowWindowAsync(new HWND(window), SHOW_WINDOW_CMD.SW_RESTORE);
 
     public void RequestAttached(nint window)
     {

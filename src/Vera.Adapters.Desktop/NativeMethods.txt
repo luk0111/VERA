@@ -14,7 +14,7 @@ BringWindowToTop
 AttachThreadInput
 GetCurrentThreadId
 SendInput
-ShowWindow
+ShowWindowAsync
 
 // Watching the tester's mouse and keyboard while recording steps
 SetWindowsHookEx

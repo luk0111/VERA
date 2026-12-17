@@ -296,7 +296,7 @@ public sealed partial class ScreenAdapter : IAppAdapter
     }
 
     // A minimized window sits off every monitor: a screenshot of it would only be black, and a click would miss it.
-    // On Windows, bringing it to the front restores it (#155); on macOS it stays minimized and is refused.
+    // On Windows, bringing it to the front restores it (#155); on macOS the geometry leaves it minimized and it is refused here.
     private async Task BringToFrontAsync(CancellationToken ct)
     {
         var brought = await _geometry.BringToFrontAsync(_window, ct).ConfigureAwait(false);

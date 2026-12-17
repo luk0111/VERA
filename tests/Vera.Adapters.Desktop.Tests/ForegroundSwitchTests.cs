@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace Vera.Adapters.Desktop.Tests;
 
 public sealed class ForegroundSwitchTests
@@ -99,7 +101,28 @@ public sealed class ForegroundSwitchTests
         api.Calls.ShouldBe(["restore"]);
     }
 
-    private static ForegroundSwitch Switch(FakeForegroundApi api) => new(api, TimeSpan.Zero);
+    [Fact]
+    public async Task A_window_that_restores_slowly_is_waited_for_longer_than_a_try()
+    {
+        var api = new FakeForegroundApi(worksAfter: 1) { Minimized = true, ChecksUntilRestored = 3 };
+
+        (await new ForegroundSwitch(api, TimeSpan.Zero, TimeSpan.FromSeconds(5)).BringToFrontAsync(Window, Ct)).ShouldBeTrue();
+
+        api.Calls.ShouldBe(["restore"]);
+    }
+
+    [Fact]
+    public async Task A_restored_window_is_given_time_to_finish_its_animation()
+    {
+        var api = new FakeForegroundApi(worksAfter: 1) { Minimized = true };
+        var clock = Stopwatch.StartNew();
+
+        await new ForegroundSwitch(api, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.FromMilliseconds(300)).BringToFrontAsync(Window, Ct);
+
+        clock.Elapsed.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(300));
+    }
+
+    private static ForegroundSwitch Switch(FakeForegroundApi api) => new(api, TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero);
 
     /// <summary>The app is in front once <paramref name="worksAfter"/> calls were made, and then only from the <paramref name="checksUntilInFront"/>-th check on.</summary>
     private sealed class FakeForegroundApi(int worksAfter, int checksUntilInFront = 1) : IForegroundApi
@@ -113,6 +136,13 @@ public sealed class ForegroundSwitchTests
         /// <summary>Whether <see cref="Restore"/> takes the window out of the taskbar.</summary>
         public bool Restores { get; init; } = true;
 
+        /// <summary>Like the real call, <see cref="Restore"/> doesn't wait: the window is restored from this check after it on.</summary>
+        public int ChecksUntilRestored { get; init; } = 1;
+
+        private bool _restoreAsked;
+
+        private int _restoreChecks;
+
         public bool IsInFront(nint window) => Calls.Count >= worksAfter && ++_checks >= checksUntilInFront;
 
         public void Request(nint window) => Calls.Add("request");
@@ -121,12 +151,20 @@ public sealed class ForegroundSwitchTests
 
         public void RequestAttached(nint window) => Calls.Add("attached");
 
-        public bool IsMinimized(nint window) => Minimized;
+        public bool IsMinimized(nint window)
+        {
+            if (_restoreAsked && Restores && ++_restoreChecks >= ChecksUntilRestored)
+            {
+                Minimized = false;
+            }
+
+            return Minimized;
+        }
 
         public void Restore(nint window)
         {
             Calls.Add("restore");
-            Minimized = !Restores;
+            _restoreAsked = true;
         }
     }
 }
