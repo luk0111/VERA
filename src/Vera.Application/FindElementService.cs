@@ -92,12 +92,13 @@ public sealed class FindElementService(
         }
     }
 
-    // "email field", "search box": the tester means the thing to type into, not the label next to it.
+    // "email field", "search box": the tester means the thing to type into, not the label next to it. A check box, list box or dialog box is not one.
+    private static readonly string[] FieldWords = [" field", " input", " textbox", " text box", " search box", " text area", " edit box"];
+
     private static bool WantsField(string what)
     {
-        var text = what.Trim().TrimEnd('"', '\'', '.').ToLowerInvariant();
-        return text.EndsWith(" field", StringComparison.Ordinal) || text.EndsWith(" box", StringComparison.Ordinal) || text.EndsWith(" input", StringComparison.Ordinal)
-            || text.EndsWith(" textbox", StringComparison.Ordinal) || text.EndsWith(" text area", StringComparison.Ordinal);
+        var text = " " + what.Trim().TrimEnd('"', '\'', '.').ToLowerInvariant();
+        return FieldWords.Any(word => text.EndsWith(word, StringComparison.Ordinal));
     }
 
     // Asks the model where the element is; a box it drew is in the adapter's latest reading, which gets the secrets hidden again and keeps the text read.
@@ -139,8 +140,9 @@ public sealed class FindElementService(
     /// <returns>The element as it was clicked, with its id and position in the new reading.</returns>
     /// <exception cref="InvalidOperationException">The app is closed, the element is no longer on the screen, or it can't be clicked (the message says why).</exception>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
-    public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0) =>
-        ActOnAsync(Target(processId, windowTitle, window), found, wantsField: false, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
+    /// <param name="what">What the tester typed to find it, which the model is asked for again; the element's name when null.</param>
+    public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0, string? what = null) =>
+        ActOnAsync(Target(processId, windowTitle, window), found, what, wantsField: false, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
 
     /// <summary>
     /// Replaces the text of a field that <see cref="FindAsync"/> returned, finding it again as <see cref="ClickAsync"/> does.
@@ -149,10 +151,11 @@ public sealed class FindElementService(
     /// <inheritdoc cref="ClickAsync" path="/returns"/>
     /// <inheritdoc cref="ClickAsync" path="/exception"/>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
-    public Task<UiElement> TypeAsync(int processId, string windowTitle, UiElement found, string text, CancellationToken ct, nint window = 0)
+    /// <inheritdoc cref="ClickAsync" path="/param[@name='what']"/>
+    public Task<UiElement> TypeAsync(int processId, string windowTitle, UiElement found, string text, CancellationToken ct, nint window = 0, string? what = null)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return ActOnAsync(Target(processId, windowTitle, window), found, wantsField: true, async (adapter, id) =>
+        return ActOnAsync(Target(processId, windowTitle, window), found, what, wantsField: true, async (adapter, id) =>
         {
             await adapter.TypeAsync(ActionTarget.Element(id), text, ct).ConfigureAwait(false);
 
@@ -179,7 +182,7 @@ public sealed class FindElementService(
         return (rules ?? RiskRules.Default).IsRisky(element.Name);
     }
 
-    private Task<UiElement> ActOnAsync(AppTarget target, UiElement found, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
+    private Task<UiElement> ActOnAsync(AppTarget target, UiElement found, string? what, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(found);
         if (TextLines.Is(found))
@@ -187,10 +190,10 @@ public sealed class FindElementService(
             throw new InvalidOperationException(ScreenTextReading.CantActOn(found));
         }
 
-        return FocusReturn.AroundAsync(front, () => ActOnSameAsync(target, found, wantsField, act, ct));
+        return FocusReturn.AroundAsync(front, () => ActOnSameAsync(target, found, what, wantsField, act, ct));
     }
 
-    private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
+    private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, string? what, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
         var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
@@ -199,12 +202,14 @@ public sealed class FindElementService(
             var processId = target.ProcessId ?? 0;
             var screen = Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
 
-            // A box the model drew isn't in a reading of a changed picture: the model is asked again where it is, by the name it gave it.
+            // A box the model drew isn't in a reading of a changed picture: the model is asked again where it is, by what the tester typed,
+            // else by the name it gave the box. A box without either is gone: the model can't be asked for nothing.
+            var description = !string.IsNullOrWhiteSpace(what) ? what : found.Name;
             UiElement? same;
             try
             {
                 (same, _) = await ElementFinder.FollowAsync(
-                    adapter, screen, found, found.Name, ElementFinder.Care.Act, wantsField, read => Trail.Hide(processId, read), ct).ConfigureAwait(false);
+                    adapter, screen, found, description, ElementFinder.Care.Act, wantsField, read => Trail.Hide(processId, read), ct).ConfigureAwait(false);
             }
             catch (ModelGaveUpException e)
             {
@@ -213,7 +218,7 @@ public sealed class FindElementService(
 
             if (same is null)
             {
-                throw new InvalidOperationException($"\"{found.Name}\" is no longer on the screen.");
+                throw new InvalidOperationException(description.Length > 0 ? $"\"{description}\" is no longer on the screen." : "The element is no longer on the screen.");
             }
 
             await act(adapter, same.Id).ConfigureAwait(false);

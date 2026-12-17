@@ -193,7 +193,8 @@ internal static partial class ElementFinder
             return (same, screen);
         }
 
-        if (found.Source != ElementSource.Vision || found.Role == VisionRoles.ReadText || TextLines.Is(found)
+        // Without a description the model would be asked for nothing: the box is gone.
+        if (found.Source != ElementSource.Vision || found.Role == VisionRoles.ReadText || TextLines.Is(found) || string.IsNullOrWhiteSpace(what)
             || adapter is not ILocatingAdapter { CanLocate: true } locating)
         {
             return (null, screen);

@@ -415,7 +415,17 @@ public sealed class FindElementServiceTests : IDisposable
     [InlineData("Search BOX", true)]
     [InlineData("the name input", true)]
     [InlineData("notes text area", true)]
+    [InlineData("the name text box", true)]
+    [InlineData("the name textbox", true)]
+    [InlineData("products search box", true)]
+    [InlineData("find edit box", true)]
     [InlineData("settings icon", false)]
+    [InlineData("remember me check box", false)]
+    [InlineData("country combo box", false)]
+    [InlineData("files list box", false)]
+    [InlineData("about dialog box", false)]
+    [InlineData("error message box", false)]
+    [InlineData("the toolbox", false)]
     public async Task Find_in_pure_vision_asks_for_a_field_when_the_description_ends_in_a_field_word(string what, bool wantsField)
     {
         var locating = Substitute.For<ILocatingAdapter>();
@@ -488,6 +498,53 @@ public sealed class FindElementServiceTests : IDisposable
         var e = await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct));
 
         e.Message.ShouldBe("\"Settings\" is no longer on the screen.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task Find_then_click_on_a_drawn_box_asks_again_with_what_the_tester_typed()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5 }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct, what: "settings icon");
+
+        clicked.Id.ShouldBe(5);
+        await locating.DidNotReceive().LocateAsync("Settings", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Find_then_type_into_an_unlabelled_drawn_box_asks_again_with_what_the_tester_typed()
+    {
+        var (locating, gear, located) = DrawnGear();
+        var unlabelled = gear with { Name = "", Role = "Edit" };
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(unlabelled));
+        locating.LocateAsync("settings icon", LocateCare.Act, true, Arg.Any<CancellationToken>()).Returns(_ => located(unlabelled with { Id = 6 }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var typed = await service.TypeAsync(1234, "App", found.Element!, "cats", Ct, what: "settings icon");
+
+        typed.Id.ShouldBe(6);
+        await locating.DidNotReceive().LocateAsync("", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await locating.Received(1).TypeAsync(ActionTarget.Element(6), "cats", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task An_unlabelled_drawn_box_without_what_the_tester_typed_is_gone_on_a_changed_picture()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Name = "" }));
+        locating.LocateAsync("", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Name = "", Id = 5 }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct));
+
+        await locating.DidNotReceive().LocateAsync("", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
