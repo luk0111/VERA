@@ -72,6 +72,14 @@ internal static partial class ScreenTextReading
         return screen with { Elements = elements, Texts = texts };
     }
 
+    /// <summary>The lines that may be listed or sent to a model: none when the window involves a password, otherwise the lines with login values and codes hidden. Boxes stay as they are.</summary>
+    internal static IReadOnlyList<ScreenText> Listable(string windowTitle, IReadOnlyList<ScreenText> lines)
+    {
+        ArgumentNullException.ThrowIfNull(lines);
+        var list = lines.ToList();
+        return InvolvesPassword(windowTitle ?? "", [], list) ? [] : Clean(list, []);
+    }
+
     /// <summary>True when VERA read text on the screen but listed none of it, because the window involves a password.</summary>
     public static bool KeptBack(ScreenState screen)
     {
