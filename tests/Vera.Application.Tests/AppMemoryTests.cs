@@ -2,6 +2,7 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Replay;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -173,9 +174,42 @@ public sealed class AppMemoryTests : IDisposable
         await moved.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
-    private Task<StepRunResult> LocatingRunAsync(IAppAdapter adapter) =>
+    // A check looks at the screen: a remembered box is not put back for it, or an icon that went away would still be "shown".
+    [Fact]
+    public async Task A_check_for_a_remembered_box_that_is_gone_does_not_pass()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var again = await LocatingRunAsync(empty.Adapter, "expect the delete icon");
+
+        again.Verdict.ShouldBe(Verdict.Failed);
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.CheckFailed);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("the delete icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_remembered_box_that_went_away_is_gone()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter, "click delete icon")).Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var again = await LocatingRunAsync(empty.Adapter, "expect no delete icon");
+
+        again.Verdict.ShouldBe(Verdict.Passed);
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("delete icon", LocateCare.MustBeGone, Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    private Task<StepRunResult> LocatingRunAsync(IAppAdapter adapter, string line = "click the delete icon") =>
         new StepRunner(_ => adapter, _llm, _secrets, Path.Combine(_root, "runs"), TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Memory, mode: InteractionMode.Vision)
-            .RunAsync(1234, "Shop - cats", [StepParser.Parse("click the delete icon")!], null, null, null, Ct, appName: "Shop");
+            .RunAsync(1234, "Shop - cats", [StepParser.Parse(line)!], null, null, null, Ct, appName: "Shop");
 
     public void Dispose()
     {

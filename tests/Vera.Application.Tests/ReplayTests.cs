@@ -2,6 +2,7 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Replay;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -198,6 +199,24 @@ public sealed class ReplayTests : IDisposable
         again.Remembered.Count.ShouldBe(2);
         await again.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
         await again.Adapter.Received(1).ClickAsync(Arg.Any<ActionTarget>(), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // A check looks at the screen: the box the first run drew is not put back for it, or an icon that went away would still be "shown".
+    [Fact]
+    public async Task Replay_of_a_check_on_a_drawn_box_looks_again()
+    {
+        var window = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        window.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        var first = await NewRunner(window.Adapter).RunAsync(1234, "Shop - cats", [StepParser.Parse("expect the delete icon")!], null, null, null, Ct, appName: "Shop");
+        first.Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var replay = await ReplayAsync(first, empty.Adapter);
+
+        replay.Verdict.ShouldNotBe(Verdict.Passed);
+        replay.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.CheckFailed);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("the delete icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
     }
 
     private void Save(string name, string app, string? replayOf) =>

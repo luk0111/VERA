@@ -837,28 +837,33 @@ public sealed class StepRunner(
             UiElement? element;
             string reason;
             var fromMemory = false;
-            if (recorded?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+
+            // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
+            // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
+            var used = recorded?.FirstOrDefault(f => f.Description == description)?.Element;
+            var usable = used is not null && (!IsCheck || !ReplaySource.IsDrawnBox(used) || ElementFinder.Same(screen.Elements, ReplaySource.Element(used)) is not null);
+            if (usable)
             {
-                var known = ReplaySource.Element(used);
+                var known = ReplaySource.Element(used!);
                 element = ElementFinder.Same(screen.Elements, known);
                 var resized = false;
                 if (element is null)
                 {
-                    (element, resized) = PutBack(screen, used);
+                    (element, resized) = PutBack(screen, used!);
                 }
 
                 reason = element is not null ? "The element the first run used."
                     : resized ? $"The window's size changed since the first run, so {ElementFinder.Describe(known)} can't be found again without the AI."
                     : $"The {ElementFinder.Describe(known)} the first run used isn't there.";
             }
-            else if (recorded is not null && step is not (ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep))
+            else if (recorded is not null && !IsCheck)
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
             else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
-                && (ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) ?? PutBack(screen, remembered).Element) is { } again)
+                && (ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) ?? (IsCheck ? null : PutBack(screen, remembered).Element)) is { } again)
             {
-                // Remembered from a run that passed (#37). Gone from this screen, or a drawn box in a window of another size: the AI is asked, as without memory.
+                // Remembered from a run that passed (#37). Gone from this screen, a drawn box in a window of another size, or a drawn box for a check: the AI is asked, as without memory.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
             else if (Locating is { } locating)
@@ -894,6 +899,9 @@ public sealed class StepRunner(
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
             return (element, reason);
         }
+
+        // A check looks at the screen: it never trusts a box put back without looking.
+        private bool IsCheck => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
 
         // A box the model drew in an earlier run, put back on the latest reading without the model, moved as far as the window moved since.
         // Only when the window is as big as it was: in a window of another size the box may be somewhere else (Resized). Null for anything else.
@@ -934,7 +942,7 @@ public sealed class StepRunner(
             if (recorded is not null)
             {
                 same = ElementFinder.Same(before.Elements, element);
-                if (same is null && (opening ? opener?.FirstRun : recorded)?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+                if (same is null && (opening || !IsCheck) && (opening ? opener?.FirstRun : recorded)?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
                 {
                     same = PutBack(before, used).Element;
                 }
