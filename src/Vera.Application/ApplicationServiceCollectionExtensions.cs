@@ -196,13 +196,13 @@ public static partial class ApplicationServiceCollectionExtensions
     }
 
     // Reads the window with the system's text recognition; when it can't read text, the profile's model lists the elements, as with ModelList.
-    // No text reader registered reads like ModelList too.
+    // No text reader registered reads like ModelList too. Either way the model's list is marked as such: the locator is still there, and an empty list is a failed reading.
     private static IElementDetector ReaderFor(IServiceProvider sp, string profile)
     {
         var model = DetectorFor(sp, profile);
         if (sp.GetService<ITextReader>() is not { } reader)
         {
-            return model;
+            return new ModelListingDetector(model);
         }
 
         var logger = sp.GetService<ILoggerFactory>()?.CreateLogger(typeof(OcrElementDetector)) ?? NullLogger.Instance;

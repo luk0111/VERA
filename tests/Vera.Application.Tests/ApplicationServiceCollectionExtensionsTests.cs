@@ -435,6 +435,21 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         found.ShouldHaveSingleItem().Name.ShouldBe("OK");
     }
 
+    // Without text recognition the model lists the elements while the locator is still there: a list that came back empty is a failed reading, never a window without text.
+    [Fact]
+    public async Task Without_a_text_reader_the_models_list_is_marked_as_the_models()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([]);
+
+        var (detector, locator) = await AdapterPartsAsync("local", "Ocr", null, model, Substitute.For<IElementLocator>());
+        var found = await detector.DetectAsync(WhitePng(), "Shop", ct);
+
+        locator.ShouldNotBeNull();
+        found.ShouldBeOfType<ModelListedElements>().ShouldBeEmpty();
+    }
+
     // "Where is X?" sends a picture too: covered for a model elsewhere, sent as it is to one on this computer (#31).
     [Theory]
     [InlineData("gemini", true)]
@@ -457,7 +472,7 @@ public sealed class ApplicationServiceCollectionExtensionsTests
 
     // Builds the app with the given reading, a model's detector and locator for the profile, and returns what the screen adapter is made with.
     private static async Task<(IElementDetector Detector, IElementLocator? Locator)> AdapterPartsAsync(
-        string profile, string? reading, ITextReader reader, IElementDetector modelDetector, IElementLocator modelLocator)
+        string profile, string? reading, ITextReader? reader, IElementDetector modelDetector, IElementLocator modelLocator)
     {
         var values = WithGemini(ValidConfig);
         values["Vision:Reading"] = reading;
@@ -465,8 +480,21 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         IElementDetector? detector = null;
         IElementLocator? locator = null;
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        using var provider = new ServiceCollection().AddVeraApplication(config)
-            .AddSingleton(reader)
+        var services = new ServiceCollection().AddVeraApplication(config);
+        if (reader is null)
+        {
+            // No text recognition on this system.
+            foreach (var registered in services.Where(d => d.ServiceType == typeof(ITextReader)).ToList())
+            {
+                services.Remove(registered);
+            }
+        }
+        else
+        {
+            services.AddSingleton(reader);
+        }
+
+        using var provider = services
             .AddKeyedSingleton(profile, modelDetector)
             .AddKeyedSingleton(profile, modelLocator)
             .AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>((d, l, _) =>
