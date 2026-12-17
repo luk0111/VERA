@@ -350,12 +350,28 @@ public sealed class ChatAppContextReaderTests
     public async Task Asking_for_everything_when_ocr_fell_back_to_the_model_list_doesnt_ask_again()
     {
         var locating = OcrReading(Png(200, 100), Window, Save);
+        locating.ListedByModel.Returns(true);
         var model = Substitute.For<IElementDetector>();
 
         var app = await new ChatAppContextReader(_ => locating, _runningApps, mode: InteractionMode.Vision, listAll: _ => model).ReadAllAsync(1234, "Shop", "Picker title", Ct);
 
         app.Elements.ShouldBe([Window, Save]);
         await model.DidNotReceive().DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    // A box the locator drew earlier joins the lines read with OCR: the window is still read with OCR, so everything on it is still listed.
+    [Fact]
+    public async Task Asking_for_everything_after_a_box_was_found_still_lists_it_with_the_model()
+    {
+        var gear = new UiElement(2, "Button", "Settings", new ScreenRect(170, 5, 20, 20), true, "vision:Button:Settings", Source: ElementSource.Vision);
+        var locating = OcrReading(Png(200, 100), Window, Total, gear);
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns([new DetectedElement("Button", "Pay", new ScreenRect(120, 70, 50, 20))]);
+
+        var app = await new ChatAppContextReader(_ => locating, _runningApps, mode: InteractionMode.Vision, listAll: _ => model).ReadAllAsync(1234, "Shop", "Picker title", Ct);
+
+        await model.Received(1).DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        app.Elements.Skip(1).Select(e => e.Name).ShouldBe(["Pay"]);
     }
 
     // The chat only re-reads for /elements when OCR reads the window; with Vision:Reading ModelList the list is there already.

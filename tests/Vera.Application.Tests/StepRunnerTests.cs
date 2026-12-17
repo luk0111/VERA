@@ -1857,6 +1857,39 @@ public sealed class StepRunnerTests : IDisposable
         await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
+    // Read with OCR the pictures are compared to settle, and an animation never stops: the step goes on after a few readings, not after the whole wait.
+    [Fact]
+    public async Task A_picture_that_never_settles_is_not_waited_for_the_whole_wait()
+    {
+        var reads = 0;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Spinning(reads++));
+        locating.Latest.Returns(_ => Spinning(reads));
+        locating.LocateAsync("spinner", LocateCare.MustBeGone, false, Arg.Any<CancellationToken>()).Returns(new LocateResult(null, "No spinner.", false));
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(2), null, "expect no spinner");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        reads.ShouldBeLessThanOrEqualTo(5);
+
+        // A big square in another place on every reading.
+        static ScreenState Spinning(int frame)
+        {
+            using var bitmap = new SKBitmap(400, 300);
+            bitmap.Erase(SKColors.White);
+            using (var canvas = new SKCanvas(bitmap))
+            using (var paint = new SKPaint { Color = SKColors.Black })
+            {
+                canvas.DrawRect(SKRect.Create((frame % 4) * 100, 0, 100, 300), paint);
+            }
+
+            using var image = SKImage.FromBitmap(bitmap);
+            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+            return new ScreenState("Shop - cats", [Window], png.ToArray(), []);
+        }
+    }
+
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
     private ILocatingAdapter Locating(params UiElement[] lines)
     {

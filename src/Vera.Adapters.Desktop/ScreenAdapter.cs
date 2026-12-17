@@ -50,6 +50,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
     // The latest reading: the window in its screenshot's pixels (clicks are mapped with it) and in the geometry's units ("the window moved" is checked with it).
     private ScreenState? _state;
     private IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> _words = new Dictionary<int, IReadOnlyList<TextPiece>>();
+    private bool _listedByModel;
     private ScreenRect? _windowPixels;
     private ScreenRect? _windowBounds;
 
@@ -104,24 +105,31 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
             var pixels = InImagePixels(bounds, frame);
 
             IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> words;
+            bool listedByModel;
             if (_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading))
             {
                 words = _cache.WordsOf(_window, reading);
+
+                // Only a reading of lines read with OCR is kept as exact.
+                listedByModel = _locator is null || !_cache.IsExact(_window, reading);
             }
             else
             {
-                bool listedByModel;
                 (elements, listedByModel, words) = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
+                listedByModel |= _locator is null;
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
                 // Read with OCR, a window may truly have no text (icons only, a login splash): the locator still finds things on it.
                 // Listed by the model because OCR couldn't run, nothing is a failed reading again.
-                reading = elements.Count > 1 || (_locator is not null && !listedByModel) ? _cache.Put(_window, bounds, png, elements, words) : 0;
+                // Read with OCR, the reading and the model's answers about it count only for the very same picture: "Total: 41" and "Total: 42" look almost the same.
+                var ocr = !listedByModel;
+                reading = elements.Count > 1 || ocr ? _cache.Put(_window, bounds, png, elements, words, exact: ocr) : 0;
             }
 
             var state = new ScreenState(title, elements, png, []);
             _state = state;
             _words = words;
+            _listedByModel = listedByModel;
             _reading = reading;
             _windowPixels = pixels;
             _windowBounds = bounds;
@@ -213,6 +221,9 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
     /// <inheritdoc/>
     public bool CanLocate => _locator is not null;
+
+    /// <inheritdoc/>
+    public bool ListedByModel => _listedByModel;
 
     /// <summary>
     /// Asks the locator where the element is on the latest reading's picture, with the read lines of text that might be it marked by their numbers.

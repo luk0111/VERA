@@ -78,17 +78,18 @@ public sealed class ChatAppContextReader(
         try
         {
             ScreenState screen;
-            bool readWithOcr;
+            bool readWithOcr, listedByModel;
             var adapter = newAdapter(target);
             await using (adapter.ConfigureAwait(false))
             {
                 await adapter.StartAsync(target, ct).ConfigureAwait(false);
                 screen = _trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
                 readWithOcr = adapter is ILocatingAdapter { CanLocate: true };
+                listedByModel = adapter is ILocatingAdapter { ListedByModel: true };
             }
 
-            if (all && readWithOcr && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty
-                && screen.Elements.Skip(1).All(e => e.Role == VisionRoles.ReadText))
+            // Not when OCR couldn't run and the model listed every element already. A box the locator drew among the lines doesn't make it a model's list.
+            if (all && readWithOcr && !listedByModel && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty)
             {
                 screen = await ListAllAsync(listAll(processId), screen, ct).ConfigureAwait(false);
                 readWithOcr = false;

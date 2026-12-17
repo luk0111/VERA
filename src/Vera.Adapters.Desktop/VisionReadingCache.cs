@@ -9,12 +9,15 @@ namespace Vera.Adapters.Desktop;
 /// The latest elements found in each window's picture, so an unchanged window isn't sent to the model again,
 /// e.g. by the next adapter a chat or a step run makes. Keeps one reading per window. Safe to use from several threads.
 /// With a reading it keeps the model's answers about that picture, found (see <see cref="AddLocated"/> and <see cref="AddDrawn"/>) or not there (see <see cref="AddNotThere"/>), and drops them with it.
-/// A reading is reused for a picture that is almost the same, but "not there" only for the very same picture: a small icon that appeared must be asked about.
+/// A reading the model listed is reused for a picture that is almost the same, but "not there" only for the very same picture: a small icon that appeared must be asked about.
+/// A reading of lines read with OCR, and the answers about it, only for the very same picture: "Total: 41" and "Total: 42" are almost the same picture,
+/// and so are a window with and without a small icon. Reading the text again is quick and needs no model.
 /// </summary>
 public sealed class VisionReadingCache
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading)> _readings = [];
+    // Exact: the reading is reused only for the very same picture.
+    private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading, bool Exact)> _readings = [];
 
     // Where the words of each line read with OCR are, by the line's number, for each window's current reading. Replaced or forgotten with the reading.
     private readonly Dictionary<nint, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>>> _words = [];
@@ -26,12 +29,15 @@ public sealed class VisionReadingCache
     // Numbers the readings, so an answer is only kept for, and given about, the reading it was asked on.
     private long _lastReading;
 
-    /// <summary>The elements read for <paramref name="window"/> when it was at <paramref name="bounds"/> and looked almost like <paramref name="png"/>.</summary>
+    /// <summary>
+    /// The elements read for <paramref name="window"/> when it was at <paramref name="bounds"/> and looked almost like <paramref name="png"/>,
+    /// or exactly like it for a reading kept as exact (see <see cref="Put"/>).
+    /// </summary>
     /// <param name="threshold">How different the pictures may be, as in <see cref="ScreenSimilarity.AlmostSame"/>.</param>
     /// <param name="reading">Which reading it is, for <see cref="AddLocated"/>, <see cref="AddNotThere"/> and <see cref="TryGetLocated"/>.</param>
     public bool TryGet(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, double threshold, out IReadOnlyList<UiElement> elements, out long reading)
     {
-        (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading) kept;
+        (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading, bool Exact) kept;
         bool found;
         lock (_lock)
         {
@@ -39,7 +45,8 @@ public sealed class VisionReadingCache
         }
 
         // Compared outside the lock: decoding two pictures takes a while.
-        var same = found && kept.Bounds == bounds && ScreenSimilarity.AlmostSame(kept.Png, png, threshold);
+        var same = found && kept.Bounds == bounds
+            && (kept.Exact ? kept.Png.Span.SequenceEqual(png.Span) : ScreenSimilarity.AlmostSame(kept.Png, png, threshold));
         elements = same ? kept.Elements : [];
         reading = same ? kept.Reading : 0;
         return same;
@@ -58,16 +65,27 @@ public sealed class VisionReadingCache
 
     /// <summary>Keeps the elements read for the window, in place of its earlier reading.</summary>
     /// <param name="words">Where the words of its lines of text are, by the line's number; none when null.</param>
+    /// <param name="exact">Reuse the reading only for the very same picture, e.g. lines read with OCR.</param>
     /// <returns>Which reading it is, as <see cref="TryGet"/> gives it.</returns>
-    public long Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>>? words = null)
+    public long Put(
+        nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>>? words = null, bool exact = false)
     {
         lock (_lock)
         {
             var reading = ++_lastReading;
-            _readings[window] = (bounds, png, elements, reading);
+            _readings[window] = (bounds, png, elements, reading, exact);
             _located.Remove(window);
             _words[window] = words ?? new Dictionary<int, IReadOnlyList<TextPiece>>();
             return reading;
+        }
+    }
+
+    /// <summary>Whether the window's reading <paramref name="reading"/> was kept as exact (see <see cref="Put"/>); false for another reading.</summary>
+    public bool IsExact(nint window, long reading)
+    {
+        lock (_lock)
+        {
+            return _readings.TryGetValue(window, out var kept) && kept.Reading == reading && kept.Exact;
         }
     }
 

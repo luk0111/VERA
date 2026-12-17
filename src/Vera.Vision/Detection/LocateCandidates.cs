@@ -121,7 +121,10 @@ public static partial class LocateCandidates
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RoleWord();
 
-    [GeneratedRegex(@"^(?:button|field|link|tab|menu|icon|checkbox|text\s+area|text|item|combo|radio)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // As at the end, roles of two words come first: "text field Email" loses "text field", not only "text".
+    [GeneratedRegex(
+        @"^(?:text\s+field|text\s+box|input\s+field|search\s+box|edit\s+box|text\s+area|check\s+box|combo\s+box|button|field|link|tab|menu|icon|checkbox|text|item|combo|radio)\s+",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LeadingRoleWord();
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]

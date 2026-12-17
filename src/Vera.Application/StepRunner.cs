@@ -270,6 +270,10 @@ public sealed class StepRunner(
     // `since`: how long ago VERA acted.
     private Task PauseAsync(CancellationToken ct, TimeSpan since = default) => pause > since ? Task.Delay(pause - since, ct) : Task.CompletedTask;
 
+    // Read with OCR, a picture that keeps changing (an animation) is waited for this long, or this many readings, before a check goes on.
+    private static readonly TimeSpan SettleCap = TimeSpan.FromSeconds(3);
+    private const int SettleReads = 3;
+
     // Ten readings over the wait: every 0.5 s for 5 s.
     private TimeSpan ReadEvery => _wait / 10;
 
@@ -773,13 +777,20 @@ public sealed class StepRunner(
         }
 
         // A page that is still opening would be scrolled before its top is there. Waits until two readings show the same; no model call.
-        // Read with OCR, the text alone can stay the same while an icon or a spinner changes, so the pictures are compared.
+        // Read with OCR, the text alone can stay the same while an icon or a spinner changes, so the pictures are compared;
+        // an animation never stops, so then it waits at most SettleCap or SettleReads more readings, not the whole wait.
         private async Task SettleAsync()
         {
+            var started = _clock.Elapsed;
+            var reads = 0;
             ScreenState before;
             do
             {
                 before = _screen!;
+                if (Locating is not null && (reads++ == SettleReads || _clock.Elapsed - started >= SettleCap))
+                {
+                    return;
+                }
             }
             while (await ReadAgainAsync().ConfigureAwait(false) && !Settled(before, _screen!));
         }

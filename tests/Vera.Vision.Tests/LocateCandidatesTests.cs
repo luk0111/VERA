@@ -66,6 +66,20 @@ public sealed class LocateCandidatesTests
         LocateCandidates.Match([Line(1, "Save"), Line(2, "Cancel")], description).Select(e => e.Id).ShouldBe([1]);
     }
 
+    // Describe writes the role first ("text field \"Email\""), and so do some testers.
+    [Theory]
+    [InlineData("text field Email", "Email")]
+    [InlineData("the text box \"Name\"", "Name")]
+    [InlineData("input field Email", "Email")]
+    [InlineData("search box Products", "Products")]
+    [InlineData("edit box Find", "Find")]
+    [InlineData("check box Remember me", "Remember me")]
+    [InlineData("combo box Country", "Country")]
+    public void A_role_of_two_words_before_the_name_is_taken_off(string description, string line)
+    {
+        LocateCandidates.Match([Line(1, line), Line(2, "Text"), Line(3, "Field"), Line(4, "Box")], description).Select(e => e.Id).ShouldBe([1]);
+    }
+
     [Theory]
     [InlineData("the Email text field", "Email")]
     [InlineData("Name text box", "Name")]

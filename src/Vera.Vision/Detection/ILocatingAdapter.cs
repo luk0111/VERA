@@ -17,6 +17,12 @@ public interface ILocatingAdapter : IAppAdapter
     /// </summary>
     bool CanLocate { get; }
 
+    /// <summary>
+    /// True when a model listed the latest reading's elements (OCR couldn't run, or the window is read with Vision:Reading ModelList);
+    /// false when they are the lines read with OCR, with any box the locator drew since.
+    /// </summary>
+    bool ListedByModel { get; }
+
     /// <summary>Finds the element the tester describes on the current window.</summary>
     Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct);
 

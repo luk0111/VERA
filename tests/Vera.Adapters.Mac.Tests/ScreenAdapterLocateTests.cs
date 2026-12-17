@@ -246,9 +246,63 @@ public sealed class ScreenAdapterLocateTests
         _locator.Answers.Enqueue(new Boxed(new DetectedElement("Image", "Badge", new ScreenRect(300, 100, 12, 12)), "The red dot"));
         var result = await adapter.LocateAsync("the red badge", LocateCare.MustMatch, wantsField: false, Ct);
 
-        _detector.Calls.ShouldBe(1);
+        _detector.Calls.ShouldBe(2);
         _locator.Questions.Count.ShouldBe(2);
         result.Element.ShouldNotBeNull().Name.ShouldBe("Badge");
+    }
+
+    // "Total: 41" becoming "Total: 42" changes a few pixels only: read with OCR, the lines always come from the picture as it is now.
+    [Fact]
+    public async Task Lines_read_with_ocr_come_from_the_current_picture_even_when_it_almost_didnt_change()
+    {
+        var screen = new FakeScreen();
+        var totals = new FakeDetector(new IReadOnlyList<DetectedElement>[]
+        {
+            [new DetectedElement(VisionRoles.ReadText, "Total: 41", new ScreenRect(20, 20, 100, 20))],
+            [new DetectedElement(VisionRoles.ReadText, "Total: 42", new ScreenRect(20, 20, 100, 20))],
+        });
+        await using var adapter = await StartedAsync(screen, totals);
+        await ReadAsync(adapter);
+
+        screen.Square = new SKRectI(110, 25, 116, 35);
+        var state = await ReadAsync(adapter);
+
+        state.Elements.Single(e => e.Id == 1).Value.ShouldBe("Total: 42");
+    }
+
+    // An icon that went away changes a few pixels only: what the model found on the old picture isn't given for the new one.
+    [Fact]
+    public async Task A_found_answer_is_not_reused_on_a_picture_that_almost_didnt_change()
+    {
+        var screen = new FakeScreen { Square = new SKRectI(300, 100, 312, 112) };
+        await using var adapter = await StartedAsync(screen);
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Image", "Badge", new ScreenRect(300, 100, 12, 12)), "The red dot"));
+        (await adapter.LocateAsync("the red badge", LocateCare.MustMatch, wantsField: false, Ct)).Element.ShouldNotBeNull();
+
+        screen.Square = null;
+        var state = await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("No badge"));
+        var again = await adapter.LocateAsync("the red badge", LocateCare.MustMatch, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(2);
+        again.Element.ShouldBeNull();
+        state.Elements.ShouldNotContain(e => e.Name == "Badge");
+    }
+
+    // OCR couldn't run and the model listed the elements: asking it again for a caret that blinked would be slow, so the reading is reused as before.
+    [Fact]
+    public async Task A_reading_the_model_listed_is_reused_on_a_picture_that_almost_didnt_change()
+    {
+        var screen = new FakeScreen();
+        var listed = new FakeDetector(new ModelListedElements([new DetectedElement("Button", "OK", new ScreenRect(10, 10, 40, 20))]));
+        await using var adapter = await StartedAsync(screen, listed);
+        await ReadAsync(adapter);
+
+        screen.Square = new SKRectI(300, 100, 302, 112);
+        await ReadAsync(adapter);
+
+        listed.Calls.ShouldBe(1);
     }
 
     [Fact]
@@ -299,6 +353,31 @@ public sealed class ScreenAdapterLocateTests
         await ReadAsync(second);
 
         listed.Calls.ShouldBe(2);
+    }
+
+    // The chat lists everything on a window read with OCR with the model, so it must know which reading it has, also after a box was found or reused.
+    [Fact]
+    public async Task The_adapter_tells_whether_a_model_listed_the_reading()
+    {
+        var cache = new VisionReadingCache();
+        await using var ocr = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(ocr);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        await ocr.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+        await using var again = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(again);
+
+        var listed = new FakeDetector(new ModelListedElements([new DetectedElement("Button", "OK", new ScreenRect(10, 10, 40, 20))]));
+        await using var fellBack = await StartedAsync(new FakeScreen(SKColors.Black), listed, cache);
+        await ReadAsync(fellBack);
+        await using var reused = await StartedAsync(new FakeScreen(SKColors.Black), listed, cache);
+        await ReadAsync(reused);
+
+        ocr.ListedByModel.ShouldBeFalse();
+        again.ListedByModel.ShouldBeFalse();
+        fellBack.ListedByModel.ShouldBeTrue();
+        reused.ListedByModel.ShouldBeTrue();
+        listed.Calls.ShouldBe(1);
     }
 
     [Fact]
@@ -456,20 +535,23 @@ public sealed class ScreenAdapterLocateTests
         return await task;
     }
 
-    private sealed class FakeDetector(IReadOnlyList<DetectedElement> elements) : IElementDetector
+    // Gives each reading in turn, the last one from then on.
+    private sealed class FakeDetector(IReadOnlyList<DetectedElement>[] readings) : IElementDetector
     {
         public FakeDetector(params DetectedElement[] elements)
             : this((IReadOnlyList<DetectedElement>)elements)
         {
         }
 
+        public FakeDetector(IReadOnlyList<DetectedElement> elements)
+            : this([elements])
+        {
+        }
+
         public int Calls { get; private set; }
 
-        public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
-        {
-            Calls++;
-            return Task.FromResult(elements);
-        }
+        public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct) =>
+            Task.FromResult(readings[Math.Min(Calls++, readings.Length - 1)]);
     }
 
     private sealed class FakeLocator : IElementLocator
