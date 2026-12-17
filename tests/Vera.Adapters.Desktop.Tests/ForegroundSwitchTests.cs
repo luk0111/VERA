@@ -67,6 +67,38 @@ public sealed class ForegroundSwitchTests
         api.Calls.ShouldBe(["request"]);
     }
 
+    [Fact]
+    public async Task A_minimized_window_is_restored_first()
+    {
+        var api = new FakeForegroundApi(worksAfter: 1) { Minimized = true };
+
+        (await Switch(api).BringToFrontAsync(Window, Ct)).ShouldBeTrue();
+
+        api.Calls.ShouldBe(["restore"]);
+        api.Minimized.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_restored_window_that_is_still_behind_is_brought_up()
+    {
+        var api = new FakeForegroundApi(worksAfter: 2) { Minimized = true };
+
+        (await Switch(api).BringToFrontAsync(Window, Ct)).ShouldBeTrue();
+
+        api.Calls.ShouldBe(["restore", "request"]);
+    }
+
+    [Fact]
+    public async Task A_window_that_stays_minimized_is_an_error()
+    {
+        var api = new FakeForegroundApi(worksAfter: 0) { Minimized = true, Restores = false };
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => Switch(api).BringToFrontAsync(Window, Ct));
+
+        error.Message.ShouldBe(ForegroundSwitch.NotRestored);
+        api.Calls.ShouldBe(["restore"]);
+    }
+
     private static ForegroundSwitch Switch(FakeForegroundApi api) => new(api, TimeSpan.Zero);
 
     /// <summary>The app is in front once <paramref name="worksAfter"/> calls were made, and then only from the <paramref name="checksUntilInFront"/>-th check on.</summary>
@@ -76,6 +108,11 @@ public sealed class ForegroundSwitchTests
 
         public List<string> Calls { get; } = [];
 
+        public bool Minimized { get; set; }
+
+        /// <summary>Whether <see cref="Restore"/> takes the window out of the taskbar.</summary>
+        public bool Restores { get; init; } = true;
+
         public bool IsInFront(nint window) => Calls.Count >= worksAfter && ++_checks >= checksUntilInFront;
 
         public void Request(nint window) => Calls.Add("request");
@@ -83,5 +120,13 @@ public sealed class ForegroundSwitchTests
         public void SendEmptyInput() => Calls.Add("input");
 
         public void RequestAttached(nint window) => Calls.Add("attached");
+
+        public bool IsMinimized(nint window) => Minimized;
+
+        public void Restore(nint window)
+        {
+            Calls.Add("restore");
+            Minimized = !Restores;
+        }
     }
 }
