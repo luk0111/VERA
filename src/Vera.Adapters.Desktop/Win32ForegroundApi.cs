@@ -1,6 +1,7 @@
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Vera.Adapters.Desktop;
 
@@ -26,6 +27,11 @@ internal sealed unsafe class Win32ForegroundApi : IForegroundApi
 
     // A mouse event with no movement and no button: nothing happens on screen.
     public void SendEmptyInput() => _ = PInvoke.SendInput([new INPUT { type = INPUT_TYPE.INPUT_MOUSE }], sizeof(INPUT));
+
+    public bool IsMinimized(nint window) => PInvoke.IsIconic(new HWND(window));
+
+    // The async call only posts the request: a hung app can't freeze VERA, and the switch waits for the window instead.
+    public void Restore(nint window) => PInvoke.ShowWindowAsync(new HWND(window), SHOW_WINDOW_CMD.SW_RESTORE);
 
     public void RequestAttached(nint window)
     {

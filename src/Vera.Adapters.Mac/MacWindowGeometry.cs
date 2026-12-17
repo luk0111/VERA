@@ -67,10 +67,11 @@ internal sealed class MacWindowGeometry(MacPickedWindows? picked = null) : IWind
 
     public bool IsMinimized(nint window) => MacAdapter.ReadBool(window, "AXMinimized") == true;
 
+    // A minimized window is left alone: the adapter refuses it, so the app isn't made frontmost for nothing.
     public Task<bool> BringToFrontAsync(nint window, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(MacWindows.BringToFront(_app, window));
+        return Task.FromResult(!IsMinimized(window) && MacWindows.BringToFront(_app, window));
     }
 
     public string Title(nint window) => MacAdapter.ReadString(window, "AXTitle") ?? "";
