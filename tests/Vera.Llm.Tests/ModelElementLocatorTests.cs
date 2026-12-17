@@ -39,13 +39,30 @@ public sealed class ModelElementLocatorTests
         var text = string.Concat(user.Contents.OfType<TextContent>().Select(t => t.Text));
         text.ShouldStartWith("<app>");
         text.ShouldContain("""the \u0022Save\u0022 button""");
-        text.ShouldContain("Save");
         text.ShouldContain("</app>");
         var image = user.Contents.OfType<DataContent>().ShouldHaveSingleItem();
         using var sent = SKBitmap.Decode(image.Data.ToArray());
         sent.GetPixel(200, 200).ShouldNotBe(SKColors.White);
         chat.Calls[0].Options.ShouldNotBeNull().ResponseFormat.ShouldBe(ChatResponseFormat.Json);
         chat.Calls[0].Options!.Reasoning.ShouldNotBeNull().Effort.ShouldBe(ReasoningEffort.None);
+    }
+
+    [Fact]
+    public async Task Candidate_texts_are_not_sent_to_the_model()
+    {
+        // A covered value is hidden on the picture; its text must not reach the model another way.
+        var chat = new RecordingChatClient("""{"pick": 2, "reason": "It is the total"}""");
+        var label = new LocateCandidate(1, "Total", new ScreenRect(100, 100, 100, 40));
+        var value = new LocateCandidate(2, "4417 1234 5678 9113", new ScreenRect(300, 100, 200, 40));
+
+        await Locator(chat).LocateAsync(Question("the amount to pay", candidates: [label, value]), Ct);
+
+        var user = chat.Calls.ShouldHaveSingleItem().Messages[^1];
+        var text = string.Concat(user.Contents.OfType<TextContent>().Select(t => t.Text));
+        text.ShouldContain("the amount to pay");
+        text.ShouldContain("App");
+        text.ShouldNotContain("4417");
+        text.ShouldNotContain("Total");
     }
 
     [Fact]

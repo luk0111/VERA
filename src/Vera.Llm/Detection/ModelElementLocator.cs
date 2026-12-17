@@ -60,7 +60,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         }
         else
         {
-            lines.Add("Some lines of text are outlined and numbered; the <app> block lists them. They are only guesses: the element may be one of them, or somewhere else.");
+            lines.Add("Some lines of text are outlined and numbered on the picture. They are only guesses: the element may be one of them, or somewhere else.");
         }
 
         lines.Add("Answer with only one of these JSON objects, no other text:");
@@ -112,12 +112,8 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             .ToList();
         var folder = WriteFrame(new FrameDraft(FrameSources.Locate, question.WindowTitle, result.Stages, sent, result.Map.Total, BoundaryOrigins.Ocr, boundaries));
 
-        var data = new
-        {
-            window = question.WindowTitle,
-            find = question.What,
-            marked = question.Candidates.Select(c => new { number = c.Number, text = c.Text }),
-        };
+        // Only the marks on the picture show the candidates: a privacy cover hides a value on the picture, and its text here would give it away.
+        var data = new { window = question.WindowTitle, find = question.What };
         List<ChatMessage> messages =
         [
             new(ChatRole.System, Prompt(format, question.Care, question.WantsField, closeUp: false)),
