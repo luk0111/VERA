@@ -32,6 +32,9 @@ internal static partial class ElementFinder
     private const string MustBeGone =
         ". Answer fail only if it isn't anywhere on the screen. Look at the whole screenshot, also at the text inside rows and items: if it is still there, click it or the row or item that shows it";
 
+    /// <summary>The model found an element that isn't in the adapter's latest reading, so VERA can't act on it.</summary>
+    internal const string LostReason = "VERA lost the element it found. Try again.";
+
     internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
 
     /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
@@ -166,6 +169,39 @@ internal static partial class ElementFinder
             .OrderByDescending(x => x.Iou)
             .Select(x => x.Element)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture: a new reading doesn't have it, so the adapter adds it to its latest reading again,
+    /// when the window is as big as in <paramref name="screen"/>. No model call. Lines of text VERA read are not added again: gone from a reading, they are gone.
+    /// </summary>
+    /// <param name="screen">The new reading, which came from <paramref name="adapter"/>.</param>
+    /// <param name="hide">Takes the secrets out of the adapter's latest reading, as every reading is.</param>
+    /// <returns>The element, null when it's gone; and the reading to go on with: the adapter's latest, with <paramref name="screen"/>'s text, when the box was added.</returns>
+    public static (UiElement? Element, ScreenState Screen) Follow(IAppAdapter adapter, ScreenState screen, UiElement found, Func<ScreenState, ScreenState> hide)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(found);
+        ArgumentNullException.ThrowIfNull(hide);
+        if (Same(screen.Elements, found) is { } same)
+        {
+            return (same, screen);
+        }
+
+        if (found.Source != ElementSource.Vision || found.Role == VisionRoles.ReadText || TextLines.Is(found)
+            || adapter is not ILocatingAdapter { CanLocate: true } locating || screen.Elements.Count == 0)
+        {
+            return (null, screen);
+        }
+
+        var window = screen.Elements[0].Bounds;
+        if (!locating.Remember(found, window.Width, window.Height) || locating.Latest is not { } latest)
+        {
+            return (null, screen);
+        }
+
+        var now = hide(latest) with { Texts = screen.Texts };
+        return (Same(now.Elements, found), now);
     }
 
     // Intersection over union of two boxes: 1 for the same box, 0 for boxes that don't touch.

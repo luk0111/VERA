@@ -6,6 +6,7 @@ using Vera.Input;
 using Vera.Llm;
 using Vera.Replay;
 using Vera.Reporting;
+using Vera.Vision;
 using Vera.Vision.Detection;
 
 namespace Vera.Application;
@@ -404,7 +405,7 @@ public sealed class StepRunner(
                     var drop = await FoundAsync(drag.Destination).ConfigureAwait(false);
 
                     // Waiting for the drop target may have read the window again, so follow the dragged element into that reading.
-                    dragged = ElementFinder.Same(_screen!.Elements, dragged)
+                    dragged = Follow(dragged)
                         ?? throw new StepNotDoneException($"{ElementFinder.Describe(dragged)} went away while VERA looked for \"{drag.Destination}\".");
                     if (drop.Id == dragged.Id)
                     {
@@ -547,8 +548,8 @@ public sealed class StepRunner(
         // doing a step twice could otherwise do something twice, e.g. put two of a thing in a cart.
         private async Task<UiElement> AfterAskingAsync(UiElement element)
         {
-            if (element.Role == "MenuItem" && ElementFinder.Same(_screen!.Elements, element) is null
-                && opener?._element is { } opened && ElementFinder.Same(_screen.Elements, opened) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
+            if (element.Role == "MenuItem" && Follow(element) is null
+                && opener?._element is { } opened && Follow(opened) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
             {
                 if (opener.Step is HoverStep)
                 {
@@ -569,7 +570,7 @@ public sealed class StepRunner(
                 {
                     _screen = await ReadAsync().ConfigureAwait(false);
                 }
-                while (ElementFinder.Same(_screen.Elements, element) is null && await ReadAgainAsync().ConfigureAwait(false));
+                while (Follow(element) is null && await ReadAgainAsync().ConfigureAwait(false));
             }
 
             return StillThere(element);
@@ -578,13 +579,14 @@ public sealed class StepRunner(
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
         private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
         {
-            _element = ElementFinder.Same(_screen!.Elements, element);
+            _element = Follow(element);
             return _element is not null && (_element.IsEnabled || !mustBeEnabled)
                 ? _element
                 : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
         }
 
-        // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed.
+        // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed;
+        // read with OCR, on every reading, since an icon can go without the text changing (the adapter answers again for the same picture without the model).
         // Exact text is looked for in what VERA read and in the elements' names and values, on the computer: nothing is sent,
         // and it still works for text the model never sees (#139).
         private async Task<(StepOutcome, string)> ExactTextShownAsync(string text)
@@ -635,7 +637,7 @@ public sealed class StepRunner(
                 }
 
                 var seen = ElementFinder.Seen(_screen);
-                if (seen != asked)
+                if (seen != asked || Locating is not null)
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -652,7 +654,7 @@ public sealed class StepRunner(
         }
 
         // Looks, scrolls the window a little and looks again, until the model sees the element, the page ends, or MaxScrolls.
-        // The model is asked only when the elements changed.
+        // The model is asked only when the elements changed; read with OCR, on every reading.
         private async Task<(StepOutcome, string)> ScrollUntilAsync(ScrollUntilStep until)
         {
             var direction = until.Direction.ToString().ToLowerInvariant();
@@ -671,7 +673,7 @@ public sealed class StepRunner(
 
                 var before = _screen;
                 var seen = ElementFinder.Seen(before);
-                if (seen != asked)
+                if (seen != asked || Locating is not null)
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -720,22 +722,28 @@ public sealed class StepRunner(
         }
 
         // A page that is still opening would be scrolled before its top is there. Waits until two readings show the same; no model call.
+        // Read with OCR, the text alone can stay the same while an icon or a spinner changes, so the pictures are compared.
         private async Task SettleAsync()
         {
-            string before;
+            ScreenState before;
             do
             {
-                before = ElementFinder.Seen(_screen!);
+                before = _screen!;
             }
-            while (await ReadAgainAsync().ConfigureAwait(false) && ElementFinder.Seen(_screen!) != before);
+            while (await ReadAgainAsync().ConfigureAwait(false) && !Settled(before, _screen!));
         }
+
+        private bool Settled(ScreenState before, ScreenState now) => Locating is null || before.ScreenshotPng.IsEmpty || now.ScreenshotPng.IsEmpty
+            ? ElementFinder.Seen(now) == ElementFinder.Seen(before)
+            : ScreenSimilarity.AlmostSame(before.ScreenshotPng, now.ScreenshotPng, ScreenSimilarity.DefaultThreshold);
 
         private static string Because(string reason) => reason.Length == 0 ? "" : $" The model's last answer: {reason}";
 
         private static string Times(int count) => count == 1 ? "once" : string.Create(CultureInfo.InvariantCulture, $"{count} times");
 
         // The element the model picks for the description, waiting for the app until it's there and ready; or why there is none.
-        // The model is asked only when the window's elements changed since it was last asked; the element it found is followed without it.
+        // The model is asked only when the window's elements changed since it was last asked; read with OCR, on every reading, since an icon can come
+        // without the text changing. The element it found is followed without it.
         private async Task<(UiElement? Element, string NotFound)> WaitForAsync(string description, Func<UiElement, bool> ready, ElementFinder.Care care = ElementFinder.Care.Act)
         {
             UiElement? element = null;
@@ -745,15 +753,15 @@ public sealed class StepRunner(
             {
                 if (element is not null)
                 {
-                    element = ElementFinder.Same(_screen!.Elements, element);
+                    element = Follow(element);
                 }
 
                 var seen = ElementFinder.Seen(_screen!);
-                if (element is null && (_screen!.Elements.Count > 1 || Locating is not null) && seen != asked)
+                if (element is null && (Locating is not null || (_screen!.Elements.Count > 1 && seen != asked)))
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
-                    (element, reason) = await AskAsync(_screen, description, care).ConfigureAwait(false);
+                    (element, reason) = await AskAsync(_screen!, description, care).ConfigureAwait(false);
                 }
 
                 if (element is not null && ready(element))
@@ -834,7 +842,14 @@ public sealed class StepRunner(
                 if (locating.Latest is { } latest)
                 {
                     _screen = runner.Trail.Hide(ProcessId, latest) with { Texts = screen.Texts };
-                    element = element is null ? null : _screen.Elements.FirstOrDefault(e => e.Id == element.Id) ?? element;
+                    var inScreen = element is null ? null : _screen.Elements.FirstOrDefault(e => e.Id == element.Id);
+                    if (element is not null && inScreen is null)
+                    {
+                        // Not in the reading VERA acts on, so not found. For "is gone" not found would pass a check that didn't hold.
+                        reason = care == ElementFinder.Care.MustBeGone ? throw new StepNotDoneException(ElementFinder.LostReason) : ElementFinder.LostReason;
+                    }
+
+                    element = inScreen;
                 }
             }
             else if (step is ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep
@@ -850,6 +865,14 @@ public sealed class StepRunner(
             _found.RemoveAll(f => f.Description == description);
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
             return (element, reason);
+        }
+
+        // The element found in an earlier reading, in the latest one. A box the model drew isn't in a new reading: the adapter adds it again,
+        // and the step goes on with the adapter's reading, the secrets hidden again.
+        private UiElement? Follow(UiElement element)
+        {
+            (var same, _screen) = ElementFinder.Follow(adapter, _screen!, element, screen => runner.Trail.Hide(ProcessId, screen));
+            return same;
         }
 
         // Read with OCR in Pure Computer Vision: the model is asked where each element is, and a window with no text at all can still have it.

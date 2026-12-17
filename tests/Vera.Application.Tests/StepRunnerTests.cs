@@ -1612,6 +1612,83 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps.ShouldHaveSingleItem().Message.ShouldBe("\"Saved\" is shown");
     }
 
+    [Fact]
+    public async Task In_pure_vision_a_late_icon_is_found_on_a_later_read()
+    {
+        // The text read stays the same; only the picture gets the bell.
+        var bell = new UiElement(2, "Button", "Bell", new ScreenRect(300, 120, 20, 20), true, "Button:Bell", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Inbox"));
+        LocatorAnswers(locating, "the bell icon", null, bell);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "expect the bell icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("button \"Bell\" is shown");
+        await locating.Received(2).LocateAsync("the bell icon", LocateCare.MustMatch, false, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task In_pure_vision_an_icon_that_goes_away_without_text_changing_is_gone()
+    {
+        var spinner = new UiElement(2, "Image", "Spinner", new ScreenRect(300, 120, 20, 20), true, "Image:Spinner", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Loading"));
+        LocatorAnswers(locating, "spinner", spinner, null);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "expect no spinner");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("VERA sees no spinner on this screen");
+    }
+
+    [Fact]
+    public async Task A_risky_click_on_a_drawn_box_works_after_approval()
+    {
+        // The approval reads the window again, and a box the model drew isn't in a new reading: the adapter is told to keep it.
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 20, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the delete icon", bin);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (element 1)");
+        locating.Received(1).Remember(bin, 400, 300);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.Received(1).LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_drag_to_a_drawn_box_works()
+    {
+        // The bin shows up on a later reading, which no longer has the file the model drew a box for.
+        var file = new UiElement(1, "Image", "File", new ScreenRect(150, 150, 30, 30), true, "Image:File", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Bin", new ScreenRect(400, 300, 30, 30), true, "Button:Bin", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the file icon", file);
+        LocatorAnswers(locating, "the bin icon", null, bin);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "drag the file icon to the bin icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("dragged image \"File\" (element 3) to button \"Bin\" (element 2)");
+        locating.Received(1).Remember(file, 400, 300);
+        await locating.Received(1).DragAsync(ActionTarget.Element(3), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_located_element_missing_from_the_reading_is_not_acted_on()
+    {
+        var gear = new UiElement(7, "Button", "Settings", new ScreenRect(120, 120, 24, 24), true, "Button:Settings", null, ElementSource.Vision);
+        var locating = Locating();
+        locating.LocateAsync("the settings icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(gear, "Found it", false));
+
+        var result = await RunLocatingAsync(locating, "click the settings icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("I can't find \"the settings icon\" on this screen. VERA lost the element it found. Try again.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
     private ILocatingAdapter Locating(params UiElement[] lines)
     {
@@ -1628,6 +1705,13 @@ public sealed class StepRunnerTests : IDisposable
         locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(new LocateResult(null, "Not there.", false));
         _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
+
+        // As ScreenAdapter does: added to the latest reading with the next number.
+        locating.Remember(Arg.Any<UiElement>(), Arg.Any<int>(), Arg.Any<int>()).Returns(call =>
+        {
+            latest = latest with { Elements = [.. latest.Elements, call.Arg<UiElement>() with { Id = latest.Elements.Max(e => e.Id) + 1 }] };
+            return true;
+        });
         return locating;
     }
 
@@ -1647,9 +1731,29 @@ public sealed class StepRunnerTests : IDisposable
     private static UiElement ReadLine(int id, string text) =>
         new(id, VisionRoles.ReadText, text, new ScreenRect(110, 110 + (id * 30), 60, 16), true, $"ReadText:{text}", null, ElementSource.Vision);
 
-    private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, params string[] lines) =>
-        new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision, textReader: _reader)
-            .RunAsync(1234, "Shop", Steps(lines), null, null, null, Ct);
+    private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, params string[] lines) => RunLocatingAsync(locating, TimeSpan.Zero, null, lines);
+
+    private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, TimeSpan wait, Func<string, Task<bool>>? approveRisky, params string[] lines) =>
+        new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, wait, mode: InteractionMode.Vision, textReader: _reader)
+            .RunAsync(1234, "Shop", Steps(lines), approveRisky, null, null, Ct);
+
+    // The locator answers in turn, one answer per question, the last one from then on; a box it finds is added to the latest reading.
+    private void LocatorAnswers(ILocatingAdapter locating, string what, params UiElement?[] answers)
+    {
+        var into = _locatedInto;
+        var asked = 0;
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            var found = answers[Math.Min(asked++, answers.Length - 1)];
+            if (found is null)
+            {
+                return new LocateResult(null, "Not there.", false);
+            }
+
+            into(found);
+            return new LocateResult(found, "Found it", false);
+        });
+    }
 
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
 

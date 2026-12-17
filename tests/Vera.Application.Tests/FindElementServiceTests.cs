@@ -426,6 +426,55 @@ public sealed class FindElementServiceTests : IDisposable
         result.Reason.ShouldBe("The AI gave up: The window is blank.");
     }
 
+    [Fact]
+    public async Task Find_then_click_on_a_drawn_box_clicks_it()
+    {
+        // Click reads the window again with a new adapter; the box the model drew isn't in that reading, so the adapter adds it again.
+        var line = new UiElement(1, VisionRoles.ReadText, "Welcome", new ScreenRect(110, 110, 80, 14), true, "ReadText:Welcome", null, ElementSource.Vision);
+        var gear = new UiElement(2, "Button", "Settings", new ScreenRect(250, 160, 20, 20), true, "Button:Settings", null, ElementSource.Vision);
+        var read = Screen(Window, line);
+        var latest = read;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => latest = read);
+        locating.Latest.Returns(_ => latest);
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            latest = read with { Elements = [Window, line, gear] };
+            return new LocateResult(gear, "The gear", false);
+        });
+        locating.Remember(Arg.Any<UiElement>(), Arg.Any<int>(), Arg.Any<int>()).Returns(call =>
+        {
+            latest = read with { Elements = [Window, line, call.Arg<UiElement>() with { Id = 5 }] };
+            return true;
+        });
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct);
+
+        clicked.Id.ShouldBe(5);
+        locating.Received(1).Remember(gear, 200, 100);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Find_in_pure_vision_does_not_return_an_element_missing_from_the_reading()
+    {
+        var gear = new UiElement(9, "Button", "Settings", new ScreenRect(250, 160, 20, 20), true, "Button:Settings", null, ElementSource.Vision);
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window));
+        locating.Latest.Returns(Screen(Window));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(gear, "The gear", false));
+
+        var result = await new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision).FindAsync(1234, "App", "settings icon", Ct);
+
+        result.Found.ShouldBeFalse();
+        result.Reason.ShouldBe("VERA lost the element it found. Try again.");
+    }
+
     private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);
 
     private void ModelAnswers(AgentAction action) =>

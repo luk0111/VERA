@@ -112,7 +112,15 @@ public sealed class FindElementService(
         }
 
         var shown = Trail.Hide(processId, latest) with { Texts = screen.Texts };
-        return (shown, element is null ? null : shown.Elements.FirstOrDefault(e => e.Id == element.Id) ?? element, reason);
+        if (element is null)
+        {
+            return (shown, null, reason);
+        }
+
+        // Not in the reading the box is drawn on and Click acts from: not found.
+        return shown.Elements.FirstOrDefault(e => e.Id == element.Id) is { } inScreen
+            ? (shown, inScreen, reason)
+            : (shown, null, ElementFinder.LostReason);
     }
 
     /// <summary>
@@ -179,8 +187,11 @@ public sealed class FindElementService(
         await using (adapter.ConfigureAwait(false))
         {
             await adapter.StartAsync(target, ct).ConfigureAwait(false);
-            var screen = Trail.Hide(target.ProcessId ?? 0, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
-            var same = ElementFinder.Same(screen.Elements, found)
+            var processId = target.ProcessId ?? 0;
+            var screen = Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+
+            // A box the model drew isn't in the new reading: the adapter adds it again, where Find saw it.
+            var same = ElementFinder.Follow(adapter, screen, found, read => Trail.Hide(processId, read)).Element
                 ?? throw new InvalidOperationException($"\"{found.Name}\" is no longer on the screen.");
             await act(adapter, same.Id).ConfigureAwait(false);
             return same;
