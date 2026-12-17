@@ -251,6 +251,24 @@ public sealed class IdCardTests
         told.Skip(1 + Printed.Length).Select(e => e.Value).ShouldAllBe(v => v == "[hidden]");
     }
 
+    // The elements are read off another picture than the text, so their boxes can be a pixel off.
+    [Fact]
+    public void The_details_on_a_card_read_with_ocr_a_pixel_off_are_hidden_too()
+    {
+        ScreenText[] lines = [.. Printed, .. Private];
+        UiElement[] elements =
+        [
+            Window,
+            .. lines.Select((t, i) => new UiElement(
+                i + 1, "ReadText", t.Text, t.Bounds with { X = t.Bounds.X + 1, Y = t.Bounds.Y - 1, Width = t.Bounds.Width + 2 }, true, $"vision:ReadText:{t.Text}", t.Text, ElementSource.Vision)),
+        ];
+        FoundPicture[] found = [new(PictureKind.Face, Face), new(PictureKind.Document, Card)];
+
+        var told = ScreenPrivacy.HideValues(elements, lines, [], found);
+
+        told.Select(e => e.Name).ShouldBe(["Letter", .. Printed.Select(t => t.Text), .. Enumerable.Repeat("[hidden]", Private.Length)]);
+    }
+
     [Fact]
     public void All_text_on_a_card_that_cant_be_made_out_is_hidden()
     {

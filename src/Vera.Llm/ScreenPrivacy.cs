@@ -245,7 +245,21 @@ public static partial class ScreenPrivacy
         {
             if (IsReadLine(e))
             {
-                return (hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() ?? (onCards.Contains(e.Bounds) ? PersonalData.Hidden : null)) is { } label ? e with { Name = label, Value = label } : e;
+                if ((hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() ?? (onCards.Contains(e.Bounds) ? PersonalData.Hidden : null)) is { } label)
+                {
+                    return e with { Name = label, Value = label };
+                }
+
+                // Lines read with OCR come from another picture than the text: their boxes can be a pixel off, so they are looked at like any element.
+                if (TextLines.Is(e))
+                {
+                    return e;
+                }
+
+                if (onCards.Any(card => Holds(e.Bounds, card) && Holds(card, e.Bounds)))
+                {
+                    return e with { Name = PersonalData.Hidden, Value = PersonalData.Hidden };
+                }
             }
 
             foreach (var (value, label) in hidden.Where(h => Holds(e.Bounds, h.Value.Bounds)))
