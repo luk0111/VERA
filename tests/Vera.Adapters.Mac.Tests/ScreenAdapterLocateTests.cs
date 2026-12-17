@@ -1,0 +1,350 @@
+using Microsoft.Extensions.Time.Testing;
+
+using SkiaSharp;
+
+using Vera.Adapters.Desktop;
+using Vera.Core;
+using Vera.Input;
+using Vera.Vision.Detection;
+
+namespace Vera.Adapters.Mac.Tests;
+
+/// <summary>Pure Computer Vision with OCR: the window is read without a model, and the model is asked "where is X?" for one element at a time.</summary>
+public sealed class ScreenAdapterLocateTests
+{
+    private static readonly ScreenRect WindowPoints = new(100, 200, 400, 300);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private readonly FakeTimeProvider _time = new();
+    private readonly FakeGeometry _geometry = new();
+    private readonly FakeLocator _locator = new();
+
+    private readonly FakeDetector _detector = new(
+        new DetectedElement(VisionRoles.ReadText, "Save", new ScreenRect(20, 20, 100, 40)),
+        new DetectedElement(VisionRoles.ReadText, "Cancel", new ScreenRect(140, 20, 100, 40)));
+
+    [Fact]
+    public async Task A_picked_candidate_is_returned_as_it_is()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        var state = await ReadAsync(adapter);
+        var save = state.Elements.Single(e => e.Name == "Save");
+        _locator.Answers.Enqueue(new Picked(save.Id, "It says Save"));
+
+        var result = await adapter.LocateAsync("the Save button", LocateCare.Act, wantsField: false, Ct);
+
+        result.ShouldBe(new LocateResult(save, "It says Save", false));
+        var question = _locator.Questions.ShouldHaveSingleItem();
+        question.What.ShouldBe("the Save button");
+        question.WindowTitle.ShouldBe("Demo");
+        question.ScreenshotPng.ToArray().ShouldBe(state.ScreenshotPng.ToArray());
+
+        // Numbered as in the reading, with the box in the picture's pixels, not the screen's.
+        question.Candidates.ShouldBe([new LocateCandidate(save.Id, "Save", new ScreenRect(20, 20, 100, 40))]);
+    }
+
+    [Fact]
+    public async Task A_box_becomes_a_new_numbered_element_that_can_be_clicked()
+    {
+        var screen = new FakeScreen();
+        await using var adapter = await StartedAsync(screen);
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), "The X at the top"));
+
+        var result = await adapter.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        var element = result.Element.ShouldNotBeNull();
+        element.ShouldBe(new UiElement(3, "Button", "Close", new ScreenRect(400, 210, 20, 20), true, "vision:Button:Close", Source: ElementSource.Vision));
+        result.Reason.ShouldBe("The X at the top");
+        result.GaveUp.ShouldBeFalse();
+        adapter.Latest.ShouldNotBeNull().Elements[^1].ShouldBe(element);
+
+        await adapter.ClickAsync(ActionTarget.Element(3), ClickKind.Left, Ct);
+
+        screen.Clicks.ShouldBe([(310, 20)]);
+    }
+
+    [Fact]
+    public async Task A_second_box_with_the_same_name_gets_a_counted_locator()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen(), new FakeDetector(new DetectedElement("Button", "Close", new ScreenRect(20, 20, 40, 40))));
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+
+        var element = (await adapter.LocateAsync("the other close button", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+
+        element.Id.ShouldBe(2);
+        element.Locator.ShouldBe("vision:Button:Close#2");
+        element.Occurrence.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task On_a_retina_mac_a_located_box_is_clicked_at_the_right_point()
+    {
+        var screen = new FakeScreen(scale: 2);
+        await using var adapter = await StartedAsync(screen);
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(600, 20, 40, 40)), ""));
+
+        var element = (await adapter.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+        await adapter.ClickAsync(ActionTarget.Element(element.Id), ClickKind.Left, Ct);
+
+        // The window is at (200, 400) in pixels. MacScreen turns the pixels (620, 40) into the points (310, 20) itself.
+        element.Bounds.ShouldBe(new ScreenRect(800, 420, 40, 40));
+        screen.Clicks.ShouldBe([(620, 40)]);
+    }
+
+    [Fact]
+    public async Task The_same_question_on_an_unchanged_picture_doesnt_ask_again()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        var found = await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        var again = await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+        await using var second = await StartedAsync(new FakeScreen(), cache: cache);
+        var state = await ReadAsync(second);
+        var fromSecond = await second.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(1);
+        again.Element.ShouldBe(found.Element);
+        fromSecond.Element.ShouldBe(found.Element);
+        state.Elements.ShouldContain(found.Element!);
+        _detector.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Another_care_or_a_field_is_asked_again()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("No"));
+        _locator.Answers.Enqueue(new NotThere("No"));
+        _locator.Answers.Enqueue(new NotThere("No"));
+        _locator.Answers.Enqueue(new NotThere("No"));
+
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
+        await adapter.LocateAsync("Save", LocateCare.MustMatch, wantsField: false, Ct);
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: true, Ct);
+
+        // Not there is never kept: the element may appear on the same picture's next look, e.g. after a wait.
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task A_changed_picture_asks_again()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        await using var second = await StartedAsync(new FakeScreen(SKColors.Black), cache: cache);
+        var state = await ReadAsync(second);
+        _locator.Answers.Enqueue(new NotThere("Gone"));
+        var result = await second.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(2);
+        result.Element.ShouldBeNull();
+        state.Elements.ShouldNotContain(e => e.Name == "Close");
+    }
+
+    [Fact]
+    public async Task A_window_with_no_text_still_asks_the_locator()
+    {
+        var empty = new FakeDetector();
+        var cache = new VisionReadingCache();
+        await using var adapter = await StartedAsync(new FakeScreen(), empty, cache);
+        var state = await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Settings", new ScreenRect(10, 10, 30, 30)), "The gear"));
+
+        var result = await adapter.LocateAsync("the settings icon", LocateCare.Act, wantsField: false, Ct);
+
+        state.Elements.ShouldHaveSingleItem().Id.ShouldBe(0);
+        _locator.Questions.ShouldHaveSingleItem().Candidates.ShouldBeEmpty();
+        result.Element.ShouldNotBeNull().Id.ShouldBe(1);
+
+        // Reading nothing is a valid reading here: the next adapter reuses it instead of reading again.
+        await using var second = await StartedAsync(new FakeScreen(), empty, cache);
+        await ReadAsync(second);
+        empty.Calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Not_there_and_gave_up_are_told_apart()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("There is no Delete button"));
+        _locator.Answers.Enqueue(new GaveUp("The window is still loading"));
+
+        var notThere = await adapter.LocateAsync("Delete", LocateCare.Act, wantsField: false, Ct);
+        var gaveUp = await adapter.LocateAsync("Delete", LocateCare.Act, wantsField: false, Ct);
+
+        notThere.ShouldBe(new LocateResult(null, "There is no Delete button", false));
+        gaveUp.ShouldBe(new LocateResult(null, "The window is still loading", true));
+    }
+
+    [Fact]
+    public async Task Remember_adds_a_box_only_when_the_window_has_the_same_size()
+    {
+        var screen = new FakeScreen();
+        await using var adapter = await StartedAsync(screen);
+        await ReadAsync(adapter);
+        var known = new UiElement(9, "Button", "Close", new ScreenRect(400, 210, 20, 20), true, "vision:Button:Close", Source: ElementSource.Vision);
+
+        adapter.Remember(known, 500, 300).ShouldBeFalse();
+        adapter.Latest.ShouldNotBeNull().Elements.Count.ShouldBe(3);
+
+        adapter.Remember(known, 400, 300).ShouldBeTrue();
+        var added = adapter.Latest.ShouldNotBeNull().Elements[^1];
+        added.ShouldBe(known with { Id = 3 });
+
+        await adapter.ClickAsync(ActionTarget.Element(3), ClickKind.Left, Ct);
+        screen.Clicks.ShouldBe([(310, 20)]);
+        _locator.Questions.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Without_a_locator_locate_is_not_supported()
+    {
+        var adapter = new ScreenAdapter(new FakeScreen(), _detector, null, new VisionReadingCache(), 2.0, _geometry, _time);
+        await using var _ = adapter;
+        await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
+        await ReadAsync(adapter);
+
+        await Should.ThrowAsync<NotSupportedException>(() => adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct));
+    }
+
+    [Fact]
+    public async Task Locating_needs_a_reading()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct));
+
+        error.Message.ShouldBe("Read the screen first.");
+        adapter.Latest.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_model_that_never_answers_stops_the_lookup_after_the_time_limit()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        _locator.Silent = true;
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() => RunOnTheClock(adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct)));
+
+        error.Message.ShouldBe("The model took longer than 90 s to find \"Save\". Try again, or pick a faster model in Settings.");
+    }
+
+    private async Task<ScreenAdapter> StartedAsync(IScreen screen, IElementDetector? detector = null, VisionReadingCache? cache = null)
+    {
+        var adapter = new ScreenAdapter(screen, detector ?? _detector, _locator, cache ?? new VisionReadingCache(), 2.0, _geometry, _time);
+        await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
+        return adapter;
+    }
+
+    private Task<ScreenState> ReadAsync(ScreenAdapter adapter) => RunOnTheClock(adapter.GetScreenStateAsync(Ct));
+
+    // The settle waits and the time limit run on the fake clock, so the clock is moved on until the task is done.
+    private async Task<T> RunOnTheClock<T>(Task<T> task)
+    {
+        while (!task.IsCompleted)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(1, Ct);
+        }
+
+        return await task;
+    }
+
+    private sealed class FakeDetector(params DetectedElement[] elements) : IElementDetector
+    {
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<DetectedElement>> DetectAsync(ReadOnlyMemory<byte> screenshotPng, string windowTitle, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult<IReadOnlyList<DetectedElement>>(elements);
+        }
+    }
+
+    private sealed class FakeLocator : IElementLocator
+    {
+        public Queue<LocateAnswer> Answers { get; } = [];
+
+        public List<LocateQuestion> Questions { get; } = [];
+
+        public bool Silent { get; set; }
+
+        public async Task<LocateAnswer> LocateAsync(LocateQuestion question, CancellationToken ct)
+        {
+            Questions.Add(question);
+            if (Silent)
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+
+            return Answers.Dequeue();
+        }
+    }
+
+    private sealed class FakeGeometry : IWindowGeometry
+    {
+        public nint Find(AppTarget target) => 7;
+
+        public ScreenRect? VisibleBounds(nint window) => WindowPoints;
+
+        public bool IsMinimized(nint window) => false;
+
+        public Task<bool> BringToFrontAsync(nint window, CancellationToken ct) => Task.FromResult(false);
+
+        public string Title(nint window) => "Demo";
+
+        public void Release(nint window)
+        {
+        }
+    }
+
+    /// <summary>A screen with <paramref name="scale"/> pixels per point (2 on a Retina Mac), showing one colour. Records clicks in the screenshot's pixels.</summary>
+    private sealed class FakeScreen(SKColor? colour = null, int scale = 1) : IScreen
+    {
+        private long _sequence;
+
+        public List<(int X, int Y)> Clicks { get; } = [];
+
+        public Task<ScreenFrame> ScreenshotAsync(double? scale = null, CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<ScreenFrame> ScreenshotAreaAsync(int left, int top, int width, int height, CancellationToken ct = default)
+        {
+            using var bitmap = new SKBitmap(width * scale, height * scale);
+            bitmap.Erase(colour ?? SKColors.White);
+            using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            return Task.FromResult(new ScreenFrame(width * scale, height * scale, scale, width * scale, height * scale, data.ToArray(), DateTimeOffset.UnixEpoch, ++_sequence));
+        }
+
+        public Task ClickAsync(int x, int y, MouseButton button = MouseButton.Left, int clicks = 1, CancellationToken ct = default)
+        {
+            Clicks.Add((x, y));
+            return Task.CompletedTask;
+        }
+
+        public Task MoveAsync(int x, int y, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task ScrollAsync(int x, int y, int deltaY, int deltaX = 0, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task DragAsync(int fromX, int fromY, int toX, int toY, MouseButton button = MouseButton.Left, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task TypeTextAsync(string text, TypeTextOptions? options = null, CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task KeyAsync(string combo, int repeat = 1, CancellationToken ct = default) => Task.CompletedTask;
+    }
+}

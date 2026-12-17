@@ -15,7 +15,7 @@ namespace Vera.Adapters.Desktop;
 /// Units: the geometry's window bounds are in what <see cref="IScreen.ScreenshotAreaAsync"/> takes (Windows: pixels, macOS: points).
 /// Elements, and the points clicks are given in, are in the screenshot's pixels: on a Retina Mac two per point, on Windows the same.
 /// </remarks>
-public sealed partial class ScreenAdapter : IAppAdapter
+public sealed partial class ScreenAdapter : ILocatingAdapter
 {
     internal const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     internal const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
@@ -104,7 +104,8 @@ public sealed partial class ScreenAdapter : IAppAdapter
                 elements = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
-                if (elements.Count > 1)
+                // Read with OCR, a window may truly have no text (icons only, a login splash): the locator still finds things on it.
+                if (_locator is not null || elements.Count > 1)
                 {
                     _cache.Put(_window, bounds, png, elements);
                 }
@@ -197,6 +198,98 @@ public sealed partial class ScreenAdapter : IAppAdapter
         await ActAsync(() => _screen.MoveAsync(point.X, point.Y, ct)).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public ScreenState? Latest => _state;
+
+    /// <summary>
+    /// Asks the locator where the element is on the latest reading's picture, with the read lines of text that might be it marked by their numbers.
+    /// The same question on the same reading is answered from the cache, without the model. A box the model drew becomes a new numbered element.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The model lists the elements itself (no locator).</exception>
+    /// <exception cref="InvalidOperationException">No reading yet, or the model took too long.</exception>
+    public async Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(what);
+        if (_locator is null)
+        {
+            throw new NotSupportedException("Finding one element needs the window read with OCR.");
+        }
+
+        var (state, window) = LatestReading();
+        var key = $"{care}|{wantsField}|{what}";
+
+        // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
+        if (_cache.TryGetLocated(_window, key, out var known) && state.Elements.Contains(known))
+        {
+            return new LocateResult(known, "Found on this picture before.", false);
+        }
+
+        var matches = LocateCandidates.Match(state.Elements, what);
+
+        // The numbers are the elements' own, so a picked number is the element; the boxes are in the picture's pixels, which start at the window's corner.
+        var candidates = matches
+            .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
+            .ToList();
+        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField);
+
+        using var limit = new CancellationTokenSource(ReadLimit, _time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        LocateAnswer answer;
+        try
+        {
+            answer = await _locator.LocateAsync(question, both.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"The model took longer than {ReadLimit.TotalSeconds:0} s to find \"{what}\". Try again, or pick a faster model in Settings.");
+        }
+
+        UiElement? element;
+        switch (answer)
+        {
+            case Picked picked:
+                // The locator only answers numbers it marked; anything else would be a click somewhere unknown.
+                element = matches.FirstOrDefault(e => e.Id == picked.Number);
+                if (element is null)
+                {
+                    return new LocateResult(null, "The model picked a number that wasn't marked.", true);
+                }
+
+                break;
+
+            case Boxed boxed:
+                element = Append(state, boxed.Element.Role, boxed.Element.Name, boxed.Element.Bounds with { X = boxed.Element.Bounds.X + window.X, Y = boxed.Element.Bounds.Y + window.Y });
+                break;
+
+            case GaveUp gaveUp:
+                return new LocateResult(null, gaveUp.Reason, true);
+
+            default:
+                return new LocateResult(null, answer.Reason, false);
+        }
+
+        _cache.AddLocated(_window, key, element);
+        return new LocateResult(element, answer.Reason, false);
+    }
+
+    /// <summary>Adds the element to the latest reading with the next number, when the window is as big as it was when the element was found.</summary>
+    /// <param name="element">Its box is on the screen, in the screenshot's pixels, where the window is now.</param>
+    /// <param name="windowWidth">The window's width when the element was found, in the screenshot's pixels.</param>
+    /// <param name="windowHeight">The window's height when the element was found, in the screenshot's pixels.</param>
+    public bool Remember(UiElement element, int windowWidth, int windowHeight)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (_state is not { } state || _windowPixels is not { } window || window.Width != windowWidth || window.Height != windowHeight)
+        {
+            return false;
+        }
+
+        var added = element with { Id = NextId(state) };
+        _state = state with { Elements = [.. state.Elements, added] };
+        return true;
+    }
+
     /// <summary>VERA attaches to running apps; starting one comes with replay.</summary>
     public Task RestartAsync(CancellationToken ct) => throw new NotSupportedException("Restarting the app isn't supported yet.");
 
@@ -283,6 +376,18 @@ public sealed partial class ScreenAdapter : IAppAdapter
             .Select(e => e with { Source = ElementSource.Vision, Locator = "vision:" + e.Locator })
             .ToList();
     }
+
+    // A box the model drew, numbered after the latest reading's elements and named like DetectAsync names them, e.g. "vision:Button:Close#2" for the second Close.
+    private UiElement Append(ScreenState state, string role, string name, ScreenRect bounds)
+    {
+        var occurrence = state.Elements.Count(e => e.Id >= 1 && e.Role == role && e.Name == name) + 1;
+        var element = new UiElement(
+            NextId(state), role, name, bounds, IsEnabled: true, "vision:" + Locators.Counted($"{role}:{name}", occurrence), Source: ElementSource.Vision, Occurrence: occurrence);
+        _state = state with { Elements = [.. state.Elements, element] };
+        return element;
+    }
+
+    private static int NextId(ScreenState state) => state.Elements.Count == 0 ? 0 : state.Elements.Max(e => e.Id) + 1;
 
     // The window in pixels is what points are mapped with.
     private (ScreenState State, ScreenRect Window) LatestReading() =>
