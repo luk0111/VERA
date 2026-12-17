@@ -326,6 +326,51 @@ public sealed class ChatAppContextReaderTests
         await model.DidNotReceive().DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
+    // The model that lists everything is as slow as it can be: the read ends with a problem the chat shows, not a hang.
+    [Fact]
+    public async Task Listing_everything_gives_up_when_the_model_takes_too_long()
+    {
+        var locating = OcrReading(Png(200, 100), Window, Total);
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>()).ContinueWith(_ => (IReadOnlyList<DetectedElement>)[], TaskContinuationOptions.OnlyOnFaulted));
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var reader = new ChatAppContextReader(_ => locating, _runningApps, mode: InteractionMode.Vision, listAll: _ => model, time: time);
+
+        var read = reader.ReadAllAsync(1234, "Shop", "Picker title", Ct);
+        await Task.Yield();
+        time.Advance(ChatAppContextReader.ListAllLimit);
+        var app = await read;
+
+        app.Problem.ShouldBe("The model took longer than 90 s to find the elements. Try again, or pick a faster model in Settings.");
+    }
+
+    // OCR that fell back to the model's list already has every element: asking again would cost another model call.
+    [Fact]
+    public async Task Asking_for_everything_when_ocr_fell_back_to_the_model_list_doesnt_ask_again()
+    {
+        var locating = OcrReading(Png(200, 100), Window, Save);
+        var model = Substitute.For<IElementDetector>();
+
+        var app = await new ChatAppContextReader(_ => locating, _runningApps, mode: InteractionMode.Vision, listAll: _ => model).ReadAllAsync(1234, "Shop", "Picker title", Ct);
+
+        app.Elements.ShouldBe([Window, Save]);
+        await model.DidNotReceive().DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    // The chat only re-reads for /elements when OCR reads the window; with Vision:Reading ModelList the list is there already.
+    [Fact]
+    public async Task Only_a_window_read_with_ocr_is_read_again_for_everything()
+    {
+        var model = Substitute.For<IElementDetector>();
+        var ocr = OcrReading(Png(10, 10), Window);
+        var listing = new ChatAppContextReader(_ => ocr, _runningApps, mode: InteractionMode.Vision, listAll: _ => model);
+        var modelList = new ChatAppContextReader(_ => _adapter, _runningApps, mode: InteractionMode.Vision, listAll: _ => model);
+
+        (await listing.ReadsWithOcrAsync(1234, "Shop")).ShouldBeTrue();
+        (await modelList.ReadsWithOcrAsync(1234, "Shop")).ShouldBeFalse();
+    }
+
     private static readonly UiElement Total = new(1, VisionRoles.ReadText, "Total: 42 lei", new ScreenRect(10, 60, 90, 14), true, "vision:ReadText:Total: 42 lei", Source: ElementSource.Vision);
 
     private static ILocatingAdapter OcrReading(byte[] picture, params UiElement[] elements)

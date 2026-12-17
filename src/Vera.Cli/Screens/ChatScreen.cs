@@ -131,8 +131,9 @@ internal static class ChatScreen
             if (Is(message, ElementsCommand))
             {
                 // Read with OCR, VERA only knows the window's text: the tester asked for everything, so the model lists it, this once.
-                if (mode == InteractionMode.Vision)
+                if (mode == InteractionMode.Vision && await appReader.ReadsWithOcrAsync(app.Id, app.WindowTitle, app.Window))
                 {
+                    // Not stoppable with Esc, like /refresh; the model's limit (90 s) still ends it.
                     await ReadAppAsync(settings, app, session, appReader, all: true);
                 }
 

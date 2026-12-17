@@ -16,10 +16,16 @@ namespace Vera.Application;
 /// <param name="forgetReadings">Drops the readings Pure Computer Vision keeps for unchanged windows; null when nothing is kept.</param>
 /// <param name="listAll">For a process id, the model that lists every element on the window's picture, with typed secrets and private data covered,
 /// for <see cref="ReadAllAsync"/> when the window is read with OCR; null lists nothing more.</param>
+/// <param name="time">Times the limit on that listing; the system's clock when null.</param>
 public sealed class ChatAppContextReader(
     Func<AppTarget, IAppAdapter> newAdapter, IRunningAppSource runningApps, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
-    InteractionMode mode = InteractionMode.UiTree, Action? forgetReadings = null, IPictureFinder? pictures = null, Func<int, IElementDetector>? listAll = null)
+    InteractionMode mode = InteractionMode.UiTree, Action? forgetReadings = null, IPictureFinder? pictures = null, Func<int, IElementDetector>? listAll = null,
+    TimeProvider? time = null)
 {
+    /// <summary>How long the model may take to list everything on the window. The same 90 s as the screen adapter's read limit (<c>ScreenAdapter.ReadLimit</c>), which Application can't reach.</summary>
+    internal static readonly TimeSpan ListAllLimit = TimeSpan.FromSeconds(90);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly SecretTrail _trail = trail ?? new SecretTrail();
 
     /// <summary>
@@ -36,6 +42,24 @@ public sealed class ChatAppContextReader(
     /// </summary>
     public Task<ChatAppContext> ReadAllAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0) =>
         FocusReturn.AroundAsync(front, () => ReadWindowAsync(processId, name, windowTitle, window, all: true, ct));
+
+    /// <summary>
+    /// True when the window of this app is read with OCR, so <see cref="ReadAllAsync"/> would ask the model for the full list.
+    /// False when the model lists the elements anyway (the UI tree, or Vision:Reading ModelList): then nothing needs reading again.
+    /// </summary>
+    public async Task<bool> ReadsWithOcrAsync(int processId, string windowTitle, nint window = 0)
+    {
+        if (listAll is null)
+        {
+            return false;
+        }
+
+        var adapter = newAdapter(new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode));
+        await using (adapter.ConfigureAwait(false))
+        {
+            return adapter is ILocatingAdapter { CanLocate: true };
+        }
+    }
 
     /// <summary>Like <see cref="ReadAsync"/>, but never reuses an earlier reading: the tester asked to read the window again, e.g. after a poor detection.</summary>
     public Task<ChatAppContext> ReadAgainAsync(int processId, string name, string windowTitle, CancellationToken ct, nint window = 0)
@@ -63,7 +87,8 @@ public sealed class ChatAppContextReader(
                 readWithOcr = adapter is ILocatingAdapter { CanLocate: true };
             }
 
-            if (all && readWithOcr && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty)
+            if (all && readWithOcr && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty
+                && screen.Elements.Skip(1).All(e => e.Role == VisionRoles.ReadText))
             {
                 screen = await ListAllAsync(listAll(processId), screen, ct).ConfigureAwait(false);
                 readWithOcr = false;
@@ -87,9 +112,22 @@ public sealed class ChatAppContextReader(
 
     // The model's elements in place of the OCR lines, numbered top to bottom like the screen adapter numbers them, and placed where the window is.
     // Element 0 (the window) stays; its corner is where the picture's pixels start.
-    private static async Task<ScreenState> ListAllAsync(IElementDetector model, ScreenState screen, CancellationToken ct)
+    private async Task<ScreenState> ListAllAsync(IElementDetector model, ScreenState screen, CancellationToken ct)
     {
-        var detected = await model.DetectAsync(screen.ScreenshotPng, screen.WindowTitle, ct).ConfigureAwait(false);
+        // One overall limit: retries and rate-limit waits inside the model client could otherwise hold the tester for many minutes.
+        using var limit = new CancellationTokenSource(ListAllLimit, _time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        IReadOnlyList<DetectedElement> detected;
+        try
+        {
+            detected = await model.DetectAsync(screen.ScreenshotPng, screen.WindowTitle, both.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"The model took longer than {ListAllLimit.TotalSeconds:0} s to find the elements. Try again, or pick a faster model in Settings.");
+        }
+
         var window = screen.Elements[0];
         var elements = new List<UiElement> { window };
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
