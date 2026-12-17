@@ -23,16 +23,17 @@ public sealed class SecretTrail
 
     private readonly Lock _lock = new();
     private readonly HashSet<string> _values = new(StringComparer.Ordinal);
-    private readonly List<(int ProcessId, UiElement Field, ScreenRect? Window)> _fields = [];
+    private readonly List<(int ProcessId, UiElement Field, ScreenRect? Window, ScreenRect? Cover)> _fields = [];
 
     /// <summary>Remembers the secret values going into a field of an app, before they are typed.</summary>
     /// <param name="window">The app's window in the reading the field came from, so <see cref="FieldsInWindow"/> can find the field on a later picture.</param>
-    internal void Typed(int processId, UiElement field, IEnumerable<string> values, ScreenRect? window = null)
+    /// <param name="cover">What to paint over on a later picture, in the same place as the field's box, when it is more than that box; the field's box when null.</param>
+    internal void Typed(int processId, UiElement field, IEnumerable<string> values, ScreenRect? window = null, ScreenRect? cover = null)
     {
         lock (_lock)
         {
             RemoveField(processId, field);
-            _fields.Add((processId, field, window));
+            _fields.Add((processId, field, window, cover));
             _values.UnionWith(values.Where(v => v.Length > 0));
         }
     }
@@ -47,7 +48,7 @@ public sealed class SecretTrail
     }
 
     /// <summary>
-    /// The boxes of the app's fields a secret was typed into, in pixels of a picture of its window (0, 0 is the window's corner).
+    /// The boxes of the app's fields a secret was typed into (or the row given to cover with one), in pixels of a picture of its window (0, 0 is the window's corner).
     /// The field moves with the window, so this holds while the window keeps its size and layout. Fields typed without a known window are left out.
     /// </summary>
     /// <param name="windowSize">The window's size now (width, height); fields typed into a window of another size are left out, since the layout moved.</param>
@@ -58,9 +59,11 @@ public sealed class SecretTrail
             return [.. _fields
                 .Where(f => f.ProcessId == processId && f.Window is not null
                     && (windowSize is null || (f.Window.Width, f.Window.Height) == windowSize.Value))
-                .Select(f => f.Field.Bounds with { X = f.Field.Bounds.X - f.Window!.X, Y = f.Field.Bounds.Y - f.Window.Y })];
+                .Select(f => InWindow(f.Cover ?? f.Field.Bounds, f.Window!))];
         }
     }
+
+    private static ScreenRect InWindow(ScreenRect box, ScreenRect window) => box with { X = box.X - window.X, Y = box.Y - window.Y };
 
     private void RemoveField(int processId, UiElement field) =>
         _fields.RemoveAll(f => f.ProcessId == processId && f.Field.Role == field.Role && f.Field.Name == field.Name && Locators.WithoutCount(f.Field) == Locators.WithoutCount(field));

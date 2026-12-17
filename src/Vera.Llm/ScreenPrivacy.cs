@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Vision.Detection;
 
 namespace Vera.Llm;
 
@@ -230,7 +231,7 @@ public static partial class ScreenPrivacy
 
         // What the app's list has and the reader didn't read, such as pale text in a field, stands where its element does.
         var unread = elements
-            .Where(e => e.Id >= 1 && !TextLines.Is(e) && (IsField(e) || e.Role == TextLines.Role) && !texts.Any(t => Holds(e.Bounds, t.Bounds)))
+            .Where(e => e.Id >= 1 && !IsReadLine(e) && (IsField(e) || e.Role == TextLines.Role) && !texts.Any(t => Holds(e.Bounds, t.Bounds)))
             .Select(e => new ScreenText((IsField(e) ? e.Value : e.Name) ?? "", e.Bounds, 1))
             .Where(t => !string.IsNullOrWhiteSpace(t.Text));
         var hidden = PrivateValues(elements, [.. texts, .. unread], hideWords);
@@ -242,7 +243,7 @@ public static partial class ScreenPrivacy
 
         UiElement Hide(UiElement e)
         {
-            if (TextLines.Is(e))
+            if (IsReadLine(e))
             {
                 return (hidden.Where(h => h.Value.Bounds == e.Bounds).Select(h => h.Label).FirstOrDefault() ?? (onCards.Contains(e.Bounds) ? PersonalData.Hidden : null)) is { } label ? e with { Name = label, Value = label } : e;
             }
@@ -402,6 +403,9 @@ public static partial class ScreenPrivacy
         elements.Any(e => e.Id >= 1 && IsChoice(e) && !(inTable && e.Role == "ListItem") && Holds(e.Bounds, line.Bounds) && string.Equals(e.Name.Trim(), line.Text.Trim(), StringComparison.OrdinalIgnoreCase));
 
     private static bool SameRow(ScreenRect a, ScreenRect b) => Math.Abs((a.Y + (a.Height / 2)) - (b.Y + (b.Height / 2))) * 2 < Math.Min(a.Height, b.Height);
+
+    // A line of text read off the picture: one VERA adds to the list (TextLines), or, read with OCR in Pure Computer Vision, one of the window's elements (ReadText).
+    private static bool IsReadLine(UiElement e) => TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText);
 
     private static bool HasDigit(string? text) => text is not null && text.Any(char.IsDigit);
 

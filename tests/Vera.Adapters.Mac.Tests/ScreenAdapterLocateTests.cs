@@ -44,6 +44,20 @@ public sealed class ScreenAdapterLocateTests
         question.Candidates.ShouldBe([new LocateCandidate(save.Id, "Save", new ScreenRect(20, 20, 100, 40))]);
     }
 
+    // Everything read goes with the question, never to the model, so a secret the app shows on any line can be painted over first.
+    [Fact]
+    public async Task The_question_carries_every_line_read_for_covering()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        var state = await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("No"));
+
+        await adapter.LocateAsync("the Save button", LocateCare.Act, wantsField: false, Ct);
+
+        var cancel = state.Elements.Single(e => e.Name == "Cancel");
+        _locator.Questions.ShouldHaveSingleItem().Shown.ShouldNotBeNull().ShouldContain(new LocateCandidate(cancel.Id, "Cancel", new ScreenRect(140, 20, 100, 40)));
+    }
+
     [Fact]
     public async Task A_box_becomes_a_new_numbered_element_that_can_be_clicked()
     {

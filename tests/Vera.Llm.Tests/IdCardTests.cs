@@ -237,6 +237,20 @@ public sealed class IdCardTests
         told.ShouldBe(["Letter", "File", .. Printed.Select(t => t.Text), .. Enumerable.Repeat("[hidden]", Private.Length), "Dear Maria"]);
     }
 
+    // Pure Computer Vision reads the window with OCR: its lines are the elements, with the role ReadText, and are hidden like the text lines VERA adds.
+    [Fact]
+    public void The_details_on_a_card_read_with_ocr_are_hidden_in_the_text_too()
+    {
+        ScreenText[] lines = [.. Printed, .. Private];
+        UiElement[] elements = [Window, .. lines.Select((t, i) => new UiElement(i + 1, "ReadText", t.Text, t.Bounds, true, $"vision:ReadText:{t.Text}", t.Text, ElementSource.Vision))];
+        FoundPicture[] found = [new(PictureKind.Face, Face), new(PictureKind.Document, Card)];
+
+        var told = ScreenPrivacy.HideValues(elements, lines, [], found);
+
+        told.Select(e => e.Name).ShouldBe(["Letter", .. Printed.Select(t => t.Text), .. Enumerable.Repeat("[hidden]", Private.Length)]);
+        told.Skip(1 + Printed.Length).Select(e => e.Value).ShouldAllBe(v => v == "[hidden]");
+    }
+
     [Fact]
     public void All_text_on_a_card_that_cant_be_made_out_is_hidden()
     {

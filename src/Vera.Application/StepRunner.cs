@@ -374,7 +374,8 @@ public sealed class StepRunner(
                     var text = await SecretPlaceholder.ResolveAsync(type.Text, used, ct).ConfigureAwait(false);
                     if (names.Count > 0)
                     {
-                        runner.Trail.Typed(ProcessId, field, used.Values, _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null);
+                        var window = _screen is { Elements.Count: > 0 } read ? read.Elements[0].Bounds : null;
+                        runner.Trail.Typed(ProcessId, field, used.Values, window, RowOfPlaceholder(field, window));
                     }
                     else
                     {
@@ -529,6 +530,23 @@ public sealed class StepRunner(
                 default:
                     throw new NotSupportedException($"VERA can't run \"{step}\" yet.");
             }
+        }
+
+        // A field found by the text in it (its placeholder) has only that text's box, and a longer secret typed there shows past it:
+        // the row is covered from the text's left to near the window's right edge, half a line higher, so a later picture doesn't show the secret.
+        private ScreenRect? RowOfPlaceholder(UiElement field, ScreenRect? window)
+        {
+            if (window is null || field.Source != ElementSource.Vision
+                || !_screen!.Elements.Any(e => e.Id >= 1 && e.Role == VisionRoles.ReadText && e.Bounds == field.Bounds))
+            {
+                return null;
+            }
+
+            const int Margin = 8;
+            var box = field.Bounds;
+            var pad = (box.Height + 3) / 4;
+            var right = Math.Max(box.X + box.Width, window.X + window.Width - Margin);
+            return new ScreenRect(box.X, box.Y - pad, right - box.X, box.Height + (2 * pad));
         }
 
         // The model may find "Pay now" for "the green button", so the element's own name is checked, not only the step's words.

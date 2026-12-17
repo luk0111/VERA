@@ -1757,6 +1757,49 @@ public sealed class StepRunnerTests : IDisposable
         step.Message.ShouldBe(ElementFinder.LostReason);
     }
 
+    // The model picked the placeholder as the field: its box is only the placeholder's text, so a longer secret typed there would show past it.
+    [Fact]
+    public async Task A_secret_typed_into_a_field_found_by_its_placeholder_is_covered_across_the_row()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("a-very-long-secret-value");
+        var placeholder = ReadLine(1, "Password");
+        var field = new UiElement(2, "Edit", "Password", placeholder.Bounds, true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(placeholder);
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        var result = await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        var covered = trail.FieldsInWindow(1234).ShouldHaveSingleItem();
+
+        // The line is at (10, 40) in the window, 60 x 16; the window is 400 wide.
+        covered.X.ShouldBeLessThanOrEqualTo(10);
+        (covered.X + covered.Width).ShouldBeGreaterThanOrEqualTo(380);
+        covered.Y.ShouldBeLessThan(40);
+        (covered.Y + covered.Height).ShouldBeGreaterThan(56);
+
+        // The click still goes to the field the model chose.
+        await locating.Received(1).TypeAsync(ActionTarget.Element(2), "a-very-long-secret-value", Arg.Any<CancellationToken>());
+    }
+
+    // A box the model drew around the field is the field: it is covered as it is.
+    [Fact]
+    public async Task A_secret_typed_into_a_drawn_field_covers_that_field()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var field = new UiElement(2, "Edit", "Password", new ScreenRect(110, 200, 200, 24), true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Password"));
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(10, 100, 200, 24)]);
+    }
+
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
     private ILocatingAdapter Locating(params UiElement[] lines)
     {

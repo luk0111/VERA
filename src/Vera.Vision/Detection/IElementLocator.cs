@@ -28,13 +28,18 @@ public sealed record LocateCandidate(int Number, string Text, ScreenRect Bounds)
 /// <param name="Care">How careful the answer must be.</param>
 /// <param name="Candidates">The marked lines of text that might be it. Empty when none matched.</param>
 /// <param name="WantsField">True when the tester means the field next to a label, not the label itself.</param>
+/// <param name="Shown">
+/// Everything the reading found on the picture, with its text and its box in the picture's pixels. Never sent to the model: it is there so a wrapper can
+/// paint over what must not be seen, e.g. a typed secret the app shows on a line. Null when unknown.
+/// </param>
 public sealed record LocateQuestion(
     ReadOnlyMemory<byte> ScreenshotPng,
     string WindowTitle,
     string What,
     LocateCare Care,
     IReadOnlyList<LocateCandidate> Candidates,
-    bool WantsField);
+    bool WantsField,
+    IReadOnlyList<LocateCandidate>? Shown = null);
 
 /// <summary>What the model answered to a <see cref="LocateQuestion"/>.</summary>
 /// <param name="Reason">Why, in the model's words.</param>

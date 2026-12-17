@@ -246,7 +246,11 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         var candidates = matches
             .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
             .ToList();
-        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField);
+        var shown = state.Elements
+            .Where(e => e.Id >= 1)
+            .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
+            .ToList();
+        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField, shown);
 
         using var limit = new CancellationTokenSource(ReadLimit, _time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);

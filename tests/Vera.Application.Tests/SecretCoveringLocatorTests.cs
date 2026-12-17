@@ -42,6 +42,26 @@ public sealed class SecretCoveringLocatorTests
         inner.Seen.What.ShouldBe("the Save button");
     }
 
+    // The app shows the typed secret elsewhere, e.g. "Signed in as …": read with OCR, that line is painted over too, like SecretTrail.Hide does.
+    [Fact]
+    public async Task A_line_that_shows_a_typed_secret_is_painted_over_too()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(App, Password, ["s3cret"], Window);
+        var inner = new FakeLocator();
+        LocateCandidate[] shown = [new(2, "Signed in as s3cret", new ScreenRect(50, 150, 150, 20)), new(3, "Help", new ScreenRect(50, 250, 60, 20))];
+        var question = Question(WhitePng(), "Shop") with { Candidates = [shown[0]], Shown = shown };
+
+        await new SecretCoveringLocator(inner, trail, App).LocateAsync(question, Ct);
+
+        using var seen = SKBitmap.Decode(inner.Seen!.ScreenshotPng.ToArray());
+        seen.GetPixel(60, 160).ShouldBe(SKColors.Black);
+        seen.GetPixel(190, 160).ShouldBe(SKColors.Black);
+        seen.GetPixel(60, 260).ShouldBe(SKColors.White);
+        inner.Seen.Candidates.ShouldHaveSingleItem().Text.ShouldBe("Signed in as ***");
+        inner.Seen.Shown.ShouldNotBeNull().Select(l => l.Text).ShouldBe(["Signed in as ***", "Help"]);
+    }
+
     [Fact]
     public async Task Another_apps_picture_is_sent_as_it_is()
     {
