@@ -106,12 +106,11 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
             IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> words;
             bool listedByModel;
-            if (_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading))
+            if (_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading, out var keptWords, out var exact))
             {
-                words = _cache.WordsOf(_window, reading);
-
-                // Only a reading of lines read with OCR is kept as exact.
-                listedByModel = _locator is null || !_cache.IsExact(_window, reading);
+                // Only a reading of lines read with OCR is kept as exact. Both come with the reading: another adapter may put a new one right after.
+                words = keptWords;
+                listedByModel = _locator is null || !exact;
             }
             else
             {

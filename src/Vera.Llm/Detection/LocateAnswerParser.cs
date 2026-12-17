@@ -125,7 +125,7 @@ internal static class LocateAnswerParser
         return value.TryGetDouble(out var d) && d == Math.Floor(d) && d is >= int.MinValue and <= int.MaxValue ? (int)d : null;
     }
 
-    /// <summary>The role a model wrote, as one of the names VERA knows: "TextBox" and "input" are an Edit, "button" a Button. A role VERA doesn't know is kept as written.</summary>
+    /// <summary>The role a model wrote, as one of the names VERA knows: "TextBox" and "input" are an Edit, "button" a Button. A role VERA doesn't know is kept as written; text, like no role, is null.</summary>
     internal static string? Role(string? written)
     {
         if (string.IsNullOrWhiteSpace(written))
@@ -134,8 +134,12 @@ internal static class LocateAnswerParser
         }
 
         var key = new string([.. written.Where(char.IsLetter)]).ToLowerInvariant();
-        return Roles.TryGetValue(key, out var role) ? role : written.Trim();
+        return TextRoles.Contains(key) ? null : Roles.TryGetValue(key, out var role) ? role : written.Trim();
     }
+
+    // Text the model points at is something to act on, never a line VERA read ("Text" is the role of those lines, and "ReadText" of those read with OCR):
+    // it gets the default role, so a field's label or placeholder is the field when a field is wanted, and a Button otherwise.
+    private static readonly HashSet<string> TextRoles = new(StringComparer.Ordinal) { "text", "label", "statictext", "readtext" };
 
     private static readonly Dictionary<string, string> Roles = new(StringComparer.Ordinal)
     {
@@ -161,12 +165,6 @@ internal static class LocateAnswerParser
         ["tabitem"] = "TabItem",
         ["listitem"] = "ListItem",
         ["slider"] = "Slider",
-
-        // Text the model points at is something to click. "Text" is the role of the lines VERA read, and "ReadText" of those read with OCR: a box the model drew is never one.
-        ["text"] = "Button",
-        ["label"] = "Button",
-        ["statictext"] = "Button",
-        ["readtext"] = "Button",
     };
 
     private static bool Given(JsonElement root, string key, out JsonElement value) =>

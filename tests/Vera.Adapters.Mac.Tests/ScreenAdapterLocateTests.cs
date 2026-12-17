@@ -380,6 +380,24 @@ public sealed class ScreenAdapterLocateTests
         listed.Calls.ShouldBe(1);
     }
 
+    // Two adapters may read the same window at once: what a reading from the cache is (its word places, whether it was read with OCR)
+    // comes with it in one look, not in a second one that may already see the other adapter's reading.
+    [Fact]
+    public void A_reading_from_the_cache_comes_with_its_word_places_and_kind()
+    {
+        var cache = new VisionReadingCache();
+        var bounds = new ScreenRect(0, 0, 400, 300);
+        byte[] png = [1, 2, 3];
+        var words = new Dictionary<int, IReadOnlyList<TextPiece>> { [1] = [new TextPiece(0, 4, new ScreenRect(10, 10, 30, 14))] };
+        var put = cache.Put(1, bounds, png, [new UiElement(1, "ReadText", "File Edit", new ScreenRect(10, 10, 80, 14), true, "a")], words, exact: true);
+
+        cache.TryGet(1, bounds, png, 0.01, out var elements, out var reading, out var kept, out var exact).ShouldBeTrue();
+        cache.Put(1, bounds, new byte[] { 4, 5, 6 }, [], null, exact: false);
+
+        (reading, exact, elements.Count).ShouldBe((put, true, 1));
+        kept.ShouldBeSameAs(words);
+    }
+
     [Fact]
     public async Task A_window_the_model_listed_elements_for_is_reused()
     {

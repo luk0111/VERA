@@ -139,6 +139,16 @@ public sealed class LocateAnswerParserTests
         answer.ShouldBeOfType<Boxed>().Element.Role.ShouldBe(role);
     }
 
+    // Text the model points at when a field is wanted is the field's label or placeholder: the box is the field.
+    [Theory]
+    [InlineData("Text")]
+    [InlineData("label")]
+    [InlineData("static text")]
+    [InlineData("ReadText")]
+    public void Text_the_model_points_at_gets_the_default_role(string written) =>
+        LocateAnswerParser.Parse($$"""{"box_2d":[100,200,300,400],"role":"{{written}}"}""", BoxFormat.YxGemini, 1000, 500, Marked, "Edit")
+            .ShouldBeOfType<Boxed>().Element.Role.ShouldBe("Edit");
+
     [Fact]
     public void A_box_without_a_role_gets_the_default_role()
     {
