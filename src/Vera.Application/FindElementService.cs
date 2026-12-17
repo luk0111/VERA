@@ -125,13 +125,14 @@ public sealed class FindElementService(
 
     /// <summary>
     /// Clicks an element that <see cref="FindAsync"/> returned. Ids and positions are only valid for one reading, so it reads the window again
-    /// and clicks the same element there: same role, name and locator, the nearest to where it was if several match. No model is asked.
+    /// and clicks the same element there: same role, name and locator, the nearest to where it was if several match. No model is asked,
+    /// except for a box the model drew when the picture has changed since: then it is asked again where the element is.
     /// </summary>
     /// <returns>The element as it was clicked, with its id and position in the new reading.</returns>
     /// <exception cref="InvalidOperationException">The app is closed, the element is no longer on the screen, or it can't be clicked (the message says why).</exception>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
     public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0) =>
-        ActOnAsync(Target(processId, windowTitle, window), found, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
+        ActOnAsync(Target(processId, windowTitle, window), found, wantsField: false, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
 
     /// <summary>
     /// Replaces the text of a field that <see cref="FindAsync"/> returned, finding it again as <see cref="ClickAsync"/> does.
@@ -143,7 +144,7 @@ public sealed class FindElementService(
     public Task<UiElement> TypeAsync(int processId, string windowTitle, UiElement found, string text, CancellationToken ct, nint window = 0)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return ActOnAsync(Target(processId, windowTitle, window), found, async (adapter, id) =>
+        return ActOnAsync(Target(processId, windowTitle, window), found, wantsField: true, async (adapter, id) =>
         {
             await adapter.TypeAsync(ActionTarget.Element(id), text, ct).ConfigureAwait(false);
 
@@ -170,7 +171,7 @@ public sealed class FindElementService(
         return (rules ?? RiskRules.Default).IsRisky(element.Name);
     }
 
-    private Task<UiElement> ActOnAsync(AppTarget target, UiElement found, Func<IAppAdapter, int, Task> act, CancellationToken ct)
+    private Task<UiElement> ActOnAsync(AppTarget target, UiElement found, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(found);
         if (TextLines.Is(found))
@@ -178,10 +179,10 @@ public sealed class FindElementService(
             throw new InvalidOperationException(ScreenTextReading.CantActOn(found));
         }
 
-        return FocusReturn.AroundAsync(front, () => ActOnSameAsync(target, found, act, ct));
+        return FocusReturn.AroundAsync(front, () => ActOnSameAsync(target, found, wantsField, act, ct));
     }
 
-    private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, Func<IAppAdapter, int, Task> act, CancellationToken ct)
+    private async Task<UiElement> ActOnSameAsync(AppTarget target, UiElement found, bool wantsField, Func<IAppAdapter, int, Task> act, CancellationToken ct)
     {
         var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
@@ -190,9 +191,23 @@ public sealed class FindElementService(
             var processId = target.ProcessId ?? 0;
             var screen = Trail.Hide(processId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
 
-            // A box the model drew isn't in the new reading: the adapter adds it again, where Find saw it.
-            var same = ElementFinder.Follow(adapter, screen, found, read => Trail.Hide(processId, read)).Element
-                ?? throw new InvalidOperationException($"\"{found.Name}\" is no longer on the screen.");
+            // A box the model drew isn't in a reading of a changed picture: the model is asked again where it is, by the name it gave it.
+            UiElement? same;
+            try
+            {
+                (same, _) = await ElementFinder.FollowAsync(
+                    adapter, screen, found, found.Name, ElementFinder.Care.Act, wantsField, read => Trail.Hide(processId, read), ct).ConfigureAwait(false);
+            }
+            catch (ModelGaveUpException e)
+            {
+                throw new InvalidOperationException(e.Message, e);
+            }
+
+            if (same is null)
+            {
+                throw new InvalidOperationException($"\"{found.Name}\" is no longer on the screen.");
+            }
+
             await act(adapter, same.Id).ConfigureAwait(false);
             return same;
         }

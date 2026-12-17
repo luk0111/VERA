@@ -39,6 +39,9 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
     // Asks the model "where is X?" when the window was read with OCR; null when the model lists the elements itself.
     private readonly IElementLocator? _locator;
     private readonly VisionReadingCache _cache;
+
+    // Which of the cache's readings the latest state is, so the model's answers are kept and reused for that picture only.
+    private long _reading;
     private readonly double _reuseThreshold;
     private readonly IWindowGeometry _geometry;
     private readonly TimeProvider _time;
@@ -99,20 +102,18 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
             var png = (ReadOnlyMemory<byte>)frame.Png;
             var pixels = InImagePixels(bounds, frame);
 
-            if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements))
+            if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading))
             {
                 elements = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
                 // Read with OCR, a window may truly have no text (icons only, a login splash): the locator still finds things on it.
-                if (_locator is not null || elements.Count > 1)
-                {
-                    _cache.Put(_window, bounds, png, elements);
-                }
+                reading = _locator is not null || elements.Count > 1 ? _cache.Put(_window, bounds, png, elements) : 0;
             }
 
             var state = new ScreenState(title, elements, png, []);
             _state = state;
+            _reading = reading;
             _windowPixels = pixels;
             _windowBounds = bounds;
             return state;
@@ -206,7 +207,8 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
     /// <summary>
     /// Asks the locator where the element is on the latest reading's picture, with the read lines of text that might be it marked by their numbers.
-    /// The same question on the same reading is answered from the cache, without the model. A box the model drew becomes a new numbered element.
+    /// The same question on the same reading is answered from the cache, without the model, whether the element was found or not there;
+    /// an answer where the model gave up is never kept. A box the model drew becomes a new numbered element.
     /// </summary>
     /// <exception cref="NotSupportedException">The model lists the elements itself (no locator).</exception>
     /// <exception cref="InvalidOperationException">No reading yet, or the model took too long.</exception>
@@ -220,11 +222,20 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
         var (state, window) = LatestReading();
         var key = $"{care}|{wantsField}|{what}";
+        var reading = _reading;
 
         // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
-        if (_cache.TryGetLocated(_window, key, out var known) && state.Elements.Contains(known))
+        if (_cache.TryGetLocated(_window, reading, key, out var known, out var why))
         {
-            return new LocateResult(known, "Found on this picture before.", false);
+            if (known is null)
+            {
+                return new LocateResult(null, why, false);
+            }
+
+            if (state.Elements.Contains(known))
+            {
+                return new LocateResult(known, "Found on this picture before.", false);
+            }
         }
 
         var matches = LocateCandidates.Match(state.Elements, what);
@@ -269,10 +280,11 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
                 return new LocateResult(null, gaveUp.Reason, true);
 
             default:
+                _cache.AddNotThere(_window, reading, key, answer.Reason);
                 return new LocateResult(null, answer.Reason, false);
         }
 
-        _cache.AddLocated(_window, key, element);
+        _cache.AddLocated(_window, reading, key, element);
         return new LocateResult(element, answer.Reason, false);
     }
 

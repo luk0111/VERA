@@ -276,6 +276,9 @@ public sealed class StepRunner(
         private ScreenState? _screen;
         private UiElement? _element;
 
+        // What _element was looked for as, so a later step (after a menu closed) can ask the model for it again.
+        private string? _lookedFor;
+
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
 
@@ -332,7 +335,7 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(button.Name))
                     {
                         await AskAsync($"click {ElementFinder.Describe(button)}", $"clicking {ElementFinder.Describe(button)}").ConfigureAwait(false);
-                        button = await AfterAskingAsync(button).ConfigureAwait(false);
+                        button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -405,7 +408,7 @@ public sealed class StepRunner(
                     var drop = await FoundAsync(drag.Destination).ConfigureAwait(false);
 
                     // Waiting for the drop target may have read the window again, so follow the dragged element into that reading.
-                    dragged = Follow(dragged)
+                    dragged = await FollowAsync(dragged, drag.Source).ConfigureAwait(false)
                         ?? throw new StepNotDoneException($"{ElementFinder.Describe(dragged)} went away while VERA looked for \"{drag.Destination}\".");
                     if (drop.Id == dragged.Id)
                     {
@@ -417,8 +420,8 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(drop.Name))
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
-                        dragged = StillThere(dragged);
-                        drop = StillThere(drop, mustBeEnabled: false);
+                        dragged = await StillThereAsync(dragged, drag.Source).ConfigureAwait(false);
+                        drop = await StillThereAsync(drop, drag.Destination, mustBeEnabled: false).ConfigureAwait(false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -442,7 +445,7 @@ public sealed class StepRunner(
                     if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
                     {
                         await AskAsync($"double click {ElementFinder.Describe(target)}", $"double-clicking {ElementFinder.Describe(target)}").ConfigureAwait(false);
-                        target = await AfterAskingAsync(target).ConfigureAwait(false);
+                        target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
                     Tell(StepPhase.Acting);
@@ -546,10 +549,11 @@ public sealed class StepRunner(
 
         // A menu closes when its app is no longer in front. Then what opened it is done once more, but only for a menu:
         // doing a step twice could otherwise do something twice, e.g. put two of a thing in a cart.
-        private async Task<UiElement> AfterAskingAsync(UiElement element)
+        private async Task<UiElement> AfterAskingAsync(UiElement element, string description)
         {
-            if (element.Role == "MenuItem" && Follow(element) is null
-                && opener?._element is { } opened && Follow(opened) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
+            if (element.Role == "MenuItem" && await FollowAsync(element, description).ConfigureAwait(false) is null
+                && opener is { _element: { } opened, _lookedFor: { } openedAs }
+                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
             {
                 if (opener.Step is HoverStep)
                 {
@@ -570,16 +574,16 @@ public sealed class StepRunner(
                 {
                     _screen = await ReadAsync().ConfigureAwait(false);
                 }
-                while (Follow(element) is null && await ReadAgainAsync().ConfigureAwait(false));
+                while (await FollowAsync(element, description).ConfigureAwait(false) is null && await ReadAgainAsync().ConfigureAwait(false));
             }
 
-            return StillThere(element);
+            return await StillThereAsync(element, description).ConfigureAwait(false);
         }
 
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
-        private UiElement StillThere(UiElement element, bool mustBeEnabled = true)
+        private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true)
         {
-            _element = Follow(element);
+            _element = await FollowAsync(element, description).ConfigureAwait(false);
             return _element is not null && (_element.IsEnabled || !mustBeEnabled)
                 ? _element
                 : throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
@@ -749,15 +753,17 @@ public sealed class StepRunner(
             UiElement? element = null;
             string? asked = null;
             var reason = "";
+            _lookedFor = description;
             do
             {
                 if (element is not null)
                 {
-                    element = Follow(element);
+                    element = await FollowAsync(element, description, care).ConfigureAwait(false);
                 }
 
-                var seen = ElementFinder.Seen(_screen!);
-                if (element is null && (Locating is not null || (_screen!.Elements.Count > 1 && seen != asked)))
+                // Read with OCR, the adapter answers the same question on the same picture without the model, so it is just asked again.
+                var seen = Locating is null ? ElementFinder.Seen(_screen!) : null;
+                if (element is null && (seen is null || (_screen!.Elements.Count > 1 && seen != asked)))
                 {
                     asked = seen;
                     Tell(StepPhase.Finding);
@@ -867,11 +873,21 @@ public sealed class StepRunner(
             return (element, reason);
         }
 
-        // The element found in an earlier reading, in the latest one. A box the model drew isn't in a new reading: the adapter adds it again,
-        // and the step goes on with the adapter's reading, the secrets hidden again.
-        private UiElement? Follow(UiElement element)
+        // The element found in an earlier reading, in the latest one. A box the model drew isn't in the reading of a changed picture:
+        // the model is asked again where the description is, and the step goes on with the adapter's reading, the secrets hidden again.
+        // opening: the element is what an earlier step clicked to open a menu, looked for as that step described it.
+        private async Task<UiElement?> FollowAsync(UiElement element, string description, ElementFinder.Care care = ElementFinder.Care.Act, bool opening = false)
         {
-            (var same, _screen) = ElementFinder.Follow(adapter, _screen!, element, screen => runner.Trail.Hide(ProcessId, screen));
+            var before = _screen!;
+            (var same, _screen) = await ElementFinder.FollowAsync(
+                adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct).ConfigureAwait(false);
+            if (!opening && !ReferenceEquals(_screen, before))
+            {
+                // Asked again: the latest answer counts, as for any question about the element.
+                _found.RemoveAll(f => f.Description == description);
+                _found.Add(new ElementLookup(description, same, same is null ? "Gone after the picture changed." : "Found again after the picture changed.", false, _screen.WindowTitle));
+            }
+
             return same;
         }
 

@@ -172,13 +172,18 @@ internal static partial class ElementFinder
     }
 
     /// <summary>
-    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture: a new reading doesn't have it, so the adapter adds it to its latest reading again,
-    /// when the window is as big as in <paramref name="screen"/>. No model call. Lines of text VERA read are not added again: gone from a reading, they are gone.
+    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture. A new reading doesn't have it: when the picture had changed so much that
+    /// the adapter read it anew, the model is asked again where <paramref name="what"/> is, so something that went away (a closed menu's item) isn't acted on
+    /// at its old spot. An almost unchanged picture keeps the boxes drawn on it, so <see cref="Same"/> finds them without a model call.
+    /// Lines of text VERA read are not asked about again: gone from a reading, they are gone.
     /// </summary>
     /// <param name="screen">The new reading, which came from <paramref name="adapter"/>.</param>
+    /// <param name="what">What the element was looked for as, e.g. the step's description.</param>
     /// <param name="hide">Takes the secrets out of the adapter's latest reading, as every reading is.</param>
-    /// <returns>The element, null when it's gone; and the reading to go on with: the adapter's latest, with <paramref name="screen"/>'s text, when the box was added.</returns>
-    public static (UiElement? Element, ScreenState Screen) Follow(IAppAdapter adapter, ScreenState screen, UiElement found, Func<ScreenState, ScreenState> hide)
+    /// <returns>The element, null when it's gone; and the reading to go on with: the adapter's latest, with <paramref name="screen"/>'s text, when the model was asked again.</returns>
+    /// <exception cref="ModelGaveUpException">The model, asked again, said it can't tell.</exception>
+    public static async Task<(UiElement? Element, ScreenState Screen)> FollowAsync(
+        IAppAdapter adapter, ScreenState screen, UiElement found, string what, Care care, bool wantsField, Func<ScreenState, ScreenState> hide, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(found);
@@ -189,19 +194,19 @@ internal static partial class ElementFinder
         }
 
         if (found.Source != ElementSource.Vision || found.Role == VisionRoles.ReadText || TextLines.Is(found)
-            || adapter is not ILocatingAdapter { CanLocate: true } locating || screen.Elements.Count == 0)
+            || adapter is not ILocatingAdapter { CanLocate: true } locating)
         {
             return (null, screen);
         }
 
-        var window = screen.Elements[0].Bounds;
-        if (!locating.Remember(found, window.Width, window.Height) || locating.Latest is not { } latest)
+        var (element, _) = await LocateAsync(locating, what, care, wantsField, ct).ConfigureAwait(false);
+        if (locating.Latest is not { } latest)
         {
             return (null, screen);
         }
 
         var now = hide(latest) with { Texts = screen.Texts };
-        return (Same(now.Elements, found), now);
+        return (element is null ? null : now.Elements.FirstOrDefault(e => e.Id == element.Id), now);
     }
 
     // Intersection over union of two boxes: 1 for the same box, 0 for boxes that don't touch.

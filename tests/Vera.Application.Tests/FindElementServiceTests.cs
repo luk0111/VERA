@@ -429,7 +429,51 @@ public sealed class FindElementServiceTests : IDisposable
     [Fact]
     public async Task Find_then_click_on_a_drawn_box_clicks_it()
     {
-        // Click reads the window again with a new adapter; the box the model drew isn't in that reading, so the adapter adds it again.
+        // Click reads the window again with a new adapter; on a changed picture the box the model drew isn't in that reading, so the model is asked again.
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5 }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct);
+
+        clicked.Id.ShouldBe(5);
+        await locating.Received(1).LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Find_then_type_into_a_drawn_box_asks_for_a_field()
+    {
+        var (locating, gear, located) = DrawnGear();
+        var field = gear with { Id = 6, Role = "Edit" };
+        locating.LocateAsync("Settings", LocateCare.Act, true, Arg.Any<CancellationToken>()).Returns(_ => located(field));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var typed = await service.TypeAsync(1234, "App", found.Element!, "cats", Ct);
+
+        typed.Id.ShouldBe(6);
+        await locating.Received(1).TypeAsync(ActionTarget.Element(6), "cats", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Find_then_click_on_a_drawn_box_that_went_away_clicks_nothing()
+    {
+        var (locating, _, _) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(new LocateResult(null, "No gear now.", false));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct));
+
+        e.Message.ShouldBe("\"Settings\" is no longer on the screen.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Find in Pure Computer Vision draws a box for the gear; every new reading is of a changed picture, without the box.
+    private static (ILocatingAdapter Locating, UiElement Gear, Func<UiElement, LocateResult> Located) DrawnGear()
+    {
         var line = new UiElement(1, VisionRoles.ReadText, "Welcome", new ScreenRect(110, 110, 80, 14), true, "ReadText:Welcome", null, ElementSource.Vision);
         var gear = new UiElement(2, "Button", "Settings", new ScreenRect(250, 160, 20, 20), true, "Button:Settings", null, ElementSource.Vision);
         var read = Screen(Window, line);
@@ -438,24 +482,14 @@ public sealed class FindElementServiceTests : IDisposable
         locating.CanLocate.Returns(true);
         locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => latest = read);
         locating.Latest.Returns(_ => latest);
-        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ =>
+        LocateResult Located(UiElement found)
         {
-            latest = read with { Elements = [Window, line, gear] };
-            return new LocateResult(gear, "The gear", false);
-        });
-        locating.Remember(Arg.Any<UiElement>(), Arg.Any<int>(), Arg.Any<int>()).Returns(call =>
-        {
-            latest = read with { Elements = [Window, line, call.Arg<UiElement>() with { Id = 5 }] };
-            return true;
-        });
-        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
-        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+            latest = read with { Elements = [Window, line, found] };
+            return new LocateResult(found, "The gear", false);
+        }
 
-        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct);
-
-        clicked.Id.ShouldBe(5);
-        locating.Received(1).Remember(gear, 200, 100);
-        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => Located(gear));
+        return (locating, gear, Located);
     }
 
     [Fact]

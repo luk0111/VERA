@@ -124,16 +124,57 @@ public sealed class ScreenAdapterLocateTests
         _locator.Answers.Enqueue(new NotThere("No"));
         _locator.Answers.Enqueue(new NotThere("No"));
         _locator.Answers.Enqueue(new NotThere("No"));
-        _locator.Answers.Enqueue(new NotThere("No"));
 
         await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
         await adapter.LocateAsync("Save", LocateCare.MustMatch, wantsField: false, Ct);
         await adapter.LocateAsync("Save", LocateCare.Act, wantsField: true, Ct);
 
-        // Not there is never kept: the element may appear on the same picture's next look, e.g. after a wait.
-        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
+        _locator.Questions.Count.ShouldBe(3);
+    }
 
-        _locator.Questions.Count.ShouldBe(4);
+    [Fact]
+    public async Task Not_there_on_an_unchanged_picture_doesnt_ask_again()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        _locator.Answers.Enqueue(new NotThere("There is no spinner"));
+        var notThere = await first.LocateAsync("the spinner", LocateCare.MustBeGone, wantsField: false, Ct);
+
+        // A wait reads the window again and again: the same picture is the same answer, from this adapter or the next one.
+        await ReadAsync(first);
+        var again = await first.LocateAsync("the spinner", LocateCare.MustBeGone, wantsField: false, Ct);
+        await using var second = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(second);
+        var fromSecond = await second.LocateAsync("the spinner", LocateCare.MustBeGone, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(1);
+        notThere.ShouldBe(new LocateResult(null, "There is no spinner", false));
+        again.ShouldBe(notThere);
+        fromSecond.ShouldBe(notThere);
+    }
+
+    [Fact]
+    public async Task Not_there_is_asked_again_after_the_picture_changed()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        _locator.Answers.Enqueue(new NotThere("Not yet"));
+        await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        await using var second = await StartedAsync(new FakeScreen(SKColors.Black), cache: cache);
+        await ReadAsync(second);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        var result = await second.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        // The first adapter still holds the old picture: the answer about the new one isn't given for it.
+        _locator.Answers.Enqueue(new NotThere("Still not on the old picture"));
+        var onOld = await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        _locator.Questions.Count.ShouldBe(3);
+        result.Element.ShouldNotBeNull().Name.ShouldBe("Close");
+        onOld.Element.ShouldBeNull();
     }
 
     [Fact]
@@ -181,14 +222,17 @@ public sealed class ScreenAdapterLocateTests
     {
         await using var adapter = await StartedAsync(new FakeScreen());
         await ReadAsync(adapter);
-        _locator.Answers.Enqueue(new NotThere("There is no Delete button"));
         _locator.Answers.Enqueue(new GaveUp("The window is still loading"));
+        _locator.Answers.Enqueue(new NotThere("There is no Delete button"));
 
-        var notThere = await adapter.LocateAsync("Delete", LocateCare.Act, wantsField: false, Ct);
         var gaveUp = await adapter.LocateAsync("Delete", LocateCare.Act, wantsField: false, Ct);
 
-        notThere.ShouldBe(new LocateResult(null, "There is no Delete button", false));
+        // Giving up is never kept: the same question is asked again.
+        var notThere = await adapter.LocateAsync("Delete", LocateCare.Act, wantsField: false, Ct);
+
         gaveUp.ShouldBe(new LocateResult(null, "The window is still loading", true));
+        notThere.ShouldBe(new LocateResult(null, "There is no Delete button", false));
+        _locator.Questions.Count.ShouldBe(2);
     }
 
     [Fact]

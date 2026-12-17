@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-
 using Vera.Core;
 using Vera.Vision;
 
@@ -8,30 +6,35 @@ namespace Vera.Adapters.Desktop;
 /// <summary>
 /// The latest elements found in each window's picture, so an unchanged window isn't sent to the model again,
 /// e.g. by the next adapter a chat or a step run makes. Keeps one reading per window. Safe to use from several threads.
-/// With a reading it keeps the elements the model located on that picture (see <see cref="AddLocated"/>), and drops them with it.
+/// With a reading it keeps the model's answers about that picture, found (see <see cref="AddLocated"/>) or not there (see <see cref="AddNotThere"/>), and drops them with it.
 /// </summary>
 public sealed class VisionReadingCache
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements)> _readings = [];
+    private readonly Dictionary<nint, (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading)> _readings = [];
 
-    // The elements located on each window's current reading, by question; replaced or forgotten with the reading.
-    private readonly Dictionary<nint, Dictionary<string, UiElement>> _located = [];
+    // The model's answers on each window's current reading, by question: the element, or null with why it isn't there. Replaced or forgotten with the reading.
+    private readonly Dictionary<nint, Dictionary<string, (UiElement? Element, string Reason)>> _located = [];
+
+    // Numbers the readings, so an answer is only kept for, and given about, the reading it was asked on.
+    private long _lastReading;
 
     /// <summary>The elements read for <paramref name="window"/> when it was at <paramref name="bounds"/> and looked almost like <paramref name="png"/>.</summary>
     /// <param name="threshold">How different the pictures may be, as in <see cref="ScreenSimilarity.AlmostSame"/>.</param>
-    public bool TryGet(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, double threshold, out IReadOnlyList<UiElement> elements)
+    /// <param name="reading">Which reading it is, for <see cref="AddLocated"/>, <see cref="AddNotThere"/> and <see cref="TryGetLocated"/>.</param>
+    public bool TryGet(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, double threshold, out IReadOnlyList<UiElement> elements, out long reading)
     {
-        (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements) reading;
+        (ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading) kept;
         bool found;
         lock (_lock)
         {
-            found = _readings.TryGetValue(window, out reading);
+            found = _readings.TryGetValue(window, out kept);
         }
 
         // Compared outside the lock: decoding two pictures takes a while.
-        var same = found && reading.Bounds == bounds && ScreenSimilarity.AlmostSame(reading.Png, png, threshold);
-        elements = same ? reading.Elements : [];
+        var same = found && kept.Bounds == bounds && ScreenSimilarity.AlmostSame(kept.Png, png, threshold);
+        elements = same ? kept.Elements : [];
+        reading = same ? kept.Reading : 0;
         return same;
     }
 
@@ -46,58 +49,86 @@ public sealed class VisionReadingCache
     }
 
     /// <summary>Keeps the elements read for the window, in place of its earlier reading.</summary>
-    public void Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements)
+    /// <returns>Which reading it is, as <see cref="TryGet"/> gives it.</returns>
+    public long Put(nint window, ScreenRect bounds, ReadOnlyMemory<byte> png, IReadOnlyList<UiElement> elements)
     {
         lock (_lock)
         {
-            _readings[window] = (bounds, png, elements);
+            var reading = ++_lastReading;
+            _readings[window] = (bounds, png, elements, reading);
             _located.Remove(window);
+            return reading;
         }
     }
 
     /// <summary>
-    /// Keeps the element the model located for the question <paramref name="key"/> on the window's current reading, and adds it to that reading's elements,
-    /// so the next reading of the unchanged window has it too. Does nothing when the window has no reading.
+    /// Keeps the element the model located for the question <paramref name="key"/> on the window's reading, and adds it to that reading's elements,
+    /// so the next reading of the unchanged window has it too. Does nothing when the window's reading is no longer <paramref name="reading"/>.
     /// </summary>
+    /// <param name="reading">The reading the question was asked on, as <see cref="TryGet"/> or <see cref="Put"/> gave it.</param>
     /// <param name="key">The question, e.g. <c>Act|False|the Save button</c>.</param>
-    public void AddLocated(nint window, string key, UiElement element)
+    public void AddLocated(nint window, long reading, string key, UiElement element)
     {
         ArgumentNullException.ThrowIfNull(element);
         lock (_lock)
         {
-            if (!_readings.TryGetValue(window, out var reading))
+            if (!_readings.TryGetValue(window, out var kept) || kept.Reading != reading)
             {
                 return;
             }
 
-            if (!reading.Elements.Contains(element))
+            if (!kept.Elements.Contains(element))
             {
-                _readings[window] = reading with { Elements = [.. reading.Elements, element] };
+                _readings[window] = kept with { Elements = [.. kept.Elements, element] };
             }
 
-            if (!_located.TryGetValue(window, out var answers))
-            {
-                answers = new Dictionary<string, UiElement>(StringComparer.Ordinal);
-                _located[window] = answers;
-            }
-
-            answers[key] = element;
+            Answers(window)[key] = (element, "");
         }
     }
 
-    /// <summary>The element located for the question <paramref name="key"/> on the window's current reading.</summary>
-    public bool TryGetLocated(nint window, string key, [MaybeNullWhen(false)] out UiElement element)
+    /// <summary>
+    /// Keeps that the model said the element asked for with <paramref name="key"/> is not on the window's reading, and why,
+    /// so the unchanged window isn't asked about it again. Does nothing when the window's reading is no longer <paramref name="reading"/>.
+    /// </summary>
+    /// <inheritdoc cref="AddLocated" path="/param"/>
+    public void AddNotThere(nint window, long reading, string key, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(reason);
+        lock (_lock)
+        {
+            if (_readings.TryGetValue(window, out var kept) && kept.Reading == reading)
+            {
+                Answers(window)[key] = (null, reason);
+            }
+        }
+    }
+
+    /// <summary>The model's answer to the question <paramref name="key"/> on the window's reading <paramref name="reading"/>: the element, or null and why it isn't there.</summary>
+    public bool TryGetLocated(nint window, long reading, string key, out UiElement? element, out string reason)
     {
         lock (_lock)
         {
-            if (_located.TryGetValue(window, out var answers) && answers.TryGetValue(key, out var found))
+            if (_readings.TryGetValue(window, out var kept) && kept.Reading == reading
+                && _located.TryGetValue(window, out var answers) && answers.TryGetValue(key, out var answer))
             {
-                element = found;
+                (element, reason) = answer;
                 return true;
             }
         }
 
         element = null;
+        reason = "";
         return false;
+    }
+
+    private Dictionary<string, (UiElement? Element, string Reason)> Answers(nint window)
+    {
+        if (!_located.TryGetValue(window, out var answers))
+        {
+            answers = new Dictionary<string, (UiElement? Element, string Reason)>(StringComparer.Ordinal);
+            _located[window] = answers;
+        }
+
+        return answers;
     }
 }

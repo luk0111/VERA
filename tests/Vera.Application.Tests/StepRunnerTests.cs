@@ -1643,7 +1643,7 @@ public sealed class StepRunnerTests : IDisposable
     [Fact]
     public async Task A_risky_click_on_a_drawn_box_works_after_approval()
     {
-        // The approval reads the window again, and a box the model drew isn't in a new reading: the adapter is told to keep it.
+        // The approval reads the window again, and a box the model drew isn't in the reading of a changed picture: the locator is asked again.
         var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 20, 20), true, "Button:Delete", null, ElementSource.Vision);
         var locating = Locating();
         LocatorFinds(locating, "the delete icon", bin);
@@ -1651,9 +1651,9 @@ public sealed class StepRunnerTests : IDisposable
         var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
 
         result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (element 1)");
-        locating.Received(1).Remember(bin, 400, 300);
         await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
-        await locating.Received(1).LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await locating.Received(2).LocateAsync("the delete icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
     }
 
     [Fact]
@@ -1668,9 +1668,10 @@ public sealed class StepRunnerTests : IDisposable
 
         var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "drag the file icon to the bin icon");
 
-        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("dragged image \"File\" (element 3) to button \"Bin\" (element 2)");
-        locating.Received(1).Remember(file, 400, 300);
-        await locating.Received(1).DragAsync(ActionTarget.Element(3), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("dragged image \"File\" (element 1) to button \"Bin\" (element 2)");
+        await locating.Received(2).LocateAsync("the file icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await locating.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
     }
 
     [Fact]
@@ -1689,6 +1690,58 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    [Fact]
+    public async Task A_drawn_menu_item_gone_after_approval_is_not_clicked()
+    {
+        // The question took the app out of front, so its menu closed: asked again, the model says the item isn't there.
+        var menu = new UiElement(1, "Button", "Menu", new ScreenRect(120, 120, 20, 20), true, "Button:Menu", null, ElementSource.Vision);
+        var item = new UiElement(2, "MenuItem", "Delete all", new ScreenRect(120, 150, 80, 20), true, "MenuItem:Delete all", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the menu icon", menu);
+        LocatorAnswers(locating, "delete all", item, null);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the menu icon", "click delete all");
+
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.DidNotReceive().ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+
+        // What opened the menu, asked for again on the changed picture, is clicked once more to open it.
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
+    }
+
+    [Fact]
+    public async Task A_drawn_menu_item_is_clicked_after_its_menu_is_opened_again()
+    {
+        var menu = new UiElement(1, "Button", "Menu", new ScreenRect(120, 120, 20, 20), true, "Button:Menu", null, ElementSource.Vision);
+        var item = new UiElement(2, "MenuItem", "Delete all", new ScreenRect(120, 150, 80, 20), true, "MenuItem:Delete all", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the menu icon", menu);
+        LocatorAnswers(locating, "delete all", item, null, item);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the menu icon", "click delete all");
+
+        result.Steps[1].Message.ShouldBe("clicked menu \"Delete all\" (element 2)");
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_located_element_missing_from_the_reading_doesnt_pass_a_check_that_its_gone()
+    {
+        var spinner = new UiElement(7, "Image", "Spinner", new ScreenRect(300, 120, 20, 20), true, "Image:Spinner", null, ElementSource.Vision);
+        var locating = Locating();
+        locating.LocateAsync("spinner", LocateCare.MustBeGone, false, Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(spinner, "Still spinning", false));
+
+        var result = await RunLocatingAsync(locating, "expect no spinner");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe(ElementFinder.LostReason);
+    }
+
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
     private ILocatingAdapter Locating(params UiElement[] lines)
     {
@@ -1705,13 +1758,6 @@ public sealed class StepRunnerTests : IDisposable
         locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(new LocateResult(null, "Not there.", false));
         _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
-
-        // As ScreenAdapter does: added to the latest reading with the next number.
-        locating.Remember(Arg.Any<UiElement>(), Arg.Any<int>(), Arg.Any<int>()).Returns(call =>
-        {
-            latest = latest with { Elements = [.. latest.Elements, call.Arg<UiElement>() with { Id = latest.Elements.Max(e => e.Id) + 1 }] };
-            return true;
-        });
         return locating;
     }
 
