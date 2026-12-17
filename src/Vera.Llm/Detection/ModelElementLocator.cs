@@ -38,9 +38,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         ". Answer fail only if it isn't anywhere on the screen. Look at the whole screenshot, also at the text inside rows and items: if it is still there, click it or the row or item that shows it";
 
     private const string FieldReminder =
-        """That number marks the label's text, but the tester means the field next to the label. Answer with the box of the field, or {"found": false, "reason": "<why>"} if there is no field there.""";
-
-    internal const string OnlyLabelReason = "The model found only the label, not the field next to it.";
+        """That number marks a line of text, but the tester means a field to type into. If it is a label, answer with the box of the field next to it, or {"found": false, "reason": "<why>"} if there is no field there. If the text is inside the field (e.g. its placeholder), pick that number again.""";
 
     /// <summary>The instructions for a model that writes boxes in <paramref name="format"/>.</summary>
     /// <param name="care">How careful the answer must be.</param>
@@ -121,7 +119,8 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         ];
 
         var numbers = question.Candidates.Select(c => c.Number).ToHashSet();
-        var (answer, text) = await AskAsync(messages, width, height, numbers, ct).ConfigureAwait(false);
+        var role = question.WantsField ? "Edit" : "Button";
+        var (answer, text) = await AskAsync(messages, width, height, numbers, ct, role).ConfigureAwait(false);
         if (answer is null)
         {
             throw new UnreadableAnswerException("The model's answer to where the element is could not be read. Try again.");
@@ -132,13 +131,19 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             // A label's text is what the reader saw, but typing goes into the field next to it: ask once more for the field.
             messages.Add(new ChatMessage(ChatRole.Assistant, text));
             messages.Add(new ChatMessage(ChatRole.User, FieldReminder));
-            (answer, _) = await AskAsync(messages, width, height, numbers, ct).ConfigureAwait(false);
-            answer = answer switch
+            (answer, _) = await AskAsync(messages, width, height, numbers, ct, role).ConfigureAwait(false);
+            if (answer is null)
             {
-                null => throw new UnreadableAnswerException("The model's answer to where the field is could not be read. Try again."),
-                Picked => new NotThere(OnlyLabelReason),
-                _ => answer,
-            };
+                throw new UnreadableAnswerException("The model's answer to where the field is could not be read. Try again.");
+            }
+
+            if (answer is Picked again)
+            {
+                // Picked again after the reminder: the line is inside the field, as a placeholder is. The OCR box is in the screenshot's pixels already.
+                SetFrameAnswer(folder, answer);
+                var line = question.Candidates.First(c => c.Number == again.Number);
+                return new Boxed(new DetectedElement("Edit", line.Text, line.Bounds), again.Reason);
+            }
         }
 
         SetFrameAnswer(folder, answer);

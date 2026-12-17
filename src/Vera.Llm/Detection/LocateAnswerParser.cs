@@ -47,18 +47,21 @@ internal static class LocateAnswerParser
     {
         var reason = Text(root, "reason") ?? "";
 
-        if (root.TryGetProperty("pick", out var pick))
+        var hasBox = root.TryGetProperty("box_2d", out var box) || root.TryGetProperty("bbox_2d", out box);
+
+        // "pick": null next to a box is a model filling in every key: the box is the answer.
+        if (root.TryGetProperty("pick", out var pick) && !(pick.ValueKind == JsonValueKind.Null && hasBox))
         {
             // A number that isn't marked would click somewhere nobody chose.
-            return pick.ValueKind == JsonValueKind.Number && pick.TryGetInt32(out var number) && numbers.Contains(number)
+            return WholeNumber(pick) is { } number && numbers.Contains(number)
                 ? new Picked(number, reason)
                 : null;
         }
 
-        if (root.TryGetProperty("box_2d", out var box) || root.TryGetProperty("bbox_2d", out box))
+        if (hasBox)
         {
             return ReadBox(box, format, width, height) is { } bounds
-                ? new Boxed(new DetectedElement(Text(root, "role") ?? defaultRole, Text(root, "label") ?? "", bounds), reason)
+                ? new Boxed(new DetectedElement(Role(Text(root, "role")) ?? defaultRole, Text(root, "label") ?? "", bounds), reason)
                 : null;
         }
 
@@ -106,6 +109,60 @@ internal static class LocateAnswerParser
         var (left, top, right, bottom) = (Px(x1, width), Px(y1, height), Px(x2, width), Px(y2, height));
         return right - left < 1 || bottom - top < 1 ? null : new ScreenRect(left, top, right - left, bottom - top);
     }
+
+    // 3 and 3.0 are the same number; 2.5 is no number on the picture.
+    private static int? WholeNumber(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Number)
+        {
+            return null;
+        }
+
+        if (value.TryGetInt32(out var number))
+        {
+            return number;
+        }
+
+        return value.TryGetDouble(out var d) && d == Math.Floor(d) && d is >= int.MinValue and <= int.MaxValue ? (int)d : null;
+    }
+
+    /// <summary>The role a model wrote, as one of the names VERA knows: "TextBox" and "input" are an Edit, "button" a Button. A role VERA doesn't know is kept as written.</summary>
+    internal static string? Role(string? written)
+    {
+        if (string.IsNullOrWhiteSpace(written))
+        {
+            return null;
+        }
+
+        var key = new string([.. written.Where(char.IsLetter)]).ToLowerInvariant();
+        return Roles.TryGetValue(key, out var role) ? role : written.Trim();
+    }
+
+    private static readonly Dictionary<string, string> Roles = new(StringComparer.Ordinal)
+    {
+        ["button"] = "Button",
+        ["edit"] = "Edit",
+        ["textbox"] = "Edit",
+        ["textfield"] = "Edit",
+        ["input"] = "Edit",
+        ["inputfield"] = "Edit",
+        ["searchbox"] = "Edit",
+        ["searchfield"] = "Edit",
+        ["editbox"] = "Edit",
+        ["textarea"] = "Document",
+        ["document"] = "Document",
+        ["combobox"] = "ComboBox",
+        ["dropdown"] = "ComboBox",
+        ["select"] = "ComboBox",
+        ["checkbox"] = "CheckBox",
+        ["radiobutton"] = "RadioButton",
+        ["hyperlink"] = "Hyperlink",
+        ["link"] = "Hyperlink",
+        ["menuitem"] = "MenuItem",
+        ["tabitem"] = "TabItem",
+        ["listitem"] = "ListItem",
+        ["slider"] = "Slider",
+    };
 
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

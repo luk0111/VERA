@@ -88,7 +88,10 @@ public static partial class LocateCandidates
     [GeneratedRegex(@"^(?:the|an?)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Article();
 
-    [GeneratedRegex(@"\s+(?:button|field|link|tab|menu|icon|checkbox|text|item|combo|radio|text\s+area)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Roles of two words come first, so "Email text field" loses "text field", not only "field".
+    [GeneratedRegex(
+        @"\s+(?:text\s+field|text\s+box|input\s+field|search\s+box|edit\s+box|text\s+area|check\s+box|combo\s+box|button|field|link|tab|menu|icon|checkbox|text|item|combo|radio)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RoleWord();
 
     [GeneratedRegex(@"^(?:button|field|link|tab|menu|icon|checkbox|text\s+area|text|item|combo|radio)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

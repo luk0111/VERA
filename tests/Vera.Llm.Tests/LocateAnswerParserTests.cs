@@ -76,6 +76,57 @@ public sealed class LocateAnswerParserTests
         answer.ShouldBeOfType<Picked>().Number.ShouldBe(3);
     }
 
+    [Fact]
+    public void A_null_pick_next_to_a_box_is_the_box()
+    {
+        var answer = LocateAnswerParser.Parse("""{"pick": null, "box_2d":[100,200,300,400],"role":"Button","label":"OK"}""", BoxFormat.YxGemini, 1000, 500, Marked);
+
+        answer.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(200, 50, 200, 100));
+    }
+
+    [Fact]
+    public void A_null_pick_alone_is_unreadable() =>
+        LocateAnswerParser.Parse("""{"pick": null}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
+
+    [Fact]
+    public void A_whole_number_written_with_a_point_is_a_pick()
+    {
+        LocateAnswerParser.Parse("""{"pick": 3.0}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBe(new Picked(3, ""));
+        LocateAnswerParser.Parse("""{"pick": 2.5}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_wrong_pick_next_to_a_box_is_still_unreadable() =>
+        LocateAnswerParser.Parse("""{"pick": 7, "box_2d":[100,200,300,400]}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
+
+    [Theory]
+    [InlineData("TextBox", "Edit")]
+    [InlineData("text box", "Edit")]
+    [InlineData("edit", "Edit")]
+    [InlineData("Input", "Edit")]
+    [InlineData("TextField", "Edit")]
+    [InlineData("SearchBox", "Edit")]
+    [InlineData("textarea", "Document")]
+    [InlineData("dropdown", "ComboBox")]
+    [InlineData("Select", "ComboBox")]
+    [InlineData("button", "Button")]
+    [InlineData("checkbox", "CheckBox")]
+    [InlineData("MENUITEM", "MenuItem")]
+    [InlineData("Toolbar", "Toolbar")]
+    public void The_role_a_model_writes_is_turned_into_a_known_name(string written, string role)
+    {
+        var answer = LocateAnswerParser.Parse($$"""{"box_2d":[100,200,300,400],"role":"{{written}}"}""", BoxFormat.YxGemini, 1000, 500, Marked);
+
+        answer.ShouldBeOfType<Boxed>().Element.Role.ShouldBe(role);
+    }
+
+    [Fact]
+    public void A_box_without_a_role_gets_the_default_role()
+    {
+        LocateAnswerParser.Parse("""{"box_2d":[100,200,300,400]}""", BoxFormat.YxGemini, 1000, 500, Marked, "Edit")
+            .ShouldBeOfType<Boxed>().Element.Role.ShouldBe("Edit");
+    }
+
     [Theory]
     [InlineData("I can't see it.")]
     [InlineData("""{"answer": "the Save button"}""")]

@@ -169,21 +169,34 @@ public sealed class ModelElementLocatorTests
     }
 
     [Fact]
-    public async Task A_label_picked_for_a_field_is_asked_again_then_fails()
+    public async Task A_line_picked_twice_for_a_field_is_the_field_it_is_inside()
     {
-        var label = new LocateCandidate(1, "Name", new ScreenRect(100, 100, 100, 50));
+        // OCR reads a field's placeholder ("Search…") inside the field: picked again after the reminder, the field is around that line.
+        var placeholder = new LocateCandidate(1, "Search…", new ScreenRect(100, 100, 100, 50));
 
         var twice = new RecordingChatClient("""{"pick": 1}""", """{"pick": 1}""");
-        var failed = await Locator(twice).LocateAsync(Question("the Name field", candidates: [label], wantsField: true), Ct);
+        var field = await Locator(twice).LocateAsync(Question("the search field", candidates: [placeholder], wantsField: true), Ct);
 
         twice.Calls.Count.ShouldBe(2);
-        failed.ShouldBeOfType<NotThere>().Reason.ShouldContain("label");
         string.Concat(twice.Calls[1].Messages.Select(m => m.Text)).ShouldContain("label");
+        var element = field.ShouldBeOfType<Boxed>().Element;
+        element.Role.ShouldBe("Edit");
+        element.Bounds.ShouldBe(placeholder.Bounds);
 
         var then = new RecordingChatClient("""{"pick": 1}""", BigBox);
-        var boxed = await Locator(then).LocateAsync(Question("the Name field", candidates: [label], wantsField: true), Ct);
+        var boxed = await Locator(then).LocateAsync(Question("the Name field", candidates: [placeholder], wantsField: true), Ct);
 
         boxed.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(100, 80, 300, 80));
+    }
+
+    [Fact]
+    public async Task A_field_box_without_a_role_is_a_field()
+    {
+        var chat = new RecordingChatClient("""{"box_2d":[100,100,200,400]}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the Name field", wantsField: true), Ct);
+
+        answer.ShouldBeOfType<Boxed>().Element.Role.ShouldBe("Edit");
     }
 
     [Fact]

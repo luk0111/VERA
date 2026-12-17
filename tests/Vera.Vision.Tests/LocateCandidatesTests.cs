@@ -66,6 +66,22 @@ public sealed class LocateCandidatesTests
         LocateCandidates.Match([Line(1, "Save"), Line(2, "Cancel")], description).Select(e => e.Id).ShouldBe([1]);
     }
 
+    [Theory]
+    [InlineData("the Email text field", "Email")]
+    [InlineData("Name text box", "Name")]
+    [InlineData("the Email input field", "Email")]
+    [InlineData("Remember me check box", "Remember me")]
+    [InlineData("the Country combo box", "Country")]
+    [InlineData("Notes text area", "Notes")]
+    [InlineData("the Find edit box", "Find")]
+    [InlineData("the Products search box", "Products")]
+    public void A_role_of_two_words_is_taken_off_the_name(string description, string line)
+    {
+        // Taken off a word at a time, "Email text field" would look for "email text", which no line says alone.
+        LocateCandidates.Match([Line(1, "Emails and texts", 10, 50), Line(2, line)], description).Select(e => e.Id).First().ShouldBe(2);
+        LocateCandidates.Match([Line(2, line)], description).Select(e => e.Id).ShouldBe([2]);
+    }
+
     [Fact]
     public void An_exact_line_comes_before_a_line_that_only_contains_the_name()
     {
