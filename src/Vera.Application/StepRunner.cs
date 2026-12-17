@@ -211,7 +211,7 @@ public sealed class StepRunner(
         {
             if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
             {
-                memory.Remember(found.Description, Recorded(element));
+                memory.Remember(found.Description, Recorded(element, found.Window));
                 learned.Add(memory);
             }
         }
@@ -253,9 +253,19 @@ public sealed class StepRunner(
         }
     }
 
-    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e) : null, found.Reason);
+    private static FoundRecord Recorded(ElementLookup found) => new(found.Description, found.Element is { } e ? Recorded(e, found.Window) : null, found.Reason);
 
-    private static ElementRecord Recorded(UiElement e) => new(e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height);
+    // A box the model drew keeps its window's place and size, so a replay or memory can put it back without the model. Other elements are saved as before.
+    private static ElementRecord Recorded(UiElement e, ScreenRect? window)
+    {
+        var box = IsDrawnBox(e) ? window : null;
+        return new(
+            e.Role, e.Name, e.Locator, e.Occurrence, e.Bounds.X, e.Bounds.Y, e.Bounds.Width, e.Bounds.Height,
+            e.Source == ElementSource.Vision ? nameof(ElementSource.Vision) : null, box?.Width, box?.Height, box?.X, box?.Y);
+    }
+
+    /// <summary>A box found in the window's picture that isn't a line of text VERA read: text is found again by what it says, a box only by its place.</summary>
+    internal static bool IsDrawnBox(UiElement e) => e.Source == ElementSource.Vision && e.Role != VisionRoles.ReadText && !TextLines.Is(e);
 
     // `since`: how long ago VERA acted.
     private Task PauseAsync(CancellationToken ct, TimeSpan since = default) => pause > since ? Task.Delay(pause - since, ct) : Task.CompletedTask;
@@ -270,6 +280,9 @@ public sealed class StepRunner(
         IReadOnlyList<FoundRecord>? recorded, Memories? memory, CancellationToken ct)
     {
         private StepCommand Step => step;
+
+        // What the first run found in this step, in a replay; null otherwise.
+        private IReadOnlyList<FoundRecord>? FirstRun => recorded;
 
         private readonly Stopwatch _clock = new();
         private readonly List<ElementLookup> _found = [];
@@ -828,15 +841,24 @@ public sealed class StepRunner(
             {
                 var known = ReplaySource.Element(used);
                 element = ElementFinder.Same(screen.Elements, known);
-                reason = element is null ? $"The {ElementFinder.Describe(known)} the first run used isn't there." : "The element the first run used.";
+                var resized = false;
+                if (element is null)
+                {
+                    (element, resized) = PutBack(screen, used);
+                }
+
+                reason = element is not null ? "The element the first run used."
+                    : resized ? $"The window's size changed since the first run, so {ElementFinder.Describe(known)} can't be found again without the AI."
+                    : $"The {ElementFinder.Describe(known)} the first run used isn't there.";
             }
             else if (recorded is not null && step is not (ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep))
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
-            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
+                && (ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) ?? PutBack(screen, remembered).Element) is { } again)
             {
-                // Remembered from a run that passed (#37). Gone from this screen: the AI is asked, as without memory.
+                // Remembered from a run that passed (#37). Gone from this screen, or a drawn box in a window of another size: the AI is asked, as without memory.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
             else if (Locating is { } locating)
@@ -869,23 +891,66 @@ public sealed class StepRunner(
             }
 
             _found.RemoveAll(f => f.Description == description);
-            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle));
+            _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
             return (element, reason);
         }
+
+        // A box the model drew in an earlier run, put back on the latest reading without the model, moved as far as the window moved since.
+        // Only when the window is as big as it was: in a window of another size the box may be somewhere else (Resized). Null for anything else.
+        private (UiElement? Element, bool Resized) PutBack(ScreenState screen, ElementRecord record)
+        {
+            if (!ReplaySource.IsDrawnBox(record) || adapter is not ILocatingAdapter locating || WindowOf(screen) is not { } window)
+            {
+                return (null, false);
+            }
+
+            var known = ReplaySource.Element(record);
+            var moved = known with { Bounds = known.Bounds with { X = known.Bounds.X + window.X - record.WindowX!.Value, Y = known.Bounds.Y + window.Y - record.WindowY!.Value } };
+            if (!locating.Remember(moved, record.WindowWidth!.Value, record.WindowHeight!.Value))
+            {
+                return (null, true);
+            }
+
+            if (locating.Latest is not { } latest)
+            {
+                return (null, false);
+            }
+
+            _screen = runner.Trail.Hide(ProcessId, latest) with { Texts = screen.Texts };
+            return (ElementFinder.Same(_screen.Elements, moved), false);
+        }
+
+        // The window on a reading: its element 0, in the elements' own units (on a Retina Mac read as a picture, pixels).
+        private static ScreenRect? WindowOf(ScreenState screen) => screen.Elements is [{ Id: 0 } window, ..] ? window.Bounds : null;
 
         // The element found in an earlier reading, in the latest one. A box the model drew isn't in the reading of a changed picture:
         // the model is asked again where the description is, and the step goes on with the adapter's reading, the secrets hidden again.
         // opening: the element is what an earlier step clicked to open a menu, looked for as that step described it.
+        // A replay never asks the model: a drawn box the first run used is put back from its record, and anything else that went missing is gone.
         private async Task<UiElement?> FollowAsync(UiElement element, string description, ElementFinder.Care care = ElementFinder.Care.Act, bool opening = false)
         {
             var before = _screen!;
-            (var same, _screen) = await ElementFinder.FollowAsync(
-                adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct).ConfigureAwait(false);
+            UiElement? same;
+            if (recorded is not null)
+            {
+                same = ElementFinder.Same(before.Elements, element);
+                if (same is null && (opening ? opener?.FirstRun : recorded)?.FirstOrDefault(f => f.Description == description)?.Element is { } used)
+                {
+                    same = PutBack(before, used).Element;
+                }
+            }
+            else
+            {
+                (same, _screen) = await ElementFinder.FollowAsync(
+                    adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct).ConfigureAwait(false);
+            }
+
             if (!opening && !ReferenceEquals(_screen, before))
             {
-                // Asked again: the latest answer counts, as for any question about the element.
+                // Asked again, or put back: the latest answer counts, as for any question about the element.
+                var reason = recorded is not null ? "The element the first run used." : same is null ? "Gone after the picture changed." : "Found again after the picture changed.";
                 _found.RemoveAll(f => f.Description == description);
-                _found.Add(new ElementLookup(description, same, same is null ? "Gone after the picture changed." : "Found again after the picture changed.", false, _screen.WindowTitle));
+                _found.Add(new ElementLookup(description, same, reason, false, _screen!.WindowTitle, WindowOf(_screen)));
             }
 
             return same;

@@ -156,6 +156,27 @@ public sealed class AppMemoryTests : IDisposable
         Directory.Exists(Memory).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task Memory_finds_a_located_box_again_without_the_model()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var moved = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+
+        var again = await LocatingRunAsync(moved.Adapter);
+
+        again.Verdict.ShouldBe(Verdict.Passed);
+        again.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeTrue();
+        moved.Remembered.ShouldHaveSingleItem().Bounds.ShouldBe(new ScreenRect(350, 140, 20, 20));
+        await moved.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+        await moved.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    private Task<StepRunResult> LocatingRunAsync(IAppAdapter adapter) =>
+        new StepRunner(_ => adapter, _llm, _secrets, Path.Combine(_root, "runs"), TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Memory, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop - cats", [StepParser.Parse("click the delete icon")!], null, null, null, Ct, appName: "Shop");
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

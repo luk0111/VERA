@@ -67,6 +67,23 @@ public sealed class ScreenAdapterRetinaTests
         _geometry.Released.ShouldBe(1);
     }
 
+    // Replay and memory keep a drawn box with its reading's element 0 (the window, in the screenshot's pixels) and give that size back to Remember:
+    // on a Retina Mac that is pixels, not the window's points.
+    [Fact]
+    public async Task A_box_is_remembered_with_its_readings_window_size_in_pixels()
+    {
+        await using var adapter = await StartedAsync();
+        var window = (await ReadAsync(adapter)).Elements[0].Bounds;
+        var known = new UiElement(9, "Button", "Close", new ScreenRect(window.X + 40, window.Y + 20, 20, 20), true, "vision:Button:Close", Source: ElementSource.Vision);
+
+        adapter.Remember(known, WindowPoints.Width, WindowPoints.Height).ShouldBeFalse();
+        adapter.Remember(known, window.Width, window.Height).ShouldBeTrue();
+        await adapter.ClickAsync(ActionTarget.Element(adapter.Latest.ShouldNotBeNull().Elements[^1].Id), ClickKind.Left, Ct);
+
+        // 50, 30 pixels into the window's picture.
+        _screen.Clicks.ShouldBe([(50, 30)]);
+    }
+
     [Theory]
     [InlineData(400, 300, 100, 200)]
     [InlineData(800, 600, 200, 400)]
