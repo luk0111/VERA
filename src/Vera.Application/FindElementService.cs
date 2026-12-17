@@ -141,8 +141,14 @@ public sealed class FindElementService(
     /// <exception cref="InvalidOperationException">The app is closed, the element is no longer on the screen, or it can't be clicked (the message says why).</exception>
     /// <inheritdoc cref="FindAsync" path="/param[@name='window']"/>
     /// <param name="what">What the tester typed to find it, which the model is asked for again; the element's name when null.</param>
-    public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0, string? what = null) =>
-        ActOnAsync(Target(processId, windowTitle, window), found, what, wantsField: false, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
+    public Task<UiElement> ClickAsync(int processId, string windowTitle, UiElement found, CancellationToken ct, nint window = 0, string? what = null)
+    {
+        ArgumentNullException.ThrowIfNull(found);
+
+        // Asked again as Find asked: for a field, the model must not answer with the label next to it.
+        var wantsField = WantsField(string.IsNullOrWhiteSpace(what) ? found.Name : what) || AcceptsText(found);
+        return ActOnAsync(Target(processId, windowTitle, window), found, what, wantsField, (adapter, id) => adapter.ClickAsync(ActionTarget.Element(id), ClickKind.Left, ct), ct);
+    }
 
     /// <summary>
     /// Replaces the text of a field that <see cref="FindAsync"/> returned, finding it again as <see cref="ClickAsync"/> does.

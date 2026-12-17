@@ -47,10 +47,9 @@ internal static class LocateAnswerParser
     {
         var reason = Text(root, "reason") ?? "";
 
-        var hasBox = root.TryGetProperty("box_2d", out var box) || root.TryGetProperty("bbox_2d", out box);
-
-        // "pick": null next to a box is a model filling in every key: the box is the answer.
-        if (root.TryGetProperty("pick", out var pick) && !(pick.ValueKind == JsonValueKind.Null && hasBox))
+        // A key set to null is a model filling in every key: it is left out, and the next kind of answer counts.
+        var hasBox = Given(root, "box_2d", out var box) || Given(root, "bbox_2d", out box);
+        if (Given(root, "pick", out var pick))
         {
             // A number that isn't marked would click somewhere nobody chose.
             return WholeNumber(pick) is { } number && numbers.Contains(number)
@@ -162,7 +161,16 @@ internal static class LocateAnswerParser
         ["tabitem"] = "TabItem",
         ["listitem"] = "ListItem",
         ["slider"] = "Slider",
+
+        // Text the model points at is something to click. "Text" is the role of the lines VERA read, and "ReadText" of those read with OCR: a box the model drew is never one.
+        ["text"] = "Button",
+        ["label"] = "Button",
+        ["statictext"] = "Button",
+        ["readtext"] = "Button",
     };
+
+    private static bool Given(JsonElement root, string key, out JsonElement value) =>
+        root.TryGetProperty(key, out value) && value.ValueKind != JsonValueKind.Null;
 
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

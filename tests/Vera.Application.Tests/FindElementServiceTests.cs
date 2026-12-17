@@ -516,6 +516,26 @@ public sealed class FindElementServiceTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // Find asked for a field; asked again before the click, the model must be asked the same way, or it may answer with the label next to it.
+    [Theory]
+    [InlineData("the email field")]
+    [InlineData(null)]
+    public async Task Find_then_click_on_a_field_asks_again_for_a_field(string? what)
+    {
+        var (locating, gear, located) = DrawnGear();
+        var field = gear with { Role = "Edit", Name = "Email" };
+        locating.LocateAsync("the email field", LocateCare.Act, true, Arg.Any<CancellationToken>()).Returns(_ => located(field));
+        locating.LocateAsync("Email", LocateCare.Act, true, Arg.Any<CancellationToken>()).Returns(_ => located(field with { Id = 5 }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "the email field", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct, what: what);
+
+        clicked.Name.ShouldBe("Email");
+        await locating.DidNotReceive().LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), false, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
     [Fact]
     public async Task Find_then_click_on_a_drawn_box_asks_again_with_what_the_tester_typed()
     {

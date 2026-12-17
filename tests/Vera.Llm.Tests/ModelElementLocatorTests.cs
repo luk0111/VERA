@@ -65,6 +65,23 @@ public sealed class ModelElementLocatorTests
         text.ShouldNotContain("Total");
     }
 
+    // Nothing is outlined, so a small model must not be offered a number to pick: it would answer one, and no number is marked.
+    [Fact]
+    public async Task Without_candidates_the_model_is_not_offered_a_pick()
+    {
+        var chat = new RecordingChatClient(BigBox);
+
+        await Locator(chat).LocateAsync(Question("the Name field"), Ct);
+
+        var system = chat.Calls.ShouldHaveSingleItem().Messages[0].Text;
+        system.ShouldNotContain("\"pick\"");
+        system.ShouldNotContain("outlined");
+        system.ShouldContain("box_2d");
+        var field = ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.MustMatch, wantsField: true, closeUp: false, marked: false);
+        field.ShouldNotContain("label's number");
+        field.ShouldNotContain("its number");
+    }
+
     [Fact]
     public async Task A_big_box_is_not_zoomed()
     {

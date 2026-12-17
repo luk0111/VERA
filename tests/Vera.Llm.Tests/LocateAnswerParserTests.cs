@@ -84,6 +84,18 @@ public sealed class LocateAnswerParserTests
         answer.ShouldBeOfType<Boxed>().Element.Bounds.ShouldBe(new ScreenRect(200, 50, 200, 100));
     }
 
+    // A model that fills in every key with null for the ones it doesn't use.
+    [Fact]
+    public void Null_picks_and_boxes_are_left_out()
+    {
+        LocateAnswerParser.Parse("""{"pick": null, "box_2d": null, "found": false, "reason": "No such button"}""", BoxFormat.YxGemini, 1000, 500, Marked)
+            .ShouldBe(new NotThere("No such button"));
+        LocateAnswerParser.Parse("""{"pick": null, "bbox_2d": null, "gave_up": true, "reason": "Loading"}""", BoxFormat.XyQwen, 1000, 500, Marked)
+            .ShouldBe(new GaveUp("Loading"));
+        LocateAnswerParser.Parse("""{"box_2d": null, "bbox_2d": [100,200,300,400]}""", BoxFormat.XyQwen, 1000, 500, Marked)
+            .ShouldBeOfType<Boxed>();
+    }
+
     [Fact]
     public void A_null_pick_alone_is_unreadable() =>
         LocateAnswerParser.Parse("""{"pick": null}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
@@ -113,6 +125,13 @@ public sealed class LocateAnswerParserTests
     [InlineData("checkbox", "CheckBox")]
     [InlineData("MENUITEM", "MenuItem")]
     [InlineData("Toolbar", "Toolbar")]
+
+    // A box the model drew is never a line VERA read: "Text" is the role of those lines, so text the model points at is something to click.
+    [InlineData("Text", "Button")]
+    [InlineData("label", "Button")]
+    [InlineData("StaticText", "Button")]
+    [InlineData("static text", "Button")]
+    [InlineData("ReadText", "Button")]
     public void The_role_a_model_writes_is_turned_into_a_known_name(string written, string role)
     {
         var answer = LocateAnswerParser.Parse($$"""{"box_2d":[100,200,300,400],"role":"{{written}}"}""", BoxFormat.YxGemini, 1000, 500, Marked);
