@@ -23,7 +23,7 @@ public sealed class UserSettingsStoreTests : IDisposable
     public async Task What_is_saved_comes_back()
     {
         var store = new UserSettingsStore(FilePath);
-        var settings = new UserSettings("gemini", ShowDetails: true, PictureOnly: true, AskBeforeRisky: false);
+        var settings = new UserSettings("gemini", ShowDetails: true, PictureOnly: true, AskBeforeRisky: false, FloatingIcon: false, IconX: -40, IconY: 12);
 
         await store.SaveAsync(settings, Ct);
 

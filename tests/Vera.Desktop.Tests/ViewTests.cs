@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Logging;
+using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -427,6 +428,23 @@ public sealed class ViewTests : IDisposable
 
         guard.Window.ShouldBeNull();
         window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Icon(bool dark) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        // Over something, as on a screen: a picture of a see-through window has black behind it.
+        var window = new IconWindow { Background = dark ? Brushes.Black : Brushes.White };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"10-icon-{(dark ? "dark" : "light")}");
+
+        window.MouseMove(new Point(24, 24));
+        await FlowTests.Until(() => window.Face.Opacity > 0.999);
+        Save(window, $"10-icon-over-{(dark ? "dark" : "light")}");
         window.Close();
     });
 

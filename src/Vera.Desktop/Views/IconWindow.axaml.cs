@@ -1,0 +1,117 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+
+using Vera.Desktop.Services;
+
+namespace Vera.Desktop.Views;
+
+/// <summary>VERA's icon on the screen, on top of other apps: a click opens VERA, a drag moves the icon.</summary>
+public partial class IconWindow : Window
+{
+    private const int Side = 48;
+
+    // A hand that shakes this little still clicks.
+    private const int Shake = 4;
+
+    // Where the mouse and the icon were when the button went down; null when it isn't down.
+    private (PixelPoint Mouse, PixelPoint Icon)? _held;
+    private bool _dragging;
+
+    public IconWindow()
+    {
+        InitializeComponent();
+        Face.PointerPressed += OnDown;
+        Face.PointerMoved += OnMove;
+        Face.PointerReleased += OnUp;
+        // E.g. a dialog of the system took the mouse away.
+        Face.PointerCaptureLost += (_, _) => LetGo();
+        Opened += (_, _) =>
+        {
+            // After opening: Avalonia sets the window's style while it opens it.
+            var native = TryGetPlatformHandle()?.Handle ?? 0;
+            FloatingNative.NoFocus(native);
+            FloatingNative.KeepOnTop(native);
+        };
+    }
+
+    /// <summary>VERA is asked for, by a click or from the menu.</summary>
+    public event EventHandler? Pressed;
+
+    /// <summary>A drag ended, with the icon at this place.</summary>
+    public event EventHandler<PixelPoint>? Moved;
+
+    public event EventHandler? OpenFull;
+
+    public event EventHandler? HideIcon;
+
+    public event EventHandler? Quit;
+
+    /// <summary>Where the icon is, in the units of <see cref="Window.Position"/>.</summary>
+    public PixelRect Place => new(Position, PixelSize.FromSize(new Size(Side, Side), DesktopScaling));
+
+    private void OnDown(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed)
+        {
+            return;
+        }
+
+        e.Pointer.Capture(Face);
+        _held = (this.PointToScreen(e.GetPosition(this)), Position);
+        _dragging = false;
+    }
+
+    // Moved by hand: the computer's own way of dragging a window would give it the focus.
+    private void OnMove(object? sender, PointerEventArgs e)
+    {
+        if (_held is not var (mouse, icon))
+        {
+            return;
+        }
+
+        var now = this.PointToScreen(e.GetPosition(this));
+        var (x, y) = (now.X - mouse.X, now.Y - mouse.Y);
+        var shake = Shake * DesktopScaling;
+        _dragging |= (x * x) + (y * y) > shake * shake;
+        if (_dragging)
+        {
+            Position = new PixelPoint(icon.X + x, icon.Y + y);
+        }
+    }
+
+    private void OnUp(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_held is null || e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonReleased)
+        {
+            return;
+        }
+
+        var click = !_dragging;
+        LetGo();
+        if (click)
+        {
+            Pressed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void LetGo()
+    {
+        var dragged = _held is not null && _dragging;
+        _held = null;
+        _dragging = false;
+        if (dragged)
+        {
+            Moved?.Invoke(this, Position);
+        }
+    }
+
+    private void OnOpen(object? sender, RoutedEventArgs e) => Pressed?.Invoke(this, EventArgs.Empty);
+
+    private void OnOpenFull(object? sender, RoutedEventArgs e) => OpenFull?.Invoke(this, EventArgs.Empty);
+
+    private void OnHideIcon(object? sender, RoutedEventArgs e) => HideIcon?.Invoke(this, EventArgs.Empty);
+
+    private void OnQuit(object? sender, RoutedEventArgs e) => Quit?.Invoke(this, EventArgs.Empty);
+}

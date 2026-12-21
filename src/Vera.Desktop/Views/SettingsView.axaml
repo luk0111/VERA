@@ -39,6 +39,13 @@
 
       <Border Classes="card" Padding="16">
         <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Icon on the screen" />
+          <CheckBox Content="Show VERA's icon over other apps" IsChecked="{Binding FloatingIcon}" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
           <TextBlock Classes="title" Text="Colors" />
           <StackPanel Orientation="Horizontal" Spacing="18">
             <RadioButton GroupName="Theme" Content="Like my computer" IsChecked="{Binding Theme.IsSystem}" />

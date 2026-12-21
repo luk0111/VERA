@@ -15,6 +15,13 @@ public static class WindowsFloatingWindow
         _ = PInvoke.SetWindowLong(new HWND(window), WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, on ? style | through : style & ~(int)WINDOW_EX_STYLE.WS_EX_TRANSPARENT);
     }
 
+    /// <summary>A click on the window doesn't bring it to the front, so the app being tested stays there.</summary>
+    public static void NoFocus(nint window)
+    {
+        var style = PInvoke.GetWindowLong(new HWND(window), WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE);
+        _ = PInvoke.SetWindowLong(new HWND(window), WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE, style | (int)WINDOW_EX_STYLE.WS_EX_NOACTIVATE);
+    }
+
     /// <summary>Does nothing before Windows 10 version 2004; the caller checks a picture.</summary>
     public static void LeaveOut(nint window, bool on) =>
         _ = PInvoke.SetWindowDisplayAffinity(new HWND(window), on ? WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE : WINDOW_DISPLAY_AFFINITY.WDA_NONE);

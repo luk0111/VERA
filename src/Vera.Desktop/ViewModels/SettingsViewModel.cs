@@ -34,6 +34,19 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    public bool FloatingIcon
+    {
+        get => Settings.FloatingIcon;
+        set
+        {
+            if (value != FloatingIcon)
+            {
+                Save(Settings with { FloatingIcon = value });
+                Raise();
+            }
+        }
+    }
+
     private UserSettings Settings => _app.Vera.Settings;
 
     private void Save(UserSettings settings) => _ = _app.Vera.SaveAsync(settings);

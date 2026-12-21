@@ -6,7 +6,7 @@ using Vera.Adapters.Mac;
 
 namespace Vera.Desktop.Services;
 
-/// <summary>What the computer has to do for <see cref="Views.FloatingWindow"/>. Called on the window's thread; a handle of 0 (tests) does nothing.</summary>
+/// <summary>What the computer has to do for <see cref="Views.FloatingWindow"/> and <see cref="Views.IconWindow"/>. Called on the window's thread; a handle of 0 (tests) does nothing.</summary>
 internal static class FloatingNative
 {
     /// <summary>Before the window is made.</summary>
@@ -37,6 +37,17 @@ internal static class FloatingNative
         if (OperatingSystem.IsMacOS() && IsReal)
         {
             MacFloatingWindow.KeepOnTop(window);
+        }
+#endif
+    }
+
+    /// <summary>A click on the window leaves the app in front where it is. Only Windows needs telling.</summary>
+    public static void NoFocus(nint window)
+    {
+#if WINDOWS
+        if (IsReal && window != 0)
+        {
+            WindowsFloatingWindow.NoFocus(window);
         }
 #endif
     }
