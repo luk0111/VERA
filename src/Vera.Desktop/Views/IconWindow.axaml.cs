@@ -19,6 +19,9 @@ public partial class IconWindow : Window
     private (PixelPoint Mouse, PixelPoint Icon)? _held;
     private bool _dragging;
 
+    // The window that was in front before the menu opened; 0 when there is none to give the front back to.
+    private nint _front;
+
     public IconWindow()
     {
         InitializeComponent();
@@ -27,6 +30,8 @@ public partial class IconWindow : Window
         Face.PointerReleased += OnUp;
         // E.g. a dialog of the system took the mouse away.
         Face.PointerCaptureLost += (_, _) => LetGo();
+        Face.ContextMenu!.Opening += (_, _) => OnMenuOpening();
+        Face.ContextMenu.Closed += (_, _) => OnMenuClosed();
         Opened += (_, _) =>
         {
             // After opening: Avalonia sets the window's style while it opens it.
@@ -45,6 +50,9 @@ public partial class IconWindow : Window
     public event EventHandler? OpenVera;
 
     public event EventHandler? OpenFull;
+
+    /// <summary>The menu is about to open, which can put the icon itself in front: the last moment to see which app was.</summary>
+    public event EventHandler? MenuOpening;
 
     public event EventHandler? HideIcon;
 
@@ -119,6 +127,29 @@ public partial class IconWindow : Window
         {
             Moved?.Invoke(this, Position);
         }
+    }
+
+    // A menu closes when its window stops being the active one, and a click on the icon doesn't make it that (NoFocus).
+    // Not on a Mac: there it puts all of VERA in front, and nothing gives the front back.
+    private void OnMenuOpening()
+    {
+        MenuOpening?.Invoke(this, EventArgs.Empty);
+        if (!OperatingSystem.IsMacOS())
+        {
+            _front = FloatingNative.Front();
+            Activate();
+        }
+    }
+
+    // Still active, so neither another app was clicked nor VERA opened: the app that was in front gets the keyboard back.
+    private void OnMenuClosed()
+    {
+        if (IsActive)
+        {
+            FloatingNative.BringBack(_front);
+        }
+
+        _front = 0;
     }
 
     private void OnOpen(object? sender, RoutedEventArgs e) => OpenVera?.Invoke(this, EventArgs.Empty);

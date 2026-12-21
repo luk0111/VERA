@@ -58,6 +58,27 @@ internal static class FloatingNative
 #endif
     }
 
+    /// <summary>The window in front, for <see cref="BringBack"/>. Only Windows needs it; 0 elsewhere.</summary>
+    public static nint Front()
+    {
+#if WINDOWS
+        return IsReal ? WindowsFloatingWindow.Front() : 0;
+#else
+        return 0;
+#endif
+    }
+
+    /// <summary>Puts a window in front again, while VERA is. 0 does nothing.</summary>
+    public static void BringBack(nint window)
+    {
+#if WINDOWS
+        if (IsReal && window != 0)
+        {
+            WindowsFloatingWindow.BringBack(window);
+        }
+#endif
+    }
+
     public static void LetClicksThrough(nint window, bool on)
     {
         if (!IsReal || window == 0)

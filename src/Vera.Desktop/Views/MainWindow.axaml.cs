@@ -240,6 +240,7 @@ public partial class MainWindow : Window
         icon.Pressed += (_, _) => _ = ToggleFromIconAsync();
         icon.OpenVera += (_, _) => _ = OpenFromIconAsync(ShowSmall);
         icon.OpenFull += (_, _) => OpenFull();
+        icon.MenuOpening += (_, _) => _app.Vera.NoteFront();
         icon.HideIcon += (_, _) => _app.FloatingIcon = false;
         icon.Quit += (_, _) => Close();
         icon.Moved += (_, to) =>

@@ -167,6 +167,44 @@ public sealed class IconTests : IDisposable
         done.ShouldBe(["open", "full", "hide", "quit"]);
     });
 
+    // As an active window the icon is told when another app is clicked, which closes its menu.
+    [Fact]
+    public Task Its_menu_closes_when_another_app_is_clicked() => WithIcon(icon =>
+    {
+        var other = 0;
+        icon.Window.OpenVera += (_, _) => other++;
+        icon.Window.OpenFull += (_, _) => other++;
+        icon.Window.HideIcon += (_, _) => other++;
+        icon.Window.Quit += (_, _) => other++;
+        var menu = icon.Window.Face.ContextMenu!;
+        icon.Window.IsActive.ShouldBeFalse();
+
+        RightClick(icon.Window);
+        menu.IsOpen.ShouldBeTrue();
+        icon.Window.IsActive.ShouldBeTrue();
+        Deactivate(icon.Window);
+
+        menu.IsOpen.ShouldBeFalse();
+        icon.Window.IsVisible.ShouldBeTrue();
+        icon.Window.Position.ShouldBe(Start);
+        icon.Pressed.ShouldBe(0);
+        icon.Moved.ShouldBeEmpty();
+        other.ShouldBe(0);
+    });
+
+    [Fact]
+    public Task Its_menu_opens_after_the_app_in_front_could_be_noted() => WithIcon(icon =>
+    {
+        var before = ZOrder(icon.Window);
+        var seen = new List<int>();
+        icon.Window.MenuOpening += (_, _) => seen.Add(ZOrder(icon.Window));
+
+        RightClick(icon.Window);
+
+        seen.ShouldBe([before]);
+        ZOrder(icon.Window).ShouldBeGreaterThan(before);
+    });
+
     [Theory]
     [InlineData(-1, 300)]
     [InlineData(0, 300)]
@@ -361,6 +399,22 @@ public sealed class IconTests : IDisposable
         window.IsVisible.ShouldBeTrue();
         window.Width.ShouldBe(420);
         window.Topmost.ShouldBeTrue();
+    });
+
+    // With the menu open VERA's icon is in front, so what was there has to be known already.
+    [Fact]
+    public Task Before_the_menu_opens_VERA_notes_which_app_is_in_front() => WithVera((_, window) =>
+    {
+        var before = _vera.Noted;
+
+        RightClick(window.IconShown!);
+
+        _vera.Noted.ShouldBe(before + 1);
+        Deactivate(window.IconShown!);
+        window.IsVisible.ShouldBeTrue();
+        window.Topmost.ShouldBeFalse();
+        window.ClientSize.ShouldBe(new Size(1040, 720));
+        return Task.CompletedTask;
     });
 
     [Fact]
@@ -825,8 +879,8 @@ public sealed class IconTests : IDisposable
     {
         var icon = window.IconShown!;
         var menu = icon.Face.ContextMenu!;
-        menu.Open(icon.Face);
-        Dispatcher.UIThread.RunJobs();
+        RightClick(icon);
+        menu.IsOpen.ShouldBeTrue();
         menu.Items.OfType<MenuItem>().Single(i => i.Header as string == item).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.Close();
         Dispatcher.UIThread.RunJobs();
@@ -837,6 +891,21 @@ public sealed class IconTests : IDisposable
         icon.MouseDown(new Point(24, 24), MouseButton.Right);
         icon.MouseUp(new Point(24, 24), MouseButton.Right);
         Dispatcher.UIThread.RunJobs();
+    }
+
+    // Another app's window was clicked.
+    private static void Deactivate(Window window)
+    {
+        var native = Native(window);
+        ((Action)native.GetType().GetProperty("Deactivated")!.GetValue(native)!)();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    // Higher each time the window is activated.
+    private static int ZOrder(Window window)
+    {
+        var native = Native(window);
+        return (int)native.GetType().GetProperty("ZOrder")!.GetValue(native)!;
     }
 
     private static CheckBox Box(MainWindow window) =>

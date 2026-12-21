@@ -31,6 +31,12 @@ public static class WindowsFloatingWindow
             new HWND(window), Topmost, 0, 0, 0, 0,
             SET_WINDOW_POS_FLAGS.SWP_NOMOVE | SET_WINDOW_POS_FLAGS.SWP_NOSIZE | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
 
+    /// <summary>The window in front, of any app; 0 when there is none.</summary>
+    public static nint Front() => PInvoke.GetForegroundWindow();
+
+    /// <summary>Windows only allows it while one of VERA's windows is in front.</summary>
+    public static void BringBack(nint window) => _ = PInvoke.SetForegroundWindow(new HWND(window));
+
     /// <summary>Does nothing before Windows 10 version 2004; the caller checks a picture.</summary>
     public static void LeaveOut(nint window, bool on) =>
         _ = PInvoke.SetWindowDisplayAffinity(new HWND(window), on ? WINDOW_DISPLAY_AFFINITY.WDA_EXCLUDEFROMCAPTURE : WINDOW_DISPLAY_AFFINITY.WDA_NONE);
