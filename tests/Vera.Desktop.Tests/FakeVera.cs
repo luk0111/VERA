@@ -106,11 +106,19 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public RunningAppInfo? LastOpened { get; private set; }
 
-    public Task<ITestSession> OpenAsync(RunningAppInfo app)
+    /// <summary>Holds <see cref="OpenAsync"/> back, for an app that takes a while to open.</summary>
+    public Func<Task>? Opening { get; set; }
+
+    public async Task<ITestSession> OpenAsync(RunningAppInfo app)
     {
         Opened++;
         LastOpened = app;
-        return Task.FromResult<ITestSession>(app == Session.App ? Session : Reopened = new FakeSession(app));
+        if (Opening is { } opening)
+        {
+            await opening();
+        }
+
+        return app == Session.App ? Session : Reopened = new FakeSession(app);
     }
 
     public Task<IDisposable?> WatchEscAsync(Action pressed)

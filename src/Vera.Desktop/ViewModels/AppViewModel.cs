@@ -31,6 +31,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     private (string?, bool) _testSettings;
     private QuestionViewModel? _question;
     private RunningAppInfo? _offer;
+    private bool _isOpening;
 
     public IVera Vera { get; } = vera;
 
@@ -70,11 +71,29 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
             if (Set(ref _question, value))
             {
                 Raise(nameof(HasQuestion));
+                Raise(nameof(CanUsePage));
             }
         }
     }
 
     public bool HasQuestion => Question is not null;
+
+    /// <summary>An app is being opened from the icon or the offer, and its page isn't shown yet.</summary>
+    public bool IsOpening
+    {
+        get => _isOpening;
+        private set
+        {
+            if (Set(ref _isOpening, value))
+            {
+                Raise(nameof(CanUsePage));
+                RefreshMenu();
+            }
+        }
+    }
+
+    // While an app opens, what is covered is already chosen for it: the page of the one before must not act any more.
+    public bool CanUsePage => !HasQuestion && !IsOpening;
 
     /// <summary>Another app that was in front when the icon was pressed, while a test of the one before is being written.</summary>
     public RunningAppInfo? Offer
@@ -122,7 +141,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         () => CanUseMenu);
 
     /// <summary>Drops the test that is being written for one of <see cref="Offer"/>.</summary>
-    public Command TakeOfferCommand => field ??= new Command(() => OpenAppAsync(Offer), () => !IsWritingSteps);
+    public Command TakeOfferCommand => field ??= new Command(() => OpeningAsync(() => OpenAppAsync(Offer)), () => !IsOpening && !IsWritingSteps);
 
     private Section Section => Page switch
     {
@@ -135,7 +154,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // While VERA writes the steps the page waits for them.
     private bool IsWritingSteps => Page is WriteTestViewModel { IsWorking: true };
 
-    private bool CanUseMenu => Page is HomeViewModel || (HasMenu && !IsWritingSteps);
+    private bool CanUseMenu => !IsOpening && (Page is HomeViewModel || (HasMenu && !IsWritingSteps));
 
     // Settings with a model that doesn't answer can't be left for a test: the setup comes first.
     private SetupViewModel? NeededSetup => Page is SettingsViewModel { Setup: { IsReady: false, Model.IsChecking: false } setup } ? setup : null;
@@ -172,7 +191,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <param name="front">That app; null when it can't be told.</param>
     public async Task OpenFromIconAsync(RunningAppInfo? front)
     {
-        if (Page is SetupViewModel or RunViewModel || IsWritingSteps)
+        if (IsOpening || HasQuestion || Page is SetupViewModel or RunViewModel || IsWritingSteps)
         {
             return;
         }
@@ -183,6 +202,24 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
             return;
         }
 
+        await OpeningAsync(() => OpenForAsync(front));
+    }
+
+    private async Task OpeningAsync(Func<Task> open)
+    {
+        IsOpening = true;
+        try
+        {
+            await open();
+        }
+        finally
+        {
+            IsOpening = false;
+        }
+    }
+
+    private async Task OpenForAsync(RunningAppInfo? front)
+    {
         var (isKept, app) = _test switch
         {
             StepsViewModel steps => (true, steps.App),
@@ -197,7 +234,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
 
         await OpenTestAsync();
-        Offer = IsSame(app!, front) ? null : front;
+        if (Page is WriteTestViewModel or StepsViewModel)
+        {
+            // Its app closed and opened again is not another one: the text goes on with it.
+            var isReopened = front?.Name == app!.Name && IsGone(app, Vera.Apps());
+            Offer = IsSame(app, front) || isReopened ? null : front;
+        }
     }
 
     public void PickApp(string? notice = null) => Page = new PickAppViewModel(this, notice);
@@ -213,6 +255,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // A title changes as the tester works, so it doesn't tell apps apart.
     private static bool IsSame(RunningAppInfo app, RunningAppInfo? other) => other is not null && app.ProcessId == other.ProcessId && app.Window == other.Window;
 
+    private static bool IsGone(RunningAppInfo app, IReadOnlyList<RunningAppInfo> running) => running.All(a => a.ProcessId != app.ProcessId);
+
     // The app may have been closed since the icon was pressed, and maybe opened again.
     private async Task OpenAppAsync(RunningAppInfo? app)
     {
@@ -223,7 +267,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
 
         var apps = Vera.Apps();
-        if ((apps.FirstOrDefault(a => IsSame(app, a)) ?? apps.FirstOrDefault(a => a.Name == app.Name)) is { } open)
+        // While its process runs, another one of the same name is not it, also when this window is gone.
+        if ((apps.FirstOrDefault(a => IsSame(app, a)) ?? (IsGone(app, apps) ? apps.FirstOrDefault(a => a.Name == app.Name) : app)) is { } open)
         {
             await WriteTestAsync(open);
         }
@@ -237,7 +282,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal async Task<ITestSession> StillOpenAsync(ITestSession session)
     {
         var apps = Vera.Apps();
-        return apps.All(a => a.ProcessId != session.App.ProcessId) && apps.FirstOrDefault(a => a.Name == session.App.Name) is { } again
+        return IsGone(session.App, apps) && apps.FirstOrDefault(a => a.Name == session.App.Name) is { } again
             ? await Vera.OpenAsync(again)
             : session;
     }

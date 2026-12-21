@@ -1,3 +1,5 @@
+using System.Windows.Input;
+
 using Vera.Application;
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -234,6 +236,124 @@ public sealed class FromIconTests : IAsyncLifetime
 
         _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(again);
     }
+
+    [Fact]
+    public async Task While_an_app_opens_another_press_does_nothing()
+    {
+        var opened = Hold();
+        var first = _app.OpenFromIconAsync(FakeVera.Word);
+        _app.IsOpening.ShouldBeTrue();
+        _app.CanUsePage.ShouldBeFalse();
+
+        await _app.OpenFromIconAsync(Other);
+        await _app.OpenFromIconAsync(null);
+
+        _vera.Opened.ShouldBe(1);
+        opened.SetResult();
+        await first;
+        _app.IsOpening.ShouldBeFalse();
+        _app.CanUsePage.ShouldBeTrue();
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(FakeVera.Word);
+    }
+
+    [Fact]
+    public async Task While_the_offer_is_taken_nothing_else_can_be_used()
+    {
+        await WritingAsync("half");
+        await _app.OpenFromIconAsync(Other);
+        var opened = Hold();
+        var taking = _app.TakeOfferCommand.RunAsync();
+
+        _app.IsOpening.ShouldBeTrue();
+        _app.TakeOfferCommand.CanExecute().ShouldBeFalse();
+        Menu().ShouldAllBe(c => !c.CanExecute(null));
+        await _app.OpenFromIconAsync(FakeVera.Word);
+        _app.Offer.ShouldBe(Other);
+
+        opened.SetResult();
+        await taking;
+        _app.IsOpening.ShouldBeFalse();
+        Menu().ShouldAllBe(c => c.CanExecute(null));
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(Other);
+    }
+
+    [Fact]
+    public async Task An_app_that_cannot_be_opened_leaves_the_page_usable()
+    {
+        var write = await WritingAsync("");
+        var opened = Hold();
+        var opening = _app.OpenFromIconAsync(Other);
+
+        opened.SetException(new InvalidOperationException("Gone."));
+        await Should.ThrowAsync<InvalidOperationException>(() => opening);
+
+        _app.IsOpening.ShouldBeFalse();
+        _app.CanUsePage.ShouldBeTrue();
+        _app.HomeCommand.CanExecute().ShouldBeTrue();
+        _app.Page.ShouldBeSameAs(write);
+    }
+
+    [Fact]
+    public async Task An_open_question_is_answered_first()
+    {
+        var write = await WritingAsync("");
+        var answer = _app.AskAsync("Go ahead?", ct: TestContext.Current.CancellationToken);
+        _app.CanUsePage.ShouldBeFalse();
+
+        await _app.OpenFromIconAsync(Other);
+
+        _app.Page.ShouldBeSameAs(write);
+        _vera.Opened.ShouldBe(1);
+        await _app.Question!.NoCommand.RunAsync();
+        await answer;
+        _app.CanUsePage.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_closed_app_opened_again_is_not_another_app()
+    {
+        var write = await WritingAsync("half");
+        var again = FakeVera.Word with { ProcessId = 99 };
+        _vera.Running[0] = again;
+
+        await _app.OpenFromIconAsync(again);
+
+        _app.Page.ShouldBeSameAs(write);
+        write.Text.ShouldBe("half");
+        _app.Offer.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_second_app_of_the_same_name_is_offered()
+    {
+        await WritingAsync("half");
+        var second = FakeVera.Word with { ProcessId = 99 };
+        _vera.Running.Add(second);
+
+        await _app.OpenFromIconAsync(second);
+
+        _app.Offer.ShouldBe(second);
+    }
+
+    [Fact]
+    public async Task A_window_gone_while_its_app_runs_is_not_swapped_for_another()
+    {
+        var gone = FakeVera.Word with { Window = 5 };
+        _vera.Running.Insert(0, FakeVera.Word with { ProcessId = 99 });
+
+        await _app.OpenFromIconAsync(gone);
+
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(gone);
+    }
+
+    private TaskCompletionSource Hold()
+    {
+        var opened = new TaskCompletionSource();
+        _vera.Opening = () => opened.Task;
+        return opened;
+    }
+
+    private ICommand[] Menu() => [_app.HomeCommand, _app.TestCommand, _app.PastCommand, _app.SettingsCommand];
 
     private async Task<WriteTestViewModel> WritingAsync(string text)
     {

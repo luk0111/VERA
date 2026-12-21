@@ -21,8 +21,8 @@
   </Window.DataTemplates>
 
   <Panel>
-    <!-- While a question is open nothing under it can be pressed, also not with the keyboard. -->
-    <DockPanel IsEnabled="{Binding !HasQuestion}">
+    <!-- While a question is open or an app is opening nothing under it can be pressed, also not with the keyboard. -->
+    <DockPanel IsEnabled="{Binding CanUsePage}">
       <Border Name="Menu" DockPanel.Dock="Left" IsVisible="{Binding HasMenu}" Background="{DynamicResource HeaderBrush}"
               BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,16">
         <DockPanel LastChildFill="False">

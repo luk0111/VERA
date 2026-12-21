@@ -218,6 +218,27 @@ public sealed class ViewTests : IDisposable
         window.Close();
     });
 
+    [Fact]
+    public Task While_an_app_opens_the_page_cannot_be_used() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.OpenFromIconAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = Name;
+        await app.OpenFromIconAsync(_vera.Running[1]);
+        var window = Open(app);
+        var opened = new TaskCompletionSource();
+        _vera.Opening = () => opened.Task;
+
+        Press(window, app.OfferText!);
+
+        Find<TextBox>(window, b => b.Name == "What").IsEffectivelyEnabled.ShouldBeFalse();
+        opened.SetResult();
+        await FlowTests.Until(() => !app.IsOpening);
+        Dispatcher.UIThread.RunJobs();
+        Find<TextBox>(window, b => b.Name == "What").IsEffectivelyEnabled.ShouldBeTrue();
+        window.Close();
+    });
+
     // Enter is pressed by habit: it must never mean yes to a risky step.
     [Theory]
     [InlineData(PhysicalKey.Enter)]
