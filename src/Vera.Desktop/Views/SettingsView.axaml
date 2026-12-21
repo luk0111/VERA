@@ -16,13 +16,13 @@
           <RadioButton GroupName="Look" IsChecked="{Binding Look.Classic}">
             <StackPanel>
               <TextBlock Classes="body" Text="Classic" />
-              <TextBlock Classes="dim" Text="VERA asks the app for its buttons. Faster, best for most apps" />
+              <TextBlock Classes="dim" Text="VERA asks the app for its buttons. Faster, best for most apps" TextWrapping="Wrap" />
             </StackPanel>
           </RadioButton>
           <RadioButton GroupName="Look" IsChecked="{Binding Look.ComputerVision}">
             <StackPanel>
               <TextBlock Classes="body" Text="Computer vision" />
-              <TextBlock Classes="dim" Text="VERA only looks at the picture, like a person. Slower, for games and apps Classic can't read" />
+              <TextBlock Classes="dim" Text="VERA only looks at the picture, like a person. Slower, for games and apps Classic can't read" TextWrapping="Wrap" />
             </StackPanel>
           </RadioButton>
         </StackPanel>
@@ -47,11 +47,11 @@
       <Border Classes="card" Padding="16">
         <StackPanel Spacing="8">
           <TextBlock Classes="title" Text="Colors" />
-          <StackPanel Orientation="Horizontal" Spacing="18">
+          <WrapPanel ItemSpacing="18">
             <RadioButton GroupName="Theme" Content="Like my computer" IsChecked="{Binding Theme.IsSystem}" />
             <RadioButton GroupName="Theme" Content="Light" IsChecked="{Binding Theme.IsLight}" />
             <RadioButton GroupName="Theme" Content="Dark" IsChecked="{Binding Theme.IsDark}" />
-          </StackPanel>
+          </WrapPanel>
         </StackPanel>
       </Border>
     </StackPanel>

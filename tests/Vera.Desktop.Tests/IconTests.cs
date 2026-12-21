@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -11,6 +14,7 @@ using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Desktop.ViewModels;
 using Vera.Desktop.Views;
+using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.Tests;
 
@@ -24,6 +28,7 @@ public sealed class IconTests : IDisposable
     private static readonly TestPlan Plan = new(FakeSession.Steps("click Insert"), LookAgain: false, ProposedByVera: true);
 
     private readonly FakeVera _vera = new();
+    private readonly FloatingScreen _screen = new(null!);
 
     public void Dispose() => _vera.Dispose();
 
@@ -423,11 +428,17 @@ public sealed class IconTests : IDisposable
     });
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public Task After_a_test_the_window_is_as_it_was(bool small) => WithVera(async (app, window) =>
+    [InlineData(true, WindowState.Normal, WindowState.Normal)]
+    [InlineData(false, WindowState.Normal, WindowState.Normal)]
+    [InlineData(false, WindowState.Normal, WindowState.Maximized)]
+    [InlineData(false, WindowState.Maximized, WindowState.Normal)]
+    public Task After_a_test_the_window_is_as_it_was(bool small, WindowState set, WindowState byHand) => WithVera(async (app, window) =>
     {
         window.Position = new PixelPoint(37, 51);
+        window.WindowState = set;
+        SetByHand(window, byHand);
+        var shown = new List<WindowState>();
+        window.Opened += (_, _) => shown.Add(ShownAs(window));
         var icons = new List<IconWindow?>();
         _vera.Session.Run = (plan, _, _) =>
         {
@@ -448,6 +459,8 @@ public sealed class IconTests : IDisposable
 
         icons.ShouldBe([null]);
         window.IconShown.ShouldNotBeNull().Position.ShouldBe(iconPlace);
+        shown.ShouldBe([byHand]);
+        window.WindowState.ShouldBe(byHand);
         if (small)
         {
             ShouldBeSmallAt(window, place);
@@ -456,6 +469,118 @@ public sealed class IconTests : IDisposable
         {
             ShouldBeFull(window);
         }
+    });
+
+    [Theory]
+    [InlineData("made", false)]
+    [InlineData("made", true)]
+    [InlineData("shown", false)]
+    [InlineData("shown", true)]
+    public Task When_the_floating_window_cant_open_everything_is_back(string when, bool small) => WithVera(async (app, window) =>
+    {
+        window.Position = new PixelPoint(37, 51);
+        SetByHand(window, WindowState.Maximized);
+        if (small)
+        {
+            await window.ToggleFromIconAsync();
+        }
+
+        var (place, iconPlace) = (window.Position, window.IconShown!.Position);
+        FloatingWindow? floating = null;
+        using (when == "made"
+            ? StyledElement.DataContextProperty.Changed.AddClassHandler<FloatingWindow>((_, _) => throw new InvalidOperationException("No window"))
+            : Window.WindowOpenedEvent.AddClassHandler<FloatingWindow>((opened, _) =>
+            {
+                floating = opened;
+                window.IsVisible.ShouldBeFalse();
+                throw new InvalidOperationException("No window");
+            }))
+        {
+            Should.Throw<InvalidOperationException>(() => app.RunTest(_vera.Session, "insert", Plan)).Message.ShouldBe("No window");
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        (floating is null).ShouldBe(when == "made");
+        floating?.TryGetPlatformHandle().ShouldBeNull();
+        _screen.Window.ShouldBeNull();
+        window.IconShown.ShouldNotBeNull().IsVisible.ShouldBeTrue();
+        window.IconShown!.Position.ShouldBe(iconPlace);
+        if (small)
+        {
+            ShouldBeSmallAt(window, place);
+        }
+        else
+        {
+            ShouldBeFull(window);
+            window.WindowState.ShouldBe(WindowState.Maximized);
+        }
+
+        // And the next test can be followed again.
+        app.RunTest(_vera.Session, "insert", Plan);
+        _screen.Window.ShouldNotBeNull();
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+        window.IsVisible.ShouldBeTrue();
+    });
+
+    // Windows opens a window that was hidden while maximized at the place it had before that, whatever place was set meanwhile.
+    [Theory]
+    [InlineData("Open full window")]
+    [InlineData("Hide this icon")]
+    [InlineData("a click")]
+    public Task A_small_window_maximized_and_hidden_opens_at_the_right_place(string how) => WithVera(async (_, window) =>
+    {
+        window.Position = new PixelPoint(37, 51);
+        await window.ToggleFromIconAsync();
+        var place = window.Position;
+        SetByHand(window, WindowState.Maximized);
+        await window.ToggleFromIconAsync();
+        window.Opened += (_, _) => window.Position = new PixelPoint(5, 5);
+
+        if (how == "a click")
+        {
+            await window.ToggleFromIconAsync();
+            ShouldBeSmallAt(window, place);
+        }
+        else
+        {
+            Choose(window, how);
+            ShouldBeFull(window);
+        }
+
+        window.WindowState.ShouldBe(WindowState.Normal);
+    });
+
+    [Theory]
+    [InlineData("full")]
+    [InlineData("small")]
+    [InlineData("hidden")]
+    public Task Without_the_icon_closed_from_outside_VERA_can_still_be_reached(string before) => WithVera(async (_, window) =>
+    {
+        window.Position = new PixelPoint(37, 51);
+        for (var clicks = before switch { "full" => 0, "small" => 1, _ => 2 }; clicks > 0; clicks--)
+        {
+            await window.ToggleFromIconAsync();
+        }
+
+        var icon = window.IconShown!;
+        icon.Close();
+        Dispatcher.UIThread.RunJobs();
+
+        window.IconShown.ShouldNotBeSameAs(icon);
+        ShouldBeFull(window);
+    });
+
+    [Fact]
+    public Task An_icon_closed_because_the_computer_shuts_down_opens_nothing() => WithVera(async (_, window) =>
+    {
+        await window.ToggleFromIconAsync();
+        await window.ToggleFromIconAsync();
+
+        CloseCore(window.IconShown!, WindowCloseReason.OSShutdown, isProgrammatic: false, ignoreCancel: false);
+
+        window.IconShown.ShouldBeNull();
+        window.IsVisible.ShouldBeFalse();
     });
 
     [Fact]
@@ -598,11 +723,71 @@ public sealed class IconTests : IDisposable
     public Task While_the_icon_shows_VERA_notes_which_app_is_in_front() => WithVera(async (_, _) =>
         await FlowTests.Until(() => _vera.Noted > 0));
 
+    [Fact]
+    public Task Without_the_icon_VERA_doesnt_note_which_app_is_in_front()
+    {
+        _vera.Settings = new UserSettings(FloatingIcon: false);
+        return WithVera(async (app, _) =>
+        {
+            await app.WriteTestAsync(FakeVera.Word);
+
+            await UntilTicks(app.Page!, nameof(WriteTestViewModel.Working));
+
+            _vera.Noted.ShouldBe(0);
+        });
+    }
+
+    [Fact]
+    public Task During_a_test_VERA_doesnt_note_which_app_is_in_front() => WithVera(async (app, _) =>
+    {
+        var goOn = new TaskCompletionSource();
+        _vera.Session.Run = async (plan, _, _) =>
+        {
+            await goOn.Task;
+            return FakeSession.Passed(plan);
+        };
+        app.RunTest(_vera.Session, "insert", Plan);
+        var before = _vera.Noted;
+
+        await UntilTicks(app.Page!, nameof(RunViewModel.Activity));
+
+        _vera.Noted.ShouldBe(before);
+        goOn.SetResult();
+        await FlowTests.Until(() => _vera.Noted > before);
+    });
+
+    // Each second the window has the page say again what VERA does, after it looked which app is in front.
+    private static async Task UntilTicks(ObservableObject page, string says)
+    {
+        var ticks = 0;
+        page.PropertyChanged += (_, e) => ticks += e.PropertyName == says ? 1 : 0;
+        await FlowTests.Until(() => ticks > 1);
+    }
+
+    // Avalonia only learns of what the tester does with the title bar; the state it opens the window with next stays as it was last set.
+    private static void SetByHand(Window window, WindowState state)
+    {
+        var native = Native(window);
+        ((Action<WindowState>)native.GetType().GetProperty("WindowStateChanged")!.GetValue(native)!)(state);
+    }
+
+    private static WindowState ShownAs(Window window)
+    {
+        var native = Native(window);
+        return (WindowState)native.GetType().GetProperty("WindowState")!.GetValue(native)!;
+    }
+
+    private static object Native(Window window) =>
+        typeof(TopLevel).GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(window)!;
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    private static extern void CloseCore(Window window, WindowCloseReason reason, bool isProgrammatic, bool ignoreCancel);
+
     private Task WithVera(Func<AppViewModel, MainWindow, Task> test) => Ui.RunAsync(async () =>
     {
         var app = _vera.NewApp();
         await app.StartAsync();
-        var window = new MainWindow(app, _ => null, new FloatingScreen(null!));
+        var window = new MainWindow(app, _ => null, _screen);
         window.Show();
         Dispatcher.UIThread.RunJobs();
         try

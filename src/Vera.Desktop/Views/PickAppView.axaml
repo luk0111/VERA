@@ -20,13 +20,13 @@
           <RadioButton GroupName="PickLook" Margin="0,0,28,0" IsChecked="{Binding Look.Classic}">
             <StackPanel>
               <TextBlock Classes="body" Text="Classic" />
-              <TextBlock Classes="dim" Text="Asks the app for its buttons. Faster" />
+              <TextBlock Classes="dim" Text="Asks the app for its buttons. Faster" TextWrapping="Wrap" />
             </StackPanel>
           </RadioButton>
           <RadioButton GroupName="PickLook" IsChecked="{Binding Look.ComputerVision}">
             <StackPanel>
               <TextBlock Classes="body" Text="Computer vision" />
-              <TextBlock Classes="dim" Text="Only looks at the picture. For games and apps Classic can't read" />
+              <TextBlock Classes="dim" Text="Only looks at the picture. For games and apps Classic can't read" TextWrapping="Wrap" />
             </StackPanel>
           </RadioButton>
         </WrapPanel>

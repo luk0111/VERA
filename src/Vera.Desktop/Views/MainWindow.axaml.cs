@@ -135,7 +135,7 @@ public partial class MainWindow : Window
         LeaveState();
         _full ??= (Position, new Size(Width, Height), state);
         Topmost = true;
-        PlaceBesideIcon();
+        ShowBesideIcon();
         ShowInFront();
     }
 
@@ -149,6 +149,9 @@ public partial class MainWindow : Window
             Position = full.Position;
             (Width, Height) = (full.Size.Width, full.Size.Height);
             Show();
+
+            // Again: one hidden while it was maximized opens at the place it had before that.
+            Position = full.Position;
 
             // Now, not later: a maximized window goes back to the size it had just before.
             UpdateLayout();
@@ -174,6 +177,15 @@ public partial class MainWindow : Window
         Show();
         Activate();
         _icon?.KeepOnTop();
+    }
+
+    private void ShowBesideIcon()
+    {
+        PlaceBesideIcon();
+        Show();
+
+        // Again, for the same reason as the full window.
+        PlaceBesideIcon();
     }
 
     private void PlaceBesideIcon()
@@ -204,9 +216,14 @@ public partial class MainWindow : Window
         }
 
         CloseIcon();
+        LeaveSmall();
+    }
+
+    // Only the icon can show a hidden window, or make a small one big again.
+    private void LeaveSmall()
+    {
         if (_full is not null)
         {
-            // Only the icon can show a hidden window, or make a small one big again.
             ShowFull();
         }
     }
@@ -231,6 +248,20 @@ public partial class MainWindow : Window
             if (_icon == icon)
             {
                 _ = _app.Vera.SaveAsync(_app.Vera.Settings with { IconX = to.X, IconY = to.Y });
+            }
+        };
+        var isShutdown = false;
+        icon.Closing += (_, e) => isShutdown = e.CloseReason is WindowCloseReason.ApplicationShutdown or WindowCloseReason.OSShutdown;
+        icon.Closed += (_, _) =>
+        {
+            // Not by VERA, e.g. by another program.
+            if (_icon == icon)
+            {
+                _icon = null;
+                if (!isShutdown)
+                {
+                    LeaveSmall();
+                }
             }
         };
         PlaceIcon(icon);
@@ -374,42 +405,57 @@ public partial class MainWindow : Window
         var width = (int)(FloatWidth * scale);
         var found = BesideApp.Find(over, screens, width, (int)((isOpen ? OpenBesideHeight : SmallHeight) * scale))
             ?? BesideApp.Over(over, screens, width, (int)((isOpen ? OpenOverHeight : SmallHeight) * scale));
-        if (_floating is null)
+        var isNew = _floating is null;
+        try
         {
-            // The app's pictures must not show it.
-            CloseIcon();
-            FloatingNative.Begin();
-            _floating = new FloatingWindow(_app, doing);
-            if (_screen is not null)
+            if (_floating is null)
             {
-                _screen.Window = _floating;
+                // The app's pictures must not show it.
+                CloseIcon();
+                FloatingNative.Begin();
+                _floating = new FloatingWindow(_app, doing);
+                if (_screen is not null)
+                {
+                    _screen.Window = _floating;
+                }
+
+                Hide();
             }
 
-            Hide();
+            (_floating.Width, _floating.Height) = (found.Width / scale, found.Height / scale);
+            _floating.Position = found.Position;
+            if (!_floating.IsVisible)
+            {
+                _floating.Show();
+            }
         }
-
-        (_floating.Width, _floating.Height) = (found.Width / scale, found.Height / scale);
-        _floating.Position = found.Position;
-        if (!_floating.IsVisible)
+        catch when (isNew)
         {
-            _floating.Show();
+            // Without it nothing of VERA would be on the screen.
+            BringBack();
+            throw;
         }
     }
 
     private void StopFloating()
     {
-        if (_floating is not { } floating)
+        if (_floating is not null)
         {
-            return;
+            BringBack();
         }
+    }
 
+    // The icon and this window as they were, in place of the floating window, which may not have been made.
+    private void BringBack()
+    {
+        var floating = _floating;
         _floating = null;
         if (_screen is not null)
         {
             _screen.Window = null;
         }
 
-        floating.Close();
+        floating?.Close();
         FloatingNative.End();
         if (_isClosed)
         {
@@ -420,9 +466,13 @@ public partial class MainWindow : Window
         if (_full is not null)
         {
             LeaveState();
-            PlaceBesideIcon();
+            ShowBesideIcon();
         }
-
-        Show();
+        else
+        {
+            // Windows would show it as VERA last set it, not as the tester maximized or restored it since.
+            WindowState = _unminimized;
+            Show();
+        }
     }
 }

@@ -463,6 +463,7 @@ public sealed class ViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         app.Page.ShouldBeOfType<PickAppViewModel>();
         Save(window, $"11-small-apps-{theme}");
+        NothingIsCutOff(window);
 
         _vera.Front = FakeVera.Word;
         await window.ToggleFromIconAsync();
@@ -473,14 +474,25 @@ public sealed class ViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         window.ClientSize.ShouldBe(new Size(420, 640));
         Save(window, $"11-small-write-{theme}");
+        NothingIsCutOff(window);
 
         await app.SettingsCommand.RunAsync();
         Dispatcher.UIThread.RunJobs();
-        Find<CheckBox>(window, b => b.IsChecked == true && b.Content as string == "Show VERA's icon over other apps").BringIntoView();
+        Save(window, $"11-small-settings-top-{theme}");
+        NothingIsCutOff(window);
+        Find<CheckBox>(window, b => b.IsChecked == true && b.Content as string == "Show VERA's icon over other apps").ShouldNotBeNull();
+        Find<RadioButton>(window, b => b.Content as string == "Dark").BringIntoView();
         Dispatcher.UIThread.RunJobs();
         Save(window, $"11-small-settings-{theme}");
         window.Close();
     });
+
+    // Texts that end in "…" are cut off on purpose.
+    private static void NothingIsCutOff(Window window) => window.GetVisualDescendants().OfType<TextBlock>()
+        .Where(t => t.IsEffectivelyVisible && t.TextTrimming == TextTrimming.None)
+        .Where(t => t.TextLayout.Width > t.Bounds.Width + 1 || t.TranslatePoint(new Point(t.TextLayout.Width, 0), window)!.Value.X > window.ClientSize.Width)
+        .Select(t => t.Text)
+        .ShouldBeEmpty();
 
     private static void Save(Window window, string name)
     {
