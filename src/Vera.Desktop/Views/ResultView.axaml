@@ -34,28 +34,31 @@
       </Border>
     </StackPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="2*,20,3*" Margin="0,16" IsVisible="{Binding !ShowsTalk}">
-      <ListBox Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
-        <ListBox.ItemTemplate>
-          <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-      <DockPanel Grid.Column="2">
-        <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
-        <Border Classes="card" Padding="6">
-          <Panel>
-            <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
-            <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
-          </Panel>
-        </Border>
-      </DockPanel>
-    </Grid>
+    <!-- Scrolls only in a narrow window. -->
+    <ScrollViewer Name="Went" Grid.Row="1" Margin="0,16" IsVisible="{Binding !ShowsTalk}">
+      <Grid Name="Doing">
+        <ListBox Name="StepList" Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <DockPanel Name="Saw">
+          <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
+          <Border Classes="card" Padding="6">
+            <Panel>
+              <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
+              <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
+            </Panel>
+          </Border>
+        </DockPanel>
+      </Grid>
+    </ScrollViewer>
 
     <ScrollViewer Name="Conversation" Grid.Row="1" Margin="0,16" IsVisible="{Binding ShowsTalk}">
       <views:TalkView DataContext="{Binding Talk}" MaxWidth="820" Margin="0,0,14,0" />
     </ScrollViewer>
 
-    <WrapPanel Grid.Row="2">
+    <WrapPanel Grid.Row="2" LineSpacing="8">
       <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
       <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
       <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />

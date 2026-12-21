@@ -487,12 +487,61 @@ public sealed class ViewTests : IDisposable
         window.Close();
     });
 
-    // Texts that end in "…" are cut off on purpose.
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Past_tests_in_the_small_window(bool dark) => ShowAsync("11-small-past", dark, app =>
+    {
+        Past(Verdict.Passed, 5);
+        Past(Verdict.Failed, 4);
+        app.PickApp();
+        return app.PastCommand.RunAsync();
+    }, 420, 640, window =>
+    {
+        NothingIsCutOff(window);
+        var name = Find<TextBlock>(window, t => t.Text == $"{Name} (4)");
+        Top(Find<Button>(window, b => b.Content as string == "Run again")).ShouldBeGreaterThan(Top(name) + name.Bounds.Height);
+        Top(Find<Button>(window, b => b.Content as string == "Delete")).ShouldBeGreaterThan(Top(name) + name.Bounds.Height);
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task A_result_in_the_small_window(bool dark) => ShowAsync("11-small-result", dark, app =>
+    {
+        var picture = Picture();
+        app.Show(new ResultViewModel(app, new PastTest(Name, "Word", DateTimeOffset.Now, "Failed", [
+            new PastStep("click the Insert tab", "Done", "clicked tab \"Insert\"", picture),
+            new PastStep("expect the rectangle in the document", "CheckFailed", "The rectangle isn't on the screen.", picture),
+        ], true, Problem: "The rectangle isn't on the screen."), _vera.Session));
+        return Task.CompletedTask;
+    }, 420, 640, window =>
+    {
+        NothingIsCutOff(window);
+        var (steps, picture) = (Find<ListBox>(window, _ => true), Find<Image>(window, _ => true));
+        steps.Bounds.Width.ShouldBeGreaterThan(250);
+        picture.Bounds.Width.ShouldBeGreaterThan(250);
+        Top(picture).ShouldBeGreaterThan(Top(steps) + steps.Bounds.Height);
+    });
+
+    private static double Top(Control control) => control.TranslatePoint(default, (Visual)TopLevel.GetTopLevel(control)!)!.Value.Y;
+
+    // Past the edge, ended with "…", or a word broken in the middle.
     private static void NothingIsCutOff(Window window) => window.GetVisualDescendants().OfType<TextBlock>()
-        .Where(t => t.IsEffectivelyVisible && t.TextTrimming == TextTrimming.None)
-        .Where(t => t.TextLayout.Width > t.Bounds.Width + 1 || t.TranslatePoint(new Point(t.TextLayout.Width, 0), window)!.Value.X > window.ClientSize.Width)
-        .Select(t => t.Text)
+        .Where(t => t.IsEffectivelyVisible)
+        .Where(t => t.TextLayout.Width > t.Bounds.Width + 1
+            || t.TranslatePoint(new Point(t.TextLayout.Width, 0), window)!.Value.X > window.ClientSize.Width
+            || t.TextLayout.TextLines.Any(l => l.HasCollapsed)
+            || BreaksAWord(t))
+        .Select(TextOf)
         .ShouldBeEmpty();
+
+    private static bool BreaksAWord(TextBlock block)
+    {
+        var text = TextOf(block);
+        return block.TextLayout.TextLines.Select(l => l.FirstTextSourceIndex)
+            .Any(start => start > 0 && start < text.Length && char.IsLetterOrDigit(text[start - 1]) && char.IsLetterOrDigit(text[start]));
+    }
+
+    private static string TextOf(TextBlock block) => block.Inlines is { Count: > 0 } parts ? parts.Text ?? "" : block.Text ?? "";
 
     private static void Save(Window window, string name)
     {
@@ -505,7 +554,7 @@ public sealed class ViewTests : IDisposable
         }
     }
 
-    private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 1040, int height = 720) => Ui.RunAsync(async () =>
+    private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 1040, int height = 720, Action<MainWindow>? check = null) => Ui.RunAsync(async () =>
     {
         Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         var mistakes = new Mistakes();
@@ -520,6 +569,7 @@ public sealed class ViewTests : IDisposable
             Dispatcher.UIThread.RunJobs();
 
             Save(window, $"{name}-{(dark ? "dark" : "light")}");
+            check?.Invoke(window);
             window.Close();
         }
         finally
