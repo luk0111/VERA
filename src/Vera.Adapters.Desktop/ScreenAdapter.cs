@@ -255,6 +255,14 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
             {
                 return new LocateResult(known, "Found on this picture before.", false);
             }
+
+            // Another adapter asked on this reading after this one read it: its box is the answer, and joins this reading once. The cache numbered it, so
+            // only an element this adapter added before that numbering could have its number (then the model is asked again).
+            if (state.Elements.All(e => e.Id != known.Id))
+            {
+                _state = state with { Elements = [.. state.Elements, known] };
+                return new LocateResult(known, "Found on this picture before.", false);
+            }
         }
 
         var matches = LocateCandidates.Match(state.Elements, what);
@@ -335,7 +343,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
         var occurrence = state.Elements.Count(e => e.Id >= 1 && e.Role == VisionRoles.ReadText && e.Name == name) + 1;
         var part = new UiElement(
-            NextId(state), VisionRoles.ReadText, name, bounds, line.IsEnabled, "vision:" + Locators.Counted($"{VisionRoles.ReadText}:{name}", occurrence), name,
+            Reserve(state), VisionRoles.ReadText, name, bounds, line.IsEnabled, "vision:" + Locators.Counted($"{VisionRoles.ReadText}:{name}", occurrence), name,
             ElementSource.Vision, occurrence);
         _state = state with { Elements = [.. state.Elements, part] };
         return part;
@@ -353,7 +361,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
             return false;
         }
 
-        var added = element with { Id = NextId(state) };
+        var added = element with { Id = Reserve(state) };
         _state = state with { Elements = [.. state.Elements, added] };
         return true;
     }
@@ -474,7 +482,8 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         return element;
     }
 
-    private static int NextId(ScreenState state) => state.Elements.Count == 0 ? 0 : state.Elements.Max(e => e.Id) + 1;
+    // The next number for an element only this adapter keeps (a part of a line, a box put back): the cache keeps it from boxes other adapters draw on the reading.
+    private int Reserve(ScreenState state) => _cache.Reserve(_window, _reading, state.Elements.Select(e => e.Id));
 
     // The window in pixels is what points are mapped with.
     private (ScreenState State, ScreenRect Window) LatestReading() =>

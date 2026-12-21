@@ -330,6 +330,55 @@ public sealed class ScreenAdapterLocateTests
         _detector.Calls.ShouldBe(1);
     }
 
+    // Another adapter on the same reading already asked: its box is the answer, without the model, and isn't added a second time.
+    [Fact]
+    public async Task A_box_another_adapter_found_on_the_same_reading_is_reused()
+    {
+        var cache = new VisionReadingCache();
+        await using var first = await StartedAsync(new FakeScreen(), cache: cache);
+        await using var second = await StartedAsync(new FakeScreen(), cache: cache);
+        await ReadAsync(first);
+        await ReadAsync(second);
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Close", new ScreenRect(300, 10, 20, 20)), ""));
+        var close = (await second.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+
+        var again = await first.LocateAsync("the close button", LocateCare.Act, wantsField: false, Ct);
+
+        again.Element.ShouldBe(close);
+        _locator.Questions.Count.ShouldBe(1);
+        first.Latest.ShouldNotBeNull().Elements.Count(e => e.Name == "Close").ShouldBe(1);
+        await first.ClickAsync(ActionTarget.Element(close.Id), ClickKind.Left, Ct);
+        await using var third = await StartedAsync(new FakeScreen(), cache: cache);
+        (await ReadAsync(third)).Elements.Count(e => e.Name == "Close").ShouldBe(1);
+    }
+
+    // A part of a line and a box put back are only in the adapter that made them: the cache never gives their numbers to another adapter's box.
+    [Fact]
+    public async Task A_box_another_adapter_draws_never_takes_the_number_of_a_part_or_a_box_put_back()
+    {
+        var cache = new VisionReadingCache();
+        IReadOnlyList<TextPiece> words = [new(0, 4, new ScreenRect(20, 20, 30, 16)), new(5, 4, new ScreenRect(60, 20, 30, 16))];
+        var menu = new FakeDetector(new DetectedElement(VisionRoles.ReadText, "File Edit", new ScreenRect(20, 20, 70, 16), words));
+        await using var first = await StartedAsync(new FakeScreen(), menu, cache);
+        await using var second = await StartedAsync(new FakeScreen(), menu, cache);
+        var line = (await ReadAsync(first)).Elements.Single(e => e.Id == 1);
+        await ReadAsync(second);
+        var file = first.Narrow(line, "File").ShouldNotBeNull();
+        first.Remember(new UiElement(0, "Button", "Close", new ScreenRect(400, 210, 20, 20), true, "vision:Button:Close", Source: ElementSource.Vision), 400, 300).ShouldBeTrue();
+        var putBack = first.Latest.ShouldNotBeNull().Elements[^1];
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Menu", new ScreenRect(10, 10, 20, 20)), ""));
+        _locator.Answers.Enqueue(new Boxed(new DetectedElement("Button", "Help", new ScreenRect(40, 10, 20, 20)), ""));
+
+        var drawn = (await second.LocateAsync("the menu icon", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+        var help = (await first.LocateAsync("the help icon", LocateCare.Act, wantsField: false, Ct)).Element.ShouldNotBeNull();
+
+        drawn.Id.ShouldNotBe(file.Id);
+        drawn.Id.ShouldNotBe(putBack.Id);
+        first.Latest.ShouldNotBeNull().Elements.Select(e => e.Id).ShouldBeUnique();
+        first.Latest!.Elements.ShouldContain(drawn);
+        first.Latest.Elements.ShouldContain(help);
+    }
+
     [Fact]
     public async Task A_line_of_text_carries_its_text_as_its_value()
     {

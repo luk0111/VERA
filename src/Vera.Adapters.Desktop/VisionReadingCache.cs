@@ -130,7 +130,7 @@ public sealed class VisionReadingCache
     {
         ArgumentNullException.ThrowIfNull(element);
         ArgumentNullException.ThrowIfNull(taken);
-        var next = taken.Select(id => id + 1).DefaultIfEmpty(0).Max();
+        var next = After(taken);
         lock (_lock)
         {
             if (!_readings.TryGetValue(window, out var kept) || kept.Reading != reading)
@@ -138,13 +138,42 @@ public sealed class VisionReadingCache
                 return (element with { Id = next }, null);
             }
 
-            var numbered = element with { Id = Math.Max(next, kept.Elements.Select(e => e.Id + 1).DefaultIfEmpty(0).Max()) };
+            var numbered = element with { Id = Next(kept, next) };
             IReadOnlyList<UiElement> elements = [.. kept.Elements, numbered];
-            _readings[window] = kept with { Elements = elements };
+            _readings[window] = kept with { Elements = elements, Reserved = numbered.Id };
             Answers(window)[key] = (numbered, "", null);
             return (numbered, elements);
         }
     }
+
+    /// <summary>
+    /// A number for an element only the asking adapter keeps, e.g. a part of a line or a box put back without the model, numbered like <see cref="AddDrawn"/>
+    /// and kept from every box drawn later on the window's reading, so no other adapter gives one of those its number.
+    /// </summary>
+    /// <returns>The number; when the window's reading is no longer <paramref name="reading"/>, the number after <paramref name="taken"/> alone.</returns>
+    /// <inheritdoc cref="AddDrawn" path="/param[@name='taken']"/>
+    /// <inheritdoc cref="AddLocated" path="/param[@name='reading']"/>
+    public int Reserve(nint window, long reading, IEnumerable<int> taken)
+    {
+        ArgumentNullException.ThrowIfNull(taken);
+        var next = After(taken);
+        lock (_lock)
+        {
+            if (!_readings.TryGetValue(window, out var kept) || kept.Reading != reading)
+            {
+                return next;
+            }
+
+            var number = Next(kept, next);
+            _readings[window] = kept with { Reserved = number };
+            return number;
+        }
+    }
+
+    private static int After(IEnumerable<int> taken) => taken.Select(id => id + 1).DefaultIfEmpty(0).Max();
+
+    // After the reading's elements and every number given out on it.
+    private static int Next(Kept kept, int next) => Math.Max(Math.Max(next, kept.Reserved + 1), After(kept.Elements.Select(e => e.Id)));
 
     /// <summary>
     /// Keeps that the model said the element asked for with <paramref name="key"/> is not on the window's reading, and why,
@@ -203,6 +232,8 @@ public sealed class VisionReadingCache
         return answers;
     }
 
+    // Reserved: the highest number given out on the reading, by AddDrawn or Reserve; -1 for none.
     private sealed record Kept(
-        ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading, bool Exact, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> Words);
+        ScreenRect Bounds, ReadOnlyMemory<byte> Png, IReadOnlyList<UiElement> Elements, long Reading, bool Exact, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> Words,
+        int Reserved = -1);
 }
