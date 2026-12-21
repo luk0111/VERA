@@ -40,3 +40,9 @@ DwmGetWindowAttribute
 // The screen adapter: where the window is and whether it is minimized, without UI Automation
 GetWindowRect
 IsIconic
+
+// Remote Desktop: only the remote picture (#156)
+GetClassName
+EnumChildWindows
+GetClientRect
+ClientToScreen
