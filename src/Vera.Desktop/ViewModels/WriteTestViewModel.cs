@@ -37,6 +37,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         [CoverKinds.PrivateText, CoverKinds.Faces, CoverKinds.Documents, CoverKinds.Codes, CoverKinds.Numbers, CoverKinds.Typed, CoverKinds.Photos];
 
     private readonly AppViewModel _app;
+    private readonly Conversation _talk;
     private ITestSession _session;
     private string _text;
     private string? _error;
@@ -46,10 +47,14 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     private string? _covered;
     private CancellationTokenSource? _stop;
 
-    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null)
+    /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
+    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null)
     {
         (_app, _session, _text, _answer) = (app, session, text, answer);
         AppName = Words.AppName(session.App.Name);
+        _talk = talk ?? app.Talk;
+        // Never removed: the conversation is of this test only, and goes when the next one starts.
+        _talk.Changed += (_, _) => _app.Post(TalkChanged);
     }
 
     public RunningAppInfo App => _session.App;
@@ -70,18 +75,41 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         }
     }
 
+    /// <summary>What the tester and VERA said about this test so far.</summary>
+    public IReadOnlyList<TalkLine> Talk => _talk.Lines;
+
+    public bool HasTalk => Talk.Count > 0;
+
     public string? Error
     {
         get => _error;
-        private set => Set(ref _error, value);
+        private set
+        {
+            if (Set(ref _error, value))
+            {
+                Raise(nameof(ShowsError));
+            }
+        }
     }
+
+    /// <summary>Not when the conversation just said it.</summary>
+    public bool ShowsError => Error is not null && !IsLastSaid(Error);
 
     /// <summary>What VERA said instead of writing steps, e.g. that it needs to know more.</summary>
     public string? Answer
     {
         get => _answer;
-        private set => Set(ref _answer, value);
+        private set
+        {
+            if (Set(ref _answer, value))
+            {
+                Raise(nameof(ShowsAnswer));
+            }
+        }
     }
+
+    /// <summary>Not when the conversation just said it.</summary>
+    public bool ShowsAnswer => Answer is not null && !IsLastSaid(Answer);
 
     public bool IsWorking
     {
@@ -154,6 +182,16 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         var page = new WriteTestViewModel(_app, await _app.Vera.OpenAsync(_session.App), Text);
         await page.LoadAsync();
         return page;
+    }
+
+    private bool IsLastSaid(string text) => Talk is [.., { ByVera: true } last] && last.Text == text.Trim();
+
+    private void TalkChanged()
+    {
+        Raise(nameof(Talk));
+        Raise(nameof(HasTalk));
+        Raise(nameof(ShowsAnswer));
+        Raise(nameof(ShowsError));
     }
 
     private async Task CoverChangedAsync(CoverChoice choice)

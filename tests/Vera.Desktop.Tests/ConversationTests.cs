@@ -75,4 +75,76 @@ public sealed class ConversationTests : IDisposable
         await _app.WriteTestAsync(FakeVera.Word);
         _app.Talk.Lines.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void Changed_is_raised_once_per_line()
+    {
+        var talk = new Conversation();
+        var seen = new List<int>();
+        // Reading from another thread here would hang if the lock were still held.
+        talk.Changed += (_, _) => seen.Add(Task.Run(() => talk.Lines.Count).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult());
+
+        talk.Tester("check it");
+        talk.Vera("Which document?");
+
+        seen.ShouldBe([1, 2]);
+    }
+
+    [Fact]
+    public async Task The_question_and_the_answer_are_shown_while_writing()
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document?", []));
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)_app.Page!;
+        write.HasTalk.ShouldBeFalse();
+        var raised = new List<string?>();
+        write.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        write.Text = "check it";
+        await write.MakeStepsCommand.RunAsync();
+        write.Talk.Select(l => (l.ByVera, l.Text)).ShouldBe([(false, "check it"), (true, "Which document?")]);
+        write.HasTalk.ShouldBeTrue();
+        raised.ShouldContain(nameof(WriteTestViewModel.Talk));
+        raised.ShouldContain(nameof(WriteTestViewModel.HasTalk));
+
+        // The last line says it, so the card doesn't say it again.
+        write.Answer.ShouldBe("Which document?");
+        write.ShowsAnswer.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task An_error_is_not_shown_twice_but_one_that_was_not_said_is()
+    {
+        _vera.Session.Write = (_, _) => throw new InvalidOperationException("broke");
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)_app.Page!;
+        write.Text = "check it";
+        await write.MakeStepsCommand.RunAsync();
+        write.ShowsError.ShouldBeFalse();
+
+        write.Text = "";
+        await write.MakeStepsCommand.RunAsync();
+        write.ShowsError.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task After_new_settings_and_after_Back_from_the_steps_the_conversation_is_still_there()
+    {
+        var replies = new Queue<StepProposal>([new StepProposal("Which document?", []), new StepProposal("Fine.", FakeSession.Steps("click Insert"))]);
+        _vera.Session.Write = (_, _) => Task.FromResult(replies.Dequeue());
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)_app.Page!;
+        write.Text = "check it";
+        await write.MakeStepsCommand.RunAsync();
+
+        await _app.SettingsCommand.RunAsync();
+        _vera.Settings = new UserSettings(SelectedProfile: "local");
+        await _app.TestCommand.RunAsync();
+        var again = (WriteTestViewModel)_app.Page!;
+        again.ShouldNotBeSameAs(write);
+        again.Talk.Count.ShouldBe(2);
+        await again.MakeStepsCommand.RunAsync();
+        await ((StepsViewModel)_app.Page!).BackCommand.RunAsync();
+
+        ((WriteTestViewModel)_app.Page!).Talk.Count.ShouldBe(4);
+    }
 }

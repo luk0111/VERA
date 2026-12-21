@@ -8,6 +8,9 @@ public sealed class Conversation(IEnumerable<TalkLine>? before = null)
     private readonly Lock _lock = new();
     private readonly List<TalkLine> _lines = [.. before ?? []];
 
+    /// <summary>A line was added. Raised on the thread that said it.</summary>
+    public event EventHandler? Changed;
+
     public IReadOnlyList<TalkLine> Lines
     {
         get
@@ -32,5 +35,8 @@ public sealed class Conversation(IEnumerable<TalkLine>? before = null)
         {
             _lines.Add(new TalkLine(byVera, text.Trim(), DateTimeOffset.Now));
         }
+
+        // Outside the lock: whoever listens reads the lines, maybe on another thread.
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 }

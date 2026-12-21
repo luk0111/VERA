@@ -1,16 +1,20 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.WriteTestView"
              x:DataType="vm:WriteTestViewModel">
-  <ScrollViewer>
+  <ScrollViewer Name="Scroll">
     <StackPanel Margin="28,24" Spacing="14" MaxWidth="720">
       <TextBlock Classes="question" Text="{Binding Question}" />
+      <Panel IsVisible="{Binding HasTalk}">
+        <views:TalkView x:Name="Said" DataContext="{Binding Talk}" />
+      </Panel>
       <TextBox Name="What" Text="{Binding Text}" PlaceholderText="Write it like you'd tell a person, e.g. make a new document and check that it is empty"
                AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="300" Padding="12" IsEnabled="{Binding CanWrite}" />
-      <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding ShowsError}" />
 
-      <Border Classes="card" IsVisible="{Binding Answer, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <Border Classes="card" IsVisible="{Binding ShowsAnswer}">
         <StackPanel Spacing="4">
           <TextBlock Classes="dim" Text="VERA says" />
           <TextBlock Classes="body" Text="{Binding Answer}" />

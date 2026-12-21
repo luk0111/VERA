@@ -87,6 +87,47 @@ public sealed class ViewTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Themes))]
+    public Task Write_with_talk(bool dark) => ShowAsync("3-write-talk", dark, async app =>
+    {
+        var replies = new Queue<string>(["Which document should the rectangle go in?", "Should it be filled with a color, or only have an outline?"]);
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal(replies.Dequeue(), []));
+        await app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)app.Page!;
+        write.Text = Name;
+        await write.MakeStepsCommand.RunAsync();
+        write.Text = $"{Name} in the document that is open";
+        await write.MakeStepsCommand.RunAsync();
+    }, 420, 640);
+
+    [Fact]
+    public Task In_a_small_window_the_newest_line_is_in_view() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.WriteTestAsync(FakeVera.Word);
+        var window = Open(app);
+        (window.Width, window.Height) = (420, 640);
+        Dispatcher.UIThread.RunJobs();
+
+        for (var i = 1; i <= 8; i++)
+        {
+            app.Talk.Tester($"Check number {i}");
+            app.Talk.Vera($"Which document do you mean for number {i}?");
+            Dispatcher.UIThread.RunJobs();
+            var newest = Find<TextBlock>(window, t => t.Text == $"Which document do you mean for number {i}?");
+            var scroll = newest.FindAncestorOfType<ScrollViewer>()!;
+            var top = newest.TranslatePoint(default, scroll)!.Value.Y;
+            top.ShouldBeGreaterThanOrEqualTo(0);
+            (top + newest.Bounds.Height).ShouldBeLessThanOrEqualTo(scroll.Bounds.Height);
+        }
+
+        ((WriteTestViewModel)app.Page!).Text = Name;
+        Press(window, "Make the steps");
+        await FlowTests.Until(() => app.Page is StepsViewModel);
+        window.Close();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
     public Task Offer(bool dark) => ShowAsync("3-offer", dark, async app =>
     {
         await app.OpenFromIconAsync(FakeVera.Word);

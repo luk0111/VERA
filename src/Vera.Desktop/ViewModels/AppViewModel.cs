@@ -246,9 +246,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public async Task WriteTestAsync(RunningAppInfo app)
     {
-        var write = new WriteTestViewModel(this, await Vera.OpenAsync(app));
+        var talk = new Conversation();
+        var write = new WriteTestViewModel(this, await Vera.OpenAsync(app), talk: talk);
         await write.LoadAsync();
-        Talk = new Conversation();
+        // Only now: an app that fails to open leaves the test before it as it was.
+        Talk = talk;
         Page = write;
     }
 
