@@ -73,9 +73,10 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public RunningAppInfo? InFront() => Front;
 
-    public void NoteFront()
-    {
-    }
+    /// <summary>How often <see cref="NoteFront"/> was called.</summary>
+    public int Noted { get; private set; }
+
+    public void NoteFront() => Noted++;
 
     public Task SaveAsync(UserSettings settings)
     {

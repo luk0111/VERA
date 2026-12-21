@@ -34,7 +34,7 @@ public partial class App : Avalonia.Application
                 var app = new AppViewModel(vera, theme, action => Dispatcher.UIThread.Post(action));
                 desktop.MainWindow = new MainWindow(app, vera.PlaceOf, vera.Screen);
 
-                // The window is hidden while a test floats over a full-screen app; that must not end VERA.
+                // The window is hidden while VERA works in an app, and by a click on the icon; that must not end VERA. Closing it does, also with the icon still there.
                 desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
                 _ = app.StartAsync();
             }

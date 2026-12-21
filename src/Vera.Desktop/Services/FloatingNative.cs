@@ -31,9 +31,15 @@ internal static class FloatingNative
 #endif
     }
 
+    /// <summary>Above everything, also above VERA's other windows that stay on top.</summary>
     public static void KeepOnTop(nint window)
     {
-#if !WINDOWS
+#if WINDOWS
+        if (IsReal && window != 0)
+        {
+            WindowsFloatingWindow.KeepOnTop(window);
+        }
+#else
         if (OperatingSystem.IsMacOS() && IsReal)
         {
             MacFloatingWindow.KeepOnTop(window);

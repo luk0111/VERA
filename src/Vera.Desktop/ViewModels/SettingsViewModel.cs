@@ -19,6 +19,9 @@ public sealed class SettingsViewModel : ObservableObject
 
     public ThemeViewModel Theme => _app.Theme;
 
+    /// <summary>Has what can also be changed outside this page.</summary>
+    public AppViewModel App => _app;
+
     public LookViewModel Look => field ??= new LookViewModel(_app.Vera);
 
     public bool AskBeforeRisky
@@ -29,19 +32,6 @@ public sealed class SettingsViewModel : ObservableObject
             if (value != AskBeforeRisky)
             {
                 Save(Settings with { AskBeforeRisky = value });
-                Raise();
-            }
-        }
-    }
-
-    public bool FloatingIcon
-    {
-        get => Settings.FloatingIcon;
-        set
-        {
-            if (value != FloatingIcon)
-            {
-                Save(Settings with { FloatingIcon = value });
                 Raise();
             }
         }

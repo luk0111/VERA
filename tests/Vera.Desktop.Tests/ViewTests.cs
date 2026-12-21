@@ -448,6 +448,40 @@ public sealed class ViewTests : IDisposable
         window.Close();
     });
 
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Opened_from_the_icon(bool dark) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var theme = dark ? "dark" : "light";
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document should the rectangle go in?", []));
+        var app = _vera.NewApp();
+        await app.StartAsync();
+        var window = Open(app);
+
+        await window.ToggleFromIconAsync();
+        Dispatcher.UIThread.RunJobs();
+        app.Page.ShouldBeOfType<PickAppViewModel>();
+        Save(window, $"11-small-apps-{theme}");
+
+        _vera.Front = FakeVera.Word;
+        await window.ToggleFromIconAsync();
+        await window.ToggleFromIconAsync();
+        var write = app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Text = Name;
+        await write.MakeStepsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        window.ClientSize.ShouldBe(new Size(420, 640));
+        Save(window, $"11-small-write-{theme}");
+
+        await app.SettingsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        Find<CheckBox>(window, b => b.IsChecked == true && b.Content as string == "Show VERA's icon over other apps").BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"11-small-settings-{theme}");
+        window.Close();
+    });
+
     private static void Save(Window window, string name)
     {
         using var frame = window.CaptureRenderedFrame();

@@ -24,6 +24,14 @@ Close any running VERA before building. Otherwise the build fails with "The file
 
 The icon is drawn by `tools/make-icon.swift`; the front page has the same drawing in `LogoView.axaml`.
 
+## Icon on the screen
+
+While `Vera.Desktop` runs, a faint icon sits over the other apps (`IconWindow`). A click opens VERA small beside it, ready to test the app that was in front; another click hides her. It takes no picture and asks no model. Drag the icon to move it; its place is saved. Its menu (right click) also has the full window, hiding the icon and closing VERA. While VERA writes steps or runs a test, the icon is gone, so it is never in a picture.
+
+Turn it off, or on again, in VERA's Settings under "Icon on the screen" (`FloatingIcon` in `settings.json`). Without the icon VERA is a normal window.
+
+On a Mac the icon doesn't show over an app in full screen: macOS allows that only for apps that aren't in the Dock.
+
 ## Local settings
 
 `src/Vera.Cli/appsettings.json` is shared. To change settings only for yourself, such as using another Ollama model, create `src/Vera.Cli/appsettings.Local.json` next to it. Git ignores it, and its values override the shared file. For example, to add a profile and make it your default:

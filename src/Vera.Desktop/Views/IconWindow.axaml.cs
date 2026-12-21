@@ -30,17 +30,19 @@ public partial class IconWindow : Window
         Opened += (_, _) =>
         {
             // After opening: Avalonia sets the window's style while it opens it.
-            var native = TryGetPlatformHandle()?.Handle ?? 0;
-            FloatingNative.NoFocus(native);
-            FloatingNative.KeepOnTop(native);
+            FloatingNative.NoFocus(Native);
+            KeepOnTop();
         };
     }
 
-    /// <summary>VERA is asked for, by a click or from the menu.</summary>
+    /// <summary>Clicked: opens VERA, or hides her.</summary>
     public event EventHandler? Pressed;
 
     /// <summary>A drag ended, with the icon at this place.</summary>
     public event EventHandler<PixelPoint>? Moved;
+
+    /// <summary>Chosen in the menu: opens VERA and never hides her.</summary>
+    public event EventHandler? OpenVera;
 
     public event EventHandler? OpenFull;
 
@@ -50,6 +52,11 @@ public partial class IconWindow : Window
 
     /// <summary>Where the icon is, in the units of <see cref="Window.Position"/>.</summary>
     public PixelRect Place => new(Position, PixelSize.FromSize(new Size(Side, Side), DesktopScaling));
+
+    private nint Native => TryGetPlatformHandle()?.Handle ?? 0;
+
+    /// <summary>Above VERA's own window too, which covers the icon where there is no room beside it.</summary>
+    public void KeepOnTop() => FloatingNative.KeepOnTop(Native);
 
     private void OnDown(object? sender, PointerPressedEventArgs e)
     {
@@ -68,6 +75,13 @@ public partial class IconWindow : Window
     {
         if (_held is not var (mouse, icon))
         {
+            return;
+        }
+
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            // The button came up where VERA couldn't see it.
+            LetGo();
             return;
         }
 
@@ -107,7 +121,7 @@ public partial class IconWindow : Window
         }
     }
 
-    private void OnOpen(object? sender, RoutedEventArgs e) => Pressed?.Invoke(this, EventArgs.Empty);
+    private void OnOpen(object? sender, RoutedEventArgs e) => OpenVera?.Invoke(this, EventArgs.Empty);
 
     private void OnOpenFull(object? sender, RoutedEventArgs e) => OpenFull?.Invoke(this, EventArgs.Empty);
 

@@ -41,8 +41,9 @@ GetWindowRect
 IsIconic
 
 // VERA's window over an app that fills the screen: not in pictures, and clicks go through it.
-// VERA's icon: takes no focus
+// VERA's icon: takes no focus, and stays above VERA's window
 SetWindowDisplayAffinity
 GetWindowLong
 SetWindowLong
+SetWindowPos
 WINDOW_EX_STYLE

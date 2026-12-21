@@ -37,6 +37,20 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public ThemeViewModel Theme { get; } = theme;
 
+    /// <summary>VERA's icon shows on the screen. Changed in Settings and from the icon's own menu.</summary>
+    public bool FloatingIcon
+    {
+        get => Vera.Settings.FloatingIcon;
+        set
+        {
+            if (value != FloatingIcon)
+            {
+                _ = Vera.SaveAsync(Vera.Settings with { FloatingIcon = value });
+                Raise();
+            }
+        }
+    }
+
     /// <summary>Of the test that is being made, runs or just ran.</summary>
     internal Conversation Talk { get; private set; } = new();
 

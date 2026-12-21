@@ -11,7 +11,10 @@ using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.Views;
 
-/// <summary>VERA's window. While VERA works in the app being tested, a see-through <see cref="FloatingWindow"/> takes its place, at one side of the app.</summary>
+/// <summary>
+/// VERA's window. While VERA works in the app being tested, a see-through <see cref="FloatingWindow"/> takes its place, at one side of the app.
+/// Otherwise an <see cref="IconWindow"/> is on the screen, which opens this window small beside it and hides it again.
+/// </summary>
 public partial class MainWindow : Window
 {
     private const double NarrowWidth = 760;
@@ -19,6 +22,8 @@ public partial class MainWindow : Window
     private const double SmallHeight = 264;
     private const double OpenBesideHeight = 760;
     private const double OpenOverHeight = 560;
+    private const double SmallWindowWidth = 420;
+    private const double SmallWindowHeight = 640;
 
     private static readonly TimeSpan TickTime = TimeSpan.FromSeconds(1);
 
@@ -27,6 +32,14 @@ public partial class MainWindow : Window
     private readonly FloatingScreen? _screen;
     private readonly DispatcherTimer _timer;
     private FloatingWindow? _floating;
+    private IconWindow? _icon;
+
+    // How the window was before it opened small beside the icon; null while it isn't small.
+    private (PixelPoint Position, Size Size, WindowState State)? _full;
+
+    // What a minimized window goes back to.
+    private WindowState _unminimized;
+    private bool _isOpening;
     private ObservableObject? _followed;
     private bool _isClosed;
 
@@ -52,6 +65,10 @@ public partial class MainWindow : Window
         // Only the icons when there is little room.
         SizeChanged += (_, e) => Menu.Classes.Set("narrow", e.NewSize.Width < NarrowWidth);
         app.PropertyChanged += OnAppChanged;
+        Opened += (_, _) => ShowOrHideIcon();
+
+        // A click on this window puts it above the icon.
+        Activated += (_, _) => _icon?.KeepOnTop();
         _timer.Start();
         Closed += (_, _) =>
         {
@@ -60,11 +77,211 @@ public partial class MainWindow : Window
             _isClosed = true;
             (_followed as RunViewModel)?.Stop();
             StopFloating();
+            CloseIcon();
         };
+    }
+
+    /// <summary>VERA's icon; null while there is none.</summary>
+    internal IconWindow? IconShown => _icon;
+
+    private bool IsOnScreen => IsVisible && WindowState != WindowState.Minimized;
+
+    /// <summary>A click on the icon opens VERA small beside it, or hides her when she already is.</summary>
+    internal Task ToggleFromIconAsync()
+    {
+        if (!_isOpening && _full is not null && IsOnScreen)
+        {
+            Hide();
+            return Task.CompletedTask;
+        }
+
+        return OpenFromIconAsync(ShowSmall);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty && WindowState != WindowState.Minimized)
+        {
+            _unminimized = WindowState;
+        }
+    }
+
+    private async Task OpenFromIconAsync(Action show)
+    {
+        if (_isOpening)
+        {
+            return;
+        }
+
+        _isOpening = true;
+        try
+        {
+            // Before VERA's own window comes in front of it.
+            var front = _app.Vera.InFront();
+            show();
+            await _app.OpenFromIconAsync(front);
+        }
+        finally
+        {
+            _isOpening = false;
+        }
+    }
+
+    private void ShowSmall()
+    {
+        var state = _unminimized;
+        LeaveState();
+        _full ??= (Position, new Size(Width, Height), state);
+        Topmost = true;
+        PlaceBesideIcon();
+        ShowInFront();
+    }
+
+    private void ShowFull()
+    {
+        if (_full is { } full)
+        {
+            _full = null;
+            Topmost = false;
+            LeaveState();
+            Position = full.Position;
+            (Width, Height) = (full.Size.Width, full.Size.Height);
+            Show();
+
+            // Now, not later: a maximized window goes back to the size it had just before.
+            UpdateLayout();
+            WindowState = full.State;
+        }
+        else
+        {
+            WindowState = _unminimized;
+        }
+
+        ShowInFront();
+    }
+
+    // Neither minimized nor maximized, so the window has its own place and size. A window minimized while it was maximized is maximized first.
+    private void LeaveState()
+    {
+        WindowState = _unminimized;
+        WindowState = WindowState.Normal;
+    }
+
+    private void ShowInFront()
+    {
+        Show();
+        Activate();
+        _icon?.KeepOnTop();
+    }
+
+    private void PlaceBesideIcon()
+    {
+        var screens = WorkingAreas();
+        if (_icon is null || screens.Count == 0)
+        {
+            return;
+        }
+
+        // Of the icon's screen; this window may still be on another one. The place includes the title bar, the size doesn't.
+        var scale = _icon.DesktopScaling;
+        var frame = FrameSize is { } all ? all - ClientSize : default;
+        var place = BesideIcon.Panel(
+            _icon.Place, screens, (int)((SmallWindowWidth + frame.Width) * scale), (int)((SmallWindowHeight + frame.Height) * scale));
+        Position = place.Position;
+        (Width, Height) = ((place.Width / scale) - frame.Width, (place.Height / scale) - frame.Height);
+    }
+
+    private List<PixelRect> WorkingAreas() => [.. Screens.All.Select(s => s.WorkingArea)];
+
+    private void ShowOrHideIcon()
+    {
+        if (_app.FloatingIcon)
+        {
+            ShowIcon();
+            return;
+        }
+
+        CloseIcon();
+        if (_full is not null)
+        {
+            // Only the icon can show a hidden window, or make a small one big again.
+            ShowFull();
+        }
+    }
+
+    private void ShowIcon()
+    {
+        if (_icon is not null)
+        {
+            return;
+        }
+
+        var icon = new IconWindow();
+        _icon = icon;
+        icon.Pressed += (_, _) => _ = ToggleFromIconAsync();
+        icon.OpenVera += (_, _) => _ = OpenFromIconAsync(ShowSmall);
+        icon.OpenFull += (_, _) => OpenFull();
+        icon.HideIcon += (_, _) => _app.FloatingIcon = false;
+        icon.Quit += (_, _) => Close();
+        icon.Moved += (_, to) =>
+        {
+            // A drag that ends because VERA takes the icon away has no place to keep.
+            if (_icon == icon)
+            {
+                _ = _app.Vera.SaveAsync(_app.Vera.Settings with { IconX = to.X, IconY = to.Y });
+            }
+        };
+        PlaceIcon(icon);
+        icon.Show();
+
+        // Its size in pixels is only known on its own screen.
+        PlaceIcon(icon);
+    }
+
+    private void PlaceIcon(IconWindow icon)
+    {
+        var screens = WorkingAreas();
+        if (screens.Count == 0)
+        {
+            return;
+        }
+
+        var settings = _app.Vera.Settings;
+        var size = icon.Place.Width;
+        icon.Position = settings is { IconX: { } x, IconY: { } y }
+            ? BesideIcon.Keep(new PixelPoint(x, y), screens, size)
+            : BesideIcon.Start(Screens.Primary?.WorkingArea ?? screens[0], size);
+    }
+
+    private void CloseIcon()
+    {
+        var icon = _icon;
+        _icon = null;
+        icon?.Close();
+    }
+
+    // Behind other windows VERA only comes forward; from nowhere she opens as with a click.
+    private void OpenFull()
+    {
+        if (IsOnScreen)
+        {
+            ShowFull();
+        }
+        else
+        {
+            _ = OpenFromIconAsync(ShowFull);
+        }
     }
 
     private void Tick()
     {
+        if (_icon is not null)
+        {
+            _app.Vera.NoteFront();
+        }
+
         switch (_app.Page)
         {
             case RunViewModel run:
@@ -92,6 +309,9 @@ public partial class MainWindow : Window
             case nameof(AppViewModel.HasQuestion) when _app.HasQuestion && _floating is null:
                 // The app being tested may be in front of VERA. VERA raises it again itself before the next step.
                 Activate();
+                break;
+            case nameof(AppViewModel.FloatingIcon) when _floating is null:
+                ShowOrHideIcon();
                 break;
         }
     }
@@ -146,7 +366,7 @@ public partial class MainWindow : Window
     {
         // The window's own units: a Mac counts in points, Windows in pixels.
         var scale = DesktopScaling;
-        var screens = Screens.All.Select(s => s.WorkingArea).ToList();
+        var screens = WorkingAreas();
 
         // An app whose place can't be known is most likely where VERA is.
         var over = _placeOf(app) is { } place ? new PixelRect(place.X, place.Y, place.Width, place.Height)
@@ -156,6 +376,8 @@ public partial class MainWindow : Window
             ?? BesideApp.Over(over, screens, width, (int)((isOpen ? OpenOverHeight : SmallHeight) * scale));
         if (_floating is null)
         {
+            // The app's pictures must not show it.
+            CloseIcon();
             FloatingNative.Begin();
             _floating = new FloatingWindow(_app, doing);
             if (_screen is not null)
@@ -189,9 +411,18 @@ public partial class MainWindow : Window
 
         floating.Close();
         FloatingNative.End();
-        if (!_isClosed)
+        if (_isClosed)
         {
-            Show();
+            return;
         }
+
+        ShowOrHideIcon();
+        if (_full is not null)
+        {
+            LeaveState();
+            PlaceBesideIcon();
+        }
+
+        Show();
     }
 }
