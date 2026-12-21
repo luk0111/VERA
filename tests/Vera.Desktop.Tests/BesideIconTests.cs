@@ -28,11 +28,11 @@ public sealed class BesideIconTests
 
     [Fact]
     public void On_a_small_screen_it_is_shorter() =>
-        BesideIcon.Panel(new(740, 100, 48, 48), [new(0, 0, 800, 500)], 420, 640).Height.ShouldBe(476);
+        BesideIcon.Panel(new(740, 100, 48, 48), [new(0, 0, 800, 500)], 420, 640).ShouldBe(new PixelRect(308, 12, 420, 476));
 
     [Fact]
     public void An_icon_on_the_second_screen_opens_VERA_there() =>
-        BesideIcon.Panel(new(2740, 100, 48, 48), [Screen, Second], 420, 640).ShouldBe(new PixelRect(2308, 100, 420, 640));
+        BesideIcon.Panel(new(1612, 12, 48, 48), [Screen, Second], 420, 640).ShouldBe(new PixelRect(1672, 12, 420, 640));
 
     [Fact]
     public void Without_room_on_either_side_VERA_stays_on_the_screen() =>
