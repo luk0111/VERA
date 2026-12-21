@@ -86,7 +86,7 @@ public partial class MainWindow : Window
 
     private bool IsOnScreen => IsVisible && WindowState != WindowState.Minimized;
 
-    /// <summary>A click on the icon opens VERA small beside it, or hides her when she already is.</summary>
+    /// <summary>A click on the icon opens VERA small beside it, or hides it when it already is.</summary>
     internal Task ToggleFromIconAsync()
     {
         if (!_isOpening && _full is not null && IsOnScreen)
@@ -294,7 +294,7 @@ public partial class MainWindow : Window
         icon?.Close();
     }
 
-    // Behind other windows VERA only comes forward; from nowhere she opens as with a click.
+    // Behind other windows VERA only comes forward; from nowhere it opens as with a click.
     private void OpenFull()
     {
         if (IsOnScreen)

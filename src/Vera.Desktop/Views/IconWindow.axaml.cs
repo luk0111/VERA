@@ -40,13 +40,13 @@ public partial class IconWindow : Window
         };
     }
 
-    /// <summary>Clicked: opens VERA, or hides her.</summary>
+    /// <summary>Clicked: opens VERA, or hides it.</summary>
     public event EventHandler? Pressed;
 
     /// <summary>A drag ended, with the icon at this place.</summary>
     public event EventHandler<PixelPoint>? Moved;
 
-    /// <summary>Chosen in the menu: opens VERA and never hides her.</summary>
+    /// <summary>Chosen in the menu: opens VERA and never hides it.</summary>
     public event EventHandler? OpenVera;
 
     public event EventHandler? OpenFull;
