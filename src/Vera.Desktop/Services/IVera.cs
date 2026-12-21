@@ -45,7 +45,7 @@ public interface IVera
     /// <summary>The app of <see cref="Apps"/> that is in front of VERA; null when it can't be told.</summary>
     RunningAppInfo? InFront();
 
-    /// <summary>Remembers the window in front, for <see cref="InFront"/>. Cheap, so it can be called every second.</summary>
+    /// <summary>Remembers the app in front, for <see cref="InFront"/>. Cheap, so it can be called every second.</summary>
     void NoteFront();
 
     Task SaveAsync(UserSettings settings);

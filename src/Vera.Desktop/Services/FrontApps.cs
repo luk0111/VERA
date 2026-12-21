@@ -13,3 +13,29 @@ internal static class FrontApps
     private static RunningAppInfo? Find(IReadOnlyList<RunningAppInfo> apps, FrontWindow? front) =>
         front is null ? null : apps.FirstOrDefault(a => a.Window != 0 ? a.Window == front.Id : a.ProcessId == front.Id);
 }
+
+/// <summary>Remembers the window of the last app seen in front.</summary>
+internal sealed class FrontMemory(Func<IReadOnlyList<RunningAppInfo>> apps)
+{
+    private FrontWindow? _seen;
+
+    /// <summary>The last window seen that is an app of the list; null before one was.</summary>
+    public FrontWindow? App { get; private set; }
+
+    public void Note(FrontWindow? front)
+    {
+        // Listing the apps is slow next to reading the front window, so the same window isn't looked up again.
+        if (front is null || front == _seen)
+        {
+            return;
+        }
+
+        _seen = front;
+
+        // A dialog, the desktop or the taskbar isn't in the list, and must not replace the app.
+        if (FrontApps.Match(apps(), front, null) is not null)
+        {
+            App = front;
+        }
+    }
+}

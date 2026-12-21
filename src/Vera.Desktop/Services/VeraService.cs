@@ -66,10 +66,9 @@ public sealed class VeraService : IVera
 
     private IFrontWindow Front => _services.GetRequiredService<IFrontWindow>();
 
-    // The last window of another app that NoteFront saw.
-    private FrontWindow? Before { get; set; }
+    private FrontMemory Memory => field ??= new FrontMemory(Apps);
 
-    public RunningAppInfo? InFront() => FrontApps.Match(Apps(), Front.Current(), Before);
+    public RunningAppInfo? InFront() => FrontApps.Match(Apps(), Front.Current(), Memory.App);
 
     public void NoteFront()
     {
@@ -77,7 +76,7 @@ public sealed class VeraService : IVera
 #if WINDOWS
         if (Front.Current() is { } front && !WindowsFrontWindow.IsOwn(front))
         {
-            Before = front;
+            Memory.Note(front);
         }
 #endif
     }
