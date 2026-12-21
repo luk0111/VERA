@@ -374,6 +374,23 @@ public sealed class ChatAppContextReaderTests
         app.Elements.Skip(1).Select(e => e.Name).ShouldBe(["Pay"]);
     }
 
+    // The model's list goes to the chat and is printed like every other reading: a secret VERA typed that the app shows elsewhere is hidden in it too.
+    [Fact]
+    public async Task Everything_the_model_lists_has_the_typed_secrets_hidden()
+    {
+        var trail = new SecretTrail();
+        trail.Typed(1234, new UiElement(5, "Edit", "Password", new ScreenRect(10, 40, 80, 14), true, "vision:Edit:Password", Source: ElementSource.Vision), ["s3cretValue"]);
+        var locating = OcrReading(Png(200, 100), Window, Total);
+        var model = Substitute.For<IElementDetector>();
+        model.DetectAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns([new DetectedElement("Button", "Signed in as s3cretValue", new ScreenRect(120, 70, 70, 20))]);
+
+        var app = await new ChatAppContextReader(_ => locating, _runningApps, trail: trail, mode: InteractionMode.Vision, listAll: _ => model)
+            .ReadAllAsync(1234, "Shop", "Picker title", Ct);
+
+        app.Elements.Skip(1).Select(e => e.Name).ShouldBe([$"Signed in as {SecretPlaceholder.MaskText}"]);
+    }
+
     // The chat only re-reads for /elements when OCR reads the window; with Vision:Reading ModelList the list is there already.
     [Fact]
     public async Task Only_a_window_read_with_ocr_is_read_again_for_everything()

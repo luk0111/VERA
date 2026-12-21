@@ -91,7 +91,8 @@ public sealed class ChatAppContextReader(
             // Not when OCR couldn't run and the model listed every element already. A box the locator drew among the lines doesn't make it a model's list.
             if (all && readWithOcr && !listedByModel && listAll is not null && screen.Elements.Count > 0 && !screen.ScreenshotPng.IsEmpty)
             {
-                screen = await ListAllAsync(listAll(processId), screen, ct).ConfigureAwait(false);
+                // The model's names are hidden like every reading's: a secret the app shows outside its field isn't painted over on the picture.
+                screen = _trail.Hide(processId, await ListAllAsync(listAll(processId), screen, ct).ConfigureAwait(false));
                 readWithOcr = false;
             }
 
