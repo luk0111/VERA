@@ -26,7 +26,7 @@ The icon is drawn by `tools/make-icon.swift`; the front page has the same drawin
 
 ## Icon on the screen
 
-While `Vera.Desktop` runs, a faint icon sits over the other apps (`IconWindow`). A click opens VERA small beside it, ready to test the app that was in front; another click hides her. It takes no picture and asks no model. Drag the icon to move it; its place is saved. Its menu (right click) also has the full window, hiding the icon and closing VERA. While VERA writes steps or runs a test, the icon is gone, so it is never in a picture.
+While `Vera.Desktop` runs, a faint icon sits over the other apps (`IconWindow`). A click opens VERA small beside it, ready to test the app that was in front; another click hides the window. It takes no picture and asks no model. Drag the icon to move it; its place is saved. Its menu (right click) also has the full window, hiding the icon and closing VERA. The X on the small window closes VERA completely, also the icon; to only hide the window, click the icon. While VERA writes steps or runs a test, the icon is gone, so it is never in this app's own pictures. `Vera.Cli` running at the same time doesn't know about it and can have it in its pictures.
 
 Turn it off, or on again, in VERA's Settings under "Icon on the screen" (`FloatingIcon` in `settings.json`). Without the icon VERA is a normal window.
 
