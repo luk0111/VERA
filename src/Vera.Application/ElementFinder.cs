@@ -172,9 +172,10 @@ internal static partial class ElementFinder
     }
 
     /// <summary>
-    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture. A new reading doesn't have it: when the picture had changed so much that
+    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture. A new reading doesn't have it: when the picture changed and
     /// the adapter read it anew, the model is asked again where <paramref name="what"/> is, so something that went away (a closed menu's item) isn't acted on
-    /// at its old spot. An almost unchanged picture keeps the boxes drawn on it, so <see cref="Same"/> finds them without a model call.
+    /// at its old spot. Read with OCR, any changed pixel (a blinking cursor) makes a new reading; the very same picture keeps the boxes drawn on it,
+    /// so <see cref="Same"/> finds them without a model call. Asked again, the model may name the box another way: see <see cref="SameThing"/>.
     /// Lines of text VERA read are not asked about again: gone from a reading, they are gone.
     /// </summary>
     /// <param name="screen">The new reading, which came from <paramref name="adapter"/>.</param>
