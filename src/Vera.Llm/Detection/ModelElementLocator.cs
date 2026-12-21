@@ -15,6 +15,7 @@ namespace Vera.Llm.Detection;
 /// <summary>
 /// Asks a vision model where one element is. The model gets the picture after the image steps, with the lines of text
 /// that might be the element numbered on it. When the box it draws is small (its larger side under <c>zoomBelow</c>), it gets one close-up of that spot, 3 times bigger, to draw a tighter box.
+/// A close-up that finds nothing there, or can't tell, is the answer: the rough box isn't kept.
 /// </summary>
 /// <param name="format">Which way this model orders the numbers of a box.</param>
 /// <param name="frames">Where the pictures sent are saved, for Vision Lab.</param>
@@ -158,7 +159,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             case Boxed boxed:
                 var bounds = result.Map.ToOriginal(boxed.Element.Bounds);
                 var element = boxed.Element with { Bounds = bounds };
-                return new Boxed(IsSmall(bounds) ? await CloseUpAsync(question, original, element, ct).ConfigureAwait(false) : element, boxed.Reason);
+                return IsSmall(bounds) ? await CloseUpAsync(question, original, element, boxed.Reason, ct).ConfigureAwait(false) : new Boxed(element, boxed.Reason);
 
             default:
                 return answer;
@@ -167,8 +168,12 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
 
     private bool IsSmall(ScreenRect box) => Math.Max(box.Width, box.Height) < zoomBelow;
 
-    /// <summary>Asks for <paramref name="element"/> again on an enlarged crop of the screenshot. Keeps <paramref name="element"/> when the answer is no box.</summary>
-    private async Task<DetectedElement> CloseUpAsync(LocateQuestion question, StageImage original, DetectedElement element, CancellationToken ct)
+    /// <summary>
+    /// Asks for <paramref name="element"/> again on an enlarged crop of the screenshot. The closer look counts: "not there" and "gave up" are the answer.
+    /// Keeps <paramref name="element"/> only when the answer can't be read or its box is too small to map back.
+    /// </summary>
+    /// <param name="reason">Why the first answer pointed at <paramref name="element"/>, kept with it.</param>
+    private async Task<LocateAnswer> CloseUpAsync(LocateQuestion question, StageImage original, DetectedElement element, string reason, CancellationToken ct)
     {
         var crop = ZoomCrop.Around(element.Bounds, original.Width, original.Height);
         var zoomed = Zoom(original.Png, crop);
@@ -197,9 +202,14 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             SetFrameAnswer(folder, answer);
         }
 
+        if (answer is NotThere or GaveUp)
+        {
+            return answer;
+        }
+
         if (answer is not Boxed boxed)
         {
-            return element;
+            return new Boxed(element, reason);
         }
 
         var box = boxed.Element.Bounds;
@@ -208,13 +218,12 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         var (right, bottom) = (Back(box.X + box.Width, crop.X), Back(box.Y + box.Height, crop.Y));
         if (right - left < 1 || bottom - top < 1)
         {
-            return element;
+            return new Boxed(element, reason);
         }
 
-        return new DetectedElement(
-            boxed.Element.Role,
-            boxed.Element.Name.Length > 0 ? boxed.Element.Name : element.Name,
-            new ScreenRect(left, top, right - left, bottom - top));
+        return new Boxed(
+            new DetectedElement(boxed.Element.Role, boxed.Element.Name.Length > 0 ? boxed.Element.Name : element.Name, new ScreenRect(left, top, right - left, bottom - top)),
+            reason);
     }
 
     /// <summary>The answer, or null when two answers in a row could not be read; and the text of the last answer.</summary>

@@ -51,10 +51,16 @@ internal static class LocateAnswerParser
         var hasBox = Given(root, "box_2d", out var box) || Given(root, "bbox_2d", out box);
         if (Given(root, "pick", out var pick))
         {
-            // A number that isn't marked would click somewhere nobody chose.
-            return WholeNumber(pick) is { } number && numbers.Contains(number)
-                ? new Picked(number, reason)
-                : null;
+            // A number that isn't marked would click somewhere nobody chose; a box next to it is still where the model sees the element.
+            if (WholeNumber(pick) is { } number && numbers.Contains(number))
+            {
+                return new Picked(number, reason);
+            }
+
+            if (!hasBox)
+            {
+                return null;
+            }
         }
 
         if (hasBox)

@@ -135,13 +135,42 @@ public sealed class ModelElementLocatorTests
         box.ShouldBe(new ScreenRect(0, 0, 24, 24));
     }
 
-    [Theory]
-    [InlineData("nonsense")]
-    [InlineData("""{"found": false, "reason": "Too blurry"}""")]
-    [InlineData("""{"gave_up": true, "reason": "Too blurry"}""")]
-    public async Task An_unusable_close_up_answer_keeps_the_first_box(string closeUpAnswer)
+    [Fact]
+    public async Task An_unreadable_close_up_answer_keeps_the_first_box()
     {
-        var chat = new RecordingChatClient(SmallBox, closeUpAnswer, closeUpAnswer);
+        var chat = new RecordingChatClient(SmallBox, "nonsense", "nonsense");
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
+
+        answer.ShouldBeOfType<Boxed>().Element.ShouldBe(new DetectedElement("Button", "Close", new ScreenRect(500, 300, 20, 20)));
+    }
+
+    // The close-up is the closer look: when it says the element isn't there, or it can't tell, the rough box isn't clicked anyway.
+    [Fact]
+    public async Task A_close_up_that_finds_nothing_is_not_there()
+    {
+        var chat = new RecordingChatClient(SmallBox, """{"found": false, "reason": "Only a shadow"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
+
+        answer.ShouldBe(new NotThere("Only a shadow"));
+    }
+
+    [Fact]
+    public async Task A_close_up_that_gives_up_gives_up()
+    {
+        var chat = new RecordingChatClient(SmallBox, """{"gave_up": true, "reason": "Too blurry"}""");
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
+
+        answer.ShouldBe(new GaveUp("Too blurry"));
+    }
+
+    // One pixel of the 720 px close-up is a third of a pixel of the picture: no box once mapped back.
+    [Fact]
+    public async Task A_close_up_box_too_small_to_map_back_keeps_the_first_box()
+    {
+        var chat = new RecordingChatClient(SmallBox, """{"box_2d":[500,500,501.4,501.4]}""");
 
         var answer = await Locator(chat).LocateAsync(Question("the close button"), Ct);
 

@@ -107,9 +107,22 @@ public sealed class LocateAnswerParserTests
         LocateAnswerParser.Parse("""{"pick": 2.5}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
     }
 
+    // The pick would click somewhere nobody chose, but the box is where the model sees the element: it is a box somewhere else.
+    [Theory]
+    [InlineData("""{"pick": 7, "box_2d":[100,200,300,400],"role":"Button","label":"OK"}""")]
+    [InlineData("""{"pick": 2.5, "box_2d":[100,200,300,400],"role":"Button","label":"OK"}""")]
+    [InlineData("""{"pick": "two", "box_2d":[100,200,300,400],"role":"Button","label":"OK"}""")]
+    public void A_wrong_pick_next_to_a_box_is_the_box(string json) =>
+        LocateAnswerParser.Parse(json, BoxFormat.YxGemini, 1000, 500, Marked)
+            .ShouldBeOfType<Boxed>().Element.ShouldBe(new DetectedElement("Button", "OK", new ScreenRect(200, 50, 200, 100)));
+
     [Fact]
-    public void A_wrong_pick_next_to_a_box_is_still_unreadable() =>
-        LocateAnswerParser.Parse("""{"pick": 7, "box_2d":[100,200,300,400]}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
+    public void A_wrong_pick_next_to_a_wrong_box_is_unreadable() =>
+        LocateAnswerParser.Parse("""{"pick": 7, "box_2d":[100,200,1300,400]}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBeNull();
+
+    [Fact]
+    public void A_marked_pick_next_to_a_box_is_the_pick() =>
+        LocateAnswerParser.Parse("""{"pick": 2, "box_2d":[100,200,300,400]}""", BoxFormat.YxGemini, 1000, 500, Marked).ShouldBe(new Picked(2, ""));
 
     [Theory]
     [InlineData("TextBox", "Edit")]
