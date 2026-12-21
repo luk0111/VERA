@@ -87,6 +87,15 @@ public sealed class ViewTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Themes))]
+    public Task Offer(bool dark) => ShowAsync("3-offer", dark, async app =>
+    {
+        await app.OpenFromIconAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = Name;
+        await app.OpenFromIconAsync(_vera.Running[1]);
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
     public Task Steps(bool dark) => ShowAsync("4-steps", dark, async app =>
     {
         var steps = new StepsViewModel(app, _vera.Session, Name, new TestPlan(FakeSession.Steps("click the Insert tab", "click Delete", "expect the rectangle"), true, true));

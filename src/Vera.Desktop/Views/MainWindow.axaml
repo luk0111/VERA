@@ -57,6 +57,10 @@
           <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
         </Border>
       </Border>
+      <Button DockPanel.Dock="Top" Name="OfferLink" Classes="link" HorizontalAlignment="Left" Margin="16,10,16,0"
+              IsVisible="{Binding Offer, Converter={x:Static ObjectConverters.IsNotNull}}" Command="{Binding TakeOfferCommand}">
+        <TextBlock Text="{Binding OfferText}" />
+      </Button>
       <ContentControl Content="{Binding Page}" />
     </DockPanel>
 

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 
 using Vera.Application;
+using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
 
@@ -83,6 +84,8 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 
         Look();
     }
+
+    public RunningAppInfo App => _session.App;
 
     /// <summary>What the tester asked VERA to check.</summary>
     public string Name { get; }

@@ -30,6 +30,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     private ObservableObject? _test;
     private (string?, bool) _testSettings;
     private QuestionViewModel? _question;
+    private RunningAppInfo? _offer;
 
     public IVera Vera { get; } = vera;
 
@@ -45,6 +46,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         {
             if (Set(ref _page, value))
             {
+                Offer = null;
                 if (value is PickAppViewModel or WriteTestViewModel or StepsViewModel or ResultViewModel { IsPast: false })
                 {
                     (_test, _testSettings) = (value, ModelSettings);
@@ -73,6 +75,21 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     public bool HasQuestion => Question is not null;
+
+    /// <summary>Another app that was in front when the icon was pressed, while a test of the one before is being written.</summary>
+    public RunningAppInfo? Offer
+    {
+        get => _offer;
+        private set
+        {
+            if (Set(ref _offer, value))
+            {
+                Raise(nameof(OfferText));
+            }
+        }
+    }
+
+    public string? OfferText => Offer is null ? null : $"Test {Words.AppName(Offer.Name)} instead";
 
     /// <summary>Not on the front page or before VERA is set up, and not while a test runs: VERA's window is small then, and the model must not change under it.</summary>
     public bool HasMenu => Page is not (null or HomeViewModel or SetupViewModel or RunViewModel);
@@ -104,6 +121,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         },
         () => CanUseMenu);
 
+    /// <summary>Drops the test that is being written for one of <see cref="Offer"/>.</summary>
+    public Command TakeOfferCommand => field ??= new Command(() => OpenAppAsync(Offer), () => !IsWritingSteps);
+
     private Section Section => Page switch
     {
         HomeViewModel or SetupViewModel => Section.Home,
@@ -113,7 +133,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     };
 
     // While VERA writes the steps the page waits for them.
-    private bool CanUseMenu => Page is HomeViewModel || (HasMenu && Page is not WriteTestViewModel { IsWorking: true });
+    private bool IsWritingSteps => Page is WriteTestViewModel { IsWorking: true };
+
+    private bool CanUseMenu => Page is HomeViewModel || (HasMenu && !IsWritingSteps);
+
+    // Settings with a model that doesn't answer can't be left for a test: the setup comes first.
+    private SetupViewModel? NeededSetup => Page is SettingsViewModel { Setup: { IsReady: false, Model.IsChecking: false } setup } ? setup : null;
 
     // What a test was opened with.
     private (string?, bool) ModelSettings => (Vera.Settings.SelectedProfile, Vera.Settings.PictureOnly);
@@ -143,6 +168,38 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         return Task.CompletedTask;
     }
 
+    /// <summary>What a press on the icon opens: the test that is being written, else one of the app that was in front.</summary>
+    /// <param name="front">That app; null when it can't be told.</param>
+    public async Task OpenFromIconAsync(RunningAppInfo? front)
+    {
+        if (Page is SetupViewModel or RunViewModel || IsWritingSteps)
+        {
+            return;
+        }
+
+        if (NeededSetup is { } setup)
+        {
+            Page = setup;
+            return;
+        }
+
+        var (isKept, app) = _test switch
+        {
+            StepsViewModel steps => (true, steps.App),
+            WriteTestViewModel write => (!string.IsNullOrWhiteSpace(write.Text) || IsSame(write.App, front), write.App),
+            _ => (false, null),
+        };
+
+        if (!isKept)
+        {
+            await OpenAppAsync(front);
+            return;
+        }
+
+        await OpenTestAsync();
+        Offer = IsSame(app!, front) ? null : front;
+    }
+
     public void PickApp(string? notice = null) => Page = new PickAppViewModel(this, notice);
 
     public async Task WriteTestAsync(RunningAppInfo app)
@@ -151,6 +208,29 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await write.LoadAsync();
         Talk = new Conversation();
         Page = write;
+    }
+
+    // A title changes as the tester works, so it doesn't tell apps apart.
+    private static bool IsSame(RunningAppInfo app, RunningAppInfo? other) => other is not null && app.ProcessId == other.ProcessId && app.Window == other.Window;
+
+    // The app may have been closed since the icon was pressed, and maybe opened again.
+    private async Task OpenAppAsync(RunningAppInfo? app)
+    {
+        if (app is null)
+        {
+            PickApp();
+            return;
+        }
+
+        var apps = Vera.Apps();
+        if ((apps.FirstOrDefault(a => IsSame(app, a)) ?? apps.FirstOrDefault(a => a.Name == app.Name)) is { } open)
+        {
+            await WriteTestAsync(open);
+        }
+        else
+        {
+            PickApp($"{Words.AppName(app.Name)} isn't open any more.");
+        }
     }
 
     /// <summary>The test as it is, or a new one when its app was closed and opened again since: that is another process.</summary>
@@ -184,6 +264,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         TestCommand.Refresh();
         PastCommand.Refresh();
         SettingsCommand.Refresh();
+        TakeOfferCommand.Refresh();
     }
 
     private async Task OpenTestAsync()
@@ -217,7 +298,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     private void Leave(Func<ObservableObject> open)
     {
         // A model that doesn't answer can't test anything.
-        Page = Page is SettingsViewModel { Setup: { IsReady: false, Model.IsChecking: false } setup } ? setup : open();
+        Page = (ObservableObject?)NeededSetup ?? open();
     }
 
     internal void Post(Action action) => post(action);
