@@ -155,7 +155,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         () => CanUseMenu);
 
     /// <summary>Drops the test that is being written for one of <see cref="Offer"/>.</summary>
-    public Command TakeOfferCommand => field ??= new Command(() => OpeningAsync(() => OpenAppAsync(Offer)), () => !IsOpening && !IsWritingSteps);
+    public Command TakeOfferCommand => field ??= new Command(() => OpeningAsync(() => OpenAppAsync(Offer, DropOffer)), () => !IsOpening && !IsWritingSteps);
 
     private Section Section => Page switch
     {
@@ -243,7 +243,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
         if (!isKept)
         {
-            await OpenAppAsync(front);
+            await OpenAppAsync(front, PickApp);
             return;
         }
 
@@ -273,8 +273,23 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     private static bool IsGone(RunningAppInfo app, IReadOnlyList<RunningAppInfo> running) => running.All(a => a.ProcessId != app.ProcessId);
 
-    // The app may have been closed since the icon was pressed, and maybe opened again.
-    private async Task OpenAppAsync(RunningAppInfo? app)
+    // What is being written stays: only another test takes its place.
+    private void DropOffer(string why)
+    {
+        Offer = null;
+        switch (Page)
+        {
+            case WriteTestViewModel write:
+                write.Error = why;
+                break;
+            case StepsViewModel steps:
+                steps.Error = why;
+                break;
+        }
+    }
+
+    // The app may have been closed since the icon was pressed, and maybe opened again. When it is gone, that is told to the caller.
+    private async Task OpenAppAsync(RunningAppInfo? app, Action<string> gone)
     {
         if (app is null)
         {
@@ -290,7 +305,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
         else
         {
-            PickApp($"{Words.AppName(app.Name)} isn't open any more.");
+            gone($"{Words.AppName(app.Name)} isn't open any more.");
         }
     }
 

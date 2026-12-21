@@ -107,7 +107,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     public string? Error
     {
         get => _error;
-        private set => Set(ref _error, value);
+        internal set => Set(ref _error, value);
     }
 
     public Command AddCommand => field ??= new Command(() =>

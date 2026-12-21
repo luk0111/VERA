@@ -83,7 +83,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     public string? Error
     {
         get => _error;
-        private set
+        internal set
         {
             if (Set(ref _error, value))
             {

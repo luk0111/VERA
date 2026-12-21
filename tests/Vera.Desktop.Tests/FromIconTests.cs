@@ -227,6 +227,37 @@ public sealed class FromIconTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task An_offered_app_closed_meanwhile_leaves_the_text()
+    {
+        var write = await WritingAsync("half");
+        await _app.OpenFromIconAsync(Other);
+        _vera.Running.Remove(Other);
+
+        await _app.TakeOfferCommand.RunAsync();
+
+        _app.Page.ShouldBeSameAs(write);
+        write.Text.ShouldBe("half");
+        write.Error.ShouldBe($"{Words.AppName("opera.exe")} isn't open any more.");
+        write.ShowsError.ShouldBeTrue();
+        _app.Offer.ShouldBeNull();
+        _vera.Opened.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task An_offered_app_closed_meanwhile_leaves_the_steps()
+    {
+        var steps = await StepsAsync();
+        await _app.OpenFromIconAsync(Other);
+        _vera.Running.Remove(Other);
+
+        await _app.TakeOfferCommand.RunAsync();
+
+        _app.Page.ShouldBeSameAs(steps);
+        steps.Error.ShouldBe($"{Words.AppName("opera.exe")} isn't open any more.");
+        _app.Offer.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task An_app_opened_again_meanwhile_is_the_one_tested()
     {
         var again = FakeVera.Word with { ProcessId = 99 };
