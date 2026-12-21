@@ -261,13 +261,31 @@ internal static partial class ElementFinder
     {
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(again);
-        return (again.Role == before.Role && SameName(again, before))
+        return SameRoleAndName(before, again)
             || (before.Source == ElementSource.Vision && before.Role != VisionRoles.ReadText && !TextLines.Is(before)
-                && Holds(before.Bounds, Centre(again.Bounds)) && Holds(again.Bounds, Centre(before.Bounds)));
+                && Holds(again.Bounds, Centre(before.Bounds)) && ClickInside(before, again));
 
+        // An element covers the half-open box [X, X + Width): the right and bottom edges are outside it.
         static (double X, double Y) Centre(ScreenRect r) => (r.X + (r.Width / 2.0), r.Y + (r.Height / 2.0));
-        static bool Holds(ScreenRect r, (double X, double Y) p) => p.X >= r.X && p.X <= r.X + r.Width && p.Y >= r.Y && p.Y <= r.Y + r.Height;
+        static bool Holds(ScreenRect r, (double X, double Y) p) => p.X >= r.X && p.X < r.X + r.Width && p.Y >= r.Y && p.Y < r.Y + r.Height;
     }
+
+    /// <summary>Whether <see cref="SameThing"/> held by the place alone: the model, asked again, named or kinded the box another way.</summary>
+    public static bool SameByPlaceOnly(UiElement before, UiElement again) =>
+        !SameRoleAndName(before, again) && SameThing(before, again);
+
+    /// <summary>Whether a click on <paramref name="target"/> (its box's middle, in whole pixels as the adapters click) lands inside the box of <paramref name="approved"/>.</summary>
+    public static bool ClickInside(UiElement approved, UiElement target)
+    {
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(target);
+        int x = target.Bounds.X + (target.Bounds.Width / 2);
+        int y = target.Bounds.Y + (target.Bounds.Height / 2);
+        var r = approved.Bounds;
+        return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
+    }
+
+    private static bool SameRoleAndName(UiElement before, UiElement again) => again.Role == before.Role && SameName(again, before);
 
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
     public static string Describe(UiElement element)

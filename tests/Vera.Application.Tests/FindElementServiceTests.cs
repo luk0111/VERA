@@ -635,6 +635,23 @@ public sealed class FindElementServiceTests : IDisposable
         await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
+    // Asked again, a line VERA read on the approved box's place may narrow to words outside it: that is not what was chosen, so nothing is clicked.
+    [Fact]
+    public async Task Click_does_nothing_when_narrowing_a_line_found_on_the_same_place_leaves_the_approved_box()
+    {
+        var (locating, gear, located) = DrawnGear();
+        var line = new UiElement(7, VisionRoles.ReadText, "Settings and more", new ScreenRect(210, 160, 100, 20), true, "vision:ReadText:Settings and more", "Settings and more", ElementSource.Vision);
+        var word = line with { Id = 8, Name = "Settings", Value = "Settings", Bounds = new ScreenRect(210, 160, 40, 20) };
+        locating.LocateAsync("settings icon", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear), _ => located(line));
+        locating.Narrow(line, "settings icon").Returns(word);
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct, what: "settings icon"));
+
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
     // Find in Pure Computer Vision draws a box for the gear; every new reading is of a changed picture, without the box.
     private static (ILocatingAdapter Locating, UiElement Gear, Func<UiElement, LocateResult> Located) DrawnGear()
     {

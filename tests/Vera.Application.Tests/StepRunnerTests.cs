@@ -1709,6 +1709,56 @@ public sealed class StepRunnerTests : IDisposable
         await locating.Received(clicked ? 1 : 0).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
+    // The click goes where it was approved: a line read on the same place, narrowed to words outside the approved box, is not clicked.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_narrowing_moves_it_outside_the_approved_box()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var line = new UiElement(1, VisionRoles.ReadText, "Delete all files here", new ScreenRect(270, 120, 100, 20), true, "vision:ReadText:Delete all files here", "Delete all files here", ElementSource.Vision);
+        var word = line with { Name = "Delete", Value = "Delete", Bounds = new ScreenRect(270, 120, 30, 20) };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, line);
+        locating.Narrow(line, "the delete icon").Returns(word);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Delete\" isn't there any more after the question, so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Narrowing that stays inside the approved box is fine.
+    [Fact]
+    public async Task A_risky_click_narrowed_inside_the_approved_box_is_clicked()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var line = new UiElement(1, VisionRoles.ReadText, "Delete all", new ScreenRect(290, 120, 60, 20), true, "vision:ReadText:Delete all", "Delete all", ElementSource.Vision);
+        var word = line with { Id = 2, Name = "Delete", Value = "Delete", Bounds = new ScreenRect(300, 120, 30, 20) };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, line);
+        locating.Narrow(line, "the delete icon").Returns(word);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // What the tester approved is what the message says, not the model's new wording for the same place.
+    [Fact]
+    public async Task A_risky_click_on_the_same_place_reports_the_approved_element()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var again = bin with { Role = "Image", Name = "Trash can" };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, again);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (element 1)");
+    }
+
     [Fact]
     public async Task A_drag_to_a_drawn_box_works()
     {

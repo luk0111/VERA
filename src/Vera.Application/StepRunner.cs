@@ -349,17 +349,18 @@ public sealed class StepRunner(
                 case ClickStep click:
                     var button = await UsableAsync(click.Target).ConfigureAwait(false);
                     NeverDo(button);
+                    var approvedButton = button;
                     if (approveRisky is not null && runner.Rules.IsRisky(button.Name))
                     {
                         await AskAsync($"click {ElementFinder.Describe(button)}", $"clicking {ElementFinder.Describe(button)}").ConfigureAwait(false);
                         button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
-                    button = Narrowed(button, click.Target);
+                    button = Narrowed(button, click.Target, approvedButton);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
-                    return (StepOutcome.Done, $"clicked {ElementFinder.Describe(button)} (element {button.Id})");
+                    return (StepOutcome.Done, $"clicked {ElementFinder.Describe(Reported(approvedButton, button))} (element {button.Id})");
 
                 case TypeStep type:
                     var field = await UsableAsync(type.Target).ConfigureAwait(false);
@@ -436,6 +437,7 @@ public sealed class StepRunner(
 
                     // The drop target decides what happens, e.g. a "Trash" or "Delete" area.
                     NeverDo(drop);
+                    var (approvedDragged, approvedDrop) = (dragged, drop);
                     if (approveRisky is not null && runner.Rules.IsRisky(drop.Name))
                     {
                         await AskAsync($"drop onto {ElementFinder.Describe(drop)}", $"dropping onto {ElementFinder.Describe(drop)}").ConfigureAwait(false);
@@ -443,12 +445,12 @@ public sealed class StepRunner(
                         drop = await StillThereAsync(drop, drag.Destination, mustBeEnabled: false).ConfigureAwait(false);
                     }
 
-                    (dragged, drop) = (Narrowed(dragged, drag.Source), Narrowed(drop, drag.Destination));
+                    (dragged, drop) = (Narrowed(dragged, drag.Source, approvedDragged), Narrowed(drop, drag.Destination, approvedDrop));
                     Tell(StepPhase.Acting);
                     await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
                     return (StepOutcome.Done,
-                        $"dragged {ElementFinder.Describe(dragged)} (element {dragged.Id}) to {ElementFinder.Describe(drop)} (element {drop.Id})");
+                        $"dragged {ElementFinder.Describe(Reported(approvedDragged, dragged))} (element {dragged.Id}) to {ElementFinder.Describe(Reported(approvedDrop, drop))} (element {drop.Id})");
 
                 // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
                 case RightClickStep rightClick:
@@ -462,17 +464,18 @@ public sealed class StepRunner(
                 case DoubleClickStep twice:
                     var target = await UsableAsync(twice.Target).ConfigureAwait(false);
                     NeverDo(target);
+                    var approvedTarget = target;
                     if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
                     {
                         await AskAsync($"double click {ElementFinder.Describe(target)}", $"double-clicking {ElementFinder.Describe(target)}").ConfigureAwait(false);
                         target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
-                    target = Narrowed(target, twice.Target);
+                    target = Narrowed(target, twice.Target, approvedTarget);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
-                    return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(target)} (element {target.Id})");
+                    return (StepOutcome.Done, $"double-clicked {ElementFinder.Describe(Reported(approvedTarget, target))} (element {target.Id})");
 
                 case HoverStep hover:
                     var hovered = Narrowed(await FoundAsync(hover.Target).ConfigureAwait(false), hover.Target);
@@ -541,6 +544,18 @@ public sealed class StepRunner(
 
         // OCR reads a menu bar as one line: the words the step names are acted on, not the line's middle. Done just before acting, on the latest reading.
         private UiElement Narrowed(UiElement element, string description) => Locating?.Narrow(element, description) ?? element;
+
+        // After the approval, a box matched by place alone may have been narrowed to words outside the box the tester approved: the step stops then.
+        private UiElement Narrowed(UiElement element, string description, UiElement approved)
+        {
+            var part = Narrowed(element, description);
+            return ElementFinder.SameByPlaceOnly(approved, element) && !ElementFinder.ClickInside(approved, part)
+                ? throw new StepNotDoneException($"{ElementFinder.Describe(approved)} isn't there any more after the question, so VERA did nothing.")
+                : part;
+        }
+
+        // The step says what the tester approved, not the model's new wording for the same place.
+        private static UiElement Reported(UiElement approved, UiElement acted) => ElementFinder.SameByPlaceOnly(approved, acted) ? approved : acted;
 
         // A field found by the text in it (its placeholder) has only that text's box, and a longer secret typed there shows past it:
         // the row is covered from a little left of the text to as far as a long secret goes (three times the text, at least 320 pixels),

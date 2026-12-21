@@ -235,8 +235,14 @@ public sealed class FindElementService(
             }
 
             // OCR reads a menu bar as one line: the words the tester typed are acted on, not the line's middle.
+            // Matched by place only, the narrowed words must still be where the tester approved: the click is not moved outside the box.
             if (adapter is ILocatingAdapter { CanLocate: true } locating && locating.Narrow(same, description) is { } part)
             {
+                if (ElementFinder.SameByPlaceOnly(found, same) && !ElementFinder.ClickInside(found, part))
+                {
+                    throw new InvalidOperationException($"{ElementFinder.Describe(found)} is no longer where it was, so it did nothing. Find it again.");
+                }
+
                 same = part;
             }
 

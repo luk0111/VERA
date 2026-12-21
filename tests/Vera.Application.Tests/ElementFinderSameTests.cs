@@ -113,6 +113,9 @@ public sealed class ElementFinderSameTests
     [InlineData(VisionRoles.ReadText, "Delete", 308, 123, 24, 14, true)]
     [InlineData("Button", "Close", 302, 122, 8, 8, false)]
     [InlineData("Button", "Close", 345, 120, 40, 20, false)]
+    [InlineData("Image", "Trash can", 305, 120, 40, 20, true)]
+    [InlineData("Image", "Trash can", 320, 120, 40, 20, false)] // both centres inside, but the click lands on x = 340: outside the half-open box
+    [InlineData("Image", "Trash can", 300, 140, 40, 20, false)]
     public void A_box_drawn_on_the_same_place_is_the_same_thing(string role, string name, int x, int y, int width, int height, bool same)
     {
         var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "vision:Button:Delete", Source: ElementSource.Vision);
