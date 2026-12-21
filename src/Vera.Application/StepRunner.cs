@@ -956,9 +956,10 @@ public sealed class StepRunner(
 
         // A box the model drew in an earlier run, put back on the latest reading without the model, moved as far as the window moved since.
         // Only when the window is as big as it was: in a window of another size the box may be somewhere else (Resized). Null for anything else.
+        // Only when the window is read with OCR: a box isn't in such a reading. When the model lists the elements, a box it didn't list went away.
         private (UiElement? Element, bool Resized) PutBack(ScreenState screen, ElementRecord record)
         {
-            if (!ReplaySource.IsDrawnBox(record) || adapter is not ILocatingAdapter locating || WindowOf(screen) is not { } window)
+            if (!ReplaySource.IsDrawnBox(record) || Locating is not { } locating || WindowOf(screen) is not { } window)
             {
                 return (null, false);
             }

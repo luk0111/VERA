@@ -168,6 +168,24 @@ public sealed class ReplayTests : IDisposable
         await ModelWasAsked(0);
     }
 
+    // With Vision:Reading ModelList the model lists every element, boxes included: one it didn't list this time went away, and isn't clicked where it was.
+    [Fact]
+    public async Task Replay_doesnt_put_back_a_box_the_model_no_longer_lists()
+    {
+        var first = await LocatedRunAsync(new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300)));
+        var listed = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300), DrawnBoxWindow.Box("Button", "Cart", new ScreenRect(400, 120, 40, 20)));
+        listed.Adapter.CanLocate.Returns(false);
+
+        var replay = await ReplayAsync(first, listed.Adapter);
+
+        var step = replay.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("I can't find \"the delete icon\" on this screen. The button \"Delete\" the first run used isn't there.");
+        listed.Remembered.ShouldBeEmpty();
+        await listed.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        await ModelWasAsked(0);
+    }
+
     [Fact]
     public async Task Replay_of_a_located_box_fails_when_the_window_size_changed()
     {
