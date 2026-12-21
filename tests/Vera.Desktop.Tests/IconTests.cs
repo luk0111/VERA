@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -164,6 +165,25 @@ public sealed class IconTests : IDisposable
 
         icon.Pressed.ShouldBe(0);
         done.ShouldBe(["open", "full", "hide", "quit"]);
+    });
+
+    [Theory]
+    [InlineData(-1, 300)]
+    [InlineData(0, 300)]
+    [InlineData(-1, -1)]
+    [InlineData(0, -1)]
+    public Task Its_menu_is_beside_it(int x, int y) => WithIcon(icon =>
+    {
+        var screen = icon.Window.Screens.Primary!.WorkingArea;
+        icon.Window.Position = new PixelPoint(x < 0 ? screen.Right - 48 : x, y < 0 ? screen.Bottom - 48 : y);
+
+        RightClick(icon.Window);
+
+        var menu = TopLevel.GetTopLevel(icon.Window.Face.ContextMenu).ShouldBeOfType<PopupRoot>();
+        var place = new PixelRect(menu.PointToScreen(default), PixelSize.FromSize(menu.ClientSize, 1));
+        place.Width.ShouldBeGreaterThan(100);
+        place.Intersects(icon.Window.Place).ShouldBeFalse($"{place} covers {icon.Window.Place}");
+        screen.Contains(place).ShouldBeTrue($"{place} isn't on {screen}");
     });
 
     [Fact]
@@ -809,6 +829,13 @@ public sealed class IconTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         menu.Items.OfType<MenuItem>().Single(i => i.Header as string == item).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         menu.Close();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void RightClick(IconWindow icon)
+    {
+        icon.MouseDown(new Point(24, 24), MouseButton.Right);
+        icon.MouseUp(new Point(24, 24), MouseButton.Right);
         Dispatcher.UIThread.RunJobs();
     }
 

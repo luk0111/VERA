@@ -23,7 +23,8 @@
 
   <Border Name="Face" Background="{DynamicResource HeaderBrush}" Padding="5">
     <Border.ContextMenu>
-      <ContextMenu>
+      <!-- Beside the icon, which would cover part of it: on a Mac the icon is above menus. -->
+      <ContextMenu Placement="LeftEdgeAlignedTop">
         <MenuItem Header="Open VERA" Click="OnOpen" />
         <MenuItem Header="Open full window" Click="OnOpenFull" />
         <MenuItem Header="Hide this icon" Click="OnHideIcon" />

@@ -4,7 +4,7 @@ using Avalonia.Media;
 
 namespace Vera.Desktop.Tests;
 
-/// <summary>The real app's styles without a real window, drawn with Skia so tests can take pictures.</summary>
+/// <summary>The real app's styles without a real window, drawn with Skia so tests can take pictures. Menus are windows of their own, as on a real screen.</summary>
 public sealed class TestApp : App
 {
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<TestApp>()
@@ -12,7 +12,7 @@ public sealed class TestApp : App
         .UseHarfBuzz()
         .WithInterFont()
         .With(new FontManagerOptions { DefaultFamilyName = "fonts:Inter#Inter" })
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false, OverlayPopups = false });
 }
 
 /// <summary>Runs test code on the one headless UI thread, one test at a time.</summary>
