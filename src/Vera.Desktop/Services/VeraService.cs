@@ -64,6 +64,24 @@ public sealed class VeraService : IVera
 
     public IReadOnlyList<RunningAppInfo> Apps() => _services.GetRequiredService<IRunningAppSource>().List();
 
+    private IFrontWindow Front => _services.GetRequiredService<IFrontWindow>();
+
+    // The last window of another app that NoteFront saw.
+    private FrontWindow? Before { get; set; }
+
+    public RunningAppInfo? InFront() => FrontApps.Match(Apps(), Front.Current(), Before);
+
+    public void NoteFront()
+    {
+        // A Mac's front window is never VERA's own, so there is nothing to remember there.
+#if WINDOWS
+        if (Front.Current() is { } front && !WindowsFrontWindow.IsOwn(front))
+        {
+            Before = front;
+        }
+#endif
+    }
+
     public Task SaveAsync(UserSettings settings)
     {
         Settings = settings;

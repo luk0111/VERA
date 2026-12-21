@@ -68,6 +68,15 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public IReadOnlyList<RunningAppInfo> Apps() => Running;
 
+    /// <summary>What <see cref="InFront"/> says.</summary>
+    public RunningAppInfo? Front { get; set; }
+
+    public RunningAppInfo? InFront() => Front;
+
+    public void NoteFront()
+    {
+    }
+
     public Task SaveAsync(UserSettings settings)
     {
         Settings = settings;
