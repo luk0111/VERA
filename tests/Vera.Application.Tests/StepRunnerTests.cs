@@ -1688,14 +1688,18 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
-    // Asked again, the model may write the same name another way: "Delete" and "delete " are the same button, a link called "Delete" is not.
+    // Asked again, the model may write the same name another way: "Delete" and "delete " are the same button, a link called "Delete" elsewhere is not.
+    // A box it draws on the same place is the same thing, however it names it this time: a blinking cursor is enough for it to be asked again.
     [Theory]
-    [InlineData("Button", "delete ", true)]
-    [InlineData("Hyperlink", "Delete", false)]
-    public async Task A_risky_click_goes_on_when_the_model_names_the_same_thing_another_way(string role, string name, bool clicked)
+    [InlineData("Button", "delete ", 0, true)]
+    [InlineData("Image", "Trash can", 3, true)]
+    [InlineData("Hyperlink", "Delete", 0, true)]
+    [InlineData("Hyperlink", "Delete", 60, false)]
+    [InlineData("Button", "Delete", 60, true)]
+    public async Task A_risky_click_goes_on_when_the_model_names_the_same_thing_another_way(string role, string name, int moved, bool clicked)
     {
         var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
-        var again = bin with { Role = role, Name = name };
+        var again = bin with { Role = role, Name = name, Bounds = bin.Bounds with { X = bin.Bounds.X + moved, Width = bin.Bounds.Width - (moved == 3 ? 4 : 0) } };
         var locating = Locating();
         LocatorAnswers(locating, "the delete icon", bin, again);
 

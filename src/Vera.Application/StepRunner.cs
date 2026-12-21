@@ -640,7 +640,7 @@ public sealed class StepRunner(
             }
 
             NeverDo(_element);
-            return _element.Role == element.Role && ElementFinder.SameName(_element, element)
+            return ElementFinder.SameThing(element, _element)
                 ? _element
                 : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
         }

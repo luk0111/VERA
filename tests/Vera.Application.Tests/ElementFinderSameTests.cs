@@ -106,4 +106,30 @@ public sealed class ElementFinderSameTests
 
         ElementFinder.Same([Frame, far], before).ShouldBeNull();
     }
+
+    // Asked again, the model names and kinds a box it drew in other words: on the same place it is the same thing, a smaller thing off its centre or a neighbour is not.
+    [Theory]
+    [InlineData("Image", "Trash can", 302, 121, 36, 18, true)]
+    [InlineData(VisionRoles.ReadText, "Delete", 308, 123, 24, 14, true)]
+    [InlineData("Button", "Close", 302, 122, 8, 8, false)]
+    [InlineData("Button", "Close", 345, 120, 40, 20, false)]
+    public void A_box_drawn_on_the_same_place_is_the_same_thing(string role, string name, int x, int y, int width, int height, bool same)
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "vision:Button:Delete", Source: ElementSource.Vision);
+
+        ElementFinder.SameThing(bin, new UiElement(4, role, name, new ScreenRect(x, y, width, height), true, $"vision:{role}:{name}", Source: ElementSource.Vision)).ShouldBe(same);
+    }
+
+    // A line VERA read is found again by its text, and the system's own elements by what they are: the place alone never makes them the same.
+    [Fact]
+    public void Only_a_drawn_box_is_the_same_thing_by_its_place()
+    {
+        var line = new UiElement(1, VisionRoles.ReadText, "Delete", new ScreenRect(300, 120, 40, 20), true, "vision:ReadText:Delete", Source: ElementSource.Vision);
+        var listed = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete");
+        var other = new UiElement(2, "Button", "Remove", new ScreenRect(300, 120, 40, 20), true, "vision:Button:Remove", Source: ElementSource.Vision);
+
+        ElementFinder.SameThing(line, other).ShouldBeFalse();
+        ElementFinder.SameThing(listed, other with { Source = ElementSource.UiTree }).ShouldBeFalse();
+        ElementFinder.SameThing(listed, listed with { Id = 3, Name = "delete " }).ShouldBeTrue();
+    }
 }

@@ -250,6 +250,24 @@ internal static partial class ElementFinder
     public static bool SameName(UiElement a, UiElement b) =>
         string.Equals(a.Name.Trim(), b.Name.Trim(), StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Whether what the model found when asked again (<paramref name="again"/>) is what it found before (<paramref name="before"/>), so acting on it does what was approved:
+    /// the same role and name (see <see cref="SameName"/>); or, for a box the model drew, anything on the same place, however the model names it this time
+    /// ("Settings" button, "Gear icon" image). The same place: each box's centre is inside the other, so the click lands inside the box that was approved,
+    /// and a smaller thing off its centre, or a neighbour, is not it.
+    /// </summary>
+    public static bool SameThing(UiElement before, UiElement again)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(again);
+        return (again.Role == before.Role && SameName(again, before))
+            || (before.Source == ElementSource.Vision && before.Role != VisionRoles.ReadText && !TextLines.Is(before)
+                && Holds(before.Bounds, Centre(again.Bounds)) && Holds(again.Bounds, Centre(before.Bounds)));
+
+        static (double X, double Y) Centre(ScreenRect r) => (r.X + (r.Width / 2.0), r.Y + (r.Height / 2.0));
+        static bool Holds(ScreenRect r, (double X, double Y) p) => p.X >= r.X && p.X <= r.X + r.Width && p.Y >= r.Y && p.Y <= r.Y + r.Height;
+    }
+
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
     public static string Describe(UiElement element)
     {

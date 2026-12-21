@@ -228,8 +228,8 @@ public sealed class FindElementService(
             }
 
             // Asked again on a changed picture, the model may point at something else: only what the tester chose to act on is.
-            // Asked for a field to type into, the same thing may come back as a field.
-            if (!ElementFinder.SameName(same, found) || (same.Role != found.Role && !(wantsField && AcceptsText(same))))
+            // Asked for a field to type into, the same thing may come back as a field. A box drawn on the same place is the same thing, whatever the model calls it now.
+            if (!ElementFinder.SameThing(found, same) && !(wantsField && AcceptsText(same) && ElementFinder.SameName(same, found)))
             {
                 throw new InvalidOperationException($"What VERA found changed since (now {ElementFinder.Describe(same)}), so it did nothing. Find it again.");
             }

@@ -506,7 +506,7 @@ public sealed class FindElementServiceTests : IDisposable
     public async Task Find_then_click_does_nothing_when_the_model_finds_something_else()
     {
         var (locating, gear, located) = DrawnGear();
-        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5, Name = "Delete" }));
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>()).Returns(_ => located(gear with { Id = 5, Name = "Delete", Bounds = new ScreenRect(300, 160, 20, 20) }));
         var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
         var found = await service.FindAsync(1234, "App", "settings icon", Ct);
 
@@ -527,6 +527,23 @@ public sealed class FindElementServiceTests : IDisposable
 
         await service.ClickAsync(1234, "App", found.Element!, Ct);
 
+        await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // A changed pixel (a blinking cursor, a clock) is enough for the model to be asked again; a box it draws on the same place is the same gear,
+    // however it names it this time. The click lands inside the box the tester chose.
+    [Fact]
+    public async Task Find_then_click_goes_on_when_the_model_draws_the_same_box_with_other_words()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>())
+            .Returns(_ => located(gear with { Id = 5, Role = "Image", Name = "Gear icon", Bounds = new ScreenRect(252, 161, 17, 18) }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var clicked = await service.ClickAsync(1234, "App", found.Element!, Ct);
+
+        clicked.Name.ShouldBe("Gear icon");
         await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
