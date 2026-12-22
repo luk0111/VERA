@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
              xmlns:vera="using:Vera.Application"
              x:Class="Vera.Desktop.Views.StepLines"
              x:DataType="vm:StepLine"
@@ -10,6 +11,7 @@
     <DataTemplate x:Key="Row" x:DataType="vm:StepLine">
       <Grid ColumnDefinitions="Auto,*,Auto">
         <PathIcon Classes="state whole"
+                  Classes.waiting="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Waiting}}"
                   Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Running}}"
                   Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Done}}"
                   Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
@@ -17,7 +19,13 @@
         <TextBlock Grid.Column="1" Classes="body" Margin="10,0,0,0">
           <Run Text="{Binding Number, Mode=OneWay}" /><Run Text=". " /><Run Text="{Binding Text, Mode=OneWay}" />
         </TextBlock>
-        <ItemsControl Name="Marks" Grid.Column="2" Margin="8,0,0,0" IsVisible="{Binding ShowsMarks}" ItemsSource="{Binding Parts}">
+        <ItemsControl Name="Marks" Grid.Column="2" Margin="8,0,0,0" ItemsSource="{Binding Parts}">
+          <ItemsControl.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="ShowsMarks" />
+              <Binding Path="!$parent[views:StepLines].IsAlone" />
+            </MultiBinding>
+          </ItemsControl.IsVisible>
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
@@ -35,17 +43,32 @@
     </DataTemplate>
   </UserControl.Resources>
 
-  <Border Classes="step" Classes.opens="{Binding HasParts}" Classes.open="{Binding IsOpen}"
+  <Border Classes="step" Classes.opens="{Binding HasParts}" Classes.open="{Binding #Inside.IsVisible}" Classes.alone="{Binding $parent[views:StepLines].IsAlone}"
           Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Running}}"
           Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
           Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}">
     <StackPanel>
-      <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !HasParts}" />
-      <Button Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding HasParts}"
-              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding Spoken}" />
+      <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !#Toggle.IsVisible}" />
+      <Button Name="Toggle" Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}"
+              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding Spoken}">
+        <Button.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="HasParts" />
+            <Binding Path="!$parent[views:StepLines].IsAlone" />
+          </MultiBinding>
+        </Button.IsVisible>
+      </Button>
       <TextBlock Classes="dim said" TextWrapping="Wrap" Text="{Binding Said}" IsVisible="{Binding Said, Converter={x:Static ObjectConverters.IsNotNull}}" />
-      <Border Classes="parts" IsVisible="{Binding IsOpen}">
-        <ItemsControl Name="PartList" ItemsSource="{Binding Parts}">
+      <Panel Name="Inside" Classes="parts">
+        <Panel.IsVisible>
+          <MultiBinding Converter="{x:Static views:StepLines.ShowsParts}">
+            <Binding Path="$parent[views:StepLines].IsAlone" />
+            <Binding Path="HasParts" />
+            <Binding Path="IsOpen" />
+          </MultiBinding>
+        </Panel.IsVisible>
+        <Border Classes="line" />
+        <ItemsControl Name="PartList" Margin="15,2,0,2" ItemsSource="{Binding Parts}">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate><StackPanel Spacing="5" /></ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
@@ -65,7 +88,7 @@
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
-      </Border>
+      </Panel>
     </StackPanel>
   </Border>
 </UserControl>

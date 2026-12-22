@@ -208,7 +208,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     private readonly TestPlan _plan;
     private readonly CancellationTokenSource _stop = new();
     private StepLine? _current;
-    private string _activity = "Starting…";
+    private string? _activity = "Starting…";
     private string? _picture;
     private bool _showsDetails;
     private bool _canPressEsc;
@@ -226,11 +226,30 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     public ObservableCollection<StepLine> Steps { get; } = [];
 
-    /// <summary>E.g. <c>Step 2 of 3: click Insert</c>.</summary>
-    public string Now => _current is { } step ? $"Step {step.Number} of {Steps.Count}: {step.Text}" : $"{Steps.Count} {(Steps.Count == 1 ? "step" : "steps")}";
+    /// <summary>The step VERA is on. Between two steps still the last one, so the window doesn't jump; null before the first.</summary>
+    public StepLine? Current
+    {
+        get => _current;
+        private set
+        {
+            if (Set(ref _current, value))
+            {
+                Raise(nameof(ShowsCurrent));
+                Raise(nameof(Now));
+            }
+        }
+    }
 
-    /// <summary>What VERA is doing in this step.</summary>
-    public string Activity => IsStopping ? "Stopping…" : _session.Waiting ?? _activity;
+    /// <summary>Without details, the step VERA is on is all that shows of the steps.</summary>
+    public bool ShowsCurrent => !ShowsDetails && Current is not null;
+
+    /// <summary>E.g. <c>Step 2 of 3</c>, with details also what it is: in a long list the step itself can be out of sight.</summary>
+    public string Now => Current is not { } step ? $"{Steps.Count} {(Steps.Count == 1 ? "step" : "steps")}"
+        : ShowsDetails ? $"Step {step.Number} of {Steps.Count}: {step.Text}"
+        : $"Step {step.Number} of {Steps.Count}";
+
+    /// <summary>What VERA is doing, when no part of the step says it; else null.</summary>
+    public string? Activity => IsStopping ? "Stopping…" : _session.Waiting ?? _activity;
 
     public double Progress => Steps.Count == 0 ? 0 : 100.0 * Steps.Count(s => s.State == StepState.Done) / Steps.Count;
 
@@ -256,6 +275,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             if (Set(ref _showsDetails, value))
             {
                 Raise(nameof(DetailsButton));
+                Raise(nameof(ShowsCurrent));
+                Raise(nameof(Now));
             }
         }
     }
@@ -343,17 +364,18 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>
     {
-        _activity = Words.Activity(activity.Phase);
-        if (activity.Number <= Steps.Count && _current?.Number != activity.Number)
+        _activity = activity.Parts is null ? Words.Activity(activity.Phase) : null;
+        if (activity.Number <= Steps.Count)
         {
-            _current = Steps[activity.Number - 1];
-            _current.State = StepState.Running;
-            Raise(nameof(Now));
-        }
+            var step = Steps[activity.Number - 1];
+            if (step != Current)
+            {
+                step.State = StepState.Running;
+            }
 
-        if (_current?.Number == activity.Number)
-        {
-            _current.Show(activity.Parts);
+            // With its parts, so it is never drawn without them.
+            step.Show(activity.Parts);
+            Current = step;
         }
 
         Raise(nameof(Activity));

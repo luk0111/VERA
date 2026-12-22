@@ -27,7 +27,7 @@ public sealed class RunTests : IDisposable
             screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding));
         });
 
-        run.Now.ShouldBe("Step 2 of 3: click Delete");
+        run.Now.ShouldBe("Step 2 of 3");
         run.Activity.ShouldBe("Finding it on the screen…");
         run.Progress.ShouldBe(100.0 / 3, 0.01);
         run.Steps.Select(s => s.State).ShouldBe([StepState.Done, StepState.Running, StepState.Waiting]);
@@ -57,6 +57,50 @@ public sealed class RunTests : IDisposable
         _vera.Session.Waiting = "The model is busy, trying again in 15 s";
 
         run.Activity.ShouldBe("The model is busy, trying again in 15 s");
+    }
+
+    [Fact]
+    public async Task Only_what_no_part_says_is_in_the_line_above()
+    {
+        var run = await StartAsync();
+        ITestScreen screen = run;
+        run.Activity.ShouldBe("Starting…");
+
+        screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking));
+        run.Activity.ShouldBeNull();
+        screen.LookingAgain();
+        run.Activity.ShouldBe("Looking at the app to write the next steps…");
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Clicking));
+        run.Activity.ShouldBeNull();
+        run.Stop();
+        run.Activity.ShouldBe("Stopping…");
+    }
+
+    [Fact]
+    public async Task The_current_step_stays_until_the_next_one_starts()
+    {
+        var run = await StartAsync();
+        ITestScreen screen = run;
+        (run.Current, run.ShowsCurrent, run.Now).ShouldBe((null, false, "3 steps"));
+
+        screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking));
+        (run.Current, run.ShowsCurrent, run.Now).ShouldBe((run.Steps[0], true, "Step 1 of 3"));
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked });
+        screen.LookingAgain();
+        (run.Current, run.ShowsCurrent, run.Now).ShouldBe((run.Steps[0], true, "Step 1 of 3"));
+
+        List<string?> changed = [];
+        run.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Clicking));
+        (run.Current, run.ShowsCurrent, run.Now).ShouldBe((run.Steps[1], true, "Step 2 of 3"));
+        changed.ShouldContain(nameof(RunViewModel.Current));
+
+        // The list has the step then; the line above says what it is, as it may be out of sight.
+        changed.Clear();
+        await run.DetailsCommand.RunAsync();
+        (run.Current, run.ShowsCurrent, run.Now).ShouldBe((run.Steps[1], false, "Step 2 of 3: click Delete"));
+        changed.ShouldContain(nameof(RunViewModel.ShowsCurrent));
+        changed.ShouldContain(nameof(RunViewModel.Now));
     }
 
     [Fact]
@@ -110,7 +154,8 @@ public sealed class RunTests : IDisposable
             screen.Activity(new StepActivity(4, Plan.Steps[0], StepPhase.Acting));
         });
 
-        run.Now.ShouldBe("Step 4 of 4: click Shapes");
+        run.Now.ShouldBe("Step 4 of 4");
+        run.Current!.Text.ShouldBe("click Shapes");
     }
 
     [Fact]

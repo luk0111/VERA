@@ -19,7 +19,8 @@ public partial class MainWindow : Window
 {
     private const double NarrowWidth = 760;
     private const double FloatWidth = 390;
-    private const double SmallHeight = 264;
+    private const double WritingHeight = 264;
+    private const double StepHeight = 320; // The step VERA is on, with room for one text that wraps.
     private const double OpenBesideHeight = 760;
     private const double OpenOverHeight = 560;
     private const double SmallWindowWidth = 420;
@@ -378,10 +379,10 @@ public partial class MainWindow : Window
         switch (_followed)
         {
             case RunViewModel run:
-                Float(run, run.App, run.ShowsDetails);
+                Float(run, run.App, run.ShowsDetails ? OpenBesideHeight : StepHeight, run.ShowsDetails ? OpenOverHeight : StepHeight);
                 break;
             case WriteTestViewModel { IsWorking: true } write:
-                Float(write, write.App, isOpen: false);
+                Float(write, write.App, WritingHeight, WritingHeight);
                 break;
             default:
                 if (_floating is not null)
@@ -394,7 +395,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void Float(ObservableObject doing, RunningAppInfo app, bool isOpen)
+    private void Float(ObservableObject doing, RunningAppInfo app, double besideHeight, double overHeight)
     {
         // The window's own units: a Mac counts in points, Windows in pixels.
         var scale = DesktopScaling;
@@ -404,8 +405,8 @@ public partial class MainWindow : Window
         var over = _placeOf(app) is { } place ? new PixelRect(place.X, place.Y, place.Width, place.Height)
             : Screens.ScreenFromWindow(this)?.WorkingArea ?? screens.FirstOrDefault();
         var width = (int)(FloatWidth * scale);
-        var found = BesideApp.Find(over, screens, width, (int)((isOpen ? OpenBesideHeight : SmallHeight) * scale))
-            ?? BesideApp.Over(over, screens, width, (int)((isOpen ? OpenOverHeight : SmallHeight) * scale));
+        var found = BesideApp.Find(over, screens, width, (int)(besideHeight * scale))
+            ?? BesideApp.Over(over, screens, width, (int)(overHeight * scale));
         var isNew = _floating is null;
         try
         {

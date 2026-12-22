@@ -241,6 +241,12 @@
     <Setter Property="Height" Value="6" />
     <Setter Property="Margin" Value="3,6,3,3" />
   </Style>
+  <!-- The same for a step that waits. -->
+  <Style Selector="PathIcon.state.whole.waiting">
+    <Setter Property="Width" Value="6" />
+    <Setter Property="Height" Value="6" />
+    <Setter Property="Margin" Value="4,7,4,0" />
+  </Style>
   <Style Selector="PathIcon.state.mark">
     <Setter Property="Width" Value="10" />
     <Setter Property="Height" Value="10" />
@@ -253,7 +259,8 @@
     <Setter Property="BorderThickness" Value="3,0,0,0" />
     <Setter Property="BorderBrush" Value="Transparent" />
   </Style>
-  <Style Selector="Border.step.open.running">
+  <!-- Alone, a step that went well keeps the band until the next one starts: the window doesn't flash in between. -->
+  <Style Selector="Border.step.open.running, Border.step.alone">
     <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
     <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
   </Style>
@@ -285,11 +292,15 @@
   <Style Selector="TextBlock.said">
     <Setter Property="Margin" Value="31,-6,10,8" />
   </Style>
-  <Style Selector="Border.parts">
+  <Style Selector="Panel.parts">
     <Setter Property="Margin" Value="31,0,10,10" />
-    <Setter Property="Padding" Value="14,2,0,2" />
-    <Setter Property="BorderThickness" Value="1,0,0,0" />
-    <Setter Property="BorderBrush" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <!-- Beside the parts. Half see-through: in the floating window the brush is nearly white, or nearly black. -->
+  <Style Selector="Border.line">
+    <Setter Property="Width" Value="1" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Background" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="Opacity" Value="0.5" />
   </Style>
   <Style Selector="TextBlock.part">
     <Setter Property="FontSize" Value="13" />

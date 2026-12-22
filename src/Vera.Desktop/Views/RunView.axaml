@@ -13,38 +13,45 @@
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
   </UserControl.Styles>
-  <ScrollViewer>
-    <StackPanel Margin="20,18" Spacing="12" MaxWidth="900">
-      <TextBlock Classes="title" Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-      <StackPanel Spacing="2">
-        <TextBlock Classes="body" Text="{Binding Now}" MaxLines="2" TextTrimming="CharacterEllipsis" />
-        <TextBlock Classes="quiet" Text="{Binding Activity}" />
-      </StackPanel>
-      <ProgressBar Value="{Binding Progress}" Maximum="100" MinWidth="0" />
-
-      <WrapPanel>
-        <Button Name="Details" Classes="plain" Margin="0,0,8,8" Content="{Binding DetailsButton}" Command="{Binding DetailsCommand}" />
-        <Button Name="Stop" Classes="plain" Margin="0,0,0,8" Content="Stop" Command="{Binding StopCommand}" />
-      </WrapPanel>
-      <TextBlock Classes="quiet" Text="Esc stops the test too." IsVisible="{Binding CanPressEsc}" />
-
-      <Grid Name="Doing" RowSpacing="10" IsVisible="{Binding ShowsDetails}">
-        <!-- It reaches a little out on both sides, so the icons stay in line with the text above while a step is marked. -->
-        <ItemsControl Name="StepList" Margin="-10,0" ItemsSource="{Binding Steps}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <StackPanel Name="Sees" Spacing="6">
-          <TextBlock Classes="dim" Text="What VERA sees" />
-          <Border Classes="card" Padding="6">
-            <Panel>
-              <TextBlock Classes="quiet" Margin="8,24" HorizontalAlignment="Center" Text="The first picture shows up after step 1." IsVisible="{Binding HasNoPicture}" />
-              <Image Source="{Binding Picture, Converter={StaticResource Picture}, ConverterParameter=1000}" MaxHeight="460" />
-            </Panel>
-          </Border>
+  <Grid RowDefinitions="*,Auto">
+    <ScrollViewer Name="Page" Margin="0,6,0,0">
+      <StackPanel Margin="20,2,20,0" Spacing="8" MaxWidth="900">
+        <StackPanel Spacing="2">
+          <TextBlock Classes="title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <!-- Side by side while there is room, so the step under it doesn't move when there is something to say. -->
+          <WrapPanel ItemSpacing="10">
+            <TextBlock Classes="body" Text="{Binding Now}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            <TextBlock Classes="quiet" LineHeight="20" Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          </WrapPanel>
         </StackPanel>
-      </Grid>
-    </StackPanel>
-  </ScrollViewer>
+        <ProgressBar Value="{Binding Progress}" Maximum="100" MinWidth="0" />
+
+        <!-- Both reach a little out at the sides, so the icons stay in line with the text above while a step is marked. -->
+        <views:StepLines Name="Alone" Margin="-10,0" IsAlone="True" DataContext="{Binding Current}" IsVisible="{Binding $parent[views:RunView].((vm:RunViewModel)DataContext).ShowsCurrent, FallbackValue=False}" />
+        <Grid Name="Doing" RowSpacing="10" IsVisible="{Binding ShowsDetails}">
+          <ItemsControl Name="StepList" Margin="-10,0" ItemsSource="{Binding Steps}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <StackPanel Name="Sees" Spacing="6">
+            <TextBlock Classes="dim" Text="What VERA sees" />
+            <Border Classes="card" Padding="6">
+              <Panel>
+                <TextBlock Classes="quiet" Margin="8,24" HorizontalAlignment="Center" Text="The first picture shows up after step 1." IsVisible="{Binding HasNoPicture}" />
+                <Image Source="{Binding Picture, Converter={StaticResource Picture}, ConverterParameter=1000}" MaxHeight="460" />
+              </Panel>
+            </Border>
+          </StackPanel>
+        </Grid>
+      </StackPanel>
+    </ScrollViewer>
+
+    <!-- Under what scrolls, so Stop is always there. -->
+    <WrapPanel Name="Buttons" Grid.Row="1" Margin="20,8,20,12" MaxWidth="900" ItemSpacing="8" LineSpacing="8">
+      <Button Name="Details" Classes="plain" Padding="12,8" Content="{Binding DetailsButton}" Command="{Binding DetailsCommand}" />
+      <Button Name="Stop" Classes="plain" Padding="12,8" Content="Stop" Command="{Binding StopCommand}" />
+      <TextBlock Classes="quiet" VerticalAlignment="Center" Text="or press Esc" IsVisible="{Binding CanPressEsc}" />
+    </WrapPanel>
+  </Grid>
 </UserControl>

@@ -53,6 +53,11 @@ public sealed class ViewTests : IDisposable
         Clicked[0], new(StepPartKind.Find, PartState.Done, "button \"Shapes\""), new(StepPartKind.Do, PartState.Running, "Clicking…"), new(StepPartKind.Check, PartState.Waiting, ""),
     ];
 
+    private static readonly StepPart[] Finding =
+        [Clicked[0], new(StepPartKind.Find, PartState.Running, "Looking for it…"), new(StepPartKind.Do, PartState.Waiting, ""), new(StepPartKind.Check, PartState.Waiting, "")];
+
+    private static readonly TestPlan Twelve = Plan with { Steps = FakeSession.Steps([.. Enumerable.Range(1, 12).Select(i => $"click the button number {i}")]) };
+
     private readonly FakeVera _vera = new();
 
     public void Dispose() => _vera.Dispose();
@@ -331,13 +336,13 @@ public sealed class ViewTests : IDisposable
         screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
     }, width, height, (window, _) =>
     {
+        LinesStandOut(window);
         if (details)
         {
             Texts(window).ShouldContain("Clicking…");
             Texts(window).ShouldContain("Did it work?");
             Texts(window).ShouldNotContain("The screen changed");
             window.GetVisualDescendants().OfType<PathIcon>().Count(i => i.IsEffectivelyVisible && i.Classes.Contains("mark")).ShouldBe(4);
-            LinesStandOut(window);
 
             // The dot of what waits is small, in the middle of the place the other icons fill.
             PathIcon Icon(PartState state) => Find<PathIcon>(window, i => i.Classes.Contains("small") && (i.DataContext as StepPartLine)?.State == state);
@@ -348,6 +353,167 @@ public sealed class ViewTests : IDisposable
             Find<TextBlock>(window, t => t.Text == "Check").Bounds.X.ShouldBe(Find<TextBlock>(window, t => t.Text == "Page").Bounds.X);
         }
     });
+
+    [Fact]
+    public Task Only_the_current_step_shows_without_details() => ShowRunAsync("5-run-current", dark: true, details: false, screen =>
+    {
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0], Picture()) with { Parts = Clicked });
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
+    }, 390, 300, async (window, run) =>
+    {
+        void OnlyStepTwoIsOpen()
+        {
+            Dispatcher.UIThread.RunJobs();
+            Texts(window).ShouldBe([
+                "VERA", Name, "Step 2 of 3", "2. click Shapes", "Page", "Document1 - Word", "Find", "button \"Shapes\"", "Do", "Clicking…", "Check", "Did it work?",
+                "See what VERA is doing", "Stop", "or press Esc",
+            ], ignoreOrder: true);
+            window.GetVisualDescendants().OfType<Button>().ShouldNotContain(b => b.IsEffectivelyVisible && b.Classes.Contains("row"));
+            window.GetVisualDescendants().OfType<PathIcon>().ShouldNotContain(i => i.IsEffectivelyVisible && i.Classes.Contains("mark"));
+            Find<PathIcon>(window, i => i.Classes.Contains("whole")).Classes.ShouldContain("running");
+            LinesStandOut(window);
+        }
+
+        OnlyStepTwoIsOpen();
+
+        // What the tester does with it in the list is about the list.
+        await run.Steps[1].ToggleCommand.RunAsync();
+        run.Steps[1].IsOpen.ShouldBeFalse();
+        OnlyStepTwoIsOpen();
+        var icon = Find<PathIcon>(window, i => i.Classes.Contains("whole"));
+        await FlowTests.Until(() => Find<PathIcon>(window, i => i.Classes.Contains("small") && i.Classes.Contains("running")).Opacity < 0.9);
+        icon.Opacity.ShouldBe(1);
+
+        await run.DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        Texts(window).ShouldContain("3. expect the rectangle");
+        Texts(window).Count(t => t == "2. click Shapes").ShouldBe(1);
+        Texts(window).ShouldNotContain("Clicking…");
+    });
+
+    [Fact]
+    public Task A_busy_model_is_still_said() => ShowRunAsync("5-run-busy", dark: true, details: false, screen =>
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Finding)), 390, 300, (window, run) =>
+    {
+        const string Busy = "The model is busy, trying again in 15 s";
+        var step = Find<StepLines>(window, _ => true);
+        var top = Top(step);
+
+        _vera.Session.Waiting = Busy;
+        run.Tick();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, "5-run-busy-said-dark");
+
+        Texts(window).ShouldContain(Busy);
+        Top(step).ShouldBe(top);
+        NothingIsCutOff(window);
+
+        _vera.Session.Waiting = null;
+        run.Tick();
+        Dispatcher.UIThread.RunJobs();
+        Texts(window).ShouldNotContain(Busy);
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task The_current_step_fits_the_small_window(bool dark) => ShowRunAsync("5-run-fits", dark, details: false, screen =>
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Finding)), 390, 300, (window, run) =>
+    {
+        ITestScreen screen = run;
+        Button Stop() => Find<Button>(window, b => b.Content as string == "Stop");
+        void Fits()
+        {
+            Dispatcher.UIThread.RunJobs();
+            IsInView(Stop(), window).ShouldBeTrue();
+            var step = Find<StepLines>(window, _ => true);
+            IsInView(step, window).ShouldBeTrue();
+            (Top(step) + step.Bounds.Height).ShouldBeLessThanOrEqualTo(Top(Stop()));
+            var page = Find<ScrollViewer>(window, _ => true);
+            page.Extent.Height.ShouldBeLessThanOrEqualTo(page.Viewport.Height);
+            NothingIsCutOff(window);
+        }
+
+        Fits();
+        var height = Find<StepLines>(window, _ => true).Bounds.Height;
+        foreach (var parts in new[] { Clicking, Clicked })
+        {
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, parts));
+            Fits();
+            Find<StepLines>(window, _ => true).Bounds.Height.ShouldBe(height);
+        }
+
+        // Nothing moves before the next step starts.
+        screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with { Parts = Clicked });
+        Fits();
+        Find<StepLines>(window, _ => true).Bounds.Height.ShouldBe(height);
+        Save(window, $"5-run-between-{(dark ? "dark" : "light")}");
+
+        // More than there is room for: the page scrolls to the step, and Stop stays.
+        screen.Activity(new StepActivity(3, Plan.Steps[2], StepPhase.Acting, [.. Clicking.Select(p => p with { Text = "a text that is so long that it needs two lines" })]));
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"5-run-wraps-{(dark ? "dark" : "light")}");
+        IsInView(Stop(), window).ShouldBeTrue();
+        var last = Find<TextBlock>(window, t => t.Text == "Check");
+        (Top(last) + last.Bounds.Height).ShouldBeLessThanOrEqualTo(Top(Stop()));
+    });
+
+    [Fact]
+    public Task The_list_follows_the_running_step() => ShowRunAsync("5-run-follows", dark: true, details: true, screen =>
+        screen.Activity(new StepActivity(1, Twelve.Steps[0], StepPhase.Finding, Finding)), 390, 760, async (window, run) =>
+    {
+        ITestScreen screen = run;
+        var page = Find<ScrollViewer>(window, _ => true);
+        void Go(int from, int to)
+        {
+            for (var number = from; number <= to; number++)
+            {
+                screen.Finished(FakeSession.Done(number - 1, Twelve.Steps[number - 2], Picture()) with { Parts = Clicked });
+                Dispatcher.UIThread.RunJobs();
+                screen.Activity(new StepActivity(number, Twelve.Steps[number - 1], StepPhase.Finding, Finding));
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+
+        // Its whole row and parts, above the buttons.
+        bool Shows(int number)
+        {
+            var step = Find<StepLines>(window, l => (l.DataContext as StepLine)?.Number == number);
+            var top = step.TranslatePoint(default, page)!.Value.Y;
+            return top >= 0 && top + step.Bounds.Height <= page.Viewport.Height;
+        }
+
+        Shows(1).ShouldBeTrue();
+        page.Offset.Y.ShouldBe(0);
+        window.Height = 420;
+        Dispatcher.UIThread.RunJobs();
+        Go(2, 10);
+        Shows(10).ShouldBeTrue();
+        page.Offset.Y.ShouldBeGreaterThan(0);
+        IsInView(Find<Button>(window, b => b.Content as string == "Stop"), window).ShouldBeTrue();
+        Save(window, "5-run-follows-10-dark");
+
+        // Only a new step moves the list.
+        var offset = page.Offset;
+        page.Offset = offset - new Vector(0, 10);
+        screen.Activity(new StepActivity(10, Twelve.Steps[9], StepPhase.Acting, Clicking));
+        Dispatcher.UIThread.RunJobs();
+        page.Offset.ShouldBe(offset - new Vector(0, 10));
+
+        // The tester looks at something else.
+        page.Offset = default;
+        Dispatcher.UIThread.RunJobs();
+        Go(11, 11);
+        page.Offset.ShouldBe(default);
+
+        // Shown again, the list is at the running step.
+        await run.DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        await run.DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        Shows(11).ShouldBeTrue();
+        Go(12, 12);
+        Shows(12).ShouldBeTrue();
+    }, Twelve);
 
     [Fact]
     public Task A_step_opens_with_a_click_and_with_the_keyboard() => ShowRunAsync("5-run-opened", dark: true, details: true, screen =>
@@ -741,6 +907,7 @@ public sealed class ViewTests : IDisposable
         floating.IsVisible.ShouldBeTrue();
         floating.Mark.Width.ShouldBeGreaterThan(20);
         floating.Place.Width.ShouldBe(390);
+        floating.Place.Height.ShouldBeGreaterThanOrEqualTo(300); // What The_current_step_fits_the_small_window needs.
         Save(floating, $"9-floating-{(details ? "open" : "hidden")}-{(dark ? "dark" : "light")}");
 
         goOn.SetResult();
@@ -865,15 +1032,23 @@ public sealed class ViewTests : IDisposable
     // The line beside the parts of every open step can be seen on what is behind it.
     private static void LinesStandOut(Window window)
     {
-        var lines = window.GetVisualDescendants().OfType<Border>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("parts")).ToList();
+        var lines = window.GetVisualDescendants().OfType<Border>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("line")).ToList();
         lines.ShouldNotBeEmpty();
         foreach (var line in lines)
         {
             // A picked step that went well has the color of its row in the list.
-            var step = line.FindAncestorOfType<Border>()!;
+            var step = line.GetVisualAncestors().OfType<Border>().First(b => b.Classes.Contains("step"));
             var behind = step.Background ?? step.FindAncestorOfType<ListBoxItem>()!.GetVisualDescendants().OfType<ContentPresenter>().First().Background;
-            Contrast(((ISolidColorBrush)line.BorderBrush!).Color, ((ISolidColorBrush)behind!).Color).ShouldBeGreaterThanOrEqualTo(1.5);
+            var band = ((ISolidColorBrush)behind!).Color;
+            Contrast(Over(((ISolidColorBrush)line.Background!).Color, line.Opacity, band), band).ShouldBeGreaterThanOrEqualTo(1.5);
         }
+    }
+
+    // What a see-through color looks like on another one.
+    private static Color Over(Color color, double opacity, Color behind)
+    {
+        byte Mix(byte above, byte below) => (byte)Math.Round((above * opacity) + (below * (1 - opacity)));
+        return Color.FromRgb(Mix(color.R, behind.R), Mix(color.G, behind.G), Mix(color.B, behind.B));
     }
 
     private static double Contrast(Color one, Color other)
@@ -959,7 +1134,7 @@ public sealed class ViewTests : IDisposable
 
     // While a test runs, the floating window shows it: here at any size, over the window's own background.
     private Task ShowRunAsync(
-        string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Func<FloatingWindow, RunViewModel, Task> check) => Ui.RunAsync(async () =>
+        string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Func<FloatingWindow, RunViewModel, Task> check, TestPlan? plan = null) => Ui.RunAsync(async () =>
     {
         Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
         var mistakes = new Mistakes();
@@ -980,7 +1155,7 @@ public sealed class ViewTests : IDisposable
             var guard = new FloatingScreen(null!);
             var window = new MainWindow(app, _ => null, guard);
             window.Show();
-            app.RunTest(_vera.Session, Name, Plan);
+            app.RunTest(_vera.Session, Name, plan ?? Plan);
             await FlowTests.Until(() => told);
             var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
             floating.Background = dark ? Brushes.Black : Brushes.White;
