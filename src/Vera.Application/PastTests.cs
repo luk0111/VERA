@@ -48,11 +48,6 @@ public sealed record PastTest(
             return null;
         }
     }
-
-    // A part with something missing is left out: the test still opens.
-    private static PastStep WholeParts(PastStep step) => step.Parts is null
-        ? step
-        : step with { Parts = [.. step.Parts.Where(p => p is { Kind: not null, State: not null, Text: not null })] };
 }
 
 // A sheet that can't be read is left out: the test still opens.
