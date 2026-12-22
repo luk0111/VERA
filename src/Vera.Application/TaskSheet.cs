@@ -29,23 +29,16 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(steps);
-        var block = Block().Match(reply);
-        if (!block.Success)
+        if (Blocks().Matches(reply).FirstOrDefault(IsWhole) is not { } block)
         {
             return null;
-        }
-
-        var json = block.Groups["json"].Value;
-        if (StepProposal.Fence().Match(json) is { Success: true } fence)
-        {
-            json = fence.Groups["inside"].Value;
         }
 
         // A value of the wrong type makes JsonElement throw InvalidOperationException, so does half an emoji written as \ud800.
         // Half an emoji in the reply itself is an ArgumentException.
         try
         {
-            using var document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(StepProposal.WithoutFence(block.Groups["json"].Value));
             var root = document.RootElement;
             if (Text(Property(root, "goal")) is not { } goal)
             {
@@ -81,11 +74,33 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         return [.. PassesWhen.Where(c => !c.Checks.Any(steps.Contains)).Select(c => c.Text)];
     }
 
-    /// <summary>Adds the checks of a later part of the test: conditions with the same text, case ignored, are joined; new ones are added.</summary>
+    /// <summary>
+    /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, case ignored, are joined and new ones are added;
+    /// an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
+    /// </summary>
     public TaskSheet With(TaskSheet later)
     {
         ArgumentNullException.ThrowIfNull(later);
-        return this with { PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))] };
+        return this with
+        {
+            PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))],
+            Assumed = [.. Assumed.Concat(later.Assumed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxEntries)],
+        };
+    }
+
+    /// <summary>The reply without its task sheets; the reply itself when it has none.</summary>
+    /// <param name="unfinished">Also without a sheet that doesn't end where it should, and everything after it: nobody knows where it stops.</param>
+    internal static string Remove(string reply, bool unfinished)
+    {
+        var parts = new List<string>();
+        var from = 0;
+        foreach (var sheet in Blocks().Matches(reply).Where(b => IsWhole(b) || (unfinished && b.Groups["unfinished"].Success)))
+        {
+            parts.Add(reply[from..sheet.Index].Trim());
+            from = sheet.Index + sheet.Length;
+        }
+
+        return from == 0 ? reply : string.Join('\n', parts.Append(reply[from..].Trim()).Where(p => p.Length > 0));
     }
 
     // For a reply that asks and writes steps anyway: the steps are used, and the tester reads what the model wasn't sure of.
@@ -133,9 +148,17 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         return text.Length <= MaxLength ? text : text[..(char.IsHighSurrogate(text[MaxLength - 1]) ? MaxLength - 1 : MaxLength)];
     }
 
-    // A </task> inside a JSON text doesn't end the block. A block never holds a line that starts the steps: then it wasn't closed where it should be.
+    private static bool IsWhole(Match block) => block.Groups["json"].Success;
+
+    // <task> starts a sheet only before { or a code fence: a sentence may mention the tag. A </task> inside a JSON text doesn't end the sheet.
+    // A sheet never holds a line that starts the steps: then it wasn't closed where it should be.
+    private const string Start = @"<task>(?=\s*(?:\{|```))";
+    private const string Whole = Start + @"(?<json>(?>(?:""(?>(?:\\.|[^""\\\r\n])*)""|(?!</task>|^[ \t]*<steps>)[^""])*))</task>";
+
+    // Read from left to right, each part whole, so a <task> in the steps is the steps' own text, and <steps> in a sheet the sheet's.
+    // A code fence around a sheet belongs to it. An unfinished sheet takes the rest, which also keeps this quick on a long, odd reply.
     [GeneratedRegex(
-        @"<task>(?<json>(?:""(?>(?:\\.|[^""\\\r\n])*)""|(?!^[ \t]*<steps>)[^""])*?)</task>",
+        @"<steps>.*?(?:</steps>|\z)|^[ \t]*```(?>\w*\s*)" + Whole + @"\s*```|" + Whole + "|(?<unfinished>" + Start + ".*)",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
-    internal static partial Regex Block();
+    private static partial Regex Blocks();
 }

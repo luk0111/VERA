@@ -27,7 +27,6 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public TaskSheet? Sheet { get; init; }
 
     private const string Open = "<steps>";
-    private const string TaskOpen = "<task>";
     private const string FindOpen = "<find>";
 
     /// <summary>Reads a finished reply. One bad line drops them all: a test with a step missing would check something else.</summary>
@@ -44,7 +43,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         }
 
         // What the sheet says about steps is not a list of steps.
-        var outside = TaskSheet.Block().Replace(reply, "");
+        var outside = TaskSheet.Remove(reply, unfinished: false);
         var blocks = Block().Matches(outside);
         var text = Visible(reply);
         if (blocks.Count == 0)
@@ -157,30 +156,36 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public static string Visible(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        return HideTag(HideTag(HideTag(reply, TaskOpen, TaskSheet.Block()), Open, Block()), FindOpen, ChatFind.Block());
+        return HideTag(HideTag(HideArriving(TaskSheet.Remove(reply, unfinished: true)), Open, Block()), FindOpen, ChatFind.Block());
     }
 
     internal static bool IsCheck(StepCommand step) => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep;
 
-    // Hides a whole block, an unfinished one, and the start of an opening tag that is still arriving.
+    // Hides a whole block or an unfinished one.
     private static string HideTag(string reply, string open, Regex pattern)
     {
         var start = reply.IndexOf(open, StringComparison.OrdinalIgnoreCase);
-        if (start >= 0)
+        if (start < 0)
         {
-            var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
-            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+            return reply;
         }
 
-        for (var length = Math.Min(open.Length - 1, reply.Length); length > 0; length--)
+        var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
+        return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+    }
+
+    // Hides what may still become a block at the end of a reply: the start of an opening tag, and a code fence with nothing in it yet.
+    private static string HideArriving(string reply)
+    {
+        if (ArrivingTag().Match(reply) is { Success: true } tag)
         {
-            if (reply.EndsWith(open[..length], StringComparison.OrdinalIgnoreCase))
-            {
-                return reply[..^length].TrimEnd();
-            }
+            reply = reply[..tag.Index].TrimEnd();
         }
 
-        return reply;
+        // After an odd number of fences the last one ends a code block.
+        return ArrivingFence().Match(reply) is { Success: true } fence && FenceLine().Count(reply[..fence.Index]) % 2 == 0
+            ? reply[..fence.Index].TrimEnd()
+            : reply;
     }
 
     /// <summary>
@@ -190,7 +195,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public static bool IsActionJson(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        var text = Fence().Match(reply) is { Success: true } fence ? fence.Groups["inside"].Value : reply;
+        var text = WithoutFence(reply);
         if (!StartsLikeJson(text))
         {
             return false;
@@ -208,6 +213,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             return false;
         }
     }
+
+    /// <summary>What is inside a code fence around the whole text; the text itself when there is none.</summary>
+    internal static string WithoutFence(string text) => Fence().Match(text) is { Success: true } fence ? fence.Groups["inside"].Value.Trim() : text;
 
     /// <summary>Whether a reply that is still arriving may turn out to be <see cref="IsActionJson"/>, so it isn't shown yet.</summary>
     public static bool StartsLikeJson(string replySoFar)
@@ -245,8 +253,19 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     [GeneratedRegex(@"<steps>(?<lines>.*?)</steps>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Block();
 
-    [GeneratedRegex(@"^\s*```(json)?\s*(?<inside>.*?)\s*```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    internal static partial Regex Fence();
+    [GeneratedRegex(@"^\s*```(json)?(?<inside>.*)```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    private static partial Regex Fence();
+
+    // After a whole <task> it takes { or a code fence to know that it starts a sheet.
+    [GeneratedRegex(@"(?:<|<s|<st|<ste|<step|<steps|<f|<fi|<fin|<find|<t|<ta|<tas|<task|<task>\s*`{0,2})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ArrivingTag();
+
+    // Also when only the start of its closing fence is there: the sheet that was in it is already hidden.
+    [GeneratedRegex(@"^[ \t]*(?:`{1,2}|```(?>\w*\s*)`{0,2})\z", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex ArrivingFence();
+
+    [GeneratedRegex(@"^[ \t]*```", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex FenceLine();
 
     // "1. ", "2) ", "- " in front of a step.
     [GeneratedRegex(@"^(\d+[.)]|[-*•])\s+")]

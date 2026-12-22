@@ -266,18 +266,117 @@ public sealed class StepProposalTests
         proposal.Sheet.ShouldBeNull();
     }
 
-    [Fact]
-    public void The_sheet_is_never_shown()
+    private const string Json = "{ \"goal\": \"g\", \"question\": null }";
+    private const string Steps = "\n<steps>\nclick A\n</steps>";
+
+    [Theory]
+    [InlineData(WithSheet, "Should I test this?")]
+    [InlineData("Hi.\n<task>" + Json + "</task>\nShould I?" + Steps, "Hi.\nShould I?")]
+    [InlineData("Hi.\n```json\n<task>\n" + Json + "\n</task>\n```" + Steps, "Hi.")]
+    [InlineData("Hi.\n```xml\n<task>" + Json + "</task>\n```\nShould I?" + Steps, "Hi.\nShould I?")]
+    [InlineData("Hi.\n<task>\n```json\n" + Json + "\n```\n</task>\nShould I?" + Steps, "Hi.\nShould I?")]
+    [InlineData("Hi.\n<task>" + Json + "</task>\n<task>\n" + Json + "\n</task>\nShould I?" + Steps, "Hi.\nShould I?")]
+    [InlineData("Hi." + Steps + "\n<task>" + Json + "</task>", "Hi.")]
+    public void The_sheet_is_never_shown(string reply, string text)
     {
-        for (var length = 0; length <= WithSheet.Length; length++)
+        for (var length = 0; length <= reply.Length; length++)
         {
-            var shown = StepProposal.Visible(WithSheet[..length]);
+            var shown = StepProposal.Visible(reply[..length]);
 
             shown.ShouldNotContain("<");
             shown.ShouldNotContain("goal");
             shown.ShouldNotContain("{");
-            "Should I test this?".ShouldStartWith(shown.TrimEnd());
+            shown.ShouldNotContain("`");
+            text.ShouldStartWith(shown.TrimEnd());
         }
+
+        StepProposal.Read(reply, Keys).ShouldSatisfyAllConditions(p => p.Text.ShouldBe(text), p => p.Problem.ShouldBeNull(), p => p.Sheet.ShouldNotBeNull());
+    }
+
+    // The tester's own text can be about tags: a step must do and check exactly what it says.
+    [Theory]
+    [InlineData("")]
+    [InlineData("<task>{ \"goal\": \"real\" }</task>\n")]
+    public void A_task_tag_inside_a_step_is_the_steps_own_text(string sheet)
+    {
+        var proposal = StepProposal.Read(
+            sheet + "<steps>\ntype \"<task>buy milk</task>\" into the Document\ntype \"<task>{}</task>\" into the Document\n"
+            + "expect the Document contains \"<task>x</task>\"\n</steps>",
+            Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.ShouldBe([
+            new TypeStep("<task>buy milk</task>", "the Document"), new TypeStep("<task>{}</task>", "the Document"),
+            new ExpectContainsStep("the Document", "<task>x</task>")]);
+        proposal.Sheet?.Goal.ShouldBe("real");
+        (proposal.Sheet is null).ShouldBe(sheet.Length == 0);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("<task>{ \"goal\": \"real\" }</task>\n")]
+    public void Task_tags_on_two_step_lines_dont_lose_the_steps_between(string sheet)
+    {
+        var proposal = StepProposal.Read(
+            sheet + "<steps>\nclick <task>{ first\nclick Save\nclick } last</task>\n</steps>", Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.ShouldBe([new ClickStep("<task>{ first"), new ClickStep("Save"), new ClickStep("} last</task>")]);
+        (proposal.Sheet is null).ShouldBe(sheet.Length == 0);
+    }
+
+    [Theory]
+    [InlineData("The <task> tag holds the sheet.")]
+    [InlineData("It goes between <task> and </task>.")]
+    public void A_sentence_that_only_mentions_the_tag_is_shown(string sentence)
+    {
+        StepProposal.Read(sentence, Keys).Text.ShouldBe(sentence);
+
+        var proposal = StepProposal.Read(sentence + "\n<task>" + Json + "</task>" + Steps, Keys);
+        proposal.Text.ShouldBe(sentence);
+        proposal.Steps.ShouldBe([new ClickStep("A")]);
+        proposal.Sheet.ShouldNotBeNull().Goal.ShouldBe("g");
+    }
+
+    [Theory]
+    [InlineData("Hi.\n<task>", "Hi.")]
+    [InlineData("Hi.\n<task> \n ", "Hi.")]
+    [InlineData("Hi.\n<task>\n``", "Hi.")]
+    [InlineData("Hi.\n<task>\n```js", "Hi.")]
+    [InlineData("Hi.\n```json\n<task>\n", "Hi.")]
+    [InlineData("The <task> t", "The <task> t")]
+    [InlineData("Hi.\n<task>{}</task>\n<ta", "Hi.")]
+    public void A_tag_that_may_start_a_sheet_waits_until_it_is_clear(string soFar, string shown) => StepProposal.Visible(soFar).ShouldBe(shown);
+
+    [Theory]
+    [InlineData("Run this:\n```\ncode\n```")]
+    [InlineData("```\na\n```\n\n```\nb\n```")]
+    public void Other_code_fences_stay(string reply) => StepProposal.Visible(reply).ShouldBe(reply);
+
+    [Fact]
+    public void A_code_block_before_the_sheet_keeps_its_end() =>
+        StepProposal.Visible("```\ncode\n```\n<task>" + Json + "</task>\nBye").ShouldBe("```\ncode\n```\nBye");
+
+    [Theory]
+    [InlineData("<task>{", "")]
+    [InlineData("<task>{\\\"", "")]
+    [InlineData("<task>{ \"a\": \"", "")]
+    [InlineData("```\n<task>{</task>\n", "")]
+    [InlineData("<task>{}</task>", "")]
+    [InlineData("<task>", "")]
+    [InlineData("<steps>", "")]
+    [InlineData("```\n", "")]
+    [InlineData(" ", "```json")]
+    [InlineData(" ", "<task>")]
+    [InlineData(" ", "<task>{ \"goal\": \"g\" }")]
+    [InlineData(" ", "<task>```json")]
+    public async Task A_long_odd_reply_is_read_quickly(string part, string start)
+    {
+        var reply = start + string.Concat(Enumerable.Repeat(part, 100_000 / part.Length));
+        var stop = TestContext.Current.CancellationToken;
+
+        await Task.Run(() => StepProposal.Read(reply + "x", Keys), stop).WaitAsync(TimeSpan.FromSeconds(5), stop);
+        await Task.Run(() => StepProposal.Read(reply + "</task>", Keys), stop).WaitAsync(TimeSpan.FromSeconds(5), stop);
     }
 
     [Fact]
@@ -287,6 +386,7 @@ public sealed class StepProposalTests
     [Theory]
     [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "Which file?")]
     [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n<steps>\n</steps>", "Which file?")]
+    [InlineData("```json\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n```", "Which file?")]
     [InlineData("I need to know one thing.\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "I need to know one thing.")]
     public void A_question_without_steps_is_the_answer(string reply, string text)
     {

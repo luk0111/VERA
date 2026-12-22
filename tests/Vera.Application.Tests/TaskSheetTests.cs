@@ -143,4 +143,24 @@ public sealed class TaskSheetTests
         both.Unchecked(["expect a", "expect b"]).ShouldBe(["Closed"]);
         both.Unchecked(["expect a"]).ShouldBe(["Typed", "Closed"]);
     }
+
+    [Fact]
+    public void A_later_part_adds_what_it_assumed()
+    {
+        var first = new TaskSheet("g", null, [], ["The page is empty"]);
+
+        first.With(new TaskSheet("g", null, [], ["the page is EMPTY", "Not sure: Which file?"])).Assumed.ShouldBe(["The page is empty", "Not sure: Which file?"]);
+        first.With(new TaskSheet("g", null, [], [.. Enumerable.Range(0, 10).Select(i => $"{i}")])).Assumed.Count.ShouldBe(10);
+    }
+
+    [Theory]
+    [InlineData("<steps>\ntype \"<task>{}</task>\" into A\n</steps>\n")]
+    [InlineData("The <task> tag comes first.\n")]
+    public void The_sheet_is_found_after_other_task_tags(string before) =>
+        TaskSheet.Read(before + "<task>{ \"goal\": \"g\" }</task>", Notepad).ShouldNotBeNull().Goal.ShouldBe("g");
+
+    [Theory]
+    [InlineData("<steps>\ntype \"<task>{ 'goal': 'g' }</task>\" into A\n</steps>")]
+    [InlineData("<steps>\ntype <task>{ \"goal\": \"g\" }</task>")]
+    public void The_text_of_a_step_is_no_sheet(string reply) => TaskSheet.Read(reply, Notepad).ShouldBeNull();
 }
