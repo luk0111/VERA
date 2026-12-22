@@ -104,13 +104,29 @@ public sealed partial class UiKnowledge
     /// <param name="appMeansIt">Whether "the app", "the application" and "the window" mean it too, as when typing; in a check they mean the whole window.</param>
     public bool MeansMainPlace(string description, bool appMeansIt = true)
     {
-        // Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
-        var words = description.Trim().Trim(Quotes).Trim();
-        words = Article().Replace(words, "").Trim(Quotes).Trim();
+        var words = Named(description);
         return MainPlaceWords.Contains(words, StringComparer.OrdinalIgnoreCase)
             || (appMeansIt && AppWords.Contains(words, StringComparer.OrdinalIgnoreCase))
             || Objects.Any(o => o.Id == "writing-area" && o.TesterWords.Contains(words, StringComparer.OrdinalIgnoreCase));
     }
+
+    /// <summary>
+    /// Whether a step means the main place to write in an app of this kind. Read or clicked, "the page" is that place only where one fills the middle of the window,
+    /// as in an editor: in a chat it is the messages, and only <see cref="MainWritingArea"/> means the message box.
+    /// </summary>
+    /// <param name="description">The step's words for the element.</param>
+    /// <param name="types">Whether the step types into the element.</param>
+    public bool MeansMainPlace(string description, AppKind app, bool types)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        return types || app.Writes?.Part == WindowPart.Middle
+            ? MeansMainPlace(description, appMeansIt: types)
+            : string.Equals(Named(description), Named(MainWritingArea), StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The words without quotes and article. Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
+    private static string Named(string description) =>
+        Article().Replace(description.Trim().Trim(Quotes).Trim(), "").Trim(Quotes).Trim();
 
     // A site puts its name near the end of the title, before the browser's; further back are the page's own words.
     private AppKind? SiteIn(string title) =>

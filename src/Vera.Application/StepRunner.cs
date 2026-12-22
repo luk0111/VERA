@@ -1032,13 +1032,13 @@ public sealed class StepRunner(
         private (UiElement Element, string Reason)? MainPlace(ScreenState screen, string description)
         {
             if (runner.Knowledge is not { } knowledge || appName is null || Locating is not null
-                || step is not (TypeStep or ExpectContainsStep) || !knowledge.MeansMainPlace(description, appMeansIt: step is TypeStep))
+                || step is not (TypeStep or ExpectContainsStep))
             {
                 return null;
             }
 
             var app = App(knowledge, screen);
-            return MainPlaceFinder.Find(screen.Elements, app, knowledge) is { } place ? (place, $"The main place to write in this {app.Name}.") : null;
+            return knowledge.MeansMainPlace(description, app, types: step is TypeStep) && MainPlaceFinder.Find(screen.Elements, app, knowledge) is { } place ? (place, $"The main place to write in this {app.Name}.") : null;
         }
 
         // What the model is told besides the description, for a step that clicks or types. A check gets nothing: told what to expect, the model could see

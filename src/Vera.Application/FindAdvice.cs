@@ -39,7 +39,7 @@ internal static partial class FindAdvice
             : Named(description, knowledge);
         lines.AddRange(kinds.Select(k => $"A {k.Id.Replace('-', ' ')} is {k.LooksLike}."));
 
-        if (app.Writes is { } writes && knowledge.MeansMainPlace(description, appMeansIt: use == StepUse.Type))
+        if (app.Writes is { } writes && knowledge.MeansMainPlace(description, app, types: use == StepUse.Type))
         {
             lines.Add($"This is {WithArticle(app.Name)}: the place to write is {writes.Description}.");
         }

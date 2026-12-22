@@ -42,6 +42,17 @@ public sealed class FindAdviceTests
         FindAdvice.For(StepUse.Type, "the page", Knowledge, AppKind.Unknown).ShouldNotContain("This is a");
     }
 
+    // Clicked, a chat's page is the messages: only its writing area is the message box.
+    [Theory]
+    [InlineData("whatsapp.exe", "the page", false)]
+    [InlineData("whatsapp.exe", "the main page", false)]
+    [InlineData("whatsapp.exe", "the main writing area", true)]
+    [InlineData("outlook.exe", "the page", false)]
+    [InlineData("notepad.exe", "the page", true)]
+    [InlineData("notepad.exe", "the app", false)]
+    public void A_click_is_told_the_main_place_only_when_the_step_means_it(string program, string description, bool told) =>
+        FindAdvice.For(StepUse.Click, description, Knowledge, Knowledge.AppOf(program, "Inbox")).Contains("the place to write is").ShouldBe(told);
+
     [Theory]
     [InlineData("outlook.exe", "This is an email app: ")]
     [InlineData("whatsapp.exe", "This is a chat app: ")]

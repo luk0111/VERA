@@ -76,6 +76,20 @@ public class AppKindTests
     public void In_a_check_the_apps_own_name_means_the_whole_window(string description, bool means) =>
         UiKnowledge.Default.MeansMainPlace(description, appMeansIt: false).ShouldBe(means);
 
+    // An editor's page is where its text is written; a chat's page is its messages.
+    [Theory]
+    [InlineData("notepad", "the page", false, true)]
+    [InlineData("notepad", "the app", false, false)]
+    [InlineData("notepad", "the app", true, true)]
+    [InlineData("slack", "the page", false, false)]
+    [InlineData("slack", "main page", false, false)]
+    [InlineData("slack", "the main writing area", false, true)]
+    [InlineData("slack", "\"Main writing area\"", false, true)]
+    [InlineData("slack", "the page", true, true)]
+    [InlineData("chrome", "the page", false, false)]
+    public void Only_typed_into_or_in_an_editor_does_the_page_mean_the_main_place(string program, string description, bool types, bool means) =>
+        UiKnowledge.Default.MeansMainPlace(description, UiKnowledge.Default.AppOf(program, "x"), types).ShouldBe(means);
+
     [Fact]
     public void The_apps_that_come_with_VERA_have_their_name_and_place_to_write() =>
         UiKnowledge.Default.Apps.Select(a => (a.Id, a.Name, a.IsBrowser, a.Writes)).ShouldBe(

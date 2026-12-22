@@ -1503,6 +1503,60 @@ public sealed class StepRunnerTests : IDisposable
         await ModelWasAsked(1);
     }
 
+    // In a chat "the page" is where the messages are, not the box they are written in. The model is asked, also in a browser that shows a chat.
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the page")]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the document")]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the main page")]
+    [InlineData("chrome.exe", "Slack - Google Chrome", "the page")]
+    public async Task A_message_that_was_not_sent_doesnt_pass_a_check_of_a_chats_page(string app, string title, string what)
+    {
+        ScreensShow(Screen(title, Window, Messages, MessageBox with { Value = "hello" }));
+        ModelPoints(what, 1);
+
+        (await RunKnowingAsync(app, "press enter", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Failed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp")]
+    [InlineData("chrome.exe", "Slack - Google Chrome")]
+    public async Task A_message_that_was_sent_passes_a_check_of_a_chats_page(string app, string title)
+    {
+        ScreensShow(Screen(title, Window, Messages with { Value = "hello" }, MessageBox));
+        ModelPoints("the page", 1);
+
+        (await RunKnowingAsync(app, "press enter", "expect the page contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp")]
+    [InlineData("chrome.exe", "Slack - Google Chrome")]
+    public async Task What_a_chats_main_writing_area_contains_needs_no_model(string app, string title)
+    {
+        ScreensShow(Screen(title, Window, Messages, MessageBox with { Value = "hello" }));
+
+        (await RunKnowingAsync(app, "expect the main writing area contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(0);
+    }
+
+    [Theory]
+    [InlineData("the page")]
+    [InlineData("the document")]
+    public async Task What_an_editors_page_contains_is_still_checked_without_the_model(string what)
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"bye\"")).Verdict.ShouldBe(Verdict.Failed);
+
+        await ModelWasAsked(0);
+    }
+
     // Only a place to write into: another step, another description, an app of another kind and a runner without knowledge ask as before.
     [Theory]
     [InlineData("Notepad.exe", "click the page")]
@@ -2972,6 +3026,10 @@ public sealed class StepRunnerTests : IDisposable
 
     // It fills most of the window, its middle too.
     private static readonly UiElement EditorPage = new(2, "Document", "Text editor", new ScreenRect(100, 140, 400, 250), true, "page", "");
+
+    // A chat: what was said, and under it the box to write in.
+    private static readonly UiElement Messages = new(1, "List", "Messages", new ScreenRect(100, 140, 400, 200), true, "messages", "");
+    private static readonly UiElement MessageBox = new(2, "Edit", "Type a message", new ScreenRect(110, 360, 380, 30), true, "message", "");
 
     private StepRunner NewKnowingRunner(IAppAdapter adapter, TimeSpan? wait = null) =>
         new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default);
