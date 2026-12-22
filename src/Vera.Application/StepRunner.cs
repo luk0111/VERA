@@ -187,8 +187,9 @@ public sealed class StepRunner(
                 if (result.Outcome != StepOutcome.Done && changedNothing is { } earlier)
                 {
                     // The model's own words may end without a full stop.
-                    var stop = result.Message.Length > 0 && char.IsLetterOrDigit(result.Message[^1]) ? "." : "";
-                    result = result with { Message = $"{result.Message}{stop} Step {earlier} didn't seem to change anything." };
+                    var said = result.Message.TrimEnd();
+                    var stop = said is "" or [.., '.' or '!' or '?' or '…'] ? "" : ".";
+                    result = result with { Message = $"{said}{stop} Step {earlier} didn't seem to change anything." };
                 }
                 else if (result.Parts?.Any(p => p is { Kind: StepPartKind.Check, State: PartState.NotSure, Text: StepEffect.NothingChanged }) == true)
                 {
@@ -421,16 +422,15 @@ public sealed class StepRunner(
             SetPart(StepPartKind.Check, PartState.Running, "Looking at what changed…");
             for (var looks = 0; ; looks++)
             {
-                StepPart effect;
+                ScreenState seen;
                 try
                 {
                     After = await ReadWindowAsync().ConfigureAwait(false);
 
-                    // On the picture a field has no value of its own: what is in it is read there.
-                    var seen = step is TypeStep && _element?.Source == ElementSource.Vision
+                    // On the picture a field has no value of its own: what is in it is read there. A typed secret isn't compared.
+                    seen = step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0 && _element?.Source == ElementSource.Vision
                         ? await ScreenTextReading.AddAsync(runner.TextReader, After, ct, listLines: false).ConfigureAwait(false)
                         : After;
-                    effect = StepEffect.Of(step, _element, _before!, seen, IsBrowser);
                 }
 #pragma warning disable CA1031 // Whatever is wrong with the window now, the next step reads it again and says so.
                 catch (Exception) when (!ct.IsCancellationRequested)
@@ -440,6 +440,8 @@ public sealed class StepRunner(
                     SetPart(StepPartKind.Check, PartState.NotSure, "VERA can't see the window now");
                     return;
                 }
+
+                var effect = StepEffect.Of(step, _element, _before!, seen, IsBrowser);
 
                 // Without any wait, a step reads once.
                 if (effect.State != PartState.NotSure || looks == MoreLooks || runner._wait == TimeSpan.Zero)

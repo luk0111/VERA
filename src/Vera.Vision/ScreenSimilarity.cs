@@ -1,5 +1,7 @@
 using SkiaSharp;
 
+using Vera.Core;
+
 namespace Vera.Vision;
 
 /// <summary>Tells whether two screenshots show the same screen, ignoring small changes like a blinking cursor.</summary>
@@ -32,6 +34,35 @@ public static class ScreenSimilarity
 
         // shortcut: a few hundred pixels at most (a caret at 200% is ~130), so a tiny icon change is missed too; fine for reusing the same elements.
         return PartsAlmostSame(a, b, threshold) || ChangedPixels(a, b) <= Math.Max(150, a.Width * a.Height / 2000);
+    }
+
+    /// <summary>
+    /// Whether one area looks the same in two pictures of a window. Here every pixel counts, so a tick in a small box is a change;
+    /// only a small grey difference in a pixel is ignored. True when there is nothing to compare: other sizes, or an area outside the picture.
+    /// </summary>
+    /// <param name="area">The area, from the window's top-left corner.</param>
+    /// <param name="windowWidth">The window's width; the pictures can be bigger than the window (Retina).</param>
+    public static bool SameArea(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+        using var a = SKBitmap.Decode(pngA.Span);
+        using var b = SKBitmap.Decode(pngB.Span);
+        if (a is null || b is null || a.Width != b.Width || a.Height != b.Height || windowWidth <= 0)
+        {
+            return true;
+        }
+
+        var scale = (float)a.Width / windowWidth;
+        var pixels = SKRectI.Ceiling(SKRect.Create(area.X * scale, area.Y * scale, area.Width * scale, area.Height * scale), outwards: true);
+        if (!pixels.IntersectsWith(a.Info.Rect))
+        {
+            return true;
+        }
+
+        pixels.Intersect(a.Info.Rect);
+        using var partA = new SKBitmap();
+        using var partB = new SKBitmap();
+        return !a.ExtractSubset(partA, pixels) || !b.ExtractSubset(partB, pixels) || ChangedPixels(partA, partB) == 0;
     }
 
     private static int ChangedPixels(SKBitmap a, SKBitmap b)

@@ -631,16 +631,24 @@ public sealed class StepPartsTests : IDisposable
         Told().ShouldNotContain("didn't seem");
     }
 
-    [Fact]
-    public async Task A_failed_check_names_the_step_that_changed_nothing()
+    // The model's words end the message, however it wrote them.
+    [Theory]
+    [InlineData("Not there", "Not there.")]
+    [InlineData("Not there.", "Not there.")]
+    [InlineData("Not there!", "Not there!")]
+    [InlineData("Is it there?", "Is it there?")]
+    [InlineData("Still loading…", "Still loading…")]
+    [InlineData("I only see \"Basket\"", "I only see \"Basket\".")]
+    [InlineData("Not there (only a basket)", "Not there (only a basket).")]
+    public async Task A_failed_check_names_the_step_that_changed_nothing(string reason, string told)
     {
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
-            .Returns(new AgentAction(AgentActionType.Fail, null, null, "Not there"));
+            .Returns(new AgentAction(AgentActionType.Fail, null, null, reason));
 
         var result = await RunAsync(["press enter", "expect the cart"]);
 
         result.Verdict.ShouldBe(Verdict.Failed);
-        result.Steps[1].Message.ShouldBe("I can't find \"the cart\" on this screen. Not there. Step 1 didn't seem to change anything.");
+        result.Steps[1].Message.ShouldBe($"I can't find \"the cart\" on this screen. {told} Step 1 didn't seem to change anything.");
     }
 
     [Theory]
@@ -706,6 +714,46 @@ public sealed class StepPartsTests : IDisposable
         step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
         CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, state, text));
         Told().ShouldNotContain(shown);
+    }
+
+    [Fact]
+    public async Task On_a_picture_a_typed_secret_is_not_read_back()
+    {
+        _secrets.GetAsync("login", Arg.Any<CancellationToken>()).Returns("hunter22");
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the password box", DrawnBoxWindow.Box("Edit", "Password", new ScreenRect(110, 200, 200, 30)));
+        _adapter = window.Adapter;
+        var reader = Substitute.For<ITextReader>();
+
+        var step = (await RunAsync(["type \"{{secret:login}}\" into the password box"], textReader: reader)).Steps.ShouldHaveSingleItem();
+
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Typed, not shown here"));
+        await reader.DidNotReceive().ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    // The second step asks the model on the reading the first one ended with, and its box goes into that reading.
+    [Fact]
+    public async Task On_a_picture_the_next_step_starts_from_the_last_reading()
+    {
+        var field = DrawnBoxWindow.Box("Edit", "Search", new ScreenRect(110, 200, 200, 30));
+        var button = DrawnBoxWindow.Box("Button", "Go", new ScreenRect(320, 200, 60, 30));
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the search box", field);
+        window.Draws("the go button", button);
+        _adapter = window.Adapter;
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("dogs", new ScreenRect(12, 102, 40, 26), 0.9)]);
+
+        var result = await RunAsync(["type \"dogs\" into the search box", "click the go button"], textReader: reader);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        result.Steps.Select(s => CheckOf(s).Text).ShouldBe(["The text is in the field", "Nothing changed on the screen"]);
+        result.Steps[1].Parts![1].Text.ShouldBe("button \"Go\"");
+        await WasRead(3);
+
+        // Each box is the only one in its reading: the field's isn't handed over.
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "dogs", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(1), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

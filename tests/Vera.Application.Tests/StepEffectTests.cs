@@ -132,6 +132,57 @@ public sealed class StepEffectTests
         Clicked(Screen(Window, Button) with { ScreenshotPng = Picture() }, Screen(Window, Button)).ShouldBe(NotSure("Nothing changed on the screen"));
     }
 
+    // As clicking "+" beside a number: only a few pixels change, too few to tell from a cursor.
+    [Fact]
+    public void Another_value_in_a_listed_field_is_a_change()
+    {
+        var quantity = Field with { Name = "Quantity", Value = "1" };
+        var (before, after) = (Screen(Window, quantity, Button), Screen(Window, quantity with { Value = "2" }, Button));
+
+        Clicked(before with { ScreenshotPng = Picture() }, after with { ScreenshotPng = Picture(new SKRect(20, 104, 26, 114)) }).ShouldBe(Done("The screen changed"));
+        Clicked(before, after).ShouldBe(Done("The screen changed"));
+
+        // Empty and no value at all are the same to the tester.
+        Clicked(Screen(Window, Button), Screen(Window, Button with { Value = "" })).ShouldBe(NotSure("Nothing changed on the screen"));
+    }
+
+    // At 1280x800 a tick is far fewer pixels than what counts as another picture; on a Mac the picture can be twice as big as the window.
+    [Theory]
+    [InlineData("CheckBox", ElementSource.UiTree, 1)]
+    [InlineData("CheckBox", ElementSource.UiTree, 2)]
+    [InlineData("RadioButton", ElementSource.UiTree, 1)]
+    [InlineData("CheckBox", ElementSource.Vision, 1)]
+    public void A_box_that_got_its_tick_is_a_change(string role, ElementSource source, int scale)
+    {
+        ClickedOnly(role, source, scale, new SKRect(500, 400, 516, 416)).ShouldBe(Done("The screen changed"));
+    }
+
+    [Fact]
+    public void A_drawn_box_that_got_its_tick_in_a_moved_window_is_a_change() =>
+        ClickedOnly("CheckBox", ElementSource.Vision, 1, new SKRect(500, 400, 516, 416), windowMoves: 50).ShouldBe(Done("The screen changed"));
+
+    // The mouse is over a button that was clicked, so its colour can change without anything having happened.
+    [Fact]
+    public void Another_colour_of_a_button_is_no_change() =>
+        ClickedOnly("Button", ElementSource.UiTree, 1, new SKRect(500, 400, 516, 416)).ShouldBe(NotSure("Nothing changed on the screen"));
+
+    [Fact]
+    public void Only_the_ticked_box_itself_counts()
+    {
+        ClickedOnly("CheckBox", ElementSource.UiTree, 1, new SKRect(560, 400, 562, 416)).ShouldBe(NotSure("Nothing changed on the screen"));
+        ClickedOnly("CheckBox", ElementSource.UiTree, 1, new SKRect(500, 400, 516, 416), grey: 245).ShouldBe(NotSure("Nothing changed on the screen"));
+    }
+
+    [Fact]
+    public void A_box_outside_the_picture_is_not_compared()
+    {
+        var box = new UiElement(1, "CheckBox", "Agree", new ScreenRect(-50, 900, 16, 16), true, "agree");
+        var (before, after) = (Screen(Window, box) with { ScreenshotPng = Picture() }, Screen(Window, box) with { ScreenshotPng = Picture(new SKRect(0, 0, 4, 4)) });
+
+        StepEffect.Of(new ClickStep("the box"), box, before, after, isBrowser: false).ShouldBe(NotSure("Nothing changed on the screen"));
+        StepEffect.Of(new ClickStep("the box"), box, before, after with { ScreenshotPng = ReadOnlyMemory<byte>.Empty }, isBrowser: false).ShouldBe(NotSure("Nothing changed on the screen"));
+    }
+
     [Fact]
     public void A_blinking_cursor_is_no_change()
     {
@@ -183,6 +234,23 @@ public sealed class StepEffectTests
 
     private static StepPart Clicked(ScreenState before, ScreenState after, bool isBrowser = false) => StepEffect.Of(new ClickStep("the button"), Button, before, after, isBrowser);
 
+    // Clicks a 16x16 element at (500, 400) in a 1280x800 window; after it, only the pixels in "changed" are another grey.
+    private static StepPart ClickedOnly(string role, ElementSource source, int scale, SKRect changed, int windowMoves = 0, byte grey = 0)
+    {
+        var window = Window with { Bounds = new ScreenRect(100, 100, 1280, 800) };
+        var moved = window with { Bounds = window.Bounds with { X = 100 + windowMoves } };
+        var element = new UiElement(1, role, "Agree", new ScreenRect(600, 500, 16, 16), true, "agree", Source: source);
+        var pixels = new SKRect(changed.Left * scale, changed.Top * scale, changed.Right * scale, changed.Bottom * scale);
+
+        // A new reading doesn't have the boxes the model drew.
+        UiElement[] Listed(UiElement w) => source == ElementSource.Vision ? [w] : [w, element];
+        return StepEffect.Of(
+            new ClickStep("the element"), element,
+            Screen(Listed(window)) with { ScreenshotPng = Picture(null, 1280 * scale, 800 * scale) },
+            Screen(Listed(moved)) with { ScreenshotPng = Picture(pixels, 1280 * scale, 800 * scale, grey) },
+            isBrowser: false);
+    }
+
     private static StepPart Done(string text) => new(StepPartKind.Check, PartState.Done, text);
 
     private static StepPart NotSure(string text) => new(StepPartKind.Check, PartState.NotSure, text);
@@ -191,14 +259,14 @@ public sealed class StepEffectTests
 
     private static ScreenState Screen(params UiElement[] elements) => new("Shop", elements, ReadOnlyMemory<byte>.Empty, []);
 
-    private static byte[] Picture(SKRect? black = null)
+    private static byte[] Picture(SKRect? changed = null, int width = 400, int height = 300, byte grey = 0)
     {
-        using var bitmap = new SKBitmap(400, 300);
+        using var bitmap = new SKBitmap(width, height);
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.White);
-        if (black is { } rect)
+        if (changed is { } rect)
         {
-            using var paint = new SKPaint { Color = SKColors.Black };
+            using var paint = new SKPaint { Color = new SKColor(grey, grey, grey) };
             canvas.DrawRect(rect, paint);
         }
 

@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision;
 
 namespace Vera.Application;
@@ -9,8 +10,11 @@ internal static class StepEffect
     /// <summary>The only answer that says the step did nothing.</summary>
     public const string NothingChanged = "Nothing changed on the screen";
 
+    // How far outside a box its tick or frame may be drawn.
+    private const int Edge = 3;
+
     /// <summary>The Check part of a step that acts. It never holds typed text or what a field shows.</summary>
-    /// <param name="element">What the step acted on, as it was found before; only typing looks at it.</param>
+    /// <param name="element">What the step acted on, as it was found before: typing looks at what is in it, other steps at whether it was ticked.</param>
     /// <param name="before">The last reading before the action.</param>
     /// <param name="after">A reading after it; with its text when the field is only a box on the picture.</param>
     /// <param name="isBrowser">Whether the app is a browser.</param>
@@ -20,7 +24,7 @@ internal static class StepEffect
         ArgumentNullException.ThrowIfNull(after);
         return step is TypeStep type ? OfTyping(type, element, before, after, isBrowser)
             : OtherPage(before, after, isBrowser, typed: false)
-                ?? (LooksOther(before, after) ? Done("The screen changed") : NotSure(NothingChanged));
+                ?? (LooksOther(before, after) || WasTicked(element, before, after) ? Done("The screen changed") : NotSure(NothingChanged));
     }
 
     private static StepPart OfTyping(TypeStep type, UiElement? field, ScreenState before, ScreenState after, bool isBrowser)
@@ -72,8 +76,33 @@ internal static class StepEffect
 
     private static bool LooksOther(ScreenState before, ScreenState after) =>
         ElementFinder.Seen(Listed(before)) != ElementFinder.Seen(Listed(after))
+        || !Values(before).SequenceEqual(Values(after))
         || (!before.ScreenshotPng.IsEmpty && !after.ScreenshotPng.IsEmpty
             && !ScreenSimilarity.AlmostSame(before.ScreenshotPng, after.ScreenshotPng, ScreenSimilarity.DefaultThreshold));
+
+    // Only what the system lists: on the picture, a value is text that was read, and that can differ without a change.
+    private static IEnumerable<string> Values(ScreenState screen) =>
+        screen.Elements.Where(e => e.Id >= 1 && e.Source == ElementSource.UiTree).Select(e => e.Value ?? "");
+
+    // A tick is too small to make another picture of the window, so a check box or radio button is also compared by itself.
+    // Not a button: its colour changes just because the mouse is over it.
+    private static bool WasTicked(UiElement? element, ScreenState before, ScreenState after)
+    {
+        if (before.ScreenshotPng.IsEmpty || after.ScreenshotPng.IsEmpty
+            || element is null || UiKnowledge.Default.KindOf(element.Role)?.Id is not ("check-box" or "radio-button")
+            || (ElementFinder.Same(after.Elements, element) ?? InItsPlace(element, before, after)) is not { } now
+            || InWindow(element, before) is not { } was || InWindow(now, after) != was)
+        {
+            return false;
+        }
+
+        var area = new ScreenRect(was.X - Edge, was.Y - Edge, was.Width + (2 * Edge), was.Height + (2 * Edge));
+        return !ScreenSimilarity.SameArea(before.ScreenshotPng, after.ScreenshotPng, area, before.Elements[0].Bounds.Width);
+    }
+
+    // From the window's corner, as the picture is.
+    private static ScreenRect? InWindow(UiElement element, ScreenState screen) =>
+        screen.Elements is [{ Id: 0, Bounds: var window }, ..] ? element.Bounds with { X = element.Bounds.X - window.X, Y = element.Bounds.Y - window.Y } : null;
 
     // A box is only in the reading it was drawn on, and a text cursor can be read as a line: neither came or went because of the step.
     private static ScreenState Listed(ScreenState screen) =>
