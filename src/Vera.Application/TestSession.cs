@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Vera.Core;
 using Vera.Knowledge;
 using Vera.Llm;
@@ -67,6 +69,8 @@ public sealed class TestSession(
     UiKnowledge? knowledge = null)
     : ITestSession
 {
+    private static readonly JsonSerializerOptions TextsJson = new() { Encoder = ModelJson.Encoder };
+
     private readonly RiskRules _rules = rules ?? RiskRules.Default;
     private readonly StepRequest _steps = new(chat, apiKeyNames, rules);
     private volatile bool _isWriting;
@@ -233,10 +237,10 @@ public sealed class TestSession(
             return await screen.AskAsync($"VERA's next steps may send or change something: {string.Join(", ", look.Select(n => batch.Steps[n - 1]))}. Go ahead?", ct).ConfigureAwait(false);
         }
 
-        // The conditions no step of any part so far checks. A sheet's texts are each on one line (TaskSheet.Read).
+        // The conditions no step of any part so far checks, as a JSON list: a condition can have any punctuation in it.
         private string? StillToCheck() =>
             Sheet?.Unchecked([.. Batches.SelectMany(b => b.Steps).Select(s => s.ToString()!)]) is { Count: > 0 } open
-                ? $"Still to check: {string.Join("; ", open)}. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them."
+                ? $"Still to check: {JsonSerializer.Serialize(open, TextsJson)}. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them."
                 : null;
 
         private async Task<T?> TryAsync<T>(Func<Task<T>> work)

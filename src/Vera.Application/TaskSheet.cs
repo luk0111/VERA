@@ -109,8 +109,8 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         : ConditionState.NotChecked;
 
     /// <summary>
-    /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, case ignored, are joined and new ones are added;
-    /// an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
+    /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, apart from case, spaces and final punctuation, are joined
+    /// and new ones are added; an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
     /// </summary>
     public TaskSheet With(TaskSheet later)
     {
@@ -162,8 +162,15 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         Question is null ? this : this with { Assumed = [.. Assumed.Take(MaxAssumed - 1), $"Not sure: {Question}"], Question = null };
 
     private static IEnumerable<PassCondition> Joined(IEnumerable<PassCondition> conditions) => conditions
-        .GroupBy(c => c.Text, StringComparer.OrdinalIgnoreCase)
-        .Select(same => new PassCondition(same.Key, [.. same.SelectMany(c => c.Checks).Distinct()]));
+        .GroupBy(c => Key(c.Text), StringComparer.OrdinalIgnoreCase)
+        .Select(same => new PassCondition(same.First().Text, [.. same.SelectMany(c => c.Checks).Distinct()]));
+
+    // What makes two conditions the same one: a model writing it again may change the spaces and the final punctuation. Text that is nothing else stays as it is.
+    private static string Key(string text)
+    {
+        var plain = Spaces().Replace(text, " ").Trim();
+        return plain.TrimEnd('.', '!', '?', '…', ';', ' ') is { Length: > 0 } key ? key : plain;
+    }
 
     // Only the numbers of expect steps count: a step that only does something checks nothing.
     private static IEnumerable<string> ChecksOf(JsonElement condition, IReadOnlyList<StepCommand> steps)
@@ -203,6 +210,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     }
 
     private static bool IsWhole(Match block) => block.Groups["json"].Success;
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
 
     // <task> starts a sheet only before {, [, " or a code fence: a sentence may mention the tag. Only {…} can be read, but none of them is shown.
     // A </task> inside a JSON text doesn't end the sheet.

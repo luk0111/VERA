@@ -138,6 +138,32 @@ public sealed class TaskSheetTests
         condition.Checks.ShouldBe([Check]);
     }
 
+    // The model writes a condition again a little differently, and it is still the same one.
+    [Theory]
+    [InlineData("The article opens", "The article opens.")]
+    [InlineData("The article opens.", "the article opens")]
+    [InlineData("The article opens", "The  article\topens ")]
+    [InlineData("The article opens", "The article opens!?")]
+    [InlineData("The article opens", "The article opens …")]
+    [InlineData("The article opens; ", "The article opens")]
+    public void A_condition_written_a_little_differently_is_the_same(string text, string again)
+    {
+        var both = new TaskSheet("g", null, [new PassCondition(text, [])], []).With(new TaskSheet("g", null, [new PassCondition(again, ["expect a"])], []));
+
+        var condition = both.PassesWhen.ShouldHaveSingleItem();
+        condition.Text.ShouldBe(text);
+        condition.Checks.ShouldBe(["expect a"]);
+        both.Unchecked(["expect a"]).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("The total is 1.5", "The total is 15")]
+    [InlineData("The article opens", "The article is open")]
+    [InlineData("?", "!")]
+    public void Conditions_that_say_something_else_stay_apart(string text, string other) =>
+        new TaskSheet("g", null, [new PassCondition(text, []), new PassCondition(other, ["expect a"])], [])
+            .With(new TaskSheet("g", null, [], [])).PassesWhen.Select(c => c.Text).ShouldBe([text, other]);
+
     [Fact]
     public void A_later_part_adds_its_checks()
     {

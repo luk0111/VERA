@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Microsoft.Extensions.AI;
 
 using Vera.Core;
@@ -322,11 +324,45 @@ public sealed class TestSessionTests : IDisposable
         var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
 
         client.Calls[^1][^1].Text.ShouldBe(
-            $"{ChatSession.NextBatchRequest}\nStill to check: The title says cats; The list is full. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them.");
+            $"{ChatSession.NextBatchRequest}\nStill to check: [\"The title says cats\",\"The list is full\"]. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them.");
         var sheet = result.Sheet.ShouldNotBeNull();
         sheet.Goal.ShouldBe("Cats are found");
         sheet.PassesWhen.Select(c => c.Text).ShouldBe(["The tab moved", "The title says cats", "The list is full"]);
         sheet.PassesWhen[1].Checks.ShouldBe(["expect title contains \"cats\""]);
+    }
+
+    [Theory]
+    [InlineData("The article opens", "The article opens.")]
+    [InlineData("The article opens", "the article  opens")]
+    public async Task A_condition_a_later_part_writes_a_little_differently_is_checked(string text, string again)
+    {
+        var first = Sheet("g", (text, "")) + "First.\n<steps>\npress tab\nlook again\n</steps>";
+        var client = new FakeChatClient(first) { LaterReplies = [[Sheet("g", (again, "2")) + TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Text.ShouldBe(text);
+    }
+
+    // Written one after another, nobody could tell where such a condition ends.
+    [Fact]
+    public async Task What_is_still_unchecked_is_sent_as_a_list_of_texts()
+    {
+        const string Condition = "The list shows cats; it's în ordine";
+        var first = Sheet("g", (Condition, ""), ("It says \\\"done\\\"", "")) + "First.\n<steps>\npress tab\nlook again\n</steps>";
+        var client = new FakeChatClient(first) { LaterReplies = [[Sheet("g", (Condition, "2")) + TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        var note = client.Calls[^1][^1].Text.Split("\nStill to check: ")[1].Split(". Write the <task> block again")[0];
+        JsonSerializer.Deserialize<string[]>(note).ShouldBe([Condition, "It says \"done\""]);
+        note.ShouldContain("în ordine");
+        result.Problem.ShouldBe("VERA didn't check: It says \"done\".");
     }
 
     [Fact]
