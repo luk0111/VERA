@@ -1,0 +1,81 @@
+using Vera.Core;
+using Vera.Vision.Detection;
+
+namespace Vera.Application.Tests;
+
+public class PlaceNowTests
+{
+    [Fact]
+    public void The_pages_own_address_counts_first()
+    {
+        var place = Browser(
+            Element(1, "Edit", 40, "emag.ro"),
+            Element(2, "Document", 100, "https://en.wikipedia.org/wiki/Cat", height: 700));
+
+        place.ShouldBe(new PlaceNow("en.wikipedia.org", "Cat", FromPage: true));
+        place.Shown.ShouldBe("en.wikipedia.org");
+    }
+
+    // macOS: the page has no address of its own.
+    [Fact]
+    public void The_address_bar_counts_when_the_page_has_none() =>
+        Browser(Element(1, "Edit", 40, "ro.wikipedia.org"), Element(2, "WebArea", 100, null, height: 700))
+            .ShouldBe(new PlaceNow("ro.wikipedia.org", "Cat", FromPage: false));
+
+    [Theory]
+    [InlineData("Document")]
+    [InlineData("WebArea")]
+    public void An_address_in_a_field_on_the_page_doesnt_count(string page) =>
+        Browser(Element(1, page, 100, null, height: 700), Element(2, "Edit", 120, "emag.ro")).Host.ShouldBeNull();
+
+    // A Mac's reading doesn't list the page itself, so only its height tells a field on the page from the address bar.
+    [Fact]
+    public void A_field_lower_in_the_window_isnt_the_address_bar() =>
+        Browser(Element(1, "Edit", 500, "emag.ro")).Host.ShouldBeNull();
+
+    [Theory]
+    [InlineData(40, "en.wikipedia.org")]
+    [InlineData(500, null)]
+    public void On_a_picture_the_address_is_read_at_the_top(int y, string? host)
+    {
+        Browser(Line(TextLines.Role, y, "en.wikipedia.org")).Host.ShouldBe(host);
+        Browser(Line(VisionRoles.ReadText, y, "en.wikipedia.org")).Host.ShouldBe(host);
+    }
+
+    [Fact]
+    public void Two_addresses_at_the_top_of_a_picture_leave_the_site_unknown() =>
+        Browser(Line(VisionRoles.ReadText, 10, "Node.js"), Line(VisionRoles.ReadText, 40, "emag.ro")).Host.ShouldBeNull();
+
+    [Fact]
+    public void A_window_left_of_the_main_screen_is_counted_from_its_own_corner()
+    {
+        var window = new UiElement(0, "Window", "Cat", new ScreenRect(-1920, -200, 1200, 800), true, "window");
+        var line = Line(TextLines.Role, -160, "emag.ro") with { Bounds = new ScreenRect(-1800, -160, 200, 20) };
+
+        PlaceNow.Of(new ScreenState("Cat", [window, line], default, []), isBrowser: true).Host.ShouldBe("emag.ro");
+    }
+
+    [Fact]
+    public void Another_app_shows_its_title()
+    {
+        var window = new UiElement(0, "Window", "Untitled - Notepad", new ScreenRect(0, 0, 1200, 800), true, "window");
+        var screen = new ScreenState("Untitled - Notepad", [window, Element(1, "Document", 40, "https://emag.ro")], default, []);
+
+        var place = PlaceNow.Of(screen, isBrowser: false);
+
+        place.ShouldBe(new PlaceNow(null, "Untitled - Notepad", FromPage: false));
+        place.Shown.ShouldBe("Untitled - Notepad");
+    }
+
+    private static PlaceNow Browser(params UiElement[] elements)
+    {
+        var window = new UiElement(0, "Window", "Cat", new ScreenRect(0, 0, 1200, 800), true, "window");
+        return PlaceNow.Of(new ScreenState("Cat", [window, .. elements], default, []), isBrowser: true);
+    }
+
+    private static UiElement Element(int id, string role, int y, string? value, int height = 20) =>
+        new(id, role, "", new ScreenRect(100, y, 600, height), true, $"{role}:{id}", value);
+
+    private static UiElement Line(string role, int y, string text) =>
+        new(1, role, text, new ScreenRect(100, y, 200, 20), true, $"{role}:{text}", text, ElementSource.Vision);
+}

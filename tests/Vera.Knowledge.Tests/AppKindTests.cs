@@ -25,6 +25,15 @@ public class AppKindTests
         UiKnowledge.Default.AppOf("chrome.exe", title).Id.ShouldBe(id);
 
     [Theory]
+    [InlineData("chrome.exe", true)]
+    [InlineData("Safari", true)]
+    [InlineData("Notepad.exe", false)]
+    [InlineData("Slack", false)]
+    [InlineData("", false)]
+    public void A_mail_site_is_still_in_a_browser(string program, bool browser) =>
+        UiKnowledge.Default.IsBrowser(program).ShouldBe(browser);
+
+    [Theory]
     [InlineData("")]
     [InlineData(" - ")]
     [InlineData(" -  | – — - | ")]

@@ -96,10 +96,12 @@ public sealed partial class UiKnowledge
     /// </summary>
     public AppKind AppOf(string program, string windowTitle)
     {
-        var name = program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program;
-        var app = _byProgram.GetValueOrDefault(name, AppKind.Unknown);
+        var app = ProgramKind(program);
         return app.IsBrowser ? SiteIn(windowTitle) ?? app : app;
     }
+
+    /// <summary>Whether the program is a browser, whichever site is open in it.</summary>
+    public bool IsBrowser(string program) => ProgramKind(program).IsBrowser;
 
     /// <summary>Whether a step's words for an element mean the app's main place to write, as "the page" does.</summary>
     /// <param name="description">The step's words for the element.</param>
@@ -125,6 +127,9 @@ public sealed partial class UiKnowledge
             ? MeansMainPlace(description, appMeansIt: types)
             : string.Equals(Named(description), Named(MainWritingArea), StringComparison.OrdinalIgnoreCase);
     }
+
+    private AppKind ProgramKind(string program) => _byProgram.GetValueOrDefault(
+        program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program, AppKind.Unknown);
 
     // The words without quotes, article and a final full stop. Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
     private static string Named(string description) =>
