@@ -49,8 +49,6 @@ To add an app, put its program name in `programs`, or its site's name in `sites`
 
 A wrong file fails `Vera.Knowledge.Tests`: a misspelled property, a needed value that is missing, an empty word, a role or model word two object files share, or a program or site two app files share.
 
-A test doesn't pass while a condition of what VERA understood was checked by no step, even when every step is done. It is then inconclusive, unless the tester adds a check or leaves the condition out.
-
 ## VERA as an app
 
 `tools/make-app.sh` (on a Mac) makes `dist/VERA.app`; `tools/make-app.sh windows` makes the folder `dist/windows/VERA` with `VERA.exe`. .NET is inside. Opened that way, VERA keeps runs and past tests in its own folder (`WorkFolder`), not in the repo. On a Mac the permissions go to VERA itself, and they have to be given again after each new build, because the app is signed only for this computer. System Settings can show VERA as on while the entry still belongs to the old build, and switching it off and on doesn't help. Close VERA, run `tccutil reset Accessibility vera.desktop` (also `ScreenCapture` and `ListenEvent` if needed), then allow it again.
