@@ -32,7 +32,8 @@ internal static class StepEffect
     /// <param name="to">The site that was typed.</param>
     /// <param name="before">Where the browser was before the address was typed.</param>
     /// <param name="after">Where it is now, from <see cref="PlaceAfterGoing"/>.</param>
-    /// <param name="moved">Whether the browser went anywhere, from <see cref="HasMoved"/>: it can end on the site it was on, as when that is where one signs in.</param>
+    /// <param name="moved">Whether the browser went anywhere, from <see cref="HasMoved"/>: it can end on the site it was on, as when that is where one signs in.
+    /// An error page that is still the one from before is no new one, so it didn't.</param>
     public static StepPart OfGoing(TestSite to, PlaceNow before, PlaceNow after, bool moved)
     {
         ArgumentNullException.ThrowIfNull(to);
@@ -44,7 +45,7 @@ internal static class StepEffect
         var isThere = to.Match(after) == SiteMatch.Yes
             && (after.Host is not null || (!before.FromPage && (after.Title != before.Title || to.Match(before) == SiteMatch.Yes)));
         return isThere ? Done($"Opened {after.Host ?? to.Host}")
-            : after.IsErrorPage ? (to.IsErrorTitle(after.Title) ? Failed("The page couldn't be opened") : NotSure("The browser shows a warning"))
+            : after.IsErrorPage ? (to.IsErrorTitle(after.Title) || (before.IsErrorPage && !moved) ? Failed("The page couldn't be opened") : NotSure("The browser shows a warning"))
             : after.Host is null ? NotSure("VERA can't read which site is open")
             : after.Host == before.Host && !moved ? Failed($"Still on {after.Host}, not on {to.Host}")
             : NotSure($"Opened {after.Host} instead of {to.Host}");

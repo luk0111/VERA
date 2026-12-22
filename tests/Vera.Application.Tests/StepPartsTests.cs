@@ -908,6 +908,22 @@ public sealed class StepPartsTests : IDisposable
         step.Duration.ShouldBeGreaterThanOrEqualTo(Quick);
     }
 
+    // Another site's error page, or a warning, that was there before the address was typed.
+    [Theory]
+    [InlineData("example.com - Google Chrome")]
+    [InlineData("Privacy error - Google Chrome")]
+    public async Task Any_error_page_that_stays_stops_the_test_when_the_wait_is_over(string title)
+    {
+        var old = Site("chromewebdata", "example.com", title);
+        Goes(from: old, typed: Site("chromewebdata", "wikipedia.org", title), Site("chromewebdata", "wikipedia.org", title));
+
+        var step = await EnterAsync(Quick);
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA couldn't get to wikipedia.org. The browser shows an error.");
+        CheckOf(step).Text.ShouldBe("The page couldn't be opened");
+    }
+
     [Fact]
     public async Task A_site_that_was_open_already_is_opened()
     {

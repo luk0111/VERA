@@ -19,6 +19,9 @@ public sealed partial class UiKnowledge
     // What a browser puts between the parts of a window's title.
     private static readonly string[] TitleSeparators = [" - ", " – ", " — ", " | "];
 
+    // What browsers call themselves in a title, besides their programs' names.
+    private static readonly string[] TitleNames = ["mozilla firefox", "chromium"];
+
     private static readonly char[] Quotes = ['"', '\'', '“', '”', '„', '‘', '’', '«', '»', ' '];
 
     private static readonly char[] Ends = [.. Quotes, '.'];
@@ -103,6 +106,32 @@ public sealed partial class UiKnowledge
     /// <summary>Whether the program is a browser, whichever site is open in it.</summary>
     public bool IsBrowser(string program) => ProgramKind(program).IsBrowser;
 
+    /// <summary>
+    /// A browser window's title without the browser's own name at its end, so that name isn't taken for a site's: "New Tab - Google Chrome" isn't about
+    /// google.com. A profile's name goes with it: Chrome on a Mac writes one after its name, Edge one before it.
+    /// </summary>
+    public string WithoutBrowser(string windowTitle)
+    {
+        ArgumentNullException.ThrowIfNull(windowTitle);
+        if (IsBrowserName(windowTitle))
+        {
+            return "";
+        }
+
+        var cuts = TitleCut().Matches(windowTitle);
+        for (var i = cuts.Count - 1; i >= Math.Max(0, cuts.Count - 2); i--)
+        {
+            var start = cuts[i].Index + cuts[i].Length;
+            var end = i + 1 < cuts.Count ? cuts[i + 1].Index : windowTitle.Length;
+            if (IsBrowserName(windowTitle[start..end]))
+            {
+                return EdgeProfile().Replace(windowTitle[..cuts[i].Index], "");
+            }
+        }
+
+        return windowTitle;
+    }
+
     /// <summary>Whether a step's words for an element mean the app's main place to write, as "the page" does.</summary>
     /// <param name="description">The step's words for the element.</param>
     /// <param name="appMeansIt">Whether "the app", "the application" and "the window" mean it too, as when typing; in a check they mean the whole window.</param>
@@ -131,6 +160,13 @@ public sealed partial class UiKnowledge
     private AppKind ProgramKind(string program) => _byProgram.GetValueOrDefault(
         program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program, AppKind.Unknown);
 
+    // Edge writes a zero-width space in its name.
+    private bool IsBrowserName(string text)
+    {
+        var name = text.Replace("\u200b", "", StringComparison.Ordinal).Trim();
+        return IsBrowser(name) || TitleNames.Contains(name, StringComparer.OrdinalIgnoreCase);
+    }
+
     // The words without quotes, article and a final full stop. Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
     private static string Named(string description) =>
         Article().Replace(description.Trim().Trim(Quotes).Trim(), "").Trim().TrimEnd(Ends).Trim(Quotes).Trim();
@@ -145,6 +181,14 @@ public sealed partial class UiKnowledge
 
     [GeneratedRegex(@"^(the|an|a)\s+", RegexOptions.IgnoreCase)]
     private static partial Regex Article();
+
+    // The same as TitleSeparators; the space after one can also be the space before the next.
+    [GeneratedRegex(@" [-–—|](?= )")]
+    private static partial Regex TitleCut();
+
+    // The names Edge gives a profile by itself. Any other could as well be a site's.
+    [GeneratedRegex(@" - (?:Personal|Work|Profile \d+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex EdgeProfile();
 
     // "(3) " before a site's name.
     [GeneratedRegex(@"^\(\d+\)\s*")]

@@ -73,6 +73,10 @@ public class TestSiteTests
     [InlineData("abc.info", "Contact info", SiteMatch.Unknown)]
     [InlineData("abc.info", "News from ABC today", SiteMatch.Yes)]
     [InlineData("192.168.0.1", "192 results", SiteMatch.Unknown)]
+    [InlineData("google.com", "New Tab - Google Chrome", SiteMatch.Unknown)]
+    [InlineData("google.com", "cats - Google Search - Google Chrome", SiteMatch.Yes)]
+    [InlineData("microsoft.com", "New tab - Personal - Microsoft\u200b Edge", SiteMatch.Unknown)]
+    [InlineData("brave.com", "New Tab - Brave", SiteMatch.Unknown)]
     public void Without_an_address_the_title_counts(string site, string title, SiteMatch match) =>
         new TestSite(site).Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
 
@@ -84,6 +88,7 @@ public class TestSiteTests
     [InlineData("x.com", "Home | X", SiteMatch.Yes)]
     [InlineData("x.com", "Home \u2013 X", SiteMatch.Yes)]
     [InlineData("x.com", "X \u2014 Home", SiteMatch.Yes)]
+    [InlineData("x.com", "Home / X - Google Chrome", SiteMatch.Yes)]
     [InlineData("x.com", "Mac OS X", SiteMatch.Unknown)]
     [InlineData("x.com", "X marks the spot", SiteMatch.Unknown)]
     [InlineData("x.com", "Home-X", SiteMatch.Unknown)]

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Vera.Core;
+using Vera.Knowledge;
 
 namespace Vera.Application;
 
@@ -57,8 +58,9 @@ public sealed partial record TestSite(string Host)
         || title.StartsWith(Host, StringComparison.OrdinalIgnoreCase) || title.StartsWith("www." + Host, StringComparison.OrdinalIgnoreCase);
 
     // By the site's own name, without its ending: "wikipedia" for en.wikipedia.org, "x" for x.com.
-    private bool IsNamedIn(string title)
+    private bool IsNamedIn(string windowTitle)
     {
+        var title = UiKnowledge.Default.WithoutBrowser(windowTitle);
         var name = Host.Split('.').SkipLast(1).DefaultIfEmpty(Host).MaxBy(label => label.Length)!;
         var word = Regex.Escape(name);
 

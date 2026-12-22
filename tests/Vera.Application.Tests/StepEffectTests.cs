@@ -124,9 +124,25 @@ public sealed class StepEffectTests
     [InlineData("x.com", "Privacy error - Google Chrome", false)]
     [InlineData("192.168.0.1", "192.168.0.1 - Google Chrome", true)]
     [InlineData("192.168.0.1", "Privacy error - Google Chrome", false)]
+    [InlineData("google.com", "Privacy error - Google Chrome", false)]
+    [InlineData("google.com", "google.com - Google Chrome", true)]
+    [InlineData("microsoft.com", "Privacy error - Personal - Microsoft\u200b Edge", false)]
+    [InlineData("microsoft.com", "www.microsoft.com - Personal - Microsoft\u200b Edge", true)]
     public void An_error_page_is_told_from_a_warning_by_its_title(string site, string title, bool isError) =>
         StepEffect.OfGoing(new TestSite(site), new PlaceNow("google.com", "Google", true), new PlaceNow("chromewebdata", title, true), moved: true)
             .ShouldBe(isError ? new StepPart(StepPartKind.Check, PartState.Failed, "The page couldn't be opened") : NotSure("The browser shows a warning"));
+
+    // It was there before the address was typed and nothing came of it, so what its title says doesn't matter.
+    [Theory]
+    [InlineData("Privacy error - Google Chrome")]
+    [InlineData("example.com - Google Chrome")]
+    public void An_error_page_that_stays_isnt_a_new_warning(string title)
+    {
+        var error = new PlaceNow("chromewebdata", title, true);
+
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), error, error, moved: false).ShouldBe(new StepPart(StepPartKind.Check, PartState.Failed, "The page couldn't be opened"));
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), error, error, moved: true).ShouldBe(NotSure("The browser shows a warning"));
+    }
 
     // A search for a site has its name in the title too.
     [Theory]

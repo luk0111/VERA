@@ -25,6 +25,25 @@ public class AppKindTests
         UiKnowledge.Default.AppOf("chrome.exe", title).Id.ShouldBe(id);
 
     [Theory]
+    [InlineData("New Tab - Google Chrome", "New Tab")]
+    [InlineData("Cat - Wikipedia - Google Chrome", "Cat - Wikipedia")]
+    [InlineData("Google Chrome - Wikipedia - Google Chrome", "Google Chrome - Wikipedia")]
+    [InlineData("New Tab - Google Chrome - Ana", "New Tab")]
+    [InlineData("New tab - Personal - Microsoft\u200b Edge", "New tab")]
+    [InlineData("Settings - Profile 2 - Microsoft Edge", "Settings")]
+    [InlineData("Cat - Wikipedia - Microsoft Edge", "Cat - Wikipedia")]
+    [InlineData("New Tab - Chromium", "New Tab")]
+    [InlineData("New Tab - Brave", "New Tab")]
+    [InlineData("Cat \u2014 Mozilla Firefox", "Cat")]
+    [InlineData("Google Chrome", "")]
+    [InlineData("Google Chrome - Wikipedia", "Google Chrome - Wikipedia")]
+    [InlineData("Download Google Chrome", "Download Google Chrome")]
+    [InlineData("Personal", "Personal")]
+    [InlineData("", "")]
+    public void A_browsers_own_name_is_left_out_of_a_title(string title, string rest) =>
+        UiKnowledge.Default.WithoutBrowser(title).ShouldBe(rest);
+
+    [Theory]
     [InlineData("chrome.exe", true)]
     [InlineData("Safari", true)]
     [InlineData("Notepad.exe", false)]
