@@ -16,6 +16,7 @@ using Vera.Adapters.Mac;
 #endif
 using Vera.Core;
 using Vera.Files;
+using Vera.Knowledge;
 using Vera.Llm;
 using Vera.Vision;
 using Vera.Vision.Detection;
@@ -145,14 +146,14 @@ public static partial class ApplicationServiceCollectionExtensions
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,
             trail: sp.GetRequiredService<SecretTrail>(), rules: rules, textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
             hideWords: sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
-            busy: sp.GetRequiredService<ModelBusy>()));
+            busy: sp.GetRequiredService<ModelBusy>(), knowledge: UiKnowledge.Default));
         services.AddSingleton<Func<string, InteractionMode, StepRunner>>(sp => (name, mode) => new StepRunner(
             ChooserFor(sp, name, reuseThreshold, reading), sp.GetRequiredKeyedService<ILlmClient>(name), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, mode == InteractionMode.Vision ? StepRunner.VisionWait : null,
             front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames, trail: sp.GetRequiredService<SecretTrail>(), rules: rules,
             textReader: sp.GetService<ITextReader>(), memoryDirectory: "memory",
             hideWords: sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode: mode, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
-            busy: sp.GetRequiredService<ModelBusy>()));
+            busy: sp.GetRequiredService<ModelBusy>(), knowledge: UiKnowledge.Default));
 
         // Where the app's window is, so VERA's own window can stay beside it: in pixels on Windows, in points on a Mac.
 #if WINDOWS

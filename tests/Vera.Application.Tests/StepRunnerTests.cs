@@ -2,6 +2,7 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Input;
+using Vera.Knowledge;
 using Vera.Llm;
 using Vera.Vision.Detection;
 
@@ -1459,6 +1460,90 @@ public sealed class StepRunnerTests : IDisposable
         await _adapter.DidNotReceiveWithAnyArgs().PressKeyAsync(default!, Ct);
     }
 
+    [Theory]
+    [InlineData("type \"hello\" into the main writing area")]
+    [InlineData("type \"hello\" into the app")]
+    public async Task Writing_in_the_app_needs_no_model_in_an_editor(string line)
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+
+        var result = await RunKnowingAsync("Notepad.exe", line);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "hello", Arg.Any<CancellationToken>());
+        await ModelWasAsked(0);
+        result.Steps[0].Found.ShouldNotBeNull().Single().Reason.ShouldBe("The main place to write in this text editor.");
+    }
+
+    [Fact]
+    public async Task Checking_what_an_editors_page_contains_needs_no_model()
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+        ScreenHasText("hello");
+
+        (await RunKnowingAsync("Notepad.exe", "expect the main writing area contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+        (await RunKnowingAsync("Notepad.exe", "expect the main writing area contains \"bye\"")).Verdict.ShouldBe(Verdict.Failed);
+        await ModelWasAsked(0);
+    }
+
+    // Only a place to write into: another step, another description, an app of another kind and a runner without knowledge ask as before.
+    [Theory]
+    [InlineData("Notepad.exe", "click the page")]
+    [InlineData("Notepad.exe", "expect the page")]
+    [InlineData("Notepad.exe", "type \"hello\" into the notes")]
+    [InlineData("Shop.exe", "type \"hello\" into the page")]
+    [InlineData(null, "type \"hello\" into the page")]
+    public async Task Anything_else_still_asks_the_model(string? app, string line)
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        ModelPoints("the page", 2);
+        ModelPoints("the notes", 2);
+
+        (await RunKnowingAsync(app, line)).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task Without_knowledge_the_model_finds_the_main_place()
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        ModelPoints("the page", 2);
+
+        await NewRunner().RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_remembered_main_place_comes_first()
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        var runner = new StepRunner(
+            _ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Path.Combine(_output, "memory"), knowledge: UiKnowledge.Default);
+
+        var first = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+        var second = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        first.Steps[0].Found.ShouldNotBeNull().Single().FromMemory.ShouldBeFalse();
+        second.Steps[0].Found.ShouldNotBeNull().Single().FromMemory.ShouldBeTrue();
+        await ModelWasAsked(0);
+    }
+
+    // Read with OCR, the list has lines of text, not fields: the locator is asked where the place is.
+    [Fact]
+    public async Task On_a_picture_read_with_OCR_the_locator_finds_the_main_place()
+    {
+        var locating = Locating(EditorPage);
+        LocatorFinds(locating, "the page", Seen(7, "Document", "Page"));
+        var runner = new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision, knowledge: UiKnowledge.Default);
+
+        await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        await locating.Received(1).LocateAsync("the page", Arg.Any<LocateCare>(), true, Arg.Any<CancellationToken>());
+        await locating.Received(1).TypeAsync(ActionTarget.Element(7), "hello", Arg.Any<CancellationToken>());
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -2142,6 +2227,13 @@ public sealed class StepRunnerTests : IDisposable
 
     private static UiElement ReadLine(int id, string text) =>
         new(id, VisionRoles.ReadText, text, new ScreenRect(110, 110 + (id * 30), 60, 16), true, $"ReadText:{text}", null, ElementSource.Vision);
+
+    // It fills most of the window, its middle too.
+    private static readonly UiElement EditorPage = new(2, "Document", "Text editor", new ScreenRect(100, 140, 400, 250), true, "page", "");
+
+    private Task<StepRunResult> RunKnowingAsync(string? app, params string[] lines) =>
+        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default)
+            .RunAsync(1234, "Shop", Steps(lines), null, null, null, Ct, appName: app);
 
     private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, params string[] lines) => RunLocatingAsync(locating, TimeSpan.Zero, null, lines);
 

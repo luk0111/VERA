@@ -3,6 +3,7 @@ using System.Globalization;
 
 using Vera.Core;
 using Vera.Input;
+using Vera.Knowledge;
 using Vera.Llm;
 using Vera.Replay;
 using Vera.Reporting;
@@ -30,11 +31,12 @@ namespace Vera.Application;
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
 /// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 /// <param name="busy">Told by the model's client while it waits for a busy model.</param>
+/// <param name="knowledge">What VERA knows about kinds of apps and objects, to find the main place to write without the model; null always asks it.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
     ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree,
-    PrivacyChoice? privacy = null, IPictureFinder? pictures = null, ModelBusy? busy = null)
+    PrivacyChoice? privacy = null, IPictureFinder? pictures = null, ModelBusy? busy = null, UiKnowledge? knowledge = null)
 {
     /// <summary>Says when the model is busy and VERA waits to ask it again.</summary>
     public ModelBusy? Busy => busy;
@@ -141,7 +143,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -281,7 +283,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, Memories? memory, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -951,6 +953,10 @@ public sealed class StepRunner(
                 // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
+            else if (MainPlace(screen, description) is { } main)
+            {
+                (element, reason) = main;
+            }
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
@@ -983,6 +989,20 @@ public sealed class StepRunner(
             _found.RemoveAll(f => f.Description == description);
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
             return (element, reason);
+        }
+
+        // The app's main place to write, for a step that writes there or checks what is written, when VERA knows where it is in this kind of app; null asks the model.
+        // Read with OCR, the elements are lines of text, not fields, so there is nothing to choose from.
+        private (UiElement Element, string Reason)? MainPlace(ScreenState screen, string description)
+        {
+            if (runner.Knowledge is not { } knowledge || appName is null || Locating is not null
+                || step is not (TypeStep or ExpectContainsStep) || !knowledge.MeansMainPlace(description))
+            {
+                return null;
+            }
+
+            var app = knowledge.AppOf(appName, screen.WindowTitle);
+            return MainPlaceFinder.Find(screen.Elements, app, knowledge) is { } place ? (place, $"The main place to write in this {app.Name}.") : null;
         }
 
         // A check looks at the screen: it never trusts a box put back without looking.
@@ -1153,6 +1173,8 @@ public sealed class StepRunner(
     private PrivacyChoice? Privacy => privacy;
 
     private IPictureFinder? Pictures => pictures;
+
+    private UiKnowledge? Knowledge => knowledge;
 
     // Reads each secret once and keeps what it read, so the trail learns the values without asking the store again.
     private sealed class UsedSecrets(ISecretStore store) : ISecretStore
