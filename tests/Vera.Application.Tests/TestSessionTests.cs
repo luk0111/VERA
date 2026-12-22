@@ -2,6 +2,7 @@ using Microsoft.Extensions.AI;
 
 using Vera.Core;
 using Vera.Files;
+using Vera.Knowledge;
 using Vera.Llm;
 
 namespace Vera.Application.Tests;
@@ -13,12 +14,18 @@ public sealed class TestSessionTests : IDisposable
     private const string LooksAgain = "First this.\n<steps>\npress tab\nlook again\n</steps>";
     private const string WrongTitle = "Sure.\n<steps>\nexpect title contains \"dogs\"\n</steps>";
 
+    private const string OnlyAQuestion = "<task>{ \"goal\": \"g\", \"question\": \"Search for what?\" }</task>";
+    private const string Write = "Write the steps to test this in the app, with a check at the end: ";
+    private const string Answer = "The tester's answer to your question: ";
+    private const string Ask = "When the tester doesn't say where to type and several places are possible, ask.";
+
     private static readonly ConfiguredModel Model = new("local", "Ollama", "Local", "m", false, "");
 
     private readonly string _output = Path.Combine(Path.GetTempPath(), "vera-session-tests", Guid.NewGuid().ToString("N"));
     private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
     private readonly IRunningAppSource _apps = Substitute.For<IRunningAppSource>();
     private readonly Screen _screen = new();
+    private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
 
     public TestSessionTests()
     {
@@ -157,6 +164,210 @@ public sealed class TestSessionTests : IDisposable
         client.Calls[^1].ShouldContain(m => m.Text.Contains("check failed"));
     }
 
+    [Fact]
+    public async Task With_knowledge_the_sheet_is_asked_for_and_kept()
+    {
+        var client = new FakeChatClient(Sheet("Cats are found") + "I'll check it.\n<steps>\nclick the magnifier\n</steps>");
+        var asked = new List<TestTask>();
+        _llm.DecideNextActionAsync(Arg.Do<TestTask>(asked.Add), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(0), null, "Found it"));
+        var session = Session(client, UiKnowledge.Default);
+        var window = new UiElement(0, "Window", "Shop - cats", new ScreenRect(0, 0, 400, 300), true, "window");
+        var button = new UiElement(1, "Button", "Magnifier", new ScreenRect(10, 10, 40, 20), true, "magnifier");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - cats", [window, button], Png(), []));
+
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        client.Calls[0][^1].Text.ShouldBe($"{Write}Search for cats\n{Ask}\n{TaskSheet.Request}");
+        proposal.Sheet.ShouldNotBeNull().Goal.ShouldBe("Cats are found");
+        result.Sheet.ShouldBe(proposal.Sheet);
+        asked.ShouldNotBeEmpty();
+        asked[0].Goal.ShouldBe("Cats are found");
+    }
+
+    [Theory]
+    [InlineData("Notepad.exe", "a text editor")]
+    [InlineData("olk", "an email app")]
+    public async Task An_editor_is_told_where_to_write(string program, string kind)
+    {
+        var client = new FakeChatClient(TwoSteps);
+
+        await Session(client, UiKnowledge.Default, program).WriteStepsAsync("Write hello", Ct);
+
+        client.Calls[0][^1].Text.ShouldBe(
+            $"{Write}Write hello\nThis is {kind}. When the tester doesn't say where to type, write: type \"…\" into the main writing area\n{TaskSheet.Request}");
+    }
+
+    [Fact]
+    public async Task In_a_browser_the_model_may_ask()
+    {
+        var client = new FakeChatClient(TwoSteps);
+
+        await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Write hello", Ct);
+
+        client.Calls[0][^1].Text.ShouldContain($"\n{Ask}\n");
+    }
+
+    [Fact]
+    public async Task Without_knowledge_no_sheet_is_asked_for()
+    {
+        var client = new FakeChatClient(OnlyAQuestion);
+        var session = Session(client);
+
+        await session.WriteStepsAsync("Search", Ct);
+        await session.WriteStepsAsync("Cats", Ct);
+
+        client.Calls[0][^1].Text.ShouldBe($"{Write}Search");
+        client.Calls[1][^1].Text.ShouldBe($"{Write}Cats");
+    }
+
+    [Fact]
+    public async Task An_answer_goes_with_the_question()
+    {
+        var client = new FakeChatClient(OnlyAQuestion) { LaterReplies = [[TwoSteps], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+
+        (await session.WriteStepsAsync("Search", Ct)).Steps.ShouldBeEmpty();
+        await session.WriteStepsAsync(" Cats ", Ct);
+        await session.WriteStepsAsync("Search for dogs", Ct);
+
+        client.Calls[1][^1].Text.ShouldBe($"{Answer}Cats\n{Ask}\n{TaskSheet.Request}");
+        client.Calls[2][^1].Text.ShouldStartWith($"{Write}Search for dogs\n");
+    }
+
+    [Fact]
+    public async Task A_test_that_ran_ends_the_question()
+    {
+        var client = new FakeChatClient(OnlyAQuestion);
+        var session = Session(client, UiKnowledge.Default);
+        await session.WriteStepsAsync("Search", Ct);
+
+        await session.RunAsync(Plan("press tab"), _screen, false, Ct);
+        await session.WriteStepsAsync("Search for cats", Ct);
+
+        client.Calls[^1][^1].Text.ShouldStartWith(Write);
+    }
+
+    [Fact]
+    public async Task An_app_that_cant_be_read_or_a_stop_keeps_the_question_open()
+    {
+        using var stop = new CancellationTokenSource();
+        var stopNow = false;
+        var client = new FakeChatClient(OnlyAQuestion)
+        {
+            LaterReplies = [["Sure", "."], [TwoSteps]],
+            AfterChunk = _ =>
+            {
+                if (stopNow)
+                {
+                    stop.Cancel();
+                }
+            },
+        };
+        var session = Session(client, UiKnowledge.Default);
+        await session.WriteStepsAsync("Search", Ct);
+
+        _adapter.StartAsync(Arg.Any<AppTarget>(), Arg.Any<CancellationToken>()).Returns(_ => throw new InvalidOperationException("The app is closed."), _ => Task.CompletedTask);
+        await Should.ThrowAsync<InvalidOperationException>(() => session.WriteStepsAsync("Cats", Ct));
+        stopNow = true;
+        await Should.ThrowAsync<OperationCanceledException>(() => session.WriteStepsAsync("Cats", stop.Token));
+        stopNow = false;
+        await session.WriteStepsAsync("Cats", Ct);
+
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+    }
+
+    [Fact]
+    public async Task An_answer_whose_steps_are_written_again_still_has_its_sheet()
+    {
+        const string Bad = "Sure.\n<steps>\nrun it\n</steps>";
+        var client = new FakeChatClient(OnlyAQuestion) { LaterReplies = [[Bad], [Sheet("Cats are found") + TwoSteps], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        await session.WriteStepsAsync("Search", Ct);
+
+        var proposal = await session.WriteStepsAsync("Cats", Ct);
+        await session.WriteStepsAsync("Search for dogs", Ct);
+
+        client.Calls[1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+        proposal.Sheet.ShouldNotBeNull().Goal.ShouldBe("Cats are found");
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Write}Search for dogs\n");
+    }
+
+    [Fact]
+    public async Task An_answer_whose_reply_cant_be_used_is_sent_as_an_answer_again()
+    {
+        const string Bad = "Sure.\n<steps>\nrun it\n</steps>";
+        var client = new FakeChatClient(OnlyAQuestion) { LaterReplies = [[Bad], [Bad], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        await session.WriteStepsAsync("Search", Ct);
+
+        (await session.WriteStepsAsync("Cats", Ct)).Problem.ShouldNotBeNull();
+        await session.WriteStepsAsync("Cats", Ct);
+
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+    }
+
+    [Fact]
+    public async Task A_later_part_is_told_what_is_still_unchecked()
+    {
+        var first = Sheet("Cats are found", ("The tab moved", "2"), ("The title says cats", ""), ("The list is full", ""))
+            + "First this.\n<steps>\npress tab\nexpect title contains \"Shop\"\nlook again\n</steps>";
+        var next = Sheet("Other", ("the title says cats", "2")) + TwoSteps;
+        var client = new FakeChatClient(first) { LaterReplies = [[next]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        client.Calls[^1][^1].Text.ShouldBe(
+            $"{ChatSession.NextBatchRequest}\nStill to check: The title says cats; The list is full. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them.");
+        var sheet = result.Sheet.ShouldNotBeNull();
+        sheet.Goal.ShouldBe("Cats are found");
+        sheet.PassesWhen.Select(c => c.Text).ShouldBe(["The tab moved", "The title says cats", "The list is full"]);
+        sheet.PassesWhen[1].Checks.ShouldBe(["expect title contains \"cats\""]);
+    }
+
+    [Fact]
+    public async Task With_everything_checked_the_next_part_is_asked_as_before()
+    {
+        var first = Sheet("g", ("The window is the shop's", "1")) + "First.\n<steps>\nexpect title contains \"Shop\"\nlook again\n</steps>";
+        var client = new FakeChatClient(first) { LaterReplies = [[TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        client.Calls[^1][^1].Text.ShouldBe(ChatSession.NextBatchRequest);
+    }
+
+    [Fact]
+    public async Task A_sheet_that_only_a_later_part_has_is_used()
+    {
+        var client = new FakeChatClient(LooksAgain) { LaterReplies = [[Sheet("Cats are found") + TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        client.Calls[^1][^1].Text.ShouldBe(ChatSession.NextBatchRequest);
+        result.Sheet.ShouldNotBeNull().Goal.ShouldBe("Cats are found");
+    }
+
+    [Fact]
+    public async Task Without_a_sheet_the_test_runs_as_before()
+    {
+        var client = new FakeChatClient(LooksAgain) { LaterReplies = [[TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Sheet.ShouldBeNull();
+        client.Calls[^1][^1].Text.ShouldBe(ChatSession.NextBatchRequest);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -165,11 +376,19 @@ public sealed class TestSessionTests : IDisposable
         }
     }
 
-    private TestSession Session(IChatClient client)
+    private static string Sheet(string goal, params (string Text, string CheckedBy)[] conditions)
+    {
+        var list = string.Join(',', conditions.Select(c => $$"""{ "text": "{{c.Text}}", "checkedBy": [{{c.CheckedBy}}] }"""));
+        return $$"""<task>{ "goal": "{{goal}}", "passesWhen": [{{list}}] }</task>""" + "\n";
+    }
+
+    private static TestPlan Plan(StepProposal proposal) => new(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet);
+
+    private TestSession Session(IChatClient client, UiKnowledge? knowledge = null, string program = "Shop")
     {
         var chat = new ChatSession(client, new LlmProfile { Provider = "Ollama", DisplayName = "Local", Model = "m" }, Substitute.For<IConnectionChecker>(), Substitute.For<IFileReader>());
-        var runner = new StepRunner(_ => _adapter, Substitute.For<ILlmClient>(), Substitute.For<ISecretStore>(), _output, TimeSpan.Zero, TimeSpan.Zero);
-        return new TestSession(chat, new ChatAppContextReader(_ => _adapter, _apps), runner, new RunningAppInfo(1234, "Shop", "Shop - cats"), Model, []);
+        var runner = new StepRunner(_ => _adapter, _llm, Substitute.For<ISecretStore>(), _output, TimeSpan.Zero, TimeSpan.Zero, knowledge: knowledge);
+        return new TestSession(chat, new ChatAppContextReader(_ => _adapter, _apps), runner, new RunningAppInfo(1234, program, "Shop - cats"), Model, [], knowledge: knowledge);
     }
 
     private static TestPlan Plan(params string[] steps) => new([.. steps.Select(s => StepParser.Parse(s)!)], LookAgain: false, ProposedByVera: true);

@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Llm;
 
 namespace Vera.Application;
@@ -6,14 +7,19 @@ namespace Vera.Application;
 /// <summary>The steps of a test the tester is about to run.</summary>
 /// <param name="LookAgain">After these steps VERA looks at the app and writes the next ones (<see cref="StepProposal.More"/>).</param>
 /// <param name="ProposedByVera">The AI wrote them and the tester didn't change them, so <see cref="RiskRules.NeverDo"/> applies.</param>
-public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, bool ProposedByVera);
+/// <param name="Sheet">What the model understood from the task; null when it didn't say.</param>
+public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, bool ProposedByVera, TaskSheet? Sheet = null);
 
 /// <param name="Result">Null when the step wasn't reached or didn't finish.</param>
 public sealed record TestStep(StepCommand Step, StepResult? Result);
 
 /// <summary>How a whole test went, also one that ran in several batches.</summary>
 /// <param name="Problem">In the tester's words: what the check that failed saw, or why VERA couldn't go on. Null when the test passed or the tester stopped it.</param>
-public sealed record TestResult(Verdict Verdict, bool StoppedByTester, IReadOnlyList<TestStep> Steps, string? Problem);
+public sealed record TestResult(Verdict Verdict, bool StoppedByTester, IReadOnlyList<TestStep> Steps, string? Problem)
+{
+    /// <summary>The plan's sheet with what later parts of the test added to it; null when the model never wrote one.</summary>
+    public TaskSheet? Sheet { get; init; }
+}
 
 /// <summary>What a screen hears while a test runs. Called from the runner's thread. Steps are numbered from 1 through the whole test.</summary>
 public interface ITestScreen
@@ -54,13 +60,19 @@ public interface ITestSession
 }
 
 /// <inheritdoc cref="ITestSession"/>
+/// <param name="knowledge">What VERA knows about kinds of apps, so the model is told about this one and asked what it understood (<see cref="TaskSheet"/>);
+/// null sends only the tester's words.</param>
 public sealed class TestSession(
-    ChatSession chat, ChatAppContextReader reader, StepRunner runner, RunningAppInfo app, ConfiguredModel model, IReadOnlyCollection<string> apiKeyNames, RiskRules? rules = null)
+    ChatSession chat, ChatAppContextReader reader, StepRunner runner, RunningAppInfo app, ConfiguredModel model, IReadOnlyCollection<string> apiKeyNames, RiskRules? rules = null,
+    UiKnowledge? knowledge = null)
     : ITestSession
 {
     private readonly RiskRules _rules = rules ?? RiskRules.Default;
     private readonly StepRequest _steps = new(chat, apiKeyNames, rules);
     private volatile bool _isWriting;
+
+    // The model asked something instead of writing steps, so what the tester writes next answers it.
+    private bool _asked;
 
     public RunningAppInfo App => app;
 
@@ -76,14 +88,30 @@ public sealed class TestSession(
         _isWriting = true;
 
         // In a window everything the tester writes is a test; the chat would also take it as a question.
-        return await _steps.AskAsync($"Write the steps to test this in the app, with a check at the end: {what.Trim()}", ct).ConfigureAwait(false)
-            ?? new StepProposal("", [], "the reply was empty.");
+        var message = _asked
+            ? $"The tester's answer to your question: {what.Trim()}"
+            : $"Write the steps to test this in the app, with a check at the end: {what.Trim()}";
+        if (knowledge is not null)
+        {
+            message = $"{message}\n{WhereToType(knowledge)}\n{TaskSheet.Request}";
+        }
+
+        var proposal = await _steps.AskAsync(message, ct).ConfigureAwait(false) ?? new StepProposal("", [], "the reply was empty.");
+
+        // After a reply VERA can't use, or an empty one, the question still waits for its answer.
+        if (proposal.Problem is null && proposal is not { Steps.Count: 0, Text: "" })
+        {
+            _asked = knowledge is not null && proposal is { Steps.Count: 0, Sheet.Question: not null };
+        }
+
+        return proposal;
     }
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(screen);
+        _asked = false;
 
         // The tester just started the test, so VERA's window is in front: questions are asked there, and it comes back at the end.
         var vera = runner.FrontNow();
@@ -104,7 +132,16 @@ public sealed class TestSession(
             : run.Error is { } error ? ModelErrors.Describe(error, model)
             : last?.StoppedBy is { } stoppedBy ? ModelErrors.Describe(stoppedBy, model)
             : result.Problem ?? last?.Steps.LastOrDefault(s => s.Outcome != StepOutcome.Done)?.Message;
-        return new TestResult(stopped ? Verdict.Inconclusive : result.Verdict, stopped, steps, problem);
+        return new TestResult(stopped ? Verdict.Inconclusive : result.Verdict, stopped, steps, problem) { Sheet = run.Sheet };
+    }
+
+    // The kind's name comes from VERA's own files: the window's title only picks the file.
+    private string WhereToType(UiKnowledge known)
+    {
+        var kind = known.AppOf(app.Name, chat.App?.WindowTitle ?? app.WindowTitle);
+        return kind.Writes is null
+            ? "When the tester doesn't say where to type and several places are possible, ask."
+            : $"This is {FindAdvice.WithArticle(kind.Name)}. When the tester doesn't say where to type, write: type \"…\" into {UiKnowledge.MainWritingArea}";
     }
 
     private async Task ReadAppAsync(CancellationToken ct)
@@ -127,6 +164,8 @@ public sealed class TestSession(
 
         public Exception? Error { get; private set; }
 
+        public TaskSheet? Sheet { get; private set; } = plan.Sheet;
+
         public async Task<StepRunResult?> RunAsync(StepProposal batch, CancellationToken ct)
         {
             StepRunResult? result = null;
@@ -136,7 +175,7 @@ public sealed class TestSession(
                     batch.Steps, askBeforeRisky ? what => screen.AskAsync($"VERA is about to {what}. Go ahead?", ct) : null,
                     new Told<StepResult>(s => screen.Finished(s with { Number = _before + s.Number })),
                     new Told<StepActivity>(a => screen.Activity(a with { Number = _before + a.Number })),
-                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, ct).ConfigureAwait(false);
+                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, ct).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is the test's result, not a crash.
             catch (Exception e)
@@ -160,7 +199,16 @@ public sealed class TestSession(
             }).ConfigureAwait(false);
         }
 
-        public Task<StepProposal?> AskNextAsync(CancellationToken ct) => TryAsync(() => session._steps.AskNextAsync(ct));
+        public async Task<StepProposal?> AskNextAsync(CancellationToken ct)
+        {
+            var next = await TryAsync(() => session._steps.AskNextAsync(ct, StillToCheck())).ConfigureAwait(false);
+            if (next?.Sheet is { } later)
+            {
+                Sheet = Sheet?.With(later) ?? later;
+            }
+
+            return next;
+        }
 
         public void ShowNext(StepProposal batch) => screen.MoreSteps(batch.Steps);
 
@@ -169,6 +217,12 @@ public sealed class TestSession(
             await session.BringBackAsync(vera).ConfigureAwait(false);
             return await screen.AskAsync($"VERA's next steps may send or change something: {string.Join(", ", look.Select(n => batch.Steps[n - 1]))}. Go ahead?", ct).ConfigureAwait(false);
         }
+
+        // The conditions no step of any part so far checks. A sheet's texts are each on one line (TaskSheet.Read).
+        private string? StillToCheck() =>
+            Sheet?.Unchecked([.. Batches.SelectMany(b => b.Steps).Select(s => s.ToString()!)]) is { Count: > 0 } open
+                ? $"Still to check: {string.Join("; ", open)}. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them."
+                : null;
 
         private async Task<T?> TryAsync<T>(Func<Task<T>> work)
         {
@@ -188,10 +242,10 @@ public sealed class TestSession(
 
     private async Task<StepRunResult> RunStepsAsync(
         IReadOnlyList<StepCommand> steps, Func<string, Task<bool>>? approve, IProgress<StepResult> finished, IProgress<StepActivity> activity, bool proposed, FrontWindow? vera, bool more,
-        CancellationToken ct)
+        string? goal, CancellationToken ct)
     {
         var result = await runner.RunAsync(
-            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more).ConfigureAwait(false);
+            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal).ConfigureAwait(false);
         chat.AddRun(steps, result);
         return result;
     }

@@ -19,6 +19,15 @@ public sealed record PassCondition(string Text, IReadOnlyList<string> Checks);
 /// <param name="Question">What the model asks before it can write steps; null when it asks nothing.</param>
 public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnlyList<PassCondition> PassesWhen, IReadOnlyList<string> Assumed, string? Question = null)
 {
+    /// <summary>Added to the tester's words, so the reply starts with the sheet.</summary>
+    internal const string Request = """
+        First write what you understood, as JSON between <task> and </task>, then the short sentence and the steps:
+        <task>
+        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
+        </task>
+        Write a question only when the answer would change what is tested, and then write no steps. Never write a password or another secret in it.
+        """;
+
     // More than this is a sheet the tester can't check at a glance.
     private const int MaxEntries = 10;
     private const int MaxLength = 200;

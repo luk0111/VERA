@@ -75,7 +75,7 @@ public sealed class StepRunner(
     /// A batch after the first starts with the app in front, so the chat notes VERA's window once with <see cref="FrontNow"/> (#105).</param>
     /// <param name="leaveAppInFrontIfDone">More steps follow once the model has seen the app again (#105): when every step was done, the app stays in front,
     /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
-    /// <param name="goal">What the test is for, in the tester's words. The model reads it when it is asked for an element to click or type into,
+    /// <param name="goal">What the test is for, in the tester's words or the task sheet's. The model reads it when it is asked for an element to click or type into,
     /// with the secrets typed so far hidden; null tells it nothing.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>

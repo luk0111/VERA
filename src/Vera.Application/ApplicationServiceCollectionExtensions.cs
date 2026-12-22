@@ -164,7 +164,7 @@ public static partial class ApplicationServiceCollectionExtensions
         services.AddSingleton<Func<ConfiguredModel, InteractionMode, RunningAppInfo, ITestSession>>(sp => (model, mode, app) => new TestSession(
             sp.GetRequiredService<Func<string, ChatSession>>()(model.ProfileName),
             sp.GetRequiredService<Func<string, InteractionMode, ChatAppContextReader>>()(model.ProfileName, mode),
-            sp.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(model.ProfileName, mode), app, model, apiKeyNames, rules));
+            sp.GetRequiredService<Func<string, InteractionMode, StepRunner>>()(model.ProfileName, mode), app, model, apiKeyNames, rules, UiKnowledge.Default));
         services.AddSingleton<Func<string, InteractionMode, ChatAppContextReader>>(sp =>
         {
             var forget = ForgetReadings(sp);

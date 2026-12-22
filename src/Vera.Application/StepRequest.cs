@@ -45,7 +45,10 @@ public sealed class StepRequest(
     }
 
     /// <summary>Asks for the next steps after a batch that ended with <see cref="StepProposal.LookAgain"/>.</summary>
-    public Task<StepProposal?> AskNextAsync(CancellationToken ct) => AskAsync(ChatSession.NextBatchRequest, ct);
+    /// <param name="ct">The tester's stop.</param>
+    /// <param name="alsoSay">What else the model is told, on a line of its own; null adds nothing.</param>
+    public Task<StepProposal?> AskNextAsync(CancellationToken ct, string? alsoSay = null) =>
+        AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", ct);
 
     private async Task<string?> SendAsync(string message, CancellationToken ct)
     {

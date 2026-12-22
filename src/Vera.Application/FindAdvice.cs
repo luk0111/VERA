@@ -41,8 +41,7 @@ internal static partial class FindAdvice
 
         if (app.Writes is { } writes && knowledge.MeansMainPlace(description, appMeansIt: use == StepUse.Type))
         {
-            var article = "aeiou".Contains(app.Name[0], StringComparison.OrdinalIgnoreCase) ? "an" : "a";
-            lines.Add($"This is {article} {app.Name}: the place to write is {writes.Description}.");
+            lines.Add($"This is {WithArticle(app.Name)}: the place to write is {writes.Description}.");
         }
 
         if (doubt is not null)
@@ -52,6 +51,9 @@ internal static partial class FindAdvice
 
         return string.Join('\n', lines);
     }
+
+    /// <summary>The name with "a" or "an" before it, e.g. <c>an email app</c>.</summary>
+    public static string WithArticle(string name) => $"{("aeiou".Contains(name[0], StringComparison.OrdinalIgnoreCase) ? "an" : "a")} {name}";
 
     // The one kind the description ends with, e.g. a button for "the Save button". The longest words win: a "radio button" isn't a "button".
     // Only after "the", "a" or "an": without one, the words are the element's own name, e.g. "Next page" or "Add item".
