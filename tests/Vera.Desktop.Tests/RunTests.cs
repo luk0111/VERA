@@ -191,9 +191,9 @@ public sealed class RunTests : IDisposable
         });
         ITestScreen screen = run;
 
-        run.Steps[0].ToggleName.ShouldBe("1. click Insert, closed");
+        run.Steps[0].Spoken.ShouldBe("1. click Insert, done, closed");
         await run.Steps[0].ToggleCommand.RunAsync();
-        run.Steps[0].ToggleName.ShouldBe("1. click Insert, open");
+        run.Steps[0].Spoken.ShouldBe("1. click Insert, done, open");
         screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with { Parts = Clicked });
         screen.Activity(new StepActivity(3, Plan.Steps[2], StepPhase.Finding, Clicking));
         await run.Steps[2].ToggleCommand.RunAsync();
@@ -226,20 +226,76 @@ public sealed class RunTests : IDisposable
     {
         var run = await StartAsync(screen =>
         {
-            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Message = "clicked tab \"Insert\"", Parts = Clicked });
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Message = "clicked tab \"Insert\" (element 7)", Parts = Clicked });
             screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with
             {
-                Outcome = StepOutcome.NotDone, Message = "nothing fits.", Parts = [Clicking[0], new StepPart(StepPartKind.Find, PartState.Failed, "nothing fits.")],
-            });
-            screen.Finished(FakeSession.Done(3, Plan.Steps[2]) with
-            {
-                Outcome = StepOutcome.CheckFailed, Message = "The rectangle isn't there. The page shows a circle.", Parts = [new StepPart(StepPartKind.Check, PartState.Failed, "The rectangle isn't there")],
+                Outcome = StepOutcome.NotDone, Message = "nothing fits.", Parts = [Clicking[0], new StepPart(StepPartKind.Find, PartState.Failed, "nothing fits")],
             });
         });
 
-        run.Steps.Select(s => s.ShowsMessage).ShouldBe([false, false, true]);
+        run.Steps.Select(s => s.Said).ShouldBe([null, null, null]);
         await run.Steps[0].ToggleCommand.RunAsync();
-        run.Steps[0].ShowsMessage.ShouldBeTrue();
+        run.Steps[0].IsOpen.ShouldBeTrue();
+        run.Steps[0].Said.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("Find", "nothing fits", "Nothing fits. Step 3 didn't seem to change anything.", "Step 3 didn't seem to change anything.")]
+    [InlineData("Find", "Two fit. Which one?", "two fit. Which one? VERA is on google.com, not on wikipedia.org.", "VERA is on google.com, not on wikipedia.org.")]
+    [InlineData("Do", "The window is gone", "The button is off. The window is gone. Open it again!", "The button is off. Open it again!")]
+    [InlineData("Do", "The window is gone", "It has no name", "It has no name")]
+    public void What_no_part_says_is_still_read(string kind, string part, string message, string said) =>
+        Past(new PastStep("click Insert", "NotDone", message, null, [new PastPart("Page", "Done", "Document1"), new PastPart(kind, "Failed", part)]))
+            .Steps[0].Said.ShouldBe(said);
+
+    [Fact]
+    public void Only_an_action_leaves_a_failed_check_to_its_part()
+    {
+        const string Message = "VERA couldn't get to wikipedia.org. It is still on google.com.";
+        PastPart[] check = [new("Check", "Failed", "Still on google.com, not on wikipedia.org")];
+        var result = Past(
+            new PastStep("press enter", "NotDone", Message, null, [new PastPart("Do", "Done", "pressed enter"), .. check]),
+            new PastStep("expect the article", "NotDone", Message, null, [new PastPart("Find", "Done", "text \"Cat\""), .. check]),
+            new PastStep("expect the rectangle", "CheckFailed", "The rectangle isn't there. The page shows a circle.", null, [new PastPart("Check", "Failed", "The rectangle isn't there")]));
+
+        result.Steps.Select(s => s.Said).ShouldBe([null, Message, "The page shows a circle."]);
+    }
+
+    [Fact]
+    public void A_step_says_aloud_how_it_went()
+    {
+        var parts = Saved(Clicked);
+        var result = Past(
+            new PastStep("click Insert", "Done", "clicked", null, parts),
+            new PastStep("click Delete", "NotDone", "nothing fits", null, parts),
+            new PastStep("expect the rectangle", "CheckFailed", "It isn't there", null, parts),
+            new PastStep("click Save", "Done", "clicked", null),
+            new PastStep("click Close", null, null, null));
+
+        result.Steps.Select(s => s.Spoken).ShouldBe([
+            "1. click Insert, done, closed", "2. click Delete, couldn't be done, open", "3. expect the rectangle, problem, open", "4. click Save, done", "5. click Close, not run",
+        ]);
+    }
+
+    [Fact]
+    public void The_tip_says_what_a_click_does()
+    {
+        var result = Past(
+            new PastStep("click Insert", "NotDone", "nothing fits", null, Saved(Clicked)),
+            new PastStep("click Delete", "Done", "clicked", null, Saved(Clicked)));
+        var step = result.Steps[0];
+        step.ToggleTip.ShouldBe("Hide what VERA did");
+        result.Steps[1].ToggleTip.ShouldBe("Show what VERA did");
+
+        // Open but not picked: a click only picks it, for its picture.
+        result.Selected = result.Steps[1];
+        step.ToggleTip.ShouldBe("Show what VERA saw");
+        step.ToggleCommand.Execute();
+        (step.IsOpen, result.Selected).ShouldBe((true, step));
+        step.ToggleTip.ShouldBe("Hide what VERA did");
+        step.ToggleCommand.Execute();
+        step.IsOpen.ShouldBeFalse();
+        step.ToggleTip.ShouldBe("Show what VERA did");
     }
 
     [Fact]
@@ -258,7 +314,7 @@ public sealed class RunTests : IDisposable
         ((ITestScreen)run).Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, [Clicking[0], Clicked[1], .. Clicking[2..]]));
 
         step.Parts.ShouldBeSameAs(lines);
-        changed.Where(c => c != nameof(StepLine.ShowsMessage)).ShouldBe(["Find.State", "Find.Text", "Find.Spoken"]);
+        changed.Where(c => c != nameof(StepLine.Said)).ShouldBe(["Find.State", "Find.Text", "Find.Spoken"]);
     }
 
     [Fact]
@@ -299,7 +355,7 @@ public sealed class RunTests : IDisposable
             ]));
 
         var old = result.Steps[0];
-        (old.HasParts, old.IsOpen, old.ShowsMarks, old.ShowsMessage).ShouldBe((false, false, false, true));
+        (old.HasParts, old.IsOpen, old.ShowsMarks, old.Said).ShouldBe((false, false, false, "clicked"));
         result.Steps[1].Parts.Select(p => p.Spoken).ShouldBe(["Page, done: Document1", "Check, not sure: Checking…"]);
     }
 

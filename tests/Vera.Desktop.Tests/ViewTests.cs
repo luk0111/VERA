@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Logging;
@@ -336,6 +337,15 @@ public sealed class ViewTests : IDisposable
             Texts(window).ShouldContain("Did it work?");
             Texts(window).ShouldNotContain("The screen changed");
             window.GetVisualDescendants().OfType<PathIcon>().Count(i => i.IsEffectivelyVisible && i.Classes.Contains("mark")).ShouldBe(4);
+            LinesStandOut(window);
+
+            // The dot of what waits is small, in the middle of the place the other icons fill.
+            PathIcon Icon(PartState state) => Find<PathIcon>(window, i => i.Classes.Contains("small") && (i.DataContext as StepPartLine)?.State == state);
+            Point Middle(PathIcon icon) => icon.TranslatePoint(new Point(icon.Bounds.Width / 2, icon.Bounds.Height / 2), icon.GetVisualParent<Grid>()!)!.Value;
+            var (dot, mark) = (Icon(PartState.Waiting), Icon(PartState.Done));
+            (dot.Bounds.Size, mark.Bounds.Size).ShouldBe((new Size(6, 6), new Size(12, 12)));
+            Middle(dot).ShouldBe(Middle(mark));
+            Find<TextBlock>(window, t => t.Text == "Check").Bounds.X.ShouldBe(Find<TextBlock>(window, t => t.Text == "Page").Bounds.X);
         }
     });
 
@@ -356,7 +366,7 @@ public sealed class ViewTests : IDisposable
 
         Click(window, row);
         run.Steps[0].IsOpen.ShouldBeTrue();
-        ControlAutomationPeer.CreatePeerForElement(row).GetName().ShouldBe("1. click the Insert tab, open");
+        ControlAutomationPeer.CreatePeerForElement(row).GetName().ShouldBe("1. click the Insert tab, done, open");
         var spoken = window.GetVisualDescendants().OfType<Grid>().Where(g => g.IsEffectivelyVisible && g.DataContext is StepPartLine)
             .Select(ControlAutomationPeer.CreatePeerForElement).ToList();
         spoken.ShouldAllBe(p => p.IsControlElement() && p.GetAutomationControlType() == AutomationControlType.Text && p.GetChildren().All(c => !c.IsControlElement()));
@@ -492,7 +502,11 @@ public sealed class ViewTests : IDisposable
         IsInView(Find<Grid>(window, g => g.DataContext == result.Steps[1].Parts[^1]), window).ShouldBeTrue();
         var check = Find<Grid>(window, g => g.DataContext == result.Steps[1].Parts[^1]);
         (check.TranslatePoint(new Point(0, check.Bounds.Height), list)!.Value.Y).ShouldBeLessThanOrEqualTo(list.Bounds.Height);
-
+        var went = outcome switch { StepOutcome.Done => "done", StepOutcome.CheckFailed => "problem", _ => "couldn't be done" };
+        SpokenItems(list).ShouldBe([
+            "1. type \"wikipedia.org\" into the address bar, done, closed", $"2. {result.Steps[1].Text}, {went}, open", "3. click the first picture, not run",
+        ]);
+        LinesStandOut(window);
 
         // With a click, then with the keyboard.
         list.ScrollIntoView(0);
@@ -500,6 +514,8 @@ public sealed class ViewTests : IDisposable
         Click(window, Find<Button>(window, b => b.DataContext == result.Steps[0]));
         result.Selected.Number.ShouldBe(1);
         result.Steps.Select(s => s.IsOpen).ShouldBe([true, outcome != StepOutcome.Done, false]);
+        SpokenItems(list)[0].ShouldBe("1. type \"wikipedia.org\" into the address bar, done, open");
+        LinesStandOut(window);
         Save(window, $"7-result-parts-{outcome.ToString().ToLowerInvariant()}-{width}-first-{(dark ? "dark" : "light")}");
         foreach (var (key, step, open) in new[] { (PhysicalKey.Enter, 1, false), (PhysicalKey.Space, 1, true), (PhysicalKey.ArrowDown, 2, true), (PhysicalKey.Enter, 2, false) })
         {
@@ -841,6 +857,35 @@ public sealed class ViewTests : IDisposable
 
     private static List<string> Texts(Control inside) =>
         [.. inside.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(TextOf).Where(t => t.Length > 0)];
+
+    // What a screen reader says for each step of a result: the list has the keyboard, not what is in it.
+    private static List<string> SpokenItems(ListBox list) =>
+        [.. list.GetRealizedContainers().OrderBy(list.IndexFromContainer).Select(i => ControlAutomationPeer.CreatePeerForElement(i).GetName())];
+
+    // The line beside the parts of every open step can be seen on what is behind it.
+    private static void LinesStandOut(Window window)
+    {
+        var lines = window.GetVisualDescendants().OfType<Border>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("parts")).ToList();
+        lines.ShouldNotBeEmpty();
+        foreach (var line in lines)
+        {
+            // A picked step that went well has the color of its row in the list.
+            var step = line.FindAncestorOfType<Border>()!;
+            var behind = step.Background ?? step.FindAncestorOfType<ListBoxItem>()!.GetVisualDescendants().OfType<ContentPresenter>().First().Background;
+            Contrast(((ISolidColorBrush)line.BorderBrush!).Color, ((ISolidColorBrush)behind!).Color).ShouldBeGreaterThanOrEqualTo(1.5);
+        }
+    }
+
+    private static double Contrast(Color one, Color other)
+    {
+        static double Light(Color color)
+        {
+            static double Part(byte value) => value / 255.0 is var part && part <= 0.04045 ? part / 12.92 : Math.Pow((part + 0.055) / 1.055, 2.4);
+            return (0.2126 * Part(color.R)) + (0.7152 * Part(color.G)) + (0.0722 * Part(color.B)) + 0.05;
+        }
+
+        return Math.Max(Light(one), Light(other)) / Math.Min(Light(one), Light(other));
+    }
 
     private static bool Says(Button button, string text) => button.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text);
 

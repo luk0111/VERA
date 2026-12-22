@@ -42,8 +42,8 @@
     <StackPanel>
       <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !HasParts}" />
       <Button Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding HasParts}"
-              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding ToggleName}" />
-      <TextBlock Classes="dim said" TextWrapping="Wrap" Text="{Binding Message}" IsVisible="{Binding ShowsMessage}" />
+              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding Spoken}" />
+      <TextBlock Classes="dim said" TextWrapping="Wrap" Text="{Binding Said}" IsVisible="{Binding Said, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <Border Classes="parts" IsVisible="{Binding IsOpen}">
         <ItemsControl Name="PartList" ItemsSource="{Binding Parts}">
           <ItemsControl.ItemsPanel>

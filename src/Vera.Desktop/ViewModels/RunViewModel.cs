@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text.RegularExpressions;
 
 using Vera.Application;
 using Vera.Core;
@@ -18,7 +19,7 @@ public enum StepState
 
 /// <summary>One step of a test that runs or ran. With parts it can be opened, to see what VERA did in it.</summary>
 /// <param name="choose">In a list where one step is picked: picks this one, which opens it. Null in a list without a picked step.</param>
-public sealed class StepLine(int number, string text, Action<StepLine>? choose = null) : ObservableObject
+public sealed partial class StepLine(int number, string text, Action<StepLine>? choose = null) : ObservableObject
 {
     private StepState _state;
     private string? _message;
@@ -51,7 +52,7 @@ public sealed class StepLine(int number, string text, Action<StepLine>? choose =
         {
             if (Set(ref _message, value))
             {
-                Raise(nameof(ShowsMessage));
+                Raise(nameof(Said));
             }
         }
     }
@@ -80,21 +81,23 @@ public sealed class StepLine(int number, string text, Action<StepLine>? choose =
     /// <summary>One small mark per part, in place of the parts themselves.</summary>
     public bool ShowsMarks => HasParts && !IsOpen;
 
-    /// <summary>Not when a part says the same, and not under a closed step that went well: its marks say that.</summary>
-    public bool ShowsMessage => Message is not null
-        && (!HasParts || ((IsOpen || State != StepState.Done) && !Parts.Any(p => string.Equals(p.Text, Message, StringComparison.OrdinalIgnoreCase))));
+    /// <summary>What is said under the step: of its message only what no part says already. Null when that is nothing.</summary>
+    public string? Said => !HasParts ? Message
+        : Message is null || State == StepState.Done || DidntArrive ? null
+        : NotInParts(Message);
 
-    /// <summary>For a screen reader: the step, and whether its parts are shown.</summary>
-    public string ToggleName => $"{Number}. {Text}, {(IsOpen ? "open" : "closed")}";
+    /// <summary>For a screen reader: the step, how it went, and with parts whether they are shown.</summary>
+    public string Spoken => $"{Number}. {Text}, {StateInWords}{(!HasParts ? "" : IsOpen ? ", open" : ", closed")}";
 
-    public string ToggleTip => IsOpen ? "Hide what VERA did" : "Show what VERA did";
+    /// <summary>What a click does. On an open step that isn't the picked one it only picks it, which shows its picture.</summary>
+    public string ToggleTip => !IsOpen ? "Show what VERA did" : OnlyPicks ? "Show what VERA saw" : "Hide what VERA did";
 
     /// <summary>Opens or closes the step. One that isn't picked yet is picked, which opens it.</summary>
     public Command ToggleCommand => field ??= new Command(() =>
     {
-        if (choose is not null && !IsChosen)
+        if (OnlyPicks)
         {
-            choose(this);
+            choose!(this);
             return;
         }
 
@@ -134,7 +137,7 @@ public sealed class StepLine(int number, string text, Action<StepLine>? choose =
                 line.Become(part.State, part.Text);
             }
 
-            Raise(nameof(ShowsMessage));
+            Raise(nameof(Said));
         }
         else
         {
@@ -158,12 +161,39 @@ public sealed class StepLine(int number, string text, Action<StepLine>? choose =
         _ => part,
     };
 
+    private bool OnlyPicks => choose is not null && !IsChosen;
+
+    // An action was done but didn't get to the site. Its last part says so in other words than the message.
+    private bool DidntArrive => Parts.Any(p => p.Kind == StepPartKind.Do) && Parts.Any(p => p is { Kind: StepPartKind.Check, State: PartState.Failed });
+
+    private string StateInWords => State switch
+    {
+        StepState.Running => "running",
+        StepState.Done => "done",
+        StepState.Problem => "problem",
+        StepState.Unfinished => "couldn't be done",
+        _ => "not run",
+    };
+
+    private string? NotInParts(string message)
+    {
+        // A part starts with a capital and may end without a full stop.
+        static string Bare(string sentence) => sentence.Trim().TrimEnd('.');
+        var inParts = Parts.SelectMany(p => SentenceStart().Split(p.Text)).Select(Bare).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var left = string.Concat(SentenceStart().Split(message).Where(s => !inParts.Contains(Bare(s)))).Trim();
+        return left.Length == 0 ? null : left;
+    }
+
+    // The dots in a site or a number have no space after them.
+    [GeneratedRegex(@"(?<=[.!?…]\s+)(?=\S)")]
+    private static partial Regex SentenceStart();
+
     private void RaiseLook()
     {
         Raise(nameof(IsOpen));
         Raise(nameof(ShowsMarks));
-        Raise(nameof(ShowsMessage));
-        Raise(nameof(ToggleName));
+        Raise(nameof(Said));
+        Raise(nameof(Spoken));
         Raise(nameof(ToggleTip));
     }
 }

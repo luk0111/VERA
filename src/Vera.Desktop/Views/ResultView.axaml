@@ -10,9 +10,10 @@
   </UserControl.Resources>
   <UserControl.Styles>
     <!-- The step covers its whole row, also the line on the left, so an open one that went wrong has its own color. -->
-    <Style Selector="ListBox.nav > ListBoxItem">
+    <Style Selector="ListBox.nav > ListBoxItem" x:DataType="vm:StepLine">
       <Setter Property="Padding" Value="0" />
       <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
     </Style>
     <Style Selector="Border.step">
       <Setter Property="Margin" Value="-3,0,0,0" />
