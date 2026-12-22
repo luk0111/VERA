@@ -313,6 +313,85 @@ public sealed class StepProposalTests
             p => p.Text.ShouldBe("Hi."), p => p.Sheet.ShouldBeNull(), p => p.Problem.ShouldBeNull(), p => p.Steps.Count.ShouldBe(1));
     }
 
+    // The model left out the tags: it is a sheet all the same.
+    [Theory]
+    [InlineData(Json + "\nShould I?" + Steps, "Should I?")]
+    [InlineData(" \n" + Json + Steps, "")]
+    [InlineData("```json\n" + Json + "\n```\nShould I?" + Steps, "Should I?")]
+    [InlineData("Hi.\n```\n" + Json + "\n```\nShould I?" + Steps, "Hi.\nShould I?")]
+    [InlineData("Hi.\n```json\n" + Json + Steps, "Hi.")]
+    [InlineData("{ \"question\": null, \"passesWhen\": [ { \"text\": \"a } <steps> b\" } ], \"goal\": \"g\" }\nShould I?" + Steps, "Should I?")]
+    [InlineData("{\n  \"goal\": \"găsește ``` 🙂\"\n}\nShould I?" + Steps, "Should I?")]
+    [InlineData(Json + "\n<task>" + Json + "</task>\nShould I?" + Steps, "Should I?")]
+    public void A_sheet_without_its_tags_is_never_shown_and_still_read(string reply, string text)
+    {
+        for (var length = 0; length <= reply.Length; length++)
+        {
+            var shown = StepProposal.Visible(reply[..length]);
+
+            shown.ShouldNotContain("goal");
+            shown.ShouldNotContain("{");
+            text.ShouldStartWith(shown.TrimEnd());
+        }
+
+        StepProposal.Read(reply, Keys).ShouldSatisfyAllConditions(
+            p => p.Text.ShouldBe(text), p => p.Problem.ShouldBeNull(), p => p.Steps.ShouldBe([new ClickStep("A")]), p => p.Sheet.ShouldNotBeNull());
+    }
+
+    [Theory]
+    [InlineData("{ \"goal\": \"g\", \"question\": \"Which file?\" }")]
+    [InlineData("```json\n{ \"goal\": \"g\", \"question\": \"Which file?\" }\n```")]
+    public void A_question_in_a_sheet_without_its_tags_is_the_answer(string reply)
+    {
+        var proposal = StepProposal.Read(reply, Keys);
+
+        proposal.Text.ShouldBe("Which file?");
+        proposal.Sheet.ShouldNotBeNull().Question.ShouldBe("Which file?");
+    }
+
+    // Nobody knows where such a sheet ends, so nothing after it is shown, and the steps are still read.
+    [Theory]
+    [InlineData("{ \"goal\": \"g\", }\nShould I?")]
+    [InlineData("Hi.\n```json\n{ \"goal\": \"g\", 'x' }\n```")]
+    public void A_broken_sheet_without_its_tags_doesnt_lose_the_steps(string sheet)
+    {
+        var proposal = StepProposal.Read(sheet + Steps, Keys);
+
+        "Hi.".ShouldStartWith(proposal.Text);
+        proposal.Steps.ShouldBe([new ClickStep("A")]);
+        proposal.Sheet.ShouldBeNull();
+    }
+
+    // Other JSON, and a goal that isn't the object's own.
+    [Theory]
+    [InlineData("{ \"name\": \"x\" }")]
+    [InlineData("{ \"a\": { \"goal\": \"g\" } }")]
+    [InlineData("{name} is a placeholder.")]
+    [InlineData("Use this:\n```json\n{ \"name\": \"goal\" }\n```")]
+    [InlineData("Use this:\n```\n{ \"goal\": \"g\" }\nmore\n```")]
+    [InlineData("It looks like { \"goal\": \"g\" }.")]
+    public void Other_json_is_shown(string reply)
+    {
+        StepProposal.Visible(reply).ShouldBe(reply);
+        StepProposal.Read(reply + Steps, Keys).ShouldSatisfyAllConditions(p => p.Text.ShouldBe(reply), p => p.Sheet.ShouldBeNull(), p => p.Steps.Count.ShouldBe(1));
+    }
+
+    [Fact]
+    public void Json_inside_the_steps_is_the_steps_own_text()
+    {
+        const string Line = "type \"{ 'goal': 'g' }\" into A";
+
+        var proposal = StepProposal.Read($"<steps>\n{Line}\n```\n{{ \"goal\": \"g\" }}\n```\n</steps>", Keys);
+
+        // The line with JSON isn't a step: it wasn't taken out silently.
+        proposal.Problem.ShouldNotBeNull().ShouldContain("{ \"goal\": \"g\" }");
+        StepProposal.Read($"<steps>\n{Line}\n</steps>", Keys).Steps.ShouldHaveSingleItem().ToString().ShouldBe(Line);
+    }
+
+    [Fact]
+    public void An_action_with_a_goal_is_still_an_action() =>
+        StepProposal.IsActionJson("{ \"goal\": \"g\", \"steps\": [\"click A\"] }").ShouldBeTrue();
+
     // The tester's own text can be about tags: a step must do and check exactly what it says.
     [Theory]
     [InlineData("")]
@@ -390,6 +469,12 @@ public sealed class StepProposalTests
     [InlineData(" ", "<task>")]
     [InlineData(" ", "<task>{ \"goal\": \"g\" }")]
     [InlineData(" ", "<task>```json")]
+    [InlineData("```\n{", "")]
+    [InlineData("```\n{ \"goal\": \"g\" }\nx", "")]
+    [InlineData("```\n{ \"a\": \"", "")]
+    [InlineData("{ \"a\": ", "")]
+    [InlineData("\"a\", ", "{ \"goal\": [")]
+    [InlineData(" ", "```json\n{")]
     public async Task A_long_odd_reply_is_read_quickly(string part, string start)
     {
         var reply = start + string.Concat(Enumerable.Repeat(part, 100_000 / part.Length));

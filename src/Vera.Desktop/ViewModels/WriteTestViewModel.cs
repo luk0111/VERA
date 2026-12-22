@@ -47,6 +47,12 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     private string? _covered;
     private CancellationTokenSource? _stop;
 
+    // While VERA's question waits for an answer: what the tester wrote so far, the test first. Empty when nothing was asked.
+    private IReadOnlyList<string> _asked = [];
+
+    // The session that asked: only its model knows the question.
+    private ITestSession? _askedBy;
+
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
     public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null)
     {
@@ -179,9 +185,22 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
     {
-        var page = new WriteTestViewModel(_app, await _app.Vera.OpenAsync(_session.App), Text);
+        var page = new WriteTestViewModel(_app, await _app.Vera.OpenAsync(_session.App), Text) { _asked = _asked };
         await page.LoadAsync();
         return page;
+    }
+
+    // A question keeps what the tester wrote, so the answer doesn't take the test's place. An empty reply changes nothing: the question still waits.
+    private void Remember(StepProposal reply, string what)
+    {
+        if (reply.Sheet?.Question is not null)
+        {
+            (_asked, _askedBy) = ([.. _asked, what], _session);
+        }
+        else if (reply.Text.Length > 0)
+        {
+            (_asked, _askedBy) = ([], null);
+        }
     }
 
     private bool IsLastSaid(string text) => Talk is [.., { ByVera: true } last] && last.Text == text.Trim();
@@ -232,7 +251,8 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         try
         {
             // Away from the window's thread: reading the app and covering a picture take a while.
-            var proposal = await Task.Run(() => _session.WriteStepsAsync(what, stop.Token), stop.Token);
+            var message = _session == _askedBy ? what : string.Join('\n', _asked.Append(what));
+            var proposal = await Task.Run(() => _session.WriteStepsAsync(message, stop.Token), stop.Token);
             if (stop.IsCancellationRequested)
             {
                 _app.Talk.Tester("Stop.");
@@ -246,13 +266,14 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             }
             else if (proposal.Steps.Count == 0)
             {
+                Remember(proposal, what);
                 Answer = proposal.Text.Length > 0 ? proposal.Text : "VERA had no steps for that. Say what to do and what should happen.";
                 _app.Talk.Vera(Answer);
             }
             else
             {
                 _app.Talk.Vera($"{proposal.Text}\n{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
-                _app.Show(new StepsViewModel(_app, _session, what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet)));
+                _app.Show(new StepsViewModel(_app, _session, _asked.Count > 0 ? _asked[0] : what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet)));
             }
         }
 #pragma warning disable CA1031 // The app can be closed and the model can fail in many ways: the tester reads why and tries again.

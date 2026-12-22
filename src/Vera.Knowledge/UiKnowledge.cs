@@ -21,6 +21,8 @@ public sealed partial class UiKnowledge
 
     private static readonly char[] Quotes = ['"', '\'', '“', '”', '„', '‘', '’', '«', '»', ' '];
 
+    private static readonly char[] Ends = [.. Quotes, '.'];
+
     // A misspelled property must not be skipped without a word.
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -124,9 +126,9 @@ public sealed partial class UiKnowledge
             : string.Equals(Named(description), Named(MainWritingArea), StringComparison.OrdinalIgnoreCase);
     }
 
-    // The words without quotes and article. Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
+    // The words without quotes, article and a final full stop. Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
     private static string Named(string description) =>
-        Article().Replace(description.Trim().Trim(Quotes).Trim(), "").Trim(Quotes).Trim();
+        Article().Replace(description.Trim().Trim(Quotes).Trim(), "").Trim().TrimEnd(Ends).Trim(Quotes).Trim();
 
     // A site puts its name near the end of the title, before the browser's; further back are the page's own words.
     private AppKind? SiteIn(string title) =>

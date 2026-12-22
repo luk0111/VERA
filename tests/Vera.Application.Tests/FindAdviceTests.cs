@@ -16,6 +16,7 @@ public sealed class FindAdviceTests
     [Theory]
     [InlineData("the Save button", "A button is a small area with a word or an icon to press.")]
     [InlineData("the \"Done\" radio button", "A radio button is a small circle, one choice of several.")]
+    [InlineData("the text editor", "A writing area is a big area to write in, often empty, with a text cursor.")]
     [InlineData("the File menu item", "A menu item is a word in the menu bar or a line in an open menu.")]
     public void A_click_describes_only_the_kind_that_was_named(string description, string kind) =>
         Lines(StepUse.Click, description).ShouldBe(["VERA will click it.", kind]);

@@ -33,7 +33,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     internal const string Request = """
         First write what you understood, as JSON between <task> and </task>, then the short sentence and the steps:
         <task>
-        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
+        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
         </task>
         Write a question only when the answer would change what is tested, and then write no steps. Never write a password or another secret in it.
         """;
@@ -48,7 +48,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(steps);
-        if (Blocks().Matches(reply).FirstOrDefault(IsWhole) is not { } block)
+        if (Sheets(reply, unfinished: false).Select(s => s.Json).FirstOrDefault() is not { } json)
         {
             return null;
         }
@@ -57,7 +57,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         // Half an emoji in the reply itself is an ArgumentException.
         try
         {
-            using var document = JsonDocument.Parse(StepProposal.WithoutFence(block.Groups["json"].Value));
+            using var document = JsonDocument.Parse(StepProposal.WithoutFence(json));
             var root = document.RootElement;
             if (Text(Property(root, "goal")) is not { } goal)
             {
@@ -132,13 +132,37 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     {
         var parts = new List<string>();
         var from = 0;
-        foreach (var sheet in Blocks().Matches(reply).Where(b => IsWhole(b) || (unfinished && b.Groups["unfinished"].Success)))
+        foreach (var (index, length, _) in Sheets(reply, unfinished))
         {
-            parts.Add(reply[from..sheet.Index].Trim());
-            from = sheet.Index + sheet.Length;
+            parts.Add(reply[from..index].Trim());
+            from = index + length;
         }
 
         return from == 0 ? reply : string.Join('\n', parts.Append(reply[from..].Trim()).Where(p => p.Length > 0));
+    }
+
+    // Where the reply's sheets are, one without its tags too, and what is in them; null in one that doesn't end where it should.
+    private static IEnumerable<(int Index, int Length, string? Json)> Sheets(string reply, bool unfinished)
+    {
+        var from = 0;
+        if (UntaggedSheet.Find(reply, before: Blocks().Match(reply) is { Success: true } first ? first.Index : reply.Length) is { } untagged
+            && (untagged.Json is not null || unfinished))
+        {
+            yield return untagged;
+            from = untagged.Index + untagged.Length;
+        }
+
+        foreach (Match block in Blocks().Matches(reply, from))
+        {
+            if (block.Groups["json"] is { Success: true } json)
+            {
+                yield return (block.Index, block.Length, json.Value);
+            }
+            else if (unfinished && block.Groups["unfinished"].Success)
+            {
+                yield return (block.Index, block.Length, null);
+            }
+        }
     }
 
     // Every text the model wrote, masked before the sheet is kept. Checks stay: they are the steps' own texts, saved as they are, and After compares them.
@@ -208,8 +232,6 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         // Not in the middle of a character that takes two.
         return text.Length <= MaxLength ? text : text[..(char.IsHighSurrogate(text[MaxLength - 1]) ? MaxLength - 1 : MaxLength)];
     }
-
-    private static bool IsWhole(Match block) => block.Groups["json"].Success;
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

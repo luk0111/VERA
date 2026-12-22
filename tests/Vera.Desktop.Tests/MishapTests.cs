@@ -113,6 +113,92 @@ public sealed class MishapTests : IDisposable
         _vera.Reopened!.Asked.ShouldBe(["insert a rectangle"]);
     }
 
+    // VERA asks which file until the answer names one; then it writes steps.
+    private static Task<StepProposal> AsksWhichFile(string what) => Task.FromResult(what.EndsWith("report.docx", StringComparison.Ordinal)
+        ? new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle"))
+        : new StepProposal("Which file?", []) { Sheet = new TaskSheet("g", null, [], [], "Which file?") });
+
+    private async Task<WriteTestViewModel> AskedWhichFileAsync()
+    {
+        _vera.Session.Write = (what, _) => AsksWhichFile(what);
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)_app.Page!;
+        write.Text = " check the file ";
+        await write.MakeStepsCommand.RunAsync();
+        return write;
+    }
+
+    [Fact]
+    public async Task An_answer_to_VERAs_question_doesnt_become_the_tests_name()
+    {
+        var write = await AskedWhichFileAsync();
+        write.Text = "a document";
+        await write.MakeStepsCommand.RunAsync();
+        write.Text = "report.docx";
+        await write.MakeStepsCommand.RunAsync();
+
+        // The session knows its question, so it gets only the answer.
+        _vera.Session.Asked.ShouldBe(["check the file", "a document", "report.docx"]);
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        steps.Name.ShouldBe("check the file");
+        await steps.BackCommand.RunAsync();
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe("check the file");
+    }
+
+    [Fact]
+    public async Task An_answer_VERA_couldnt_use_still_belongs_to_the_question()
+    {
+        var write = await AskedWhichFileAsync();
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", [], "the reply was empty."));
+        write.Text = "that one";
+        await write.MakeStepsCommand.RunAsync();
+        _vera.Session.Write = (what, _) => AsksWhichFile(what);
+        write.Text = "report.docx";
+        await write.MakeStepsCommand.RunAsync();
+
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("check the file");
+    }
+
+    [Fact]
+    public async Task What_is_written_after_a_reply_that_asks_nothing_is_a_new_test()
+    {
+        var write = await AskedWhichFileAsync();
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("I can only test this app.", []));
+        write.Text = "never mind";
+        await write.MakeStepsCommand.RunAsync();
+        _vera.Session.Write = (what, _) => AsksWhichFile(what);
+        write.Text = "open report.docx";
+        await write.MakeStepsCommand.RunAsync();
+
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("open report.docx");
+    }
+
+    // The model that asked is gone with the app: the new one never read what was asked for first.
+    [Fact]
+    public async Task An_app_opened_again_after_VERAs_question_gets_the_first_text_and_the_answer()
+    {
+        var write = await AskedWhichFileAsync();
+        _vera.Running[0] = WordAgain;
+        write.Text = "report.docx";
+        await write.MakeStepsCommand.RunAsync();
+
+        _vera.Reopened!.Asked.ShouldBe(["check the file\nreport.docx"]);
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("check the file");
+        write.Talk.Where(l => !l.ByVera).Select(l => l.Text).ShouldBe(["check the file", "report.docx"]);
+    }
+
+    [Fact]
+    public async Task A_model_changed_after_VERAs_question_gets_the_first_text_and_the_answer()
+    {
+        ITestPage asked = await AskedWhichFileAsync();
+        var write = (WriteTestViewModel)await asked.WithNewSettingsAsync();
+        write.Text = "report.docx";
+        await write.MakeStepsCommand.RunAsync();
+
+        _vera.Session.Asked[^1].ShouldBe("check the file\nreport.docx");
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("check the file");
+    }
+
     [Fact]
     public async Task Steps_that_go_on_are_written_again_when_the_app_was_opened_again()
     {

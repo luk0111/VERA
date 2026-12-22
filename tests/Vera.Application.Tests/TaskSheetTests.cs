@@ -226,6 +226,10 @@ public sealed class TaskSheetTests
     }
 
     [Fact]
+    public void The_request_says_how_steps_are_counted() =>
+        TaskSheet.Request.ShouldContain("\"checkedBy\": [<numbers of the expect steps that check it, counting every step from 1>]");
+
+    [Fact]
     public void A_condition_can_be_left_out()
     {
         var sheet = new TaskSheet("g", "s", [new PassCondition("Typed", ["expect a"]), new PassCondition("Saved", [])], ["x"]);
