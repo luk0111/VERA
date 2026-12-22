@@ -87,6 +87,12 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
                 break;
             }
 
+            // Models click a field and then only say what to type: it goes there.
+            if (OnlyText().IsMatch(line) && steps is [.., ClickStep clicked])
+            {
+                line = $"{line} into {clicked.Target}";
+            }
+
             if (HiddenValue().IsMatch(line))
             {
                 return new StepProposal(text, [], $"\"{line}\" uses a value that is hidden for privacy.");
@@ -291,6 +297,10 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     // "1. ", "2) ", "- " in front of a step.
     [GeneratedRegex(@"^(\d+[.)]|[-*•])\s+")]
     private static partial Regex ListMark();
+
+    // type "cats", with nothing after the text.
+    [GeneratedRegex(@"^type\s+""(?:[^""\\]|\\.)*""$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex OnlyText();
 
     [GeneratedRegex(@"\[(email|phone|card number|code|hidden)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HiddenValue();

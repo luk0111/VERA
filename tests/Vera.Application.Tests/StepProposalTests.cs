@@ -36,6 +36,30 @@ public sealed class StepProposalTests
         proposal.More.ShouldBeTrue();
     }
 
+    // Gemini often clicks a field and then only says what to type.
+    [Theory]
+    [InlineData("click address bar", "type \"wikipedia.org\"", "type \"wikipedia.org\" into address bar")]
+    [InlineData("click on the search box", "1. Type \"say \\\"hi\\\"\"", "type \"say \\\"hi\\\"\" into the search box")]
+    public void Text_without_a_place_goes_where_the_step_before_clicked(string click, string type, string read)
+    {
+        var proposal = StepProposal.Read($"<steps>\n{click}\n{type}\npress enter\n</steps>", Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Count.ShouldBe(3);
+        proposal.Steps[0].ShouldBeOfType<ClickStep>();
+        proposal.Steps[1].ToString().ShouldBe(read);
+    }
+
+    // Nothing says where it goes, or whether the words are the text or a description of it.
+    [Theory]
+    [InlineData("type \"cats\"")]
+    [InlineData("click the search box\npress tab\ntype \"cats\"")]
+    [InlineData("right click the search box\ntype \"cats\"")]
+    [InlineData("click the search box\ntype your name")]
+    [InlineData("click the search box\ntype \"cats\" in the search box")]
+    public void Text_without_a_place_is_refused_when_nothing_was_clicked_or_it_isnt_only_text(string steps) =>
+        StepProposal.Read($"<steps>\n{steps}\n</steps>", Keys).Problem.ShouldNotBeNull();
+
     [Fact]
     public void Look_again_before_every_step_leaves_none() =>
         StepProposal.Read("<steps>\nlook again\nclick B\n</steps>", Keys).Problem.ShouldNotBeNull().ShouldContain("empty");

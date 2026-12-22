@@ -949,6 +949,27 @@ public sealed class TestSessionTests : IDisposable
         proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
     }
 
+    // The same in Computer vision, where VERA doesn't open the site by itself: Gemini corrected the quotes and forgot the place.
+    [Fact]
+    public async Task An_answer_about_a_page_read_off_a_picture_gives_steps()
+    {
+        OpensWithoutPage("Google - Google Chrome", new UiElement(1, VisionRoles.ReadText, "google.com", new ScreenRect(50, 10, 200, 20), true, "line", "google.com", ElementSource.Vision));
+        const string Asks = """<task>{ "goal": "Cats", "site": "wikipedia.org", "question": "Should I search on Google or go directly to Wikipedia?" }</task>""";
+        const string Steps = "Sure.\n<steps>\nclick address bar\ntype {0}\npress enter\nlook again\nclick search on Wikipedia\ntype \"pisici\"\n</steps>";
+        var client = new FakeChatClient(Asks)
+        {
+            LaterReplies = [[Steps.Replace("{0}", "wikipedia.org", StringComparison.Ordinal)], [Steps.Replace("{0}", "\"wikipedia.org\"", StringComparison.Ordinal)]],
+        };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+        await session.WriteStepsAsync("caută pisici pe Wikipedia, deschide primul articol și verifică că are poze", Ct);
+
+        var proposal = await session.WriteStepsAsync("go directly to wikipedia", Ct);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["click address bar", "type \"wikipedia.org\" into address bar", "press enter"]);
+        proposal.More.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Next_steps_that_cant_be_used_add_nothing_to_what_has_to_be_true()
     {
