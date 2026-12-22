@@ -137,14 +137,14 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
         {
             foreach (var (line, part) in Parts.Zip(now))
             {
-                line.Become(part.State, part.Text);
+                line.Become(part.State, part.Text, part.Note);
             }
 
             Raise(nameof(Said));
         }
         else
         {
-            Parts = [.. now.Select(p => new StepPartLine(p.Kind, p.State, p.Text))];
+            Parts = [.. now.Select(p => new StepPartLine(p.Kind, p.State, p.Text, p.Note))];
             RaiseLook();
         }
     }
@@ -436,7 +436,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     }
 
     private static List<PastPart>? Saved(IReadOnlyList<StepPart>? parts) =>
-        parts?.Select(p => new PastPart(p.Kind.ToString(), p.State.ToString(), p.Text)).ToList();
+        parts?.Select(p => new PastPart(p.Kind.ToString(), p.State.ToString(), p.Text) { Note = p.Note }).ToList();
 
     // Past tests are opened from another folder too.
     private static string? FullPath(string? path) => path is null ? null : Path.GetFullPath(path);

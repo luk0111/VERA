@@ -25,6 +25,10 @@
         <TextBlock Classes="dim" Text="Starts from" />
         <TextBlock Classes="body" Text="{Binding StartsFrom}" />
       </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding Way, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="dim" Text="How" />
+        <TextBlock Classes="body" Text="{Binding Way}" />
+      </StackPanel>
       <StackPanel Spacing="4" IsVisible="{Binding HasConditions}">
         <TextBlock Classes="dim" Text="Passes when" />
         <ItemsControl ItemsSource="{Binding Conditions}">

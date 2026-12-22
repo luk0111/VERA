@@ -154,7 +154,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     // Null for a part only another version of VERA knows.
     private static StepPart? Known(PastPart part) =>
         Enum.TryParse<StepPartKind>(part.Kind, out var kind) && Enum.IsDefined(kind) && Enum.TryParse<PartState>(part.State, out var state) && Enum.IsDefined(state)
-            ? new StepPart(kind, state, part.Text) : null;
+            ? new StepPart(kind, state, part.Text) { Note = part.Note } : null;
 
     // Every step VERA ended up with, also those it wrote on the way. When there are more to write, only the session that wrote these knows how the test goes on.
     private TestPlan? Plan() => _test.Commands() is { } steps && (!_test.Unfinished || _session == _ranIn)

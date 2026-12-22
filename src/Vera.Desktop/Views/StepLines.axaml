@@ -84,7 +84,10 @@
                           Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.NotSure}}"
                           Classes.failed="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Failed}}" />
                 <TextBlock Grid.Column="1" Classes="part name" Width="46" Margin="8,0" Text="{Binding Label}" AutomationProperties.AccessibilityView="Raw" />
-                <TextBlock Grid.Column="2" Classes="part" Text="{Binding Text}" AutomationProperties.AccessibilityView="Raw" />
+                <StackPanel Grid.Column="2" AutomationProperties.AccessibilityView="Raw">
+                  <TextBlock Classes="part" Text="{Binding Text}" AutomationProperties.AccessibilityView="Raw" />
+                  <TextBlock Classes="part note" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.AccessibilityView="Raw" />
+                </StackPanel>
               </Grid>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

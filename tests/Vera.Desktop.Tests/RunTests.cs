@@ -369,6 +369,35 @@ public sealed class RunTests : IDisposable
     }
 
     [Fact]
+    public async Task A_note_is_said_with_its_part()
+    {
+        var run = await StartAsync(screen => screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking)));
+        var line = run.Steps[0].Parts[1];
+        line.Note.ShouldBeNull();
+        List<string?> changed = [];
+        line.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+        ((ITestScreen)run).Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, [Clicking[0], Clicked[1] with { Note = "Not the menu" }, .. Clicking[2..]]));
+
+        (line.Note, line.Spoken).ShouldBe(("Not the menu", "Find, done: tab \"Insert\". Not the menu"));
+        changed.ShouldBe(["State", "Text", "Note", "Spoken"], ignoreOrder: true);
+    }
+
+    // The model's own words, which can repeat text from the screen: the tester sees them in the result, and no file has them.
+    [Fact]
+    public async Task A_note_is_in_the_result_but_isnt_saved()
+    {
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(new TestResult(
+            Verdict.Passed, true, [new TestStep(plan.Steps[0], FakeSession.Done(1, plan.Steps[0]) with { Parts = [Clicked[0], Clicked[1] with { Note = "Not the menu" }, .. Clicked[2..]] })], null));
+
+        _app.RunTest(_vera.Session, "Insert a rectangle", Plan);
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        ((ResultViewModel)_app.Page!).Steps[0].Parts[1].Note.ShouldBe("Not the menu");
+        _vera.Past.List().ShouldHaveSingleItem().Steps[0].Parts![1].ShouldBe(new PastPart("Find", "Done", "tab \"Insert\""));
+    }
+
+    [Fact]
     public void In_a_result_the_picked_step_is_open()
     {
         var result = Past(

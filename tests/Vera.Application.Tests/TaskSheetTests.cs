@@ -265,6 +265,40 @@ public sealed class TaskSheetTests
         sheet.Masked(t => t.Replace("secret", "***", StringComparison.Ordinal)).Site.ShouldBe("***.ro");
     }
 
+    [Theory]
+    [InlineData("\"Open it from the address bar.\"", "Open it from the address bar.")]
+    [InlineData("\" \"", null)]
+    [InlineData("null", null)]
+    public void The_way_is_read(string way, string? read) => Read($$"""{ "goal": "g", "way": {{way}} }""").ShouldNotBeNull().Way.ShouldBe(read);
+
+    // It is only told to the tester, so the sheet counts without it.
+    [Theory]
+    [InlineData("5")]
+    [InlineData("[\"a\"]")]
+    public void A_way_that_isnt_text_leaves_the_rest(string way) => Read($$"""{ "goal": "g", "way": {{way}} }""").ShouldNotBeNull().Way.ShouldBeNull();
+
+    [Fact]
+    public void A_later_part_keeps_the_way()
+    {
+        var first = new TaskSheet("g", null, [], []) { Way = "From the address bar" };
+
+        first.With(new TaskSheet("g", null, [], []) { Way = "By searching" }).Way.ShouldBe("From the address bar");
+        new TaskSheet("g", null, [], []).With(first).Way.ShouldBe("From the address bar");
+    }
+
+    [Fact]
+    public void The_way_is_masked_too() => (new TaskSheet("g", null, [], []) { Way = "Type secret" })
+        .Masked(t => t.Replace("secret", "***", StringComparison.Ordinal)).Way.ShouldBe("Type ***");
+
+    // Before the steps, so the model decides it before it writes them.
+    [Fact]
+    public void The_request_asks_for_the_way_before_the_steps()
+    {
+        const string Way = "\"way\": \"<which way through the app the steps go and why that one, one sentence>\"";
+        TaskSheet.Request.ShouldContain(Way);
+        TaskSheet.Request.IndexOf(Way, StringComparison.Ordinal).ShouldBeLessThan(TaskSheet.Request.LastIndexOf("<steps>", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_request_asks_for_the_site() =>
         TaskSheet.Request.ShouldContain("\"site\": \"<the address of the site the test is about, like wikipedia.org, or null>\"");

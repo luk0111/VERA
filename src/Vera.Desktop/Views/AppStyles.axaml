@@ -312,7 +312,7 @@
     <Setter Property="LineHeight" Value="18" />
     <Setter Property="TextWrapping" Value="Wrap" />
   </Style>
-  <Style Selector="TextBlock.part.name, Grid.waiting TextBlock.part">
+  <Style Selector="TextBlock.part.name, TextBlock.part.note, Grid.waiting TextBlock.part">
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
   </Style>
 

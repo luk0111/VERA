@@ -33,7 +33,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     internal const string Request = """
         First write what you understood, as JSON between <task> and </task>, then the short sentence, then the steps between <steps> and </steps>:
         <task>
-        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "site": "<the address of the site the test is about, like wikipedia.org, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
+        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "site": "<the address of the site the test is about, like wikipedia.org, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "way": "<which way through the app the steps go and why that one, one sentence>", "question": null}
         </task>
         <one short sentence>
         <steps>
@@ -50,6 +50,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
 
     /// <summary>The site the test is about, as <see cref="TestSite.Host"/>; null when it isn't about one.</summary>
     public string? Site { get; init; }
+
+    /// <summary>Which way through the app the steps go, and why that one; null when the model didn't say.</summary>
+    public string? Way { get; init; }
 
     /// <summary>Null when there is no sheet, or it can't be read.</summary>
     /// <param name="steps">The steps of the same reply: <c>checkedBy</c> counts them from 1.</param>
@@ -98,6 +101,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             {
                 // Anything but an address is no site, and the rest of the sheet still counts.
                 Site = Property(root, "site") is { ValueKind: JsonValueKind.String } site ? TestSite.Read(site.GetString())?.Host : null,
+
+                // Only told to the tester, so the rest counts without it too.
+                Way = Property(root, "way") is { ValueKind: JsonValueKind.String } way ? Text(way) : null,
             };
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
@@ -131,7 +137,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     /// <summary>
     /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, apart from case, spaces and final punctuation, are joined
     /// and new ones are added; an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
-    /// The site is the first one that was named.
+    /// The site and the way are the first ones that were named.
     /// </summary>
     public TaskSheet With(TaskSheet later)
     {
@@ -141,6 +147,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))],
             Assumed = [.. Assumed.Concat(later.Assumed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAssumed)],
             Site = Site ?? later.Site,
+            Way = Way ?? later.Way,
         };
     }
 
@@ -202,8 +209,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             Assumed = [.. Assumed.Select(mask)],
             Question = Question is null ? null : mask(Question),
             Site = Site is null ? null : mask(Site),
+            Way = Way is null ? null : mask(Way),
         };
-        return (masked.Goal, masked.StartsFrom, masked.Question, masked.Site) == (Goal, StartsFrom, Question, Site)
+        return (masked.Goal, masked.StartsFrom, masked.Question, masked.Site, masked.Way) == (Goal, StartsFrom, Question, Site, Way)
             && masked.PassesWhen.SequenceEqual(PassesWhen) && masked.Assumed.SequenceEqual(Assumed) ? this : masked;
     }
 

@@ -69,6 +69,9 @@ public sealed class UnderstoodViewModel(TaskSheet sheet, IReadOnlyList<PastStep>
     /// <summary>Null when the model didn't say.</summary>
     public string? StartsFrom => sheet.StartsFrom;
 
+    /// <summary>Which way VERA goes, and why.</summary>
+    public string? Way => sheet.Way;
+
     public IReadOnlyList<ConditionLine> Conditions { get; } = ran is null
         ? [.. sheet.PassesWhen.Select(c => new ConditionLine(c.Text, null, leaveOut))]
         : [.. sheet.After(ran.Select(s => (s.Text, OutcomeOf(s)))).Select(c => new ConditionLine(c.Text, c.State, leaveOut))];

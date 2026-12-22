@@ -5,13 +5,14 @@ namespace Vera.Desktop.ViewModels;
 
 /// <summary>One part of a step, under the step it belongs to: which page, what VERA found, what it did, whether that worked.</summary>
 /// <param name="text">What VERA says about it; while it waits and this is empty, <see cref="Text"/> says what comes.</param>
-public sealed class StepPartLine(StepPartKind kind, PartState state, string text) : ObservableObject
+public sealed class StepPartLine(StepPartKind kind, PartState state, string text, string? note = null) : ObservableObject
 {
     /// <summary>For a part its step ended before, in the words of a step the test ended before.</summary>
     internal const string NotRun = "Not run";
 
     private PartState _state = state;
     private string _text = Words(kind, state, text);
+    private string? _note = note;
 
     public StepPartKind Kind { get; } = kind;
 
@@ -27,8 +28,11 @@ public sealed class StepPartLine(StepPartKind kind, PartState state, string text
 
     public string Text => _text;
 
+    /// <summary><see cref="StepPart.Note"/>, under the text; null when there is none.</summary>
+    public string? Note => _note;
+
     /// <summary>The whole line in words, for a screen reader: the icon says the state only to who sees it.</summary>
-    public string Spoken => State == PartState.Waiting && Text == NotRun ? $"{Label}: {Text}" : $"{Label}, {StateInWords}: {Text}";
+    public string Spoken => State == PartState.Waiting && Text == NotRun ? $"{Label}: {Text}" : $"{Label}, {StateInWords}: {Text}{(Note is null ? "" : $". {Note}")}";
 
     private string StateInWords => State switch
     {
@@ -40,9 +44,9 @@ public sealed class StepPartLine(StepPartKind kind, PartState state, string text
     };
 
     /// <summary>Says how far the part is now. Only what changed is drawn again.</summary>
-    internal void Become(PartState state, string text)
+    internal void Become(PartState state, string text, string? note = null)
     {
-        if (Set(ref _state, state, nameof(State)) | Set(ref _text, Words(Kind, state, text), nameof(Text)))
+        if (Set(ref _state, state, nameof(State)) | Set(ref _text, Words(Kind, state, text), nameof(Text)) | Set(ref _note, note, nameof(Note)))
         {
             Raise(nameof(Spoken));
         }

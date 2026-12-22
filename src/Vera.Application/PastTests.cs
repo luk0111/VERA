@@ -7,7 +7,12 @@ namespace Vera.Application;
 /// <summary>A <see cref="StepPart"/> of a past test.</summary>
 /// <param name="Kind">A <see cref="StepPartKind"/>, or one another version of VERA knows.</param>
 /// <param name="State">A <see cref="PartState"/>, or one another version of VERA knows.</param>
-public sealed record PastPart(string Kind, string State, string Text);
+public sealed record PastPart(string Kind, string State, string Text)
+{
+    /// <summary><see cref="StepPart.Note"/>, for the result right after the test. Never saved: those are the model's words.</summary>
+    [JsonIgnore]
+    public string? Note { get; init; }
+}
 
 /// <summary>One step of a past test.</summary>
 /// <param name="Text">The step as it is written, with <c>{{secret:name}}</c> and never the secret.</param>

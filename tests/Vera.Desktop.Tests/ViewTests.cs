@@ -46,7 +46,10 @@ public sealed class ViewTests : IDisposable
     // Another site is open than the one the test is about.
     private static readonly TestPlan ToWikipedia = new(
         FakeSession.Steps("type \"wikipedia.org\" into the address bar", "press enter"), LookAgain: true, ProposedByVera: true,
-        new TaskSheet("Searching for cats leads to an article with pictures", null, [], []) { Site = "wikipedia.org" })
+        new TaskSheet("Searching for cats leads to an article with pictures", null, [], [])
+        {
+            Site = "wikipedia.org", Way = "From the address bar, because the search box on Google's page would only search for the site",
+        })
     {
         Note = "Chrome shows google.com, so VERA opens wikipedia.org first.",
     };
@@ -235,7 +238,7 @@ public sealed class ViewTests : IDisposable
     {
         NothingIsCutOff(window);
         var card = Find<UnderstoodView>(window, _ => true);
-        Texts(card).ShouldBe(["Where", "wikipedia.org", "not open yet", "Goal", ToWikipedia.Sheet!.Goal]);
+        Texts(card).ShouldBe(["Where", "wikipedia.org", "not open yet", "Goal", ToWikipedia.Sheet!.Goal, "How", ToWikipedia.Sheet.Way!]);
         var where = Find<StackPanel>(window, p => AutomationProperties.GetName(p) == "Where: wikipedia.org, not open yet");
         ControlAutomationPeer.CreatePeerForElement(where).GetName().ShouldBe("Where: wikipedia.org, not open yet");
         var label = Find<Border>(window, b => b.Classes.Contains("quiet"));
@@ -273,7 +276,7 @@ public sealed class ViewTests : IDisposable
 
         ((StepsViewModel)((AppViewModel)window.DataContext!).Page!).Steps[1].Text = "press tab";
         Dispatcher.UIThread.RunJobs();
-        Texts(card).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet.Goal]);
+        Texts(card).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet.Goal, "How", ToWikipedia.Sheet.Way!]);
         AutomationProperties.GetName(where).ShouldBe("Where: wikipedia.org");
         note.IsEffectivelyVisible.ShouldBeFalse();
     });
@@ -288,7 +291,7 @@ public sealed class ViewTests : IDisposable
     }, width, height, window =>
     {
         NothingIsCutOff(window);
-        Texts(Find<UnderstoodView>(window, _ => true)).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet!.Goal]);
+        Texts(Find<UnderstoodView>(window, _ => true)).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet!.Goal, "How", ToWikipedia.Sheet.Way!]);
     });
 
     // As a saved test can have it; the longest name a site can have is as wide as any window.
@@ -452,6 +455,26 @@ public sealed class ViewTests : IDisposable
             Find<TextBlock>(window, t => t.Text == "Check").Bounds.X.ShouldBe(Find<TextBlock>(window, t => t.Text == "Page").Bounds.X);
         }
     });
+
+    // Why VERA didn't use the other place stands under the one it used.
+    [Theory]
+    [InlineData(false, 390)]
+    [InlineData(true, 390)]
+    [InlineData(true, 920)]
+    public Task A_step_with_another_place(bool dark, int width) => ShowRunAsync($"5-run-note-{width}", dark, details: true, screen =>
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, [Clicking[0], Clicking[1] with { Note = OtherPlace }, .. Clicking[2..]])), width, 700, (window, _) =>
+    {
+        NothingIsCutOff(window);
+        var note = Find<TextBlock>(window, t => t.Text == OtherPlace);
+        var found = Find<TextBlock>(window, t => t.Text == "button \"Shapes\"");
+        Left(note).ShouldBe(Left(found));
+        Top(note).ShouldBeGreaterThanOrEqualTo(Top(found) + found.Bounds.Height);
+        Top(note).ShouldBeLessThan(Top(Find<TextBlock>(window, t => t.Text == "Do")));
+
+        double Left(Visual v) => v.TranslatePoint(default, window)!.Value.X;
+    });
+
+    private const string OtherPlace = "Not the search box in the page: that would search Google for it";
 
     [Fact]
     public Task Only_the_current_step_shows_without_details() => ShowRunAsync("5-run-current", dark: true, details: false, screen =>
