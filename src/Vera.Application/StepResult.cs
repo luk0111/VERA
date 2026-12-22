@@ -45,4 +45,8 @@ public sealed record ElementLookup(string Description, UiElement? Element, strin
 /// <see cref="Verdict.Inconclusive"/> and <see cref="Steps"/> holds the steps finished before it. Null when the run wasn't stopped.</param>
 /// <param name="StoppedByTester">The tester stopped the run (#47); the verdict is then <see cref="Verdict.Inconclusive"/> and
 /// <see cref="Steps"/> holds the steps finished before the stop.</param>
-public sealed record StepRunResult(Verdict Verdict, IReadOnlyList<StepResult> Steps, string Folder, Exception? StoppedBy = null, bool StoppedByTester = false);
+public sealed record StepRunResult(Verdict Verdict, IReadOnlyList<StepResult> Steps, string Folder, Exception? StoppedBy = null, bool StoppedByTester = false)
+{
+    /// <summary>The last step that didn't seem to change anything, by the number the tester sees; null when there is none, or when the run wasn't asked for parts.</summary>
+    public int? ChangedNothing { get; init; }
+}

@@ -81,6 +81,7 @@ public sealed class StepRunner(
     /// to see whether it had an effect; the next step starts from that reading. Enter right after an address was typed into a browser's address bar
     /// isn't done when the browser stayed where it was, or shows an error page.</param>
     /// <param name="stepsBefore">How many steps of the same test ran before these, so a message names a step by the number the tester sees.</param>
+    /// <param name="changedNothing"><see cref="StepRunResult.ChangedNothing"/> of the steps before these; null when there are none.</param>
     /// <param name="site">The site the test is about: with <paramref name="parts"/>, a step on another one says so. It never stops the test. Null says nothing.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
@@ -105,6 +106,7 @@ public sealed class StepRunner(
         string? goal = null,
         bool parts = false,
         int stepsBefore = 0,
+        int? changedNothing = null,
         TestSite? site = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
@@ -135,7 +137,6 @@ public sealed class StepRunner(
         Run? opener = null;
         ScreenState? lastReading = null;
         TypedAddress? typed = null;
-        int? changedNothing = null;
 
         var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
@@ -227,7 +228,7 @@ public sealed class StepRunner(
             StepOutcome.NotDone => Verdict.Inconclusive,
             _ => Verdict.Passed,
         };
-        var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester);
+        var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester) { ChangedNothing = changedNothing };
         Record(runResult, steps, appName ?? windowTitle, windowTitle, started, replay?.Name, proposedByVera);
         if (memory is not null && verdict == Verdict.Passed)
         {

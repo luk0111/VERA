@@ -435,6 +435,33 @@ public sealed class TestSessionTests : IDisposable
         client.Calls[^1][^1].Text.ShouldBe(ChatSession.NextBatchRequest);
     }
 
+    // The step is in the first part of the test, or the last one of the parts before.
+    [Theory]
+    [InlineData(1, WrongTitle)]
+    [InlineData(2, LooksAgain, WrongTitle)]
+    [InlineData(1, "Next.\n<steps>\nexpect title contains \"cats\"\nlook again\n</steps>", WrongTitle)]
+    [InlineData(2, "Next.\n<steps>\npress tab\nexpect title contains \"dogs\"\n</steps>")]
+    public async Task A_later_part_that_fails_names_the_step_that_changed_nothing(int step, params string[] later)
+    {
+        var session = Session(new FakeChatClient(LooksAgain) { LaterReplies = [.. later.Select(reply => new[] { reply })] });
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        result.Problem.ShouldBe($"The title is \"Shop - cats\", which doesn't contain \"dogs\". Step {step} didn't seem to change anything.");
+    }
+
+    // Another run of the same test starts anew.
+    [Fact]
+    public async Task What_changed_nothing_is_forgotten_after_the_test()
+    {
+        var session = Session(new FakeChatClient());
+        await session.RunAsync(Plan("press tab"), _screen, false, Ct);
+
+        var result = await session.RunAsync(Plan("expect title contains \"dogs\""), _screen, false, Ct);
+
+        result.Problem.ShouldBe("The title is \"Shop - cats\", which doesn't contain \"dogs\".");
+    }
+
     [Fact]
     public async Task A_sheet_that_only_a_later_part_has_is_used()
     {

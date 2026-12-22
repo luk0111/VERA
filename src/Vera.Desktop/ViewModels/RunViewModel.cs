@@ -368,7 +368,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>
     {
-        _activity = activity.Parts is null ? Words.Activity(activity.Phase) : null;
+        // The parts of the step say it.
+        _activity = null;
         if (activity.Number <= Steps.Count)
         {
             var step = Steps[activity.Number - 1];

@@ -28,7 +28,6 @@ public sealed class RunTests : IDisposable
         });
 
         run.Now.ShouldBe("Step 2 of 3");
-        run.Activity.ShouldBe("Finding it on the screen…");
         run.Progress.ShouldBe(100.0 / 3, 0.01);
         run.Steps.Select(s => s.State).ShouldBe([StepState.Done, StepState.Running, StepState.Waiting]);
         run.Picture.ShouldEndWith("01.png");

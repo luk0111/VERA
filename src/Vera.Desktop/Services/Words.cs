@@ -45,14 +45,6 @@ internal static class Words
 
     public static string ModelName(ConfiguredModel model) => model.NeedsApiKey ? $"{model.DisplayName} (online)" : $"{model.DisplayName} (on this computer, slower)";
 
-    public static string Activity(StepPhase phase) => phase switch
-    {
-        StepPhase.Reading => "Looking at the app…",
-        StepPhase.Finding => "Finding it on the screen…",
-        StepPhase.Waiting => "Waiting for the app…",
-        _ => "Doing it…",
-    };
-
     /// <summary>What <see cref="ModelBusy.Now"/> says, short enough to fit beside <c>Step 12 of 12</c> in the small window.</summary>
     public static string? Waiting(string? now) => now?.Replace($"{ModelBusy.LimitReached}, trying again in", "Model limit reached, waiting", StringComparison.Ordinal);
 

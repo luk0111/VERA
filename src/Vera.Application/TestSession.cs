@@ -222,6 +222,7 @@ public sealed class TestSession(
     private sealed class Run(TestSession session, TestPlan plan, ITestScreen screen, bool askBeforeRisky, FrontWindow? vera) : IBatchHost
     {
         private int _before;
+        private int? _changedNothing;
 
         public List<(IReadOnlyList<StepCommand> Steps, StepRunResult? Result, bool More)> Batches { get; } = [];
 
@@ -238,7 +239,8 @@ public sealed class TestSession(
                     batch.Steps, askBeforeRisky ? what => screen.AskAsync($"VERA is about to {what}. Go ahead?", ct) : null,
                     new Told<StepResult>(s => screen.Finished(s with { Number = _before + s.Number })),
                     new Told<StepActivity>(a => screen.Activity(a with { Number = _before + a.Number })),
-                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, TestSite.Read(Sheet?.Site), ct).ConfigureAwait(false);
+                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, _changedNothing, TestSite.Read(Sheet?.Site), ct).ConfigureAwait(false);
+                _changedNothing = result.ChangedNothing;
             }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is the test's result, not a crash.
             catch (Exception e)
@@ -320,10 +322,10 @@ public sealed class TestSession(
 
     private async Task<StepRunResult> RunStepsAsync(
         IReadOnlyList<StepCommand> steps, Func<string, Task<bool>>? approve, IProgress<StepResult> finished, IProgress<StepActivity> activity, bool proposed, FrontWindow? vera, bool more,
-        string? goal, int stepsBefore, TestSite? site, CancellationToken ct)
+        string? goal, int stepsBefore, int? changedNothing, TestSite? site, CancellationToken ct)
     {
         var result = await runner.RunAsync(
-            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true, stepsBefore: stepsBefore, site: site).ConfigureAwait(false);
+            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true, stepsBefore: stepsBefore, changedNothing: changedNothing, site: site).ConfigureAwait(false);
         chat.AddRun(steps, result);
         return result;
     }
