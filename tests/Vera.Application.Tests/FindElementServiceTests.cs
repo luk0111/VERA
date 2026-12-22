@@ -1,6 +1,7 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
@@ -688,6 +689,40 @@ public sealed class FindElementServiceTests : IDisposable
 
         result.Found.ShouldBeFalse();
         result.Reason.ShouldBe("VERA lost the element it found. Try again.");
+    }
+
+    // A model may call Notepad's page a button: Find then offered only a click.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Find_says_an_editors_page_can_be_typed_into(bool knows)
+    {
+        var page = new UiElement(1, "Button", "Document", new ScreenRect(100, 120, 200, 80), true, "vision:Button:Document", Source: ElementSource.Vision);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, page));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "The page"));
+        var service = new FindElementService(_ => _adapter, _llm, _output, mode: InteractionMode.Vision, knowledge: knows ? UiKnowledge.Default : null);
+
+        var found = (await service.FindAsync(1234, "App", "the document", Ct)).Element.ShouldNotBeNull();
+
+        FindElementService.AcceptsText(found).ShouldBe(knows);
+
+        // The next reading calls it a button again; it is still the page that was found.
+        await service.TypeAsync(1234, "App", found, "hello", Ct, what: "the document");
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "hello", Arg.Any<CancellationToken>());
+    }
+
+    // Find shows what the model picked: what doesn't fit is the tester's to judge.
+    [Fact]
+    public async Task Find_doesnt_doubt_a_big_button()
+    {
+        var big = new UiElement(1, "Button", "Start game", new ScreenRect(100, 120, 200, 80), true, "vision:Button:Start game", Source: ElementSource.Vision);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen(Window, big));
+        ModelAnswers(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "The button"));
+
+        var result = await new FindElementService(_ => _adapter, _llm, _output, mode: InteractionMode.Vision, knowledge: UiKnowledge.Default).FindAsync(1234, "App", "the start button", Ct);
+
+        result.Element.ShouldBe(big);
+        await _llm.Received(1).DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
     }
 
     private FindElementService NewService(ITextReader? reader = null) => new(_ => _adapter, _llm, _output, textReader: reader);

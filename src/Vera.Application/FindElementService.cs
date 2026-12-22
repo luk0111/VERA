@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Llm;
 using Vera.Reporting;
 using Vera.Vision.Detection;
@@ -17,10 +18,11 @@ namespace Vera.Application;
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
 /// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
+/// <param name="knowledge">What VERA knows about kinds of objects, so an editor's page the model calls a button can be typed into; null takes the model's word.</param>
 public sealed class FindElementService(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
     IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null,
-    IPictureFinder? pictures = null)
+    IPictureFinder? pictures = null, UiKnowledge? knowledge = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -68,6 +70,13 @@ public sealed class FindElementService(
             {
                 await locating.DisposeAsync().ConfigureAwait(false);
             }
+        }
+
+        // Only the kind is corrected: whether the pick is the right one is for the tester to judge.
+        if (knowledge is not null && element is not null)
+        {
+            element = ElementCheck.Check(element, what, StepUse.Type, screen.Elements[0].Bounds, AppKind.Unknown, knowledge).Element;
+            screen = screen with { Elements = [.. screen.Elements.Select(e => e.Id == element.Id ? element : e)] };
         }
 
         // The model covers its own copy; this one is for the tester.

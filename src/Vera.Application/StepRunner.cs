@@ -31,7 +31,8 @@ namespace Vera.Application;
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
 /// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
 /// <param name="busy">Told by the model's client while it waits for a busy model.</param>
-/// <param name="knowledge">What VERA knows about kinds of apps and objects, to find the main place to write without the model; null always asks it.</param>
+/// <param name="knowledge">What VERA knows about kinds of apps and objects, to find the main place to write without the model and to check what the model picks (<see cref="ElementCheck"/>);
+/// null always asks the model and takes its first answer.</param>
 public sealed class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
@@ -301,6 +302,9 @@ public sealed class StepRunner(
         // What _element was looked for as, so a later step (after a menu closed) can ask the model for it again.
         private string? _lookedFor;
 
+        // Why the model's first pick didn't fit, once it is asked for a second look; every later question of the step tells it too.
+        private string? _doubt;
+
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
 
@@ -352,7 +356,7 @@ public sealed class StepRunner(
             switch (step)
             {
                 case ClickStep click:
-                    var button = await UsableAsync(click.Target).ConfigureAwait(false);
+                    var button = await FittingAsync(click.Target).ConfigureAwait(false);
                     NeverDo(button);
                     var approvedButton = button;
                     if (approveRisky is not null && runner.Rules.IsRisky(button.Name))
@@ -368,11 +372,10 @@ public sealed class StepRunner(
                     return (StepOutcome.Done, $"clicked {ElementFinder.Describe(Reported(approvedButton, button))} (element {button.Id})");
 
                 case TypeStep type:
-                    var field = await UsableAsync(type.Target).ConfigureAwait(false);
+                    var field = await FittingAsync(type.Target).ConfigureAwait(false);
                     if (!FindElementService.AcceptsText(field))
                     {
-                        // The model picked something else, e.g. Notepad's tab for "notepad": typing there would do nothing useful.
-                        throw new StepNotDoneException($"{ElementFinder.Describe(field)} can't take text. Describe the field or text area to type into.");
+                        throw CantTakeText(field);
                     }
 
                     var names = SecretPlaceholder.FindNames(type.Text);
@@ -467,7 +470,7 @@ public sealed class StepRunner(
 
                 // A double click acts like a click, so it's checked the same way.
                 case DoubleClickStep twice:
-                    var target = await UsableAsync(twice.Target).ConfigureAwait(false);
+                    var target = await FittingAsync(twice.Target).ConfigureAwait(false);
                     NeverDo(target);
                     var approvedTarget = target;
                     if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
@@ -927,6 +930,9 @@ public sealed class StepRunner(
             string reason;
             var fromMemory = false;
 
+            // A second look is a real question: what VERA found without the model is what didn't fit.
+            var looksAgain = _doubt is not null;
+
             // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
             // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
             var used = recorded?.FirstOrDefault(f => f.Description == description)?.Element;
@@ -949,14 +955,14 @@ public sealed class StepRunner(
             {
                 throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
             }
-            else if (memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
+            else if (!looksAgain && memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
                 && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
             {
                 // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
                 // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
                 (element, reason, fromMemory) = (again, "Found from memory.", true);
             }
-            else if (MainPlace(screen, description) is { } main)
+            else if (!looksAgain && MainPlace(screen, description) is { } main)
             {
                 (element, reason) = main;
             }
@@ -979,7 +985,7 @@ public sealed class StepRunner(
                     element = inScreen;
                 }
             }
-            else if (step is ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep
+            else if (!looksAgain && step is (ClickStep or DoubleClickStep or RightClickStep or HoverStep or DragStep or TypeStep)
                 && ElementFinder.Named(screen.Elements, description, step is TypeStep ? FindElementService.AcceptsText : _ => true) is { } named)
             {
                 (element, reason) = (named, "It is called what the step says.");
@@ -1004,7 +1010,7 @@ public sealed class StepRunner(
                 return null;
             }
 
-            var app = knowledge.AppOf(appName, screen.WindowTitle);
+            var app = App(knowledge, screen);
             return MainPlaceFinder.Find(screen.Elements, app, knowledge) is { } place ? (place, $"The main place to write in this {app.Name}.") : null;
         }
 
@@ -1017,10 +1023,14 @@ public sealed class StepRunner(
                 return null;
             }
 
-            var app = appName is null ? AppKind.Unknown : knowledge.AppOf(appName, screen.WindowTitle);
-            var advice = FindAdvice.For(step is TypeStep ? StepUse.Type : StepUse.Click, description, knowledge, app);
+            var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), _doubt);
             return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal));
         }
+
+        private AppKind App(UiKnowledge knowledge, ScreenState screen) => appName is null ? AppKind.Unknown : knowledge.AppOf(appName, screen.WindowTitle);
+
+        // What a click, double click or type step does with its element.
+        private StepUse Use => step is TypeStep ? StepUse.Type : StepUse.Click;
 
         // A check looks at the screen: it never trusts a box put back without looking.
         private bool IsCheck => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
@@ -1101,8 +1111,79 @@ public sealed class StepRunner(
                 throw new StepNotDoneException(notFound);
             }
 
-            return element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
+            return Ready(element);
         }
+
+        private static UiElement Ready(UiElement element) =>
+            element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
+
+        // The element to click or type into, checked against what VERA knows: when the model's pick doesn't fit, it is asked once more and told why.
+        // Every click, double click and type gets its element here, before the rules about risky names and secrets, so those are applied to the one that is used.
+        private async Task<UiElement> FittingAsync(string description)
+        {
+            var first = await UsableAsync(description).ConfigureAwait(false);
+            if (runner.Knowledge is not { } knowledge)
+            {
+                return first;
+            }
+
+            // An element from an earlier run was checked then, or worked: only typing still looks whether it takes text.
+            var fit = Check(first);
+            if (fit.Doubt is not { } doubt || recorded is not null || _found.LastOrDefault(f => f.Description == description)?.FromMemory == true)
+            {
+                Settle(description, fit.Element);
+                return fit.Element;
+            }
+
+            // Until the second look settles it, the record says nothing was found: a replay would act on what VERA refused here.
+            _doubt = doubt;
+            Settle(description, null);
+            Tell(StepPhase.Finding);
+            var (again, _) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
+            Settle(description, null);
+            _element = again ?? first;
+
+            // Waited for like the first pick, but never asked about again.
+            while (again is { IsEnabled: false } && await ReadAgainAsync().ConfigureAwait(false))
+            {
+                again = ElementFinder.Same(_screen!.Elements, again);
+            }
+
+            if (again is null)
+            {
+                throw NotSure(doubt);
+            }
+
+            var second = Check(Ready(again));
+            if (second.Doubt is { } still && (second.Blocks || !ElementFinder.SameThing(first, second.Element)))
+            {
+                throw fit.Blocks && second.Blocks ? CantTakeText(second.Element) : NotSure(still);
+            }
+
+            Settle(description, second.Element);
+            return second.Element;
+
+            Fit Check(UiElement element) => ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge);
+
+            StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.");
+        }
+
+        // Puts the element the step uses, its kind perhaps corrected, in the reading and in what the run records; null records that none was found.
+        private void Settle(string description, UiElement? element)
+        {
+            if (element is not null)
+            {
+                _element = element;
+                _screen = _screen! with { Elements = [.. _screen.Elements.Select(e => e.Id == element.Id ? element : e)] };
+            }
+
+            var last = _found.FindLastIndex(f => f.Description == description);
+            _found[last] = _found[last] with { Element = element, Window = WindowOf(_screen!) };
+        }
+
+        // The model picked something else, e.g. Notepad's tab for "notepad": typing there would do nothing useful.
+        private static StepNotDoneException CantTakeText(UiElement element) =>
+            new($"{ElementFinder.Describe(element)} can't take text. Describe the field or text area to type into.");
 
         // Every reading goes through here: a secret typed earlier in the run is taken out before the model, a message or a screenshot sees it.
         // Text is read only for checks, which may be about plain text: clicking, typing and keys don't need it, and reading takes about 0.2 s.
