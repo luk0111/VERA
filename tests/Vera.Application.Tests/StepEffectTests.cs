@@ -107,12 +107,26 @@ public sealed class StepEffectTests
     [InlineData(null, "login.example.com", PartState.NotSure, "Opened login.example.com instead of wikipedia.org")]
     [InlineData("google.com", null, PartState.NotSure, "VERA can't read which site is open")]
     [InlineData(null, null, PartState.NotSure, "VERA can't read which site is open")]
-    [InlineData("google.com", "google.com", PartState.Failed, "Still on google.com, not on wikipedia.org")]
-    [InlineData("google.com", "chromewebdata", PartState.Failed, "The page couldn't be opened")]
-    [InlineData("chromewebdata", "chromewebdata", PartState.Failed, "The page couldn't be opened")]
-    public void Going_to_a_site_ends_somewhere(string? before, string? after, PartState state, string text) =>
-        StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, "Page", true), new PlaceNow(after, "Page", true))
+    [InlineData("google.com", "google.com", PartState.NotSure, "Opened google.com instead of wikipedia.org")]
+    [InlineData("google.com", "google.com", PartState.Failed, "Still on google.com, not on wikipedia.org", false)]
+    [InlineData("en.wikipedia.org", "en.wikipedia.org", PartState.Done, "Opened en.wikipedia.org", false)]
+    public void Going_to_a_site_ends_somewhere(string? before, string? after, PartState state, string text, bool moved = true) =>
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, "Page", true), new PlaceNow(after, "Page", true), moved)
             .ShouldBe(new StepPart(StepPartKind.Check, state, text));
+
+    // An error page has the site's address as its title, a warning has words.
+    [Theory]
+    [InlineData("wikipedia.org", "wikipedia.org - Google Chrome", true)]
+    [InlineData("wikipedia.org", "www.wikipedia.org", true)]
+    [InlineData("wikipedia.org", "Privacy error - Google Chrome", false)]
+    [InlineData("x.com", "x.com - Google Chrome", true)]
+    [InlineData("x.com", "www.x.com - Google Chrome", true)]
+    [InlineData("x.com", "Privacy error - Google Chrome", false)]
+    [InlineData("192.168.0.1", "192.168.0.1 - Google Chrome", true)]
+    [InlineData("192.168.0.1", "Privacy error - Google Chrome", false)]
+    public void An_error_page_is_told_from_a_warning_by_its_title(string site, string title, bool isError) =>
+        StepEffect.OfGoing(new TestSite(site), new PlaceNow("google.com", "Google", true), new PlaceNow("chromewebdata", title, true), moved: true)
+            .ShouldBe(isError ? new StepPart(StepPartKind.Check, PartState.Failed, "The page couldn't be opened") : NotSure("The browser shows a warning"));
 
     // A search for a site has its name in the title too.
     [Theory]
@@ -120,7 +134,7 @@ public sealed class StepEffectTests
     [InlineData("google.com", "wikipedia - Google Search", "wikipedia - Google Search", false)]
     [InlineData(null, "Wikipedia", "Wikipedia", true)]
     public void Without_an_address_a_new_title_says_that_the_site_opened(string? before, string titleBefore, string title, bool opened) =>
-        StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, titleBefore, false), new PlaceNow(null, title, false))
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, titleBefore, false), new PlaceNow(null, title, false), moved: true)
             .ShouldBe(opened ? Done("Opened wikipedia.org") : NotSure("VERA can't read which site is open"));
 
     [Fact]

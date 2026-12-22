@@ -56,6 +56,10 @@ public class PlaceNowTests
     public void An_address_in_a_field_on_the_page_doesnt_count(string page) =>
         Browser(Element(1, page, 100, null, height: 700), Element(2, "Edit", 120, "emag.ro")).Host.ShouldBeNull();
 
+    [Fact]
+    public void A_line_on_the_page_isnt_the_address_bar() =>
+        Browser(Element(1, "Document", 100, null, height: 700), Line(TextLines.Role, 120, "emag.ro") with { Id = 2 }).Host.ShouldBeNull();
+
     // A Mac's reading doesn't list the page itself, so only its height tells a field on the page from the address bar.
     [Fact]
     public void A_field_lower_in_the_window_isnt_the_address_bar() =>

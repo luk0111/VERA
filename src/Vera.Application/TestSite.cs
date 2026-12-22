@@ -48,6 +48,14 @@ public sealed partial record TestSite(string Host)
         return !IsIpAddress(Host) && IsNamedIn(place.Title) ? SiteMatch.Yes : SiteMatch.Unknown;
     }
 
+    /// <summary>
+    /// Whether a page the browser shows instead of a site, with this title, says that this site couldn't be opened: Chrome and Edge title that one with
+    /// the site's address, and a warning about the site with words.
+    /// </summary>
+    internal bool IsErrorTitle(string title) =>
+        Match(new PlaceNow(null, title, FromPage: false)) == SiteMatch.Yes
+        || title.StartsWith(Host, StringComparison.OrdinalIgnoreCase) || title.StartsWith("www." + Host, StringComparison.OrdinalIgnoreCase);
+
     // By the site's own name, without its ending: "wikipedia" for en.wikipedia.org, "x" for x.com.
     private bool IsNamedIn(string title)
     {

@@ -28,43 +28,57 @@ internal static class StepEffect
                 ?? (LooksOther(before, after) || WasTicked(element, before, after) ? Done("The screen changed") : NotSure(NothingChanged));
     }
 
-    /// <summary>The Check part of going to a site: enter, after its address was typed. Failed when the browser didn't go there.</summary>
+    /// <summary>The Check part of going to a site: enter, after its address was typed. Failed when the browser stayed where it was, or shows an error page.</summary>
     /// <param name="to">The site that was typed.</param>
     /// <param name="before">Where the browser was before the address was typed.</param>
     /// <param name="after">Where it is now, from <see cref="PlaceAfterGoing"/>.</param>
-    public static StepPart OfGoing(TestSite to, PlaceNow before, PlaceNow after)
+    /// <param name="moved">Whether the browser went anywhere, from <see cref="HasMoved"/>: it can end on the site it was on, as when that is where one signs in.</param>
+    public static StepPart OfGoing(TestSite to, PlaceNow before, PlaceNow after, bool moved)
     {
         ArgumentNullException.ThrowIfNull(to);
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
 
         // A title that named the site while another one was open, as a search for it does, says nothing until it changes.
+        // Nor does it when the page isn't listed yet: then it can be the address that is loading.
         var isThere = to.Match(after) == SiteMatch.Yes
-            && (after.Host is not null || after.Title != before.Title || to.Match(before) == SiteMatch.Yes);
+            && (after.Host is not null || (!before.FromPage && (after.Title != before.Title || to.Match(before) == SiteMatch.Yes)));
         return isThere ? Done($"Opened {after.Host ?? to.Host}")
-            : after.IsErrorPage ? Failed("The page couldn't be opened")
+            : after.IsErrorPage ? (to.IsErrorTitle(after.Title) ? Failed("The page couldn't be opened") : NotSure("The browser shows a warning"))
             : after.Host is null ? NotSure("VERA can't read which site is open")
-            : after.Host == before.Host ? Failed($"Still on {after.Host}, not on {to.Host}")
+            : after.Host == before.Host && !moved ? Failed($"Still on {after.Host}, not on {to.Host}")
             : NotSure($"Opened {after.Host} instead of {to.Host}");
     }
 
     /// <summary>
-    /// Where a browser is after enter. The address bar shows a typed address before its site is open, so unless the page itself says its address,
-    /// the browser is still where it was until the title or something on the page changed.
+    /// Whether anything shows that the browser went somewhere after enter: another title, something else on the page, or an address bar that
+    /// no longer shows the site that was typed.
     /// </summary>
     /// <param name="before">The last reading before the address was typed.</param>
     /// <param name="typed">The last reading before enter: a list of suggestions may be open in it.</param>
     /// <param name="after">A reading after enter.</param>
-    public static PlaceNow PlaceAfterGoing(TestSite to, ScreenState before, ScreenState typed, ScreenState after)
+    public static bool HasMoved(TestSite to, ScreenState before, ScreenState typed, ScreenState after)
     {
         ArgumentNullException.ThrowIfNull(to);
-        var (was, now) = (PlaceNow.Of(before, isBrowser: true), PlaceNow.Of(after, isBrowser: true));
-        return now.FromPage || now.Host is null ? now
-            : ShowsSamePage(before, after) || ShowsSamePage(typed, after) ? now with { Host = was.Host }
+        return !(ShowsSamePage(before, after) || ShowsSamePage(typed, after))
+            || to.Match(new PlaceNow(PlaceNow.InBar(after), "", FromPage: false)) == SiteMatch.No;
+    }
 
-            // The old address over a page that changed: which one is right isn't clear.
-            : now.Host == was.Host && to.Match(now) != SiteMatch.Yes ? now with { Host = null }
-            : now;
+    /// <summary>
+    /// Where a browser is after enter. The address bar shows a typed address before its site is open, so it only counts when the page never says its own
+    /// address, and once the browser has moved.
+    /// </summary>
+    /// <param name="before">Where it was before the address was typed.</param>
+    /// <param name="after">A reading after enter.</param>
+    /// <param name="moved">From <see cref="HasMoved"/>.</param>
+    public static PlaceNow PlaceAfterGoing(PlaceNow before, ScreenState after, bool moved)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        var now = PlaceNow.Of(after, isBrowser: true);
+        return now.FromPage || now.Host is null ? now
+            : before.FromPage ? now with { Host = null }
+            : moved ? now
+            : now with { Host = before.Host };
     }
 
     // Lines read off a picture are never at quite the same place twice, so they are compared as SamePage does.

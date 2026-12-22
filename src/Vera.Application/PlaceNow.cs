@@ -12,7 +12,7 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
     /// <summary>The site, or the window's title when there is none.</summary>
     public string Shown => Host is null || IsErrorPage ? Title : Host;
 
-    /// <summary>Whether the browser shows its own page about an error: Chrome and Edge give it a site of its own.</summary>
+    /// <summary>Whether the browser shows a page of its own instead of the site, an error or a warning: Chrome and Edge give both this site.</summary>
     internal bool IsErrorPage => Host == "chromewebdata";
 
     /// <summary>Where the reading is. Only a browser has a site.</summary>
@@ -21,7 +21,7 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
     public static PlaceNow Of(ScreenState screen, bool isBrowser)
     {
         ArgumentNullException.ThrowIfNull(screen);
-        if (!isBrowser || screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
+        if (!isBrowser || screen.Elements is not [{ Id: 0 }, ..])
         {
             return new(null, screen.WindowTitle, FromPage: false);
         }
@@ -35,12 +35,21 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
             return new(page, screen.WindowTitle, FromPage: true);
         }
 
-        // A Mac's reading doesn't list the page itself, so the height also keeps the page's own fields out.
-        var bar = screen.Elements
-            .Where(e => e.Id >= 1 && e.Role == "Edit" && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds)))
-            .Select(e => PageAddresses.HostOf(e.Value))
-            .FirstOrDefault(h => h is not null);
-        return new(bar ?? ReadAtTop(screen.Elements, window), screen.WindowTitle, FromPage: false);
+        return new(InBar(screen), screen.WindowTitle, FromPage: false);
+    }
+
+    /// <summary>The site in a browser's address bar, open or only typed; null when it can't be read.</summary>
+    internal static string? InBar(ScreenState screen)
+    {
+        if (screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
+        {
+            return null;
+        }
+
+        // A Mac's reading doesn't list the page itself, so the height also keeps the page's own fields and lines out.
+        var pages = Pages(screen);
+        var atTop = screen.Elements.Where(e => e.Id >= 1 && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds))).ToList();
+        return atTop.Where(e => e.Role == "Edit").Select(e => PageAddresses.HostOf(e.Value)).FirstOrDefault(h => h is not null) ?? ReadLines(atTop);
     }
 
     /// <summary>
@@ -65,11 +74,10 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
         PageAddresses.Matches(address) || address?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true;
 
     // In a picture the address bar is a line of text like any other: two sites up there, as in a tab and a bookmark, leave it unknown.
-    private static string? ReadAtTop(IReadOnlyList<UiElement> elements, ScreenRect window)
+    private static string? ReadLines(IEnumerable<UiElement> atTop)
     {
-        var hosts = elements
-            .Where(e => e.Id >= 1 && (TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText))
-                && IsAtTop(e.Bounds, window))
+        var hosts = atTop
+            .Where(e => TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText))
             .Select(e => PageAddresses.HostOf(e.Name))
             .OfType<string>()
             .Distinct()

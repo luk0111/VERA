@@ -79,7 +79,7 @@ public sealed class StepRunner(
     /// with the secrets typed so far hidden; null tells it nothing.</param>
     /// <param name="parts">Tell the parts of each step (<see cref="StepPart"/>) with its activity and its result. After each action the window is read again
     /// to see whether it had an effect; the next step starts from that reading. Enter right after an address was typed into a browser's address bar
-    /// isn't done when the old page or an error page is still there after the wait.</param>
+    /// isn't done when the browser stayed where it was, or shows an error page.</param>
     /// <param name="stepsBefore">How many steps of the same test ran before these, so a message names a step by the number the tester sees.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
@@ -467,7 +467,8 @@ public sealed class StepRunner(
         private async Task<string?> ArriveAsync(TypedAddress typed)
         {
             var over = _clock.Elapsed + runner._wait;
-            string? elsewhere = null;
+            var from = PlaceNow.Of(typed.Before, IsBrowser);
+            string? lastEnd = null;
             while (true)
             {
                 if (await SeeAfterAsync().ConfigureAwait(false) is not { } seen)
@@ -475,19 +476,21 @@ public sealed class StepRunner(
                     return null;
                 }
 
-                var place = StepEffect.PlaceAfterGoing(typed.Site, typed.Before, _before!, seen);
-                var arrived = StepEffect.OfGoing(typed.Site, PlaceNow.Of(typed.Before, IsBrowser), place);
+                var moved = StepEffect.HasMoved(typed.Site, typed.Before, _before!, seen);
+                var place = StepEffect.PlaceAfterGoing(from, seen, moved);
+                var arrived = StepEffect.OfGoing(typed.Site, from, place, moved);
 
-                // Another site may only be passed through: it counts once it was there twice in a row.
-                var other = arrived.State == PartState.NotSure ? place.Host : null;
-                if (arrived.State == PartState.Done || (other is not null && other == elsewhere) || _clock.Elapsed >= over)
+                // Another site may only be passed through: it counts once it was there twice in a row, and so does an error or a warning.
+                // The site from before never ends the wait: what changed on it may be an ad, while the new one is still loading.
+                var end = place.IsErrorPage || place.Host != from.Host ? place.Host : null;
+                if (arrived.State == PartState.Done || (end is not null && end == lastEnd) || _clock.Elapsed >= over)
                 {
                     SetPart(arrived.Kind, arrived.State, arrived.Text);
                     return arrived.State != PartState.Failed ? null
                         : $"VERA couldn't get to {typed.Site.Host}. {(place.IsErrorPage ? "The browser shows an error." : $"It is still on {place.Host}.")}";
                 }
 
-                elsewhere = other;
+                lastEnd = end;
                 await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
             }
         }
@@ -519,7 +522,7 @@ public sealed class StepRunner(
         // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
         private TypedAddress? AddressTyped() =>
             _parts is not null && IsBrowser && step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0
-            && TestSite.Read(PageAddresses.HostOf(type.Text)) is { } site
+            && (TestSite.Read(type.Text) ?? TestSite.Read(PageAddresses.HostOf(type.Text))) is { } site
             && _before is { } before && _element is { } field && !PlaceNow.OnPage(before)(field)
                 ? new TypedAddress(site, before)
                 : null;

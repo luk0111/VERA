@@ -793,7 +793,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task A_slow_site_is_waited_for()
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("google.com"), Site(null), Site("google.com"), Site("google.com"), Site("wikipedia.org"));
+        Goes(from: Site("google.com"), OnceTyped("google.com"), OnceTyped("google.com"), Site(null), OnceTyped("google.com"), OnceTyped("google.com"), Site("wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
         await WasRead(7);
@@ -816,7 +816,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task A_site_that_is_passed_through_isnt_where_it_ends()
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("a.example.com"), Site("b.example.com"), Site("google.com"), Site("b.example.com"), Site("wikipedia.org"));
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("a.example.com"), Site("b.example.com"), OnceTyped("google.com"), Site("b.example.com"), Site("wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).Text.ShouldBe("Opened wikipedia.org");
         await WasRead(7);
@@ -863,7 +863,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task An_error_page_stops_the_test()
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("chromewebdata", "wikipedia.org"));
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("chromewebdata", "wikipedia.org", "wikipedia.org - Google Chrome"));
 
         var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick);
 
@@ -877,7 +877,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task An_error_page_from_before_is_waited_out()
     {
-        Goes(from: Site("chromewebdata"), OnceTyped("chromewebdata"), Site("chromewebdata"), Site("wikipedia.org"));
+        Goes(from: Site("chromewebdata"), OnceTyped("chromewebdata"), OnceTyped("chromewebdata"), Site("wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).Text.ShouldBe("Opened wikipedia.org");
     }
@@ -896,7 +896,7 @@ public sealed class StepPartsTests : IDisposable
     [InlineData("wikipedia.org", "login.example.com", StepOutcome.Done)]
     public async Task Without_a_wait_the_window_is_read_once(string typed, string after, StepOutcome outcome)
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com", typed), Site(after));
+        Goes(from: Site("google.com"), OnceTyped("google.com", typed), Site(after, bar: typed));
 
         (await EnterAsync(TimeSpan.Zero)).Outcome.ShouldBe(outcome);
         await WasRead(3);
@@ -905,7 +905,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task A_page_that_stays_goes_on_without_parts()
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("google.com"));
+        Goes(from: Site("google.com"), OnceTyped("google.com"), OnceTyped("google.com"));
 
         var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick, parts: false);
 
@@ -916,7 +916,7 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task Only_the_site_of_an_address_is_told()
     {
-        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("google.com"));
+        Goes(from: Site("google.com"), OnceTyped("google.com"), OnceTyped("google.com"));
 
         var result = await RunAsync(["type \"https://wikipedia.org/reset?token=1\" into the address bar", "press enter"], "Google Chrome", wait: Quick);
 
@@ -973,7 +973,114 @@ public sealed class StepPartsTests : IDisposable
         var step = await EnterAsync(Quick);
 
         step.Outcome.ShouldBe(StepOutcome.Done);
-        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "VERA can't read which site is open"));
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "Opened google.com instead of wikipedia.org"));
+    }
+
+    // It went somewhere and ended on the same site: a sign-in page that another site sends you to, or a search for what only looks like a site.
+    [Theory]
+    [InlineData("login.company.com", "shop.ro", "Sign in to Shop", false)]
+    [InlineData("login.company.com", "shop.ro", "Sign in to Shop", true)]
+    [InlineData("google.com", "node.js", "node.js - Google Search", false)]
+    [InlineData("google.com", "node.js", "node.js - Google Search", true)]
+    public async Task A_browser_that_ends_on_the_same_site_as_before_goes_on(string site, string typed, string title, bool mac)
+    {
+        if (mac)
+        {
+            Goes(from: Unsaid(site, "Start"), Unsaid(typed, "Start"), Unsaid(site, title, picture: false, "Results"));
+        }
+        else
+        {
+            Goes(from: Site(site), OnceTyped(site, typed), Site(site, title: title));
+        }
+
+        var step = await EnterAsync(Quick, typed);
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, $"Opened {site} instead of {typed}"));
+    }
+
+    // The same inbox again: only the address bar, which no longer shows what was typed, says that the browser went there.
+    [Theory]
+    [InlineData("windows")]
+    [InlineData("mac")]
+    [InlineData("picture")]
+    public async Task A_site_that_sends_you_back_to_the_same_page_goes_on(string reading)
+    {
+        ScreenState Inbox(string bar) => reading == "windows" ? Site("mail.google.com", bar) : Unsaid(bar, "Inbox", reading == "picture");
+        Goes(from: Inbox("mail.google.com"), Inbox("gmail.com"), Inbox("mail.google.com"));
+
+        var step = await EnterAsync(Quick, "gmail.com");
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "Opened mail.google.com instead of gmail.com"));
+    }
+
+    // With the typed address still in the bar, something new on the page can be an ad while the site is loading.
+    [Fact]
+    public async Task A_page_that_changes_while_the_site_loads_is_waited_for()
+    {
+        var ad = Site("google.com", "wikipedia.org", "News");
+        Goes(from: Site("google.com"), OnceTyped("google.com"), ad, ad, ad, Site("wikipedia.org"));
+
+        CheckOf(await EnterAsync(Long)).Text.ShouldBe("Opened wikipedia.org");
+    }
+
+    [Fact]
+    public async Task A_page_that_stays_stops_the_test_also_when_the_address_bar_cant_be_read()
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("google.com", bar: ""));
+
+        (await EnterAsync(Quick)).Outcome.ShouldBe(StepOutcome.NotDone);
+    }
+
+    // While the page isn't listed, only the address bar is left, and it shows what was typed.
+    [Theory]
+    [InlineData("Page")]
+    [InlineData("wikipedia.org")]
+    public async Task One_reading_without_the_pages_address_opens_nothing(string title)
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site(null, title: title), Site("chromewebdata", "wikipedia.org", "wikipedia.org"));
+
+        var step = await EnterAsync(Long);
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        CheckOf(step).Text.ShouldBe("The page couldn't be opened");
+    }
+
+    // Chrome and Edge show their warnings at the same address as their errors. A tester can click through one.
+    [Fact]
+    public async Task A_warning_page_goes_on()
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("chromewebdata", "wikipedia.org", "Privacy error - Google Chrome"));
+
+        var result = await RunAsync([.. ToWikipedia, "press tab"], "Google Chrome", wait: Long);
+
+        result.Steps.Count.ShouldBe(3);
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "The browser shows a warning"));
+    }
+
+    [Theory]
+    [InlineData("wikipedia.org")]
+    [InlineData("Privacy error")]
+    public async Task An_error_or_warning_page_is_read_twice(string title)
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com"), Site("chromewebdata", "wikipedia.org", title));
+
+        await EnterAsync(Long);
+
+        await WasRead(4);
+    }
+
+    [Fact]
+    public async Task An_IP_address_is_checked_too()
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com", "http://192.168.0.1/"), OnceTyped("google.com", "http://192.168.0.1/"));
+
+        var step = await EnterAsync(Quick, "http://192.168.0.1/");
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA couldn't get to 192.168.0.1. It is still on google.com.");
     }
 
     [Fact]
@@ -1047,10 +1154,10 @@ public sealed class StepPartsTests : IDisposable
     private static UiElement Drawn(int id, string role, string name) =>
         DrawnBoxWindow.Box(role, name, new ScreenRect(110, 80 + (30 * id), 200, 20)) with { Id = id, Value = name };
 
-    // How "press enter" went, after wikipedia.org was typed into the address bar.
-    private async Task<StepResult> EnterAsync(TimeSpan wait)
+    // How "press enter" went, after the address was typed into the address bar.
+    private async Task<StepResult> EnterAsync(TimeSpan wait, string typed = "wikipedia.org")
     {
-        var result = await RunAsync(ToWikipedia, "Google Chrome", wait: wait);
+        var result = await RunAsync([$"type \"{typed}\" into the address bar", "press enter"], "Google Chrome", wait: wait);
         result.Steps.Count.ShouldBe(2);
         return result.Steps[1];
     }
@@ -1064,11 +1171,17 @@ public sealed class StepPartsTests : IDisposable
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => wasEntered ? after[Math.Min(readings++, after.Length - 1)] : wasTyped ? typed : from);
     }
 
-    // A browser that says the page's own address, as on Windows.
-    private static ScreenState Site(string? host, string? bar = null) => State(
-        "Page", Window, Bar(bar ?? host ?? ""),
-        new UiElement(2, "Edit", "Find", new ScreenRect(150, 200, 200, 20), true, "find", ""),
-        new UiElement(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", host is null ? null : $"https://{host}/a?token=1"));
+    // A browser that says the page's own address, as on Windows. Without one the page isn't listed yet, and the bar shows what was typed.
+    private static ScreenState Site(string? host, string? bar = null, string title = "Page")
+    {
+        UiElement[] all =
+        [
+            Window, Bar(bar ?? host ?? "wikipedia.org"),
+            new(2, "Edit", "Find", new ScreenRect(150, 200, 200, 20), true, "find", ""),
+            new(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", $"https://{host}/a?token=1"),
+        ];
+        return State(title, host is null ? all[..2] : all);
+    }
 
     private static ScreenState OnceTyped(string host, string typed = "wikipedia.org") => Site(host, typed);
 
