@@ -3,6 +3,7 @@ using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Logging;
@@ -258,6 +259,17 @@ public sealed class ViewTests : IDisposable
         Find<Button>(window, b => b.Content as string == "Run the test").BringIntoView();
         Dispatcher.UIThread.RunJobs();
         Save(window, $"4-steps-site-{width}-end-{(dark ? "dark" : "light")}");
+
+        // Tab goes on to the ✕, which has no box of its own, so the focus rectangle has to show where the keyboard is.
+        window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        var delete = Find<Button>(window, b => b.IsFocused);
+        AutomationProperties.GetName(delete).ShouldBe("Delete this step");
+        var focus = AdornerLayer.GetAdornerLayer(delete)!.Children.Single(c => AdornerLayer.GetAdornedElement(c) == delete);
+        focus.IsEffectivelyVisible.ShouldBeTrue();
+        focus.Bounds.Size.ShouldBe(delete.Bounds.Size);
+        Save(window, $"4-steps-site-{width}-focus-{(dark ? "dark" : "light")}");
 
         ((StepsViewModel)((AppViewModel)window.DataContext!).Page!).Steps[1].Text = "press tab";
         Dispatcher.UIThread.RunJobs();

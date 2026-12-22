@@ -234,7 +234,10 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         Note = steps.Take(StepsToSite).SequenceEqual(_plan.Steps.Take(StepsToSite)) ? _plan.Note : null;
         Understood?.IsNotOpenYet = Note is not null;
 
-        var risky = steps.Select((s, i) => (s, number: i + 1)).Where(s => s.s is not null && StepProposal.DeservesALook(s.s, _app.Vera.Rules)).Select(s => s.number).ToList();
+        // The enter of VERA's own way to the site sends nothing.
+        var risky = steps.Select((s, i) => (s, number: i + 1))
+            .Where(s => s.s is not null && StepProposal.DeservesALook(s.s, _app.Vera.Rules) && !(Note is not null && s.number == StepsToSite))
+            .Select(s => s.number).ToList();
         var checks = LooksAgain || new StepProposal("", [.. steps.OfType<StepCommand>()]).ChecksSomething;
         var about = risky.Count > 0 ? $"Look at step {string.Join(", ", risky)}: it may send, change or delete something."
             : checks ? null

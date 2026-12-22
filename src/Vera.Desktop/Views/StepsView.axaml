@@ -25,8 +25,8 @@
             <StackPanel Margin="0,0,0,8" Spacing="4">
               <Grid ColumnDefinitions="28,*,Auto">
                 <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
-                <TextBox Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" BorderBrush="{DynamicResource BorderSubtleBrush}" PlaceholderText="e.g. click the search button" />
-                <Button Grid.Column="2" Classes="plain" Margin="8,0,0,0" Padding="10,8" VerticalAlignment="Center" Background="Transparent" BorderThickness="0" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
+                <TextBox Grid.Column="1" Classes="quiet" Text="{Binding Text}" TextWrapping="Wrap" PlaceholderText="e.g. click the search button" />
+                <Button Grid.Column="2" Classes="plain bare" Margin="8,0,0,0" Padding="10,8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
                         AutomationProperties.Name="Delete this step">
                   <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" Foreground="{DynamicResource MutedBrush}" />
                 </Button>

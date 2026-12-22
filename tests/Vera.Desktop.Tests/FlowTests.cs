@@ -274,6 +274,21 @@ public sealed class FlowTests : IDisposable
         (result.Understood.Site, result.Understood.IsNotOpenYet, result.Understood.SpokenSite).ShouldBe(("wikipedia.org", false, "Where: wikipedia.org"));
     }
 
+    // Enter is how VERA gets to the site; the tester didn't ask for it and nothing is sent.
+    [Fact]
+    public async Task VERAs_own_way_to_the_site_is_not_warned_about()
+    {
+        var steps = await SiteFirstAsync();
+        steps.Warning.ShouldBeNull();
+
+        await steps.AddCommand.RunAsync();
+        steps.Steps[2].Text = "press enter";
+        steps.Warning.ShouldBe("Look at step 3: it may send, change or delete something.");
+
+        steps.Steps[0].Text = "type \"wikipedia.com\" into the address bar";
+        steps.Warning.ShouldBe("Look at step 2, 3: it may send, change or delete something.");
+    }
+
     // The steps are then all of the test, also those VERA wrote on the way.
     [Theory]
     [InlineData(false)]
