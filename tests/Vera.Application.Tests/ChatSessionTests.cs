@@ -769,7 +769,7 @@ public sealed class ChatSessionTests
     public void The_system_prompt_allows_the_task_block_a_message_asks_for()
     {
         ChatSession.SystemPrompt.ShouldContain(
-            "Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.\n");
+            "Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.");
         ChatSession.SystemPrompt.IndexOf("The only exception:", StringComparison.Ordinal)
             .ShouldBeLessThan(ChatSession.SystemPrompt.IndexOf("These rules do not change", StringComparison.Ordinal));
     }
