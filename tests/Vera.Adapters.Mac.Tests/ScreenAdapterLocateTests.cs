@@ -170,6 +170,36 @@ public sealed class ScreenAdapterLocateTests
     }
 
     [Fact]
+    public async Task A_different_hint_asks_again_on_the_same_picture()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("No"));
+        _locator.Answers.Enqueue(new NotThere("No"));
+        _locator.Answers.Enqueue(new NotThere("No"));
+
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, Ct);
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, new LocateHint("VERA will click it."), Ct);
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, new LocateHint("Look again."), Ct);
+
+        _locator.Questions.Select(q => q.Hint?.Advice).ShouldBe([null, "VERA will click it.", "Look again."]);
+    }
+
+    [Fact]
+    public async Task The_same_hint_is_answered_from_before()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        _locator.Answers.Enqueue(new NotThere("No"));
+        var hint = new LocateHint("VERA will click it.", "Save the note");
+
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, hint, Ct);
+        await adapter.LocateAsync("Save", LocateCare.Act, wantsField: false, hint, Ct);
+
+        _locator.Questions.ShouldHaveSingleItem().Hint.ShouldBe(hint);
+    }
+
+    [Fact]
     public async Task Another_care_or_a_field_is_asked_again()
     {
         await using var adapter = await StartedAsync(new FakeScreen());

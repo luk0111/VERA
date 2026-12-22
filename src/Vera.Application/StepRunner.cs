@@ -74,6 +74,8 @@ public sealed class StepRunner(
     /// A batch after the first starts with the app in front, so the chat notes VERA's window once with <see cref="FrontNow"/> (#105).</param>
     /// <param name="leaveAppInFrontIfDone">More steps follow once the model has seen the app again (#105): when every step was done, the app stays in front,
     /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
+    /// <param name="goal">What the test is for, in the tester's words. The model reads it when it is asked for an element to click or type into,
+    /// with the secrets typed so far hidden; null tells it nothing.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -93,7 +95,8 @@ public sealed class StepRunner(
         string? appName = null,
         ReplaySource? replay = null,
         FrontWindow? askIn = null,
-        bool leaveAppInFrontIfDone = false)
+        bool leaveAppInFrontIfDone = false,
+        string? goal = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -143,7 +146,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -283,7 +286,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -960,7 +963,7 @@ public sealed class StepRunner(
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
-                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct).ConfigureAwait(false);
+                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
                 if (locating.Latest is { } latest)
@@ -983,7 +986,7 @@ public sealed class StepRunner(
             }
             else
             {
-                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care).ConfigureAwait(false);
+                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description)).ConfigureAwait(false);
             }
 
             _found.RemoveAll(f => f.Description == description);
@@ -1003,6 +1006,20 @@ public sealed class StepRunner(
 
             var app = knowledge.AppOf(appName, screen.WindowTitle);
             return MainPlaceFinder.Find(screen.Elements, app, knowledge) is { } place ? (place, $"The main place to write in this {app.Name}.") : null;
+        }
+
+        // What the model is told besides the description, for a step that clicks or types. A check gets nothing: told what to expect, the model could see
+        // what isn't there. The goal is the tester's own text, so a secret typed so far is hidden in it as in everything the model reads.
+        private LocateHint? Hint(ScreenState screen, string description)
+        {
+            if (runner.Knowledge is not { } knowledge || step is not (ClickStep or DoubleClickStep or TypeStep))
+            {
+                return null;
+            }
+
+            var app = appName is null ? AppKind.Unknown : knowledge.AppOf(appName, screen.WindowTitle);
+            var advice = FindAdvice.For(step is TypeStep ? StepUse.Type : StepUse.Click, description, knowledge, app);
+            return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal));
         }
 
         // A check looks at the screen: it never trusts a box put back without looking.

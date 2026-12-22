@@ -231,7 +231,11 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
     /// </summary>
     /// <exception cref="NotSupportedException">The model lists the elements itself (no locator).</exception>
     /// <exception cref="InvalidOperationException">No reading yet, or the model took too long.</exception>
-    public async Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct)
+    public Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct) =>
+        LocateAsync(what, care, wantsField, null, ct);
+
+    /// <inheritdoc cref="LocateAsync(string, LocateCare, bool, CancellationToken)"/>
+    public async Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, LocateHint? hint, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(what);
         if (_locator is null)
@@ -240,7 +244,8 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         }
 
         var (state, window) = LatestReading();
-        var key = $"{care}|{wantsField}|{what}";
+        // Told something else, the model may answer otherwise: a second look isn't answered from the first one.
+        var key = $"{care}|{wantsField}|{what}|{hint?.Advice}";
         var reading = _reading;
 
         // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
@@ -275,7 +280,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
             .Where(e => e.Id >= 1)
             .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
             .ToList();
-        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField, shown);
+        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField, shown, hint);
 
         using var limit = new CancellationTokenSource(ReadLimit, _time);
         using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);

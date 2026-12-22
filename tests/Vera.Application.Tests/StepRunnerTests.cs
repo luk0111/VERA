@@ -1556,8 +1556,64 @@ public sealed class StepRunnerTests : IDisposable
 
         await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
 
-        await locating.Received(1).LocateAsync("the page", Arg.Any<LocateCare>(), true, Arg.Any<CancellationToken>());
+        await locating.Received(1).LocateAsync("the page", Arg.Any<LocateCare>(), true, Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>());
         await locating.Received(1).TypeAsync(ActionTarget.Element(7), "hello", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task The_model_hears_that_VERA_will_type()
+    {
+        await RunKnowingAsync("Shop.exe", "type \"cats\" into the search box");
+
+        await _llm.Received().DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Description.StartsWith("Click the search box\n", StringComparison.Ordinal)
+                && t.Description.Contains("VERA will type text into it.") && !t.Description.Contains("The goal of the test:")),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_check_gets_no_advice()
+    {
+        await NewKnowingRunner(_adapter).RunAsync(1234, "Shop", Steps("expect the results"), null, null, null, Ct, goal: "Find cats");
+
+        await _llm.Received(1).DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Description == "Click the results"),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_typed_secret_is_hidden_in_the_goal_the_model_gets_with_the_list()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var asked = new List<string>();
+        _llm.DecideNextActionAsync(Arg.Do<TestTask>(t => asked.Add(t.Description)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"), new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "Found it"));
+
+        await NewKnowingRunner(_adapter).RunAsync(
+            1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", "click the magnifier"), null, null, null, Ct, goal: "Log in with s3cret");
+
+        asked[^1].ShouldStartWith("Click the magnifier\nVERA will click it.");
+        asked[^1].ShouldEndWith("The goal of the test: Log in with ***");
+    }
+
+    [Fact]
+    public async Task A_typed_secret_is_hidden_in_the_goal_the_locator_gets()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var locating = Locating(EditorPage);
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        LocatorFinds(locating, "the Save button", Seen(8, "Button", "Save"));
+        var hints = new List<LocateHint?>();
+        locating.When(l => l.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()))
+            .Do(call => hints.Add(call.ArgAt<LocateHint?>(3)));
+
+        await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", "click the Save button"), null, null, null, Ct, goal: "Log in with s3cret");
+
+        var last = hints[^1].ShouldNotBeNull();
+        last.Goal.ShouldBe("Log in with ***");
+        last.Advice.ShouldBe("VERA will click it.\nA button is a small area with a word or an icon to press.");
     }
 
     public void Dispose()
@@ -2224,6 +2280,8 @@ public sealed class StepRunnerTests : IDisposable
         locating.Latest.Returns(_ => latest);
         locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(new LocateResult(null, "Not there.", false));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "Not there.", false));
         _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
         return locating;
     }
@@ -2234,11 +2292,14 @@ public sealed class StepRunnerTests : IDisposable
     private void LocatorFinds(ILocatingAdapter locating, string what, UiElement found)
     {
         var into = _locatedInto;
-        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        LocateResult Find()
         {
             into(found);
             return new LocateResult(found, "Found it", false);
-        });
+        }
+
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Find());
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ => Find());
     }
 
     private static UiElement ReadLine(int id, string text) =>
@@ -2247,8 +2308,11 @@ public sealed class StepRunnerTests : IDisposable
     // It fills most of the window, its middle too.
     private static readonly UiElement EditorPage = new(2, "Document", "Text editor", new ScreenRect(100, 140, 400, 250), true, "page", "");
 
+    private StepRunner NewKnowingRunner(IAppAdapter adapter) =>
+        new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default);
+
     private Task<StepRunResult> RunKnowingAsync(string? app, params string[] lines) =>
-        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default)
+        NewKnowingRunner(_adapter)
             .RunAsync(1234, "Shop", Steps(lines), null, null, null, Ct, appName: app);
 
     private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, params string[] lines) => RunLocatingAsync(locating, TimeSpan.Zero, null, lines);
@@ -2325,8 +2389,9 @@ public sealed class StepRunnerTests : IDisposable
 
     private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
 
+    // A runner with knowledge puts its advice on the lines after the description.
     private void ModelAnswers(string description, AgentAction action) =>
-        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}" || t.Description.StartsWith($"Click {description}\n", StringComparison.Ordinal)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(action);
 
     private void ScreenShows(params UiElement[] elements)

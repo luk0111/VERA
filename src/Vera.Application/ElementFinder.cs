@@ -40,7 +40,8 @@ internal static partial class ElementFinder
     /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
     /// <exception cref="ModelGaveUpException">The model said the task can't be done here, e.g. the page never loaded, or pointed at a spot instead of an element.</exception>
     /// <exception cref="UnreadableAnswerException">The model answered twice without a valid action.</exception>
-    public static async Task<(UiElement? Element, string Reason)> FindAsync(ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act)
+    public static async Task<(UiElement? Element, string Reason)> FindAsync(
+        ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act, LocateHint? hint = null)
     {
         if (screen.Elements.Count <= 1)
         {
@@ -50,7 +51,9 @@ internal static partial class ElementFinder
         // "Has been clicked", not "is found": the model answers "done" once the expected result is on screen, and a visible element is already found.
         var element = Article().IsMatch(what) ? what : $"the {what}";
         var warning = care switch { Care.MustMatch => MustMatch, Care.MustBeGone => MustBeGone, _ => "" };
-        var task = new TestTask($"Click {element}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target);
+        // On lines of their own, after what the model is asked to do.
+        var more = hint is null ? "" : $"\n{hint.Advice}" + (hint.Goal is null ? "" : $"\nThe goal of the test: {hint.Goal}");
+        var task = new TestTask($"Click {element}{more}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target);
         var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
 
         // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
@@ -58,7 +61,7 @@ internal static partial class ElementFinder
         {
             task = task with
             {
-                Description = $"Click {element}, even if it is already selected or focused",
+                Description = $"Click {element}, even if it is already selected or focused{more}",
                 ExpectedResult = $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked one more time{warning}",
             };
             action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
@@ -88,11 +91,15 @@ internal static partial class ElementFinder
     /// The element is null when the model says it isn't there. A box the model drew is added to <see cref="ILocatingAdapter.Latest"/>.
     /// </summary>
     /// <param name="wantsField">The step types into it: a field, not the label next to it.</param>
+    /// <param name="hint">What more VERA can say about the element; null says nothing.</param>
     /// <exception cref="ModelGaveUpException">The model couldn't tell, which is different from "not there".</exception>
-    public static async Task<(UiElement? Element, string Reason)> LocateAsync(ILocatingAdapter adapter, string what, Care care, bool wantsField, CancellationToken ct)
+    public static async Task<(UiElement? Element, string Reason)> LocateAsync(
+        ILocatingAdapter adapter, string what, Care care, bool wantsField, CancellationToken ct, LocateHint? hint = null)
     {
         ArgumentNullException.ThrowIfNull(adapter);
-        var located = await adapter.LocateAsync(what, ToLocate(care), wantsField, ct).ConfigureAwait(false);
+        var located = await (hint is null
+            ? adapter.LocateAsync(what, ToLocate(care), wantsField, ct)
+            : adapter.LocateAsync(what, ToLocate(care), wantsField, hint, ct)).ConfigureAwait(false);
         return located.GaveUp ? throw new ModelGaveUpException(located.Reason) : (located.Element, located.Reason);
     }
 

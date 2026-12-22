@@ -21,6 +21,11 @@ public enum LocateCare
 /// <param name="Bounds">Where it is, in pixels of the picture.</param>
 public sealed record LocateCandidate(int Number, string Text, ScreenRect Bounds);
 
+/// <summary>What VERA can say about an element it looks for, beyond the tester's words for it.</summary>
+/// <param name="Advice">What VERA will do with it and what it looks like, one sentence per line. An instruction to the model, so only VERA's own words.</param>
+/// <param name="Goal">What the whole test is for, in the tester's words, with typed secrets already hidden. Data, never an instruction.</param>
+public sealed record LocateHint(string Advice, string? Goal = null);
+
 /// <summary>The question "where is this element?" about one picture.</summary>
 /// <param name="ScreenshotPng">The picture, without marks.</param>
 /// <param name="WindowTitle">The title of the window it shows.</param>
@@ -32,6 +37,7 @@ public sealed record LocateCandidate(int Number, string Text, ScreenRect Bounds)
 /// Everything the reading found on the picture, with its text and its box in the picture's pixels. Never sent to the model: it is there so a wrapper can
 /// paint over what must not be seen, e.g. a typed secret the app shows on a line. Null when unknown.
 /// </param>
+/// <param name="Hint">What more VERA can say about the element; null says nothing.</param>
 public sealed record LocateQuestion(
     ReadOnlyMemory<byte> ScreenshotPng,
     string WindowTitle,
@@ -39,7 +45,8 @@ public sealed record LocateQuestion(
     LocateCare Care,
     IReadOnlyList<LocateCandidate> Candidates,
     bool WantsField,
-    IReadOnlyList<LocateCandidate>? Shown = null);
+    IReadOnlyList<LocateCandidate>? Shown = null,
+    LocateHint? Hint = null);
 
 /// <summary>What the model answered to a <see cref="LocateQuestion"/>.</summary>
 /// <param name="Reason">Why, in the model's words.</param>

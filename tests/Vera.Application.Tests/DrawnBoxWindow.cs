@@ -29,6 +29,8 @@ internal sealed class DrawnBoxWindow
         Adapter.Latest.Returns(_ => _latest);
         Adapter.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
             .Returns(new LocateResult(null, "Not there.", false));
+        Adapter.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "Not there.", false));
         Adapter.Remember(Arg.Any<UiElement>(), Arg.Any<int>(), Arg.Any<int>()).Returns(call =>
         {
             if (call.ArgAt<int>(1) != Window.Width || call.ArgAt<int>(2) != Window.Height)
@@ -50,8 +52,12 @@ internal sealed class DrawnBoxWindow
     public List<UiElement> Remembered { get; } = [];
 
     /// <summary>The locator draws <paramref name="box"/> for <paramref name="what"/>: it becomes the latest reading's next element.</summary>
-    public void Draws(string what, UiElement box) =>
+    public void Draws(string what, UiElement box)
+    {
         Adapter.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => new LocateResult(Add(box), "Found it", false));
+        Adapter.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new LocateResult(Add(box), "Found it", false));
+    }
 
     /// <summary>A box the model drew, as ScreenAdapter names it.</summary>
     public static UiElement Box(string role, string name, ScreenRect bounds) =>

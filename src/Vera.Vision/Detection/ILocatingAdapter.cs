@@ -26,6 +26,10 @@ public interface ILocatingAdapter : IAppAdapter
     /// <summary>Finds the element the tester describes on the current window.</summary>
     Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct);
 
+    /// <summary>Finds the element as above, telling the model more about it.</summary>
+    /// <param name="hint">What more VERA can say about the element; null says nothing.</param>
+    Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, LocateHint? hint, CancellationToken ct);
+
     /// <summary>
     /// Adds an element already known to the latest reading, without asking the model.
     /// Returns false when the window has a different size now, so the box may be wrong.
