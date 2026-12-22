@@ -84,7 +84,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             }
 
             // Models count their steps wrong. One condition that a step is said to check, and one check: it can only be that one.
-            if (whole && conditions is [{ Checks.Count: 0 } only] && steps.Where(StepProposal.IsCheck).ToList() is [var check] && NamesAStep(root, steps.Count))
+            if (whole && conditions is [{ Checks.Count: 0 } only] && steps.Where(StepProposal.IsCheck).ToList() is [var check] && NamesAStep(root))
             {
                 conditions = [only with { Checks = [check.ToString()!] }];
             }
@@ -235,9 +235,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         }
     }
 
-    // Whether a condition says that one of these steps checks it.
-    private static bool NamesAStep(JsonElement root, int steps) => Items(root, "passesWhen").SelectMany(c => Items(c, "checkedBy"))
-        .Any(i => i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var number) && number >= 1 && number <= steps);
+    // Whether a condition says that a step checks it. The number may be past the last step: models also count one too many.
+    private static bool NamesAStep(JsonElement root) => Items(root, "passesWhen").SelectMany(c => Items(c, "checkedBy"))
+        .Any(i => i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var number) && number >= 1);
 
     // Null when the property is missing or null.
     private static JsonElement? Property(JsonElement from, string name) =>

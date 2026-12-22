@@ -107,7 +107,7 @@ public sealed class StepProposalTests
     [Theory]
     [InlineData("3", "expect to see pictures", true)]
     [InlineData("", "expect to see pictures", false)]
-    [InlineData("9", "expect to see pictures", false)]
+    [InlineData("5", "expect to see pictures", true)]
     [InlineData("3", "expect to see pictures\nexpect the cats", false)]
     [InlineData("3", "expect the results\nlook again\nexpect to see pictures", false)]
     public void A_wrong_number_means_the_only_check(string number, string checks, bool linked)
