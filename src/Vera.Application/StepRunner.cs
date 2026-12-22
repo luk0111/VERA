@@ -302,8 +302,11 @@ public sealed class StepRunner(
         // What _element was looked for as, so a later step (after a menu closed) can ask the model for it again.
         private string? _lookedFor;
 
-        // Why the model's first pick didn't fit, once it is asked for a second look; every later question of the step tells it too.
-        private string? _doubt;
+        // The model's first pick, when it was refused and the second is on the same place: what the step acts on may still be what the first name says.
+        private UiElement? _firstCalled;
+
+        // A box the model drew that was refused for another one. It stays in the adapter's readings of the same picture, but it isn't on the screen.
+        private UiElement? _refused;
 
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
@@ -359,9 +362,9 @@ public sealed class StepRunner(
                     var button = await FittingAsync(click.Target).ConfigureAwait(false);
                     NeverDo(button);
                     var approvedButton = button;
-                    if (approveRisky is not null && runner.Rules.IsRisky(button.Name))
+                    if (approveRisky is not null && RiskyAs(button) is { } riskyButton)
                     {
-                        await AskAsync($"click {ElementFinder.Describe(button)}", $"clicking {ElementFinder.Describe(button)}").ConfigureAwait(false);
+                        await AskAsync($"click {riskyButton}", $"clicking {riskyButton}").ConfigureAwait(false);
                         button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
@@ -473,9 +476,9 @@ public sealed class StepRunner(
                     var target = await FittingAsync(twice.Target).ConfigureAwait(false);
                     NeverDo(target);
                     var approvedTarget = target;
-                    if (approveRisky is not null && runner.Rules.IsRisky(target.Name))
+                    if (approveRisky is not null && RiskyAs(target) is { } riskyTarget)
                     {
-                        await AskAsync($"double click {ElementFinder.Describe(target)}", $"double-clicking {ElementFinder.Describe(target)}").ConfigureAwait(false);
+                        await AskAsync($"double click {riskyTarget}", $"double-clicking {riskyTarget}").ConfigureAwait(false);
                         target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
@@ -607,12 +610,21 @@ public sealed class StepRunner(
         // The model may find "Pay now" for "the green button", so the element's own name is checked, not only the step's words.
         private void NeverDo(UiElement element)
         {
-            if (proposedByVera && runner.Rules.NeverDoIn(element.Name) is { } never)
+            foreach (var called in new[] { element, _firstCalled }.OfType<UiElement>())
             {
-                throw new StepNotDoneException(
-                    $"Stopped: VERA doesn't act on {ElementFinder.Describe(element)} (\"{never}\") in steps the AI proposed. Write the step yourself to run it.");
+                if (proposedByVera && runner.Rules.NeverDoIn(called.Name) is { } never)
+                {
+                    throw new StepNotDoneException(
+                        $"Stopped: VERA doesn't act on {ElementFinder.Describe(called)} (\"{never}\") in steps the AI proposed. Write the step yourself to run it.");
+                }
             }
         }
+
+        // The element in the words of the question before a risky click; null when neither its name nor what the model first called it is risky.
+        private string? RiskyAs(UiElement element) =>
+            runner.Rules.IsRisky(element.Name) ? ElementFinder.Describe(element)
+            : _firstCalled is { } first && runner.Rules.IsRisky(first.Name) ? $"{ElementFinder.Describe(element)}, which the AI first called {ElementFinder.Describe(first)}"
+            : null;
 
         // Asks in VERA's own window, so the tester only has to type the answer, then reads the app again: what was there before may be gone.
         private async Task AskAsync(string what, string doing)
@@ -643,7 +655,7 @@ public sealed class StepRunner(
                     || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element)) && opener?.Step is RightClickStep or HoverStep))
                 && await FollowAsync(element, description).ConfigureAwait(false) is null
                 && opener is { _element: { } opened, _lookedFor: { } openedAs }
-                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && !runner.Rules.IsRisky(again.Name))
+                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && opener.RiskyAs(again) is null)
             {
                 NeverDo(again);
                 if (opener.Step is HoverStep)
@@ -924,14 +936,15 @@ public sealed class StepRunner(
         // Every question to the model about an element goes through here, so the run records what it picked (#36).
         // Asked again for the same thing, e.g. after the window changed, the latest answer counts.
         // In a replay (recorded isn't null), the element the first run used is found again without the model; only a check with nothing recorded asks it.
-        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care)
+        // doubt: why the last answer didn't fit, for a second look.
+        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care, string? doubt = null)
         {
             UiElement? element;
             string reason;
             var fromMemory = false;
 
             // A second look is a real question: what VERA found without the model is what didn't fit.
-            var looksAgain = _doubt is not null;
+            var looksAgain = doubt is not null;
 
             // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
             // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
@@ -969,7 +982,7 @@ public sealed class StepRunner(
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
-                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description)).ConfigureAwait(false);
+                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
                 if (locating.Latest is { } latest)
@@ -992,7 +1005,7 @@ public sealed class StepRunner(
             }
             else
             {
-                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description)).ConfigureAwait(false);
+                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description, doubt)).ConfigureAwait(false);
             }
 
             _found.RemoveAll(f => f.Description == description);
@@ -1016,14 +1029,14 @@ public sealed class StepRunner(
 
         // What the model is told besides the description, for a step that clicks or types. A check gets nothing: told what to expect, the model could see
         // what isn't there. The goal is the tester's own text, so a secret typed so far is hidden in it as in everything the model reads.
-        private LocateHint? Hint(ScreenState screen, string description)
+        private LocateHint? Hint(ScreenState screen, string description, string? doubt = null)
         {
             if (runner.Knowledge is not { } knowledge || step is not (ClickStep or DoubleClickStep or TypeStep))
             {
                 return null;
             }
 
-            var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), _doubt);
+            var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), doubt);
             return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal));
         }
 
@@ -1136,12 +1149,17 @@ public sealed class StepRunner(
             }
 
             // Until the second look settles it, the record says nothing was found: a replay would act on what VERA refused here.
-            _doubt = doubt;
-            Settle(description, null);
+            Settle(description, null, DidntFit);
             Tell(StepPhase.Finding);
-            var (again, _) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
-            Settle(description, null);
+            var (again, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act, doubt).ConfigureAwait(false);
             _element = again ?? first;
+            if (again is null)
+            {
+                throw NotSure(doubt);
+            }
+
+            Settle(description, null, DidntFit);
+            _firstCalled = ElementFinder.SamePlace(first, again) ? first : null;
 
             // Waited for like the first pick, but never asked about again.
             while (again is { IsEnabled: false } && await ReadAgainAsync().ConfigureAwait(false))
@@ -1154,13 +1172,17 @@ public sealed class StepRunner(
                 throw NotSure(doubt);
             }
 
+            // Still doubted, it is used only when the model, told why, points at the very same place. After a first pick that couldn't be used at all,
+            // the model was never told about this doubt. The name doesn't count: two buttons can have the same one.
             var second = Check(Ready(again));
-            if (second.Doubt is { } still && (second.Blocks || !ElementFinder.SameThing(first, second.Element)))
+            if (second.Doubt is { } still && (fit.Blocks || second.Blocks || !ElementFinder.SamePlace(first, second.Element)))
             {
                 throw fit.Blocks && second.Blocks ? CantTakeText(second.Element) : NotSure(still);
             }
 
-            Settle(description, second.Element);
+            // Only a box drawn for this question: in a list of the window's elements the refused one is there whatever the step looks for.
+            _refused = Locating is not null && IsDrawnBox(first) && first.Id != second.Element.Id ? first : null;
+            Settle(description, second.Element, reason);
             return second.Element;
 
             Fit Check(UiElement element) => ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge);
@@ -1168,8 +1190,11 @@ public sealed class StepRunner(
             StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.");
         }
 
+        // In run.json instead of the model's reason for a pick VERA refused, which says that it found it.
+        private const string DidntFit = "It didn't fit.";
+
         // Puts the element the step uses, its kind perhaps corrected, in the reading and in what the run records; null records that none was found.
-        private void Settle(string description, UiElement? element)
+        private void Settle(string description, UiElement? element, string? reason = null)
         {
             if (element is not null)
             {
@@ -1178,7 +1203,7 @@ public sealed class StepRunner(
             }
 
             var last = _found.FindLastIndex(f => f.Description == description);
-            _found[last] = _found[last] with { Element = element, Window = WindowOf(_screen!) };
+            _found[last] = _found[last] with { Element = element, Reason = reason ?? _found[last].Reason, Window = WindowOf(_screen!) };
         }
 
         // The model picked something else, e.g. Notepad's tab for "notepad": typing there would do nothing useful.
@@ -1218,6 +1243,13 @@ public sealed class StepRunner(
             if (_screen is null || _screen.ScreenshotPng.IsEmpty)
             {
                 return null;
+            }
+
+            // Left in, a refused button would make a page the step writes in look like a web page, whose text isn't covered.
+            // Done here, not when it is refused: every later reading of the same picture has it again.
+            if (_refused is { } refused)
+            {
+                _screen = _screen with { Elements = [.. _screen.Elements.Where(e => e.Id != refused.Id || e.Id == _element?.Id || !IsDrawnBox(e) || e.Bounds != refused.Bounds)] };
             }
 
             // For a model elsewhere the picture is covered like the model's (#31): the tester looks here for the black boxes.

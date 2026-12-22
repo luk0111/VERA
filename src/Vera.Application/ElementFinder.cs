@@ -271,8 +271,15 @@ internal static partial class ElementFinder
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(again);
         return SameRoleAndName(before, again)
-            || (before.Source == ElementSource.Vision && before.Role != VisionRoles.ReadText && !TextLines.Is(before)
-                && Holds(again.Bounds, Centre(before.Bounds)) && ClickInside(before, again));
+            || (before.Source == ElementSource.Vision && before.Role != VisionRoles.ReadText && !TextLines.Is(before) && SamePlace(before, again));
+    }
+
+    /// <summary>Whether two elements are on the same place, whatever they are called: each box's centre is inside the other, so a click on <paramref name="again"/> lands on <paramref name="before"/>.</summary>
+    public static bool SamePlace(UiElement before, UiElement again)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(again);
+        return Holds(again.Bounds, Centre(before.Bounds)) && ClickInside(before, again);
 
         // An element covers the half-open box [X, X + Width): the right and bottom edges are outside it.
         static (double X, double Y) Centre(ScreenRect r) => (r.X + (r.Width / 2.0), r.Y + (r.Height / 2.0));

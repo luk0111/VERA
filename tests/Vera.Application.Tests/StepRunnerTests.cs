@@ -1724,6 +1724,7 @@ public sealed class StepRunnerTests : IDisposable
         hints[0].ShouldNotBeNull().Advice.ShouldNotContain("didn't fit");
         hints[1].ShouldNotBeNull().Advice.ShouldContain("Your last answer didn't fit: a tab can't take text.");
         Saved(result).ShouldNotBeNull().Name.ShouldBe("Notes");
+        SavedReason(result).ShouldBe("Found it");
     }
 
     [Fact]
@@ -1770,6 +1771,71 @@ public sealed class StepRunnerTests : IDisposable
         Saved(result).ShouldNotBeNull().Name.ShouldBe("Start");
     }
 
+    // The same name somewhere else is another button: the model isn't sure which one it means.
+    [Theory]
+    [InlineData("Start")]
+    [InlineData("")]
+    public async Task Two_big_buttons_with_the_same_name_in_two_places_stop_the_step(string name)
+    {
+        var left = Drawn(1, "Button", name, new ScreenRect(100, 100, 160, 300));
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", left, left with { Id = 2, Bounds = new ScreenRect(340, 100, 160, 300) });
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("VERA isn't sure what \"the start area\" is: it is too big for a button.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        Saved(result).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task The_same_big_place_under_another_name_is_clicked()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, Drawn(2, "MenuItem", "Begin", new ScreenRect(105, 100, 245, 200)));
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The model was only told that a button can't take text, so its second answer says nothing about the place.
+    [Fact]
+    public async Task A_new_doubt_after_one_that_blocked_stops_the_step()
+    {
+        var button = Drawn(1, "Button", "Search", new ScreenRect(110, 105, 200, 20));
+        var locating = Locating();
+        LocatorAnswers(locating, "the main writing area", button, Drawn(2, "Edit", "Search", button.Bounds));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"hello\" into the main writing area"), null, null, null, Ct, appName: "Slack.exe");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe(
+            "VERA isn't sure what \"the main writing area\" is: it isn't where the message box at the bottom is.");
+        await locating.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    // A control drawn on a page makes it look like a web page, which isn't covered: the tab the model took back isn't one.
+    [Fact]
+    public async Task What_was_typed_is_covered_when_the_first_pick_was_refused()
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating();
+        LocatorAnswers(locating, "the notes", Tab, Drawn(2, "Document", "Notes", Window.Bounds));
+        var runner = new StepRunner(
+            _ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
+            privacy: new PrivacyChoice { Kinds = CoverKinds.Typed }, knowledge: UiKnowledge.Default);
+
+        var result = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
     [Fact]
     public async Task Without_knowledge_a_big_button_is_clicked_at_once()
     {
@@ -1796,6 +1862,7 @@ public sealed class StepRunnerTests : IDisposable
         hints.Count.ShouldBe(2);
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
         Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("It didn't fit.");
     }
 
     [Fact]
@@ -1810,6 +1877,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps.ShouldHaveSingleItem().Message.ShouldBe("VERA isn't sure what \"the start area\" is: it is too big for a button.");
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
         Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("Not there.");
     }
 
     [Fact]
@@ -1830,6 +1898,7 @@ public sealed class StepRunnerTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
         Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("It didn't fit.");
     }
 
     // Also while the step may still wait: there is one second look, not one per reading.
@@ -1944,9 +2013,10 @@ public sealed class StepRunnerTests : IDisposable
         questions.ShouldBe([question]);
         await locating.Received(1).ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
 
-        // The question made a new reading, so where the button is was asked again: with what the second look was told.
+        // The question made a new reading, so where the button is was asked again: the old doubt was about another answer.
         hints.Count.ShouldBe(3);
-        hints[2].ShouldBe(hints[1]);
+        hints[1].ShouldNotBe(hints[0]);
+        hints[2].ShouldBe(hints[0]);
     }
 
     [Theory]
@@ -1962,6 +2032,70 @@ public sealed class StepRunnerTests : IDisposable
 
         result.Steps.ShouldHaveSingleItem().Message.ShouldStartWith("Stopped: VERA doesn't act on button \"Delete account\"");
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // The click lands on what the model first read as "Delete account", whatever it calls it now.
+    [Theory]
+    [InlineData("click the start area", "click item \"Card\", which the AI first called button \"Delete account\"", true)]
+    [InlineData("double click the start area", "double click item \"Card\", which the AI first called button \"Delete account\"", true)]
+    [InlineData("click the start area", "click item \"Card\", which the AI first called button \"Delete account\"", false)]
+    public async Task A_risky_name_on_the_first_look_still_asks_when_the_place_is_the_same(string line, string question, bool approved)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", BigDelete.Bounds));
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), what => { questions.Add(what); return Task.FromResult(approved); }, null, null, Ct);
+
+        questions.ShouldBe([question]);
+        result.Verdict.ShouldBe(approved ? Verdict.Passed : Verdict.Inconclusive);
+        await locating.Received(approved ? 1 : 0).ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("click the start area")]
+    [InlineData("double click the start area")]
+    public async Task A_never_do_name_on_the_first_look_stops_the_step_when_the_place_is_the_same(string line)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", BigDelete.Bounds));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct, proposedByVera: true);
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldStartWith("Stopped: VERA doesn't act on button \"Delete account\"");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Somewhere else, the refused pick's name says nothing about what is clicked.
+    [Fact]
+    public async Task A_risky_name_refused_in_another_place_doesnt_ask()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", new ScreenRect(400, 350, 60, 20)));
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the start area"), what => { questions.Add(what); return Task.FromResult(true); }, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        questions.ShouldBeEmpty();
+    }
+
+    // What was risky isn't done a second time to open a menu again.
+    [Fact]
+    public async Task A_menu_first_called_something_risky_is_not_opened_again()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the menu area", BigDelete, Drawn(2, "ListItem", "Menu", BigDelete.Bounds));
+        LocatorAnswers(locating, "delete all", Drawn(3, "MenuItem", "Delete all", new ScreenRect(400, 350, 60, 20)), null);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the menu area", "click delete all"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
     }
 
     [Fact]
@@ -1983,6 +2117,8 @@ public sealed class StepRunnerTests : IDisposable
     // More than a quarter of the window: too big for a button.
     private static readonly UiElement BigButton = Drawn(1, "Button", "Start", new ScreenRect(100, 100, 250, 200));
 
+    private static readonly UiElement BigDelete = BigButton with { Name = "Delete account" };
+
     private static readonly UiElement Tab = Drawn(1, "TabItem", "Notes", new ScreenRect(110, 105, 60, 20));
 
     private static UiElement Drawn(int id, string role, string name, ScreenRect bounds) =>
@@ -1991,6 +2127,9 @@ public sealed class StepRunnerTests : IDisposable
     // What run.json says the only step used; null when it says nothing was found.
     private static ElementRecord? Saved(StepRunResult result) =>
         RunRecordFile.Load(result.Folder).Steps.ShouldHaveSingleItem().Found.ShouldHaveSingleItem().Element;
+
+    private static string SavedReason(StepRunResult result) =>
+        RunRecordFile.Load(result.Folder).Steps.ShouldHaveSingleItem().Found.ShouldHaveSingleItem().Reason;
 
     private Task<StepRunResult> RunKnowingAsync(ILocatingAdapter locating, string line) =>
         NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), null, null, null, Ct);
