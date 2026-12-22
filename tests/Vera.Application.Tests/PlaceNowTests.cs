@@ -92,6 +92,16 @@ public class PlaceNowTests
     public void A_browsers_error_page_shows_the_title() =>
         Browser(Element(2, "Document", 100, "chrome-error://chromewebdata/", height: 700)).Shown.ShouldBe("Cat");
 
+    // A server or an extension isn't a site.
+    [Theory]
+    [InlineData("file://server/a.html")]
+    [InlineData("chrome-extension://abcdef/a.html")]
+    public void Only_a_site_is_a_host(string address)
+    {
+        Browser(Element(1, "Document", 100, address, height: 700)).ShouldBe(new PlaceNow(null, "Cat", FromPage: true));
+        Browser(Element(1, "Edit", 40, address)).Host.ShouldBeNull();
+    }
+
     [Fact]
     public void Another_app_shows_its_title()
     {

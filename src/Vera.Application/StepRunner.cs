@@ -81,6 +81,7 @@ public sealed class StepRunner(
     /// to see whether it had an effect; the next step starts from that reading. Enter right after an address was typed into a browser's address bar
     /// isn't done when the browser stayed where it was, or shows an error page.</param>
     /// <param name="stepsBefore">How many steps of the same test ran before these, so a message names a step by the number the tester sees.</param>
+    /// <param name="site">The site the test is about: with <paramref name="parts"/>, a step on another one says so. It never stops the test. Null says nothing.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -103,7 +104,8 @@ public sealed class StepRunner(
         bool leaveAppInFrontIfDone = false,
         string? goal = null,
         bool parts = false,
-        int stepsBefore = 0)
+        int stepsBefore = 0,
+        TestSite? site = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -152,13 +154,14 @@ public sealed class StepRunner(
             for (var i = 0; i < steps.Count && !stoppedByTester && stoppedBy is null; i++)
             {
                 StepResult result;
+                string? elsewhere;
                 try
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, site, ct);
                     result = await run.ExecuteAsync(lastReading, typed).ConfigureAwait(false);
-                    (lastReading, typed) = (run.After, run.Typed);
+                    (lastReading, typed, elsewhere) = (run.After, run.Typed, run.Elsewhere);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
                     ct.ThrowIfCancellationRequested();
@@ -186,12 +189,16 @@ public sealed class StepRunner(
                     break;
                 }
 
-                if (result.Outcome != StepOutcome.Done && changedNothing is { } earlier)
+                if (result.Outcome != StepOutcome.Done)
                 {
-                    // The model's own words may end without a full stop.
-                    var said = result.Message.TrimEnd();
-                    var stop = said is "" or [.., '.' or '!' or '?' or '…'] ? "" : ".";
-                    result = result with { Message = $"{said}{stop} Step {earlier} didn't seem to change anything." };
+                    string?[] hints = [changedNothing is { } earlier ? $"Step {earlier} didn't seem to change anything." : null, elsewhere];
+                    foreach (var hint in hints.OfType<string>())
+                    {
+                        // The model's own words may end without a full stop.
+                        var said = result.Message.TrimEnd();
+                        var stop = said is "" or [.., '.' or '!' or '?' or '…'] ? "" : ".";
+                        result = result with { Message = $"{said}{stop} {hint}" };
+                    }
                 }
                 else if (result.Parts?.Any(p => p is { Kind: StepPartKind.Check, State: PartState.NotSure, Text: StepEffect.NothingChanged }) == true)
                 {
@@ -319,7 +326,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, bool parts, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, bool parts, TestSite? site, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -366,12 +373,18 @@ public sealed class StepRunner(
         /// <summary>The address this step typed into a browser's address bar, for the step right after this one; null when it did something else.</summary>
         public TypedAddress? Typed { get; private set; }
 
+        /// <summary>A sentence for the message of a step that isn't done, when it ended on another site than the test's; null otherwise.</summary>
+        public string? Elsewhere { get; private set; }
+
         /// <param name="lastReading">What the step before read last, after its action; null reads the window.</param>
         /// <param name="typed">The address the step before typed.</param>
         public async Task<StepResult> ExecuteAsync(ScreenState? lastReading, TypedAddress? typed)
         {
             // Enter right after an address goes to its site.
             var going = step is PressStep { Keys: var pressed } && pressed.ToLowerInvariant() is "enter" or "return" ? typed : null;
+
+            // Those steps start on another site because they leave it.
+            var goesToSite = site is not null && (step is TypeStep { Text: var address } ? site.IsAddressedBy(address) : going is not null && site.IsAddressedBy(going.Site.Host));
             StepOutcome outcome;
             string message;
 
@@ -385,7 +398,15 @@ public sealed class StepRunner(
                 if (_parts is not null)
                 {
                     // The address bar may already show the site that was only typed.
-                    SetPart(StepPartKind.Page, PartState.Done, Place(going?.Before ?? _screen));
+                    var shown = going?.Before ?? _screen;
+                    if (!goesToSite && OtherThanSite(shown) is { } other)
+                    {
+                        SetPart(StepPartKind.Page, PartState.NotSure, $"{other}, not {site!.Host}");
+                    }
+                    else
+                    {
+                        SetPart(StepPartKind.Page, PartState.Done, Place(shown));
+                    }
                 }
 
                 (outcome, message) = await DoStepAsync().ConfigureAwait(false);
@@ -435,6 +456,12 @@ public sealed class StepRunner(
             }
 
             Typed = AddressTyped();
+
+            // Going somewhere, its own message says where it is.
+            if (outcome != StepOutcome.Done && !goesToSite && going is null && _screen is { } last && OtherThanSite(last) is { } where)
+            {
+                Elsewhere = runner.Trail.Mask($"VERA is on {where}, not on {site!.Host}.");
+            }
 
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
         }
@@ -525,7 +552,7 @@ public sealed class StepRunner(
         // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
         private TypedAddress? AddressTyped() =>
             _parts is not null && IsBrowser && step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0
-            && (TestSite.Read(type.Text) ?? TestSite.Read(PageAddresses.HostOf(type.Text))) is { } site
+            && TestSite.Typed(type.Text) is { } site
             && _before is { } before && _element is { } field && !PlaceNow.OnPage(before)(field)
                 ? new TypedAddress(site, before)
                 : null;
@@ -591,6 +618,16 @@ public sealed class StepRunner(
         {
             var shown = PlaceNow.Of(screen, IsBrowser).Shown;
             return string.IsNullOrWhiteSpace(shown) ? "a window without a title" : shown;
+        }
+
+        // Where a reading is when that isn't the test's site; null when it is, when nobody can tell, or when nobody asked for the parts.
+        private string? OtherThanSite(ScreenState screen)
+        {
+            var place = PlaceNow.Of(screen, IsBrowser);
+            return _parts is null || site?.Match(place) != SiteMatch.No ? null
+                : place.IsErrorPage ? "an error page"
+                : PlaceNow.IsEmptyPage(screen) ? "an empty page"
+                : place.Host;
         }
 
         // How the step's search ended. For "is gone", finding nothing is what the step hopes for.

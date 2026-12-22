@@ -184,7 +184,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         // Said, so the saved test tells which conditions it was run without.
         var without = _leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", _leftOut.Select(c => c.TrimEnd('.')))}.";
         _app.Talk.Tester(same ? $"Run the test.{without}" : $"I changed the steps.{without} Run these:\n{Conversation.Numbered(now)}");
-        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet));
+        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet) { Note = same ? _plan.Note : null });
     }
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()

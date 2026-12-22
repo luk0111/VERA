@@ -26,6 +26,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     /// <summary>What the model understood from the task; null when the reply has no readable sheet, or its steps can't be used.</summary>
     public TaskSheet? Sheet { get; init; }
 
+    /// <summary>Why VERA does something else first than the test says, in the tester's words; null when it doesn't.</summary>
+    public string? Note { get; init; }
+
     private const string Open = "<steps>";
     private const string FindOpen = "<find>";
 

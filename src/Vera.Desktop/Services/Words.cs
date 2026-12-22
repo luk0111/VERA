@@ -6,12 +6,8 @@ namespace Vera.Desktop.Services;
 /// <summary>Names and sentences for people who don't know VERA's inside.</summary>
 internal static class Words
 {
-    /// <summary><c>notepad.exe</c> is shown as Notepad. Everything saved per app keeps the system's own name.</summary>
-    public static string AppName(string name)
-    {
-        var plain = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
-        return plain.Length == 0 ? name : char.ToUpperInvariant(plain[0]) + plain[1..];
-    }
+    /// <inheritdoc cref="AppNames.Shown"/>
+    public static string AppName(string name) => AppNames.Shown(name);
 
     /// <summary>What a reader of the steps can fix, without the list of every command.</summary>
     public static string StepProblem(FormatException error) =>

@@ -236,6 +236,26 @@ public sealed class FlowTests : IDisposable
         _app.HasQuestion.ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(false, "Chrome shows google.com, so VERA opens wikipedia.org first.")]
+    [InlineData(true, null)]
+    public async Task Why_VERA_opens_the_site_first_goes_with_its_own_steps(bool changed, string? note)
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("type \"wikipedia.org\" into the address bar", "press enter"), More: true)
+        {
+            Note = "Chrome shows google.com, so VERA opens wikipedia.org first.",
+        });
+        var steps = await StepsAsync();
+        if (changed)
+        {
+            steps.Steps[0].Text = "press tab";
+        }
+
+        await RunAsync(steps);
+
+        _vera.Session.Plans.ShouldHaveSingleItem().Note.ShouldBe(note);
+    }
+
     [Fact]
     public async Task Changed_steps_are_the_testers_own()
     {

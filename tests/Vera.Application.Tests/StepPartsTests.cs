@@ -1165,6 +1165,107 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(result.Steps[^1]).Text.ShouldBe("Nothing changed on the screen");
     }
 
+    // The site the test is about, when the page is on another one.
+
+    private static readonly TestSite Wikipedia = new("wikipedia.org");
+
+    [Fact]
+    public async Task A_test_that_leaves_the_site_goes_on()
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var result = await RunAsync(["press tab", "expect title contains \"Page\""], "Google Chrome", site: Wikipedia);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps.ShouldAllBe(s => PageOf(s) == new StepPart(StepPartKind.Page, PartState.NotSure, "google.com, not wikipedia.org"));
+        result.Steps.ShouldAllBe(s => !s.Message.Contains("VERA is on", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("en.wikipedia.org", "Page", "en.wikipedia.org")]
+    [InlineData(null, "Cats", "Cats")]
+    public async Task On_the_site_or_not_sure_where_the_page_part_is_as_before(string? host, string title, string page)
+    {
+        Shows(title, host is null ? [Window, SearchButton] : Site(host).Elements);
+
+        var step = (await RunAsync(["click the cart"], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, page));
+        step.Message.ShouldBe("I can't find \"the cart\" on this screen. There is no such element.");
+    }
+
+    [Theory]
+    [InlineData("click the cart", StepOutcome.NotDone, "I can't find \"the cart\" on this screen. There is no such element. VERA is on google.com, not on wikipedia.org.")]
+    [InlineData("expect the cart", StepOutcome.CheckFailed, "I can't find \"the cart\" on this screen. There is no such element. VERA is on google.com, not on wikipedia.org.")]
+    public async Task A_step_that_fails_elsewhere_says_where(string line, StepOutcome outcome, string message)
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var step = (await RunAsync([line], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(outcome);
+        step.Message.ShouldBe(message);
+        Told().ShouldNotContain("VERA is on");
+    }
+
+    [Fact]
+    public async Task Where_it_is_goes_with_the_step_that_changed_nothing()
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var result = await RunAsync(["press tab", "click the cart"], "Google Chrome", site: Wikipedia);
+
+        result.Steps[1].Message.ShouldBe(
+            "I can't find \"the cart\" on this screen. There is no such element. Step 1 didn't seem to change anything. VERA is on google.com, not on wikipedia.org.");
+    }
+
+    // Where the step ended counts, not where it started.
+    [Fact]
+    public async Task A_page_that_went_elsewhere_while_a_step_waited_is_told()
+    {
+        ShowsInTurn(reading => reading == 1 ? Site("wikipedia.org") : Site("google.com"));
+
+        var step = (await RunAsync(["expect title contains \"Cats\""], "Google Chrome", wait: Quick, site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).Text.ShouldBe("wikipedia.org");
+        step.Message.ShouldEndWith(" VERA is on google.com, not on wikipedia.org.");
+    }
+
+    [Theory]
+    [InlineData("chrome-error://chromewebdata/", "an error page")]
+    [InlineData("chrome://newtab/", "an empty page")]
+    public async Task A_page_that_is_no_site_has_no_address_to_show(string address, string shown)
+    {
+        Shows("New Tab", Window, Bar(""), new UiElement(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", address));
+
+        var step = (await RunAsync(["click the cart"], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.NotSure, $"{shown}, not wikipedia.org"));
+        step.Message.ShouldEndWith($" VERA is on {shown}, not on wikipedia.org.");
+    }
+
+    [Fact]
+    public async Task The_steps_that_go_to_the_site_start_somewhere_else()
+    {
+        Goes(from: Site("google.com"), OnceTyped("google.com"), OnceTyped("google.com"));
+
+        var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick, site: Wikipedia);
+
+        result.Steps.ShouldAllBe(s => PageOf(s) == new StepPart(StepPartKind.Page, PartState.Done, "google.com"));
+        result.Steps[1].Message.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
+    }
+
+    [Fact]
+    public async Task Without_parts_the_site_does_nothing()
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var step = (await RunAsync(["click the cart"], "Google Chrome", parts: false, site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        step.Parts.ShouldBeNull();
+        step.Message.ShouldBe("I can't find \"the cart\" on this screen. There is no such element.");
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -1182,9 +1283,9 @@ public sealed class StepPartsTests : IDisposable
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private Task<StepRunResult> RunAsync(
         string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true,
-        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null) =>
+        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null, TestSite? site = null) =>
         new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, knowledge: UiKnowledge.Default)
-            .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), ct ?? Ct, appName: app, replay: replay, parts: parts, stepsBefore: stepsBefore);
+            .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), ct ?? Ct, appName: app, replay: replay, parts: parts, stepsBefore: stepsBefore, site: site);
 
     // Every part's text that was ever reported.
     private string Told() => string.Join('\n', _activities.SelectMany(a => a.Parts ?? []).Select(p => p.Text));
@@ -1266,6 +1367,8 @@ public sealed class StepPartsTests : IDisposable
         using var png = image.Encode(SKEncodedImageFormat.Png, 100);
         return png.ToArray();
     }
+
+    private static StepPart PageOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Page);
 
     private static StepPart CheckOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Check);
 

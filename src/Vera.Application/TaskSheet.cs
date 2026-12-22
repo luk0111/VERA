@@ -141,6 +141,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     /// <param name="condition">Its <see cref="PassCondition.Text"/>.</param>
     public TaskSheet Without(string condition) => this with { PassesWhen = [.. PassesWhen.Where(c => c.Text != condition)] };
 
+    /// <summary>The sheet when the steps written with it don't run: nothing checks its conditions yet.</summary>
+    public TaskSheet WithoutChecks() => this with { PassesWhen = [.. PassesWhen.Select(c => c with { Checks = [] })] };
+
     /// <summary>The reply without its task sheets; the reply itself when it has none.</summary>
     /// <param name="unfinished">Also without a sheet that doesn't end where it should, and everything after it: nobody knows where it stops.</param>
     internal static string Remove(string reply, bool unfinished)

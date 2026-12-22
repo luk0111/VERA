@@ -34,20 +34,27 @@ public sealed partial record TestSite(string Host)
             ? new TestSite(host)
             : null;
 
+    /// <summary>The site that opens when this text is typed into the address bar; null when it isn't an address. More is allowed than in <see cref="Read"/>, such as a port.</summary>
+    internal static TestSite? Typed(string text) => Read(text) ?? Read(PageAddresses.HostOf(text));
+
     /// <summary>Whether the place is on this site. A site often sends you to another part of itself, such as another language, which counts too.</summary>
     public SiteMatch Match(PlaceNow place)
     {
         ArgumentNullException.ThrowIfNull(place);
         if (place.Host is { } host)
         {
-            // The numbers of an IP address aren't names, so a part of one says nothing.
-            var same = host == Host
-                || (!IsIpAddress(host) && !IsIpAddress(Host) && (IsUnder(host, Host) || IsUnder(Host, host) || AreSiblings(host, Host)));
-            return same ? SiteMatch.Yes : SiteMatch.No;
+            return Includes(host) ? SiteMatch.Yes : SiteMatch.No;
         }
 
         return !IsIpAddress(Host) && IsNamedIn(place.Title) ? SiteMatch.Yes : SiteMatch.Unknown;
     }
+
+    /// <summary>Whether typing this text into the address bar goes to this site.</summary>
+    internal bool IsAddressedBy(string text) => Typed(text) is { } site && Includes(site.Host);
+
+    // The numbers of an IP address aren't names, so a part of one says nothing.
+    private bool Includes(string host) =>
+        host == Host || (!IsIpAddress(host) && !IsIpAddress(Host) && (IsUnder(host, Host) || IsUnder(Host, host) || AreSiblings(host, Host)));
 
     /// <summary>
     /// Whether a page the browser shows instead of a site, with this title, says that this site couldn't be opened: Chrome and Edge title that one with

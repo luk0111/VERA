@@ -651,12 +651,242 @@ public sealed class TestSessionTests : IDisposable
         }
     }
 
+    // The model wrote steps for Wikipedia, as if it was open.
+    private const string AboutWikipedia =
+        """<task>{ "goal": "Cats are found", "startsFrom": "Wikipedia is open", "site": "wikipedia.org", "passesWhen": [{ "text": "The cats are shown.", "checkedBy": [2] }], "assumed": ["In English"] }</task>"""
+        + "\nI'll search.\n<steps>\nclick the search box\nexpect title contains \"cats\"\n</steps>";
+
+    private static readonly string[] ToWikipedia = ["type \"wikipedia.org\" into the address bar", "press enter"];
+
+    [Fact]
+    public async Task Another_site_is_left_before_the_test()
+    {
+        Opens("https://www.google.com/search?q=ana");
+
+        var proposal = await Session(new FakeChatClient(AboutWikipedia), UiKnowledge.Default, "chrome.exe").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
+        proposal.More.ShouldBeTrue();
+        proposal.Problem.ShouldBeNull();
+        proposal.Note.ShouldBe("Chrome shows google.com, so VERA opens wikipedia.org first.");
+        var sheet = proposal.Sheet.ShouldNotBeNull();
+        (sheet.Goal, sheet.StartsFrom, sheet.Site).ShouldBe(("Cats are found", "Wikipedia is open", "wikipedia.org"));
+        sheet.Assumed.ShouldBe(["In English"]);
+        var condition = sheet.PassesWhen.ShouldHaveSingleItem();
+        condition.Text.ShouldBe("The cats are shown.");
+        condition.Checks.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("https://wikipedia.org/")]
+    [InlineData("https://ro.wikipedia.org/wiki/Pisica?action=edit")]
+    public async Task The_right_site_stays_open(string address)
+    {
+        Opens(address);
+
+        await StaysAsync(AboutWikipedia);
+    }
+
+    // No address at all, or one that is no site: there may be something on the page to lose.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("file:///C:/form.html")]
+    [InlineData("file://server/form.html")]
+    [InlineData("data:text/html,<p>a</p>")]
+    [InlineData("chrome-extension://abcdef/form.html")]
+    public async Task A_site_that_cant_be_read_stays_open(string? address)
+    {
+        Opens(address);
+
+        await StaysAsync(AboutWikipedia);
+    }
+
+    // There is nothing to lose on a page of the browser's own.
+    [Theory]
+    [InlineData("about:blank", "about:blank - Google Chrome", "an empty page")]
+    [InlineData("chrome://newtab/", "New Tab - Google Chrome", "an empty page")]
+    [InlineData("chrome://new-tab-page/", "Fil\u0103 nou\u0103 - Google Chrome", "an empty page")]
+    [InlineData("edge://newtab/", "New tab - Personal - Microsoft\u200b Edge", "an empty page")]
+    [InlineData("chrome://settings/", "Settings - Google Chrome", "Settings")]
+    [InlineData("edge://history/all", "History - Microsoft\u200b Edge", "History")]
+    [InlineData("chrome://version/", "Google Chrome", "a page of its own")]
+    [InlineData("chrome-error://chromewebdata/", "example.com - Google Chrome", "an error page")]
+    [InlineData("chrome-error://chromewebdata/", "wikipedia.org - Google Chrome", "an error page")]
+    public async Task A_page_of_the_browsers_own_is_left(string address, string title, string shown)
+    {
+        Opens(address, title);
+
+        var proposal = await Session(new FakeChatClient(AboutWikipedia), UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
+        proposal.Note.ShouldBe($"Chrome shows {shown}, so VERA opens wikipedia.org first.");
+    }
+
+    [Theory]
+    [InlineData("wikipedia.org")]
+    [InlineData("https://www.wikipedia.org")]
+    [InlineData("https://en.wikipedia.org/wiki/Cat")]
+    public async Task Steps_that_already_go_there_stay(string typed)
+    {
+        Opens("https://google.com/");
+
+        await StaysAsync(AboutWikipedia.Replace("click the search box", $"type \"{typed}\" into the address bar\npress enter", StringComparison.Ordinal), steps: 3);
+    }
+
+    [Fact]
+    public async Task Steps_that_type_something_else_are_replaced()
+    {
+        Opens("https://google.com/");
+        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box", "type \"emag.ro\" into the search box", StringComparison.Ordinal));
+
+        (await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search", Ct)).Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
+    }
+
+    [Fact]
+    public async Task In_another_app_nothing_is_added()
+    {
+        Opens("https://google.com/");
+
+        await StaysAsync(AboutWikipedia, "Notepad.exe");
+    }
+
+    [Fact]
+    public async Task A_test_about_no_site_stays_where_it_is()
+    {
+        Opens("https://google.com/");
+
+        await StaysAsync(AboutWikipedia.Replace("\"wikipedia.org\"", "null", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_question_is_still_a_question()
+    {
+        Opens("https://google.com/");
+        var client = new FakeChatClient("""<task>{ "goal": "g", "site": "wikipedia.org", "question": "Search for what?" }</task>""");
+
+        var proposal = await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search", Ct);
+
+        proposal.Steps.ShouldBeEmpty();
+        proposal.Text.ShouldBe("Search for what?");
+        proposal.Note.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task The_checks_are_asked_for_on_the_new_page()
+    {
+        OpensOnEnter("https://google.com/", "https://en.wikipedia.org/", "Wikipedia - cats");
+        const string OnWikipedia =
+            """<task>{ "goal": "Something else", "passesWhen": [{ "text": "The cats are shown", "checkedBy": [2] }] }</task>"""
+            + "\nNow.\n<steps>\npress tab\nexpect title contains \"cats\"\n</steps>";
+        var client = new FakeChatClient(AboutWikipedia) { LaterReplies = [[OnWikipedia]] };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        var asked = client.Calls[1][^1].Text;
+        asked.ShouldStartWith(ChatSession.NextBatchRequest);
+        asked.ShouldContain("Still to check: [\"The cats are shown.\"]");
+
+        // The steps the model remembers never ran, and what was typed isn't in what it is told about the run.
+        asked.ShouldContain("VERA typed wikipedia.org into the address bar instead of the steps you wrote: none of them ran.");
+        client.Calls[1][0].Text.ShouldContain("Wikipedia - cats");
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Problem);
+        result.Steps.Select(s => s.Step.ToString()).ShouldBe([.. ToWikipedia, "press tab", "expect title contains \"cats\""]);
+        var sheet = result.Sheet.ShouldNotBeNull();
+        (sheet.Goal, sheet.StartsFrom, sheet.Site).ShouldBe(("Cats are found", "Wikipedia is open", "wikipedia.org"));
+        sheet.Assumed.ShouldBe(["In English"]);
+        sheet.PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect title contains \"cats\""]);
+    }
+
+    [Fact]
+    public async Task The_site_is_opened_once()
+    {
+        // Wikipedia sends to a page where one signs in; the test goes on there.
+        OpensOnEnter("https://google.com/", "https://login.example.com/");
+        const string Next = "Next.\n<steps>\npress tab\nlook again\n</steps>";
+        var client = new FakeChatClient(AboutWikipedia) { LaterReplies = [[Next], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        result.Steps.Select(s => s.Step.ToString()).ShouldBe([.. ToWikipedia, "press tab", "press enter", "expect title contains \"cats\""]);
+        client.Calls[2][^1].Text.ShouldNotContain("instead of the steps you wrote");
+
+        // Every part of the test knows the site.
+        result.Steps[2].Result!.Parts![0].ShouldBe(new StepPart(StepPartKind.Page, PartState.NotSure, "login.example.com, not wikipedia.org"));
+        result.Steps[4].Result!.Parts![0].State.ShouldBe(PartState.NotSure);
+    }
+
+    [Fact]
+    public async Task A_site_that_doesnt_open_ends_the_test()
+    {
+        OpensOnEnter("https://google.com/", "https://google.com/");
+        var client = new FakeChatClient(AboutWikipedia);
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Problem.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
+        client.Calls.Count.ShouldBe(1);
+    }
+
+    // A secret that was typed is hidden in a saved sheet, also in its site.
+    [Theory]
+    [InlineData("\u2022\u2022\u2022\u2022.org")]
+    [InlineData("not a site")]
+    public async Task A_saved_site_that_is_none_says_nothing(string site)
+    {
+        Opens("https://google.com/");
+        var sheet = Sheeted(("The title says cats", "expect title contains \"cats\"")) with { Site = site };
+
+        var result = await Session(new FakeChatClient(), UiKnowledge.Default, "chrome").RunAsync(Plan("expect title contains \"cats\"") with { Sheet = sheet }, _screen, false, Ct);
+
+        result.Steps[0].Result!.Parts![0].ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, "google.com"));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
         {
             Directory.Delete(_output, recursive: true);
         }
+    }
+
+    // A browser on Windows, where the page gives its own address; null gives none, and the bar shows none either.
+    private static ScreenState Browser(string? address, string title = "Shop - cats") => new(
+        title,
+        [
+            new(0, "Window", title, new ScreenRect(0, 0, 400, 300), true, "window"),
+            new(1, "Edit", "Address and search bar", new ScreenRect(50, 10, 200, 20), true, "bar", ""),
+            new(2, "Document", "Page", new ScreenRect(0, 60, 400, 240), true, "page", address),
+        ],
+        Png(), []);
+
+    private void Opens(string? address, string title = "Shop - cats") =>
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Browser(address, title));
+
+    // One address until enter is pressed, another one after it.
+    private void OpensOnEnter(string before, string after, string title = "Shop - cats")
+    {
+        var entered = false;
+        _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(entered = true));
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => entered ? Browser(after, title) : Browser(before));
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
+    }
+
+    // The model's own steps are what the tester gets.
+    private async Task StaysAsync(string reply, string program = "chrome.exe", int steps = 2)
+    {
+        var proposal = await Session(new FakeChatClient(reply), UiKnowledge.Default, program).WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Count.ShouldBe(steps);
+        proposal.Steps[^1].ToString().ShouldBe("expect title contains \"cats\"");
+        proposal.More.ShouldBeFalse();
+        proposal.Note.ShouldBeNull();
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem();
     }
 
     // What VERA says about steps it can't use when it didn't ask for a sheet.

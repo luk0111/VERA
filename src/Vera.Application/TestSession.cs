@@ -10,7 +10,11 @@ namespace Vera.Application;
 /// <param name="LookAgain">After these steps VERA looks at the app and writes the next ones (<see cref="StepProposal.More"/>).</param>
 /// <param name="ProposedByVera">The AI wrote them and the tester didn't change them, so <see cref="RiskRules.NeverDo"/> applies.</param>
 /// <param name="Sheet">What the model understood from the task; null when it didn't say.</param>
-public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, bool ProposedByVera, TaskSheet? Sheet = null);
+public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, bool ProposedByVera, TaskSheet? Sheet = null)
+{
+    /// <summary><see cref="StepProposal.Note"/>, for steps the tester didn't change.</summary>
+    public string? Note { get; init; }
+}
 
 /// <param name="Result">Null when the step wasn't reached or didn't finish.</param>
 public sealed record TestStep(StepCommand Step, StepResult? Result);
@@ -78,6 +82,9 @@ public sealed class TestSession(
     // The model asked something instead of writing steps, so what the tester writes next answers it.
     private bool _asked;
 
+    // The site VERA opens instead of the steps the model wrote last, until the model is told that those never ran.
+    private TestSite? _opensFirst;
+
     public RunningAppInfo App => app;
 
     public string? Waiting => runner.Busy?.Now;
@@ -88,6 +95,7 @@ public sealed class TestSession(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(what);
         _isWriting = false;
+        _opensFirst = null;
         await ReadAppAsync(ct).ConfigureAwait(false);
         _isWriting = true;
 
@@ -108,7 +116,40 @@ public sealed class TestSession(
             _asked = knowledge is not null && proposal is { Steps.Count: 0, Sheet.Question: not null };
         }
 
-        return proposal;
+        return SiteFirst(proposal);
+    }
+
+    // Steps for a site that isn't open were written for a page the model never saw. When the browser clearly shows something else, VERA opens the site
+    // instead of running them, and the next steps are written there. Only here, for the first steps: later a test may leave its site on purpose.
+    private StepProposal SiteFirst(StepProposal proposal)
+    {
+        if (knowledge?.IsBrowser(app.Name) != true || proposal.Steps.Count == 0 || chat.App is not { } read
+            || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
+            || proposal.Steps.OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text))
+            || OtherPage(new ScreenState(read.WindowTitle, read.Elements, default, []), site, knowledge) is not { } other)
+        {
+            return proposal;
+        }
+
+        _opensFirst = site;
+        return proposal with
+        {
+            Steps = [new TypeStep(site.Host, "the address bar"), new PressStep("enter")],
+            More = true,
+            Sheet = sheet.WithoutChecks(),
+            Note = $"{AppNames.Shown(app.Name)} shows {other}, so VERA opens {site.Host} first.",
+        };
+    }
+
+    // What the browser shows when that isn't the site; null when it is, or when there may be something to lose on a page VERA can't place.
+    private static string? OtherPage(ScreenState screen, TestSite site, UiKnowledge known)
+    {
+        var place = PlaceNow.Of(screen, isBrowser: true);
+        return place.IsErrorPage ? "an error page"
+            : PlaceNow.IsEmptyPage(screen) ? "an empty page"
+            : PlaceNow.IsBrowsersOwn(screen) ? (known.WithoutBrowser(place.Title).Trim() is { Length: > 0 } title ? title : "a page of its own")
+            : site.Match(place) == SiteMatch.No ? place.Host
+            : null;
     }
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)
@@ -193,7 +234,7 @@ public sealed class TestSession(
                     batch.Steps, askBeforeRisky ? what => screen.AskAsync($"VERA is about to {what}. Go ahead?", ct) : null,
                     new Told<StepResult>(s => screen.Finished(s with { Number = _before + s.Number })),
                     new Told<StepActivity>(a => screen.Activity(a with { Number = _before + a.Number })),
-                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, ct).ConfigureAwait(false);
+                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, TestSite.Read(Sheet?.Site), ct).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is the test's result, not a crash.
             catch (Exception e)
@@ -220,7 +261,14 @@ public sealed class TestSession(
         public async Task<StepProposal?> AskNextAsync(CancellationToken ct)
         {
             var open = StillToCheck();
-            var next = await TryAsync(() => session._steps.AskNextAsync(ct, open, asksForSheet: open is not null)).ConfigureAwait(false);
+            var instead = InsteadOfItsSteps();
+            var also = instead is null ? open : open is null ? instead : $"{instead}\n{open}";
+            var next = await TryAsync(() => session._steps.AskNextAsync(ct, also, asksForSheet: open is not null)).ConfigureAwait(false);
+            if (next is not null)
+            {
+                session._opensFirst = null;
+            }
+
             if (next?.Sheet is { } later)
             {
                 Sheet = Sheet?.With(later) ?? later;
@@ -236,6 +284,13 @@ public sealed class TestSession(
             await session.BringBackAsync(vera).ConfigureAwait(false);
             return await screen.AskAsync($"VERA's next steps may send or change something: {string.Join(", ", look.Select(n => batch.Steps[n - 1]))}. Go ahead?", ct).ConfigureAwait(false);
         }
+
+        // The model remembers its own steps, and the run it is told about hides what was typed: without this it would go on after steps that never ran,
+        // or type the address again. Not when the tester took the address out.
+        private string? InsteadOfItsSteps() =>
+            session._opensFirst is { } site && Batches.SelectMany(b => b.Steps).OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text))
+                ? $"VERA typed {site.Host} into the address bar instead of the steps you wrote: none of them ran. Write the steps of the test for the page that is open now, without going to the address again."
+                : null;
 
         // The conditions no step of any part so far checks, as a JSON list: a condition can have any punctuation in it.
         private string? StillToCheck() =>
@@ -261,10 +316,10 @@ public sealed class TestSession(
 
     private async Task<StepRunResult> RunStepsAsync(
         IReadOnlyList<StepCommand> steps, Func<string, Task<bool>>? approve, IProgress<StepResult> finished, IProgress<StepActivity> activity, bool proposed, FrontWindow? vera, bool more,
-        string? goal, int stepsBefore, CancellationToken ct)
+        string? goal, int stepsBefore, TestSite? site, CancellationToken ct)
     {
         var result = await runner.RunAsync(
-            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true, stepsBefore: stepsBefore).ConfigureAwait(false);
+            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true, stepsBefore: stepsBefore, site: site).ConfigureAwait(false);
         chat.AddRun(steps, result);
         return result;
     }
