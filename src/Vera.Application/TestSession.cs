@@ -124,12 +124,13 @@ public sealed class TestSession(
 
     // Steps for a site that isn't open were written for a page the model never saw. When the browser clearly shows something else, VERA opens the site
     // instead of running them, and the next steps are written there. Only here, for the first steps: later a test may leave its site on purpose.
+    // A site read off a picture isn't clear enough: the model sees the page too, and writes the address itself when it is another site.
     private StepProposal SiteFirst(StepProposal proposal)
     {
         if (knowledge?.IsBrowser(app.Name) != true || proposal.Steps.Count == 0 || chat.App is not { } read
             || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
             || proposal.Steps.OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text))
-            || OtherPage(new ScreenState(read.WindowTitle, read.Elements, default, []), site) is not { } other)
+            || PlaceNow.SurelyOtherThan(site, new ScreenState(read.WindowTitle, read.Elements, default, [])) is not { } other)
         {
             return proposal;
         }
@@ -143,11 +144,6 @@ public sealed class TestSession(
             Note = $"{AppNames.Shown(app.Name)} shows {other}, so VERA opens {site.Host} first.",
         };
     }
-
-    // What the browser shows instead of the site; null when there may be something to lose on the page. A line read off a picture is too little to leave it:
-    // the model sees the page too, and writes the address itself when it is another site.
-    private static string? OtherPage(ScreenState screen, TestSite site) =>
-        PlaceNow.Of(screen, isBrowser: true).FromPicture ? null : PlaceNow.OtherThan(site, screen);
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)
     {

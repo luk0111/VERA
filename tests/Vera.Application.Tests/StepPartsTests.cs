@@ -861,6 +861,58 @@ public sealed class StepPartsTests : IDisposable
             new(StepPartKind.Check, PartState.Failed, "Still on google.com, not on wikipedia.org")]);
     }
 
+    // Such a page has no site to compare, but it says itself that it is the same one. The bar still shows what was typed, or is empty again.
+    [Theory]
+    [InlineData("chrome://newtab/", "New Tab - Google Chrome", "an empty page", "wikipedia.org")]
+    [InlineData("chrome://newtab/", "New Tab - Google Chrome", "an empty page", "")]
+    [InlineData("edge://newtab/", "New tab - Personal - Microsoft\u200b Edge", "an empty page", "wikipedia.org")]
+    [InlineData("about:blank", "about:blank - Google Chrome", "an empty page", "wikipedia.org")]
+    [InlineData("chrome://settings/", "Settings - Google Chrome", "Settings", "wikipedia.org")]
+    [InlineData("chrome://settings/", "Settings - Google Chrome", "Settings", "chrome://settings")]
+    [InlineData("chrome://version/", "Google Chrome", "a page of its own", "wikipedia.org")]
+    public async Task A_page_of_the_browsers_own_that_stays_stops_the_test_when_the_wait_is_over(string address, string title, string shown, string bar)
+    {
+        Goes(from: OwnPage(address, title), OwnPage(address, title, "wikipedia.org"), OwnPage(address, title, bar));
+
+        var result = await RunAsync([.. ToWikipedia, "press tab"], "Google Chrome", wait: Quick);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.Count.ShouldBe(2);
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[1].Message.ShouldBe($"VERA couldn't get to wikipedia.org. It is still on {shown}.");
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Failed, $"Still on {shown}, not on wikipedia.org"));
+        result.Steps[1].Duration.ShouldBeGreaterThanOrEqualTo(Quick);
+    }
+
+    [Theory]
+    [InlineData("chrome://newtab/")]
+    [InlineData("about:blank")]
+    public async Task A_new_tab_that_is_still_loading_is_waited_for(string address)
+    {
+        var loading = OwnPage(address, "New Tab", "wikipedia.org");
+        Goes(from: OwnPage(address, "New Tab"), loading, loading, loading, loading, Site("wikipedia.org"));
+
+        var step = await EnterAsync(Long);
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
+        await WasRead(6);
+    }
+
+    // Another title, or another page of the browser's own: something happened, so the test goes on.
+    [Theory]
+    [InlineData("chrome://newtab/", "wikipedia.org")]
+    [InlineData("chrome://settings/", "New Tab")]
+    public async Task A_page_of_the_browsers_own_that_changed_goes_on(string address, string title)
+    {
+        Goes(from: OwnPage("chrome://newtab/", "New Tab"), OwnPage("chrome://newtab/", "New Tab", "wikipedia.org"), OwnPage(address, title, "wikipedia.org"));
+
+        var step = await EnterAsync(Quick);
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "VERA can't read which site is open"));
+    }
+
     [Fact]
     public async Task An_error_page_stops_the_test()
     {
@@ -1220,6 +1272,20 @@ public sealed class StepPartsTests : IDisposable
         await ModelWasAskedAsync(questions);
     }
 
+    // As on a Mac: the page isn't listed, so the only field at the top can be the page's own search box.
+    [Theory]
+    [InlineData("google.com", 0)]
+    [InlineData("shoes", 1)]
+    [InlineData("", 1)]
+    public async Task Without_the_page_the_only_field_at_the_top_needs_an_address(string text, int questions)
+    {
+        Shows("Page", Unsaid(text, "Page").Elements);
+
+        (await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+
+        await ModelWasAskedAsync(questions);
+    }
+
     [Theory]
     [InlineData("Notepad", "the address bar", 1)]
     [InlineData("Google Chrome", "the page's search box", 2)]
@@ -1366,6 +1432,19 @@ public sealed class StepPartsTests : IDisposable
         step.Message.ShouldNotContain("VERA is on");
     }
 
+    // One misread letter makes another site of it: enough for "not sure", not for a sentence that says where VERA is.
+    [Fact]
+    public async Task A_site_read_off_a_picture_is_only_in_the_page_part()
+    {
+        Shows("Cat - Google Chrome", Window, ReadLine("en.wikipedla.org"));
+
+        var step = (await RunAsync(["expect title contains \"Dog\""], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.NotSure, "en.wikipedla.org, not wikipedia.org"));
+        step.Message.ShouldNotContain("VERA is on");
+    }
+
     // Enter was never pressed, so only this message can say where the browser is.
     [Fact]
     public async Task An_address_that_couldnt_be_typed_says_where_the_browser_is()
@@ -1476,8 +1555,10 @@ public sealed class StepPartsTests : IDisposable
     }
 
     // A page of the browser's own, at this address.
-    private static UiElement[] Browsers(string address) =>
-        [Window, Bar(""), new(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", address)];
+    private static UiElement[] Browsers(string address, string bar = "") =>
+        [Window, Bar(bar), new(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", address)];
+
+    private static ScreenState OwnPage(string address, string title, string bar = "") => State(title, Browsers(address, bar));
 
     private static ScreenState OnceTyped(string host, string typed = "wikipedia.org") => Site(host, typed);
 

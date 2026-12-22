@@ -902,6 +902,20 @@ public sealed class TestSessionTests : IDisposable
         client.Calls.Count.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task A_new_tab_that_stays_ends_the_test()
+    {
+        OpensOnEnter("chrome://newtab/", "chrome://newtab/");
+        var client = new FakeChatClient(AboutWikipedia);
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Problem.ShouldBe("VERA couldn't get to wikipedia.org. It is still on an empty page.");
+        client.Calls.Count.ShouldBe(1);
+    }
+
     // The steps of the first run are only the address: the model still has to write the test.
     [Fact]
     public async Task Run_again_after_the_site_didnt_open_writes_the_rest()

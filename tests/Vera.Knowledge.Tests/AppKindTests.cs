@@ -115,7 +115,7 @@ public class AppKindTests
     [InlineData("\"address and search bar\"", true)]
     [InlineData("the URL bar", true)]
     [InlineData("the browser's address bar", true)]
-    [InlineData("the search bar at the top", true)]
+    [InlineData("the search bar at the top", false)]
     [InlineData("the search bar", false)]
     [InlineData("the search box", false)]
     [InlineData("the address field", false)]

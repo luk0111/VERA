@@ -58,12 +58,31 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
     {
         ArgumentNullException.ThrowIfNull(site);
         var place = Of(screen, isBrowser: true);
+        return OwnPageShown(screen) ?? (site.Match(place) != SiteMatch.No ? null
+            : place.IsErrorPage ? "an error page"
+            : place.Host);
+    }
+
+    /// <summary>
+    /// The same as <see cref="OtherThan"/>, but null too when the site was read off a picture: one misread letter is too little to leave a page, or to tell
+    /// the tester where VERA is.
+    /// </summary>
+    internal static string? SurelyOtherThan(TestSite site, ScreenState screen) => Of(screen, isBrowser: true).FromPicture ? null : OtherThan(site, screen);
+
+    /// <summary>
+    /// The page of the browser's own that both readings show, in the words of <see cref="OtherThan"/>; null when it is another page or a site's, or when the
+    /// page doesn't say its address.
+    /// </summary>
+    internal static string? SameOwnPage(ScreenState before, ScreenState after) => PageAddress(before) == PageAddress(after) ? OwnPageShown(after) : null;
+
+    // A page of the browser's own, such as a new tab or its settings, in words for the tester; null on any other.
+    private static string? OwnPageShown(ScreenState screen)
+    {
         var address = PageAddress(screen) ?? "";
         return EmptyPage().IsMatch(address) ? "an empty page"
-            : OwnPage().IsMatch(address) ? (UiKnowledge.Default.WithoutBrowser(place.Title).Trim() is { Length: > 0 } title ? title : "a page of its own")
-            : site.Match(place) != SiteMatch.No ? null
-            : place.IsErrorPage ? "an error page"
-            : place.Host;
+            : !OwnPage().IsMatch(address) ? null
+            : UiKnowledge.Default.WithoutBrowser(screen.WindowTitle).Trim() is { Length: > 0 } title ? title
+            : "a page of its own";
     }
 
     /// <summary>The site in a browser's address bar, open or only typed; null when it can't be read.</summary>
@@ -86,11 +105,12 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 
     /// <summary>
     /// The address bar itself, when only one field can be it: the only one above the page, or the only one there with an address in it. Null when it isn't clear.
+    /// When the page isn't listed, as on a Mac, only an address tells it from the page's own search box.
     /// </summary>
     internal static UiElement? AddressBar(ScreenState screen)
     {
         var fields = AboveThePage(screen).Where(e => e.Role == "Edit").ToList();
-        return fields is [var only] ? only
+        return fields is [var only] && Pages(screen).Count > 0 ? only
             : fields.Where(f => PageAddresses.Matches(f.Value?.Trim()) || PageAddresses.HostOf(f.Value) is not null).ToList() is [var bar] ? bar
             : null;
     }

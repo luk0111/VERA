@@ -114,6 +114,26 @@ public sealed class StepEffectTests
         StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, "Page", true), new PlaceNow(after, "Page", true), moved)
             .ShouldBe(new StepPart(StepPartKind.Check, state, text));
 
+    // A page of the browser's own has no address to show, but it says that it is the same one.
+    [Theory]
+    [InlineData("an empty page", PartState.Failed, "Still on an empty page, not on wikipedia.org")]
+    [InlineData("Settings", PartState.Failed, "Still on Settings, not on wikipedia.org")]
+    [InlineData(null, PartState.NotSure, "VERA can't read which site is open")]
+    public void A_page_of_the_browsers_own_that_stays_is_no_site(string? stillOn, PartState state, string text)
+    {
+        var place = new PlaceNow(null, "New Tab", FromPage: true);
+
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), place, place, moved: false, stillOn).ShouldBe(new StepPart(StepPartKind.Check, state, text));
+    }
+
+    [Fact]
+    public void A_page_of_the_browsers_own_that_changed_leaves_it_open()
+    {
+        var place = new PlaceNow(null, "New Tab", FromPage: true);
+
+        StepEffect.OfGoing(new TestSite("wikipedia.org"), place, place, moved: true, "an empty page").ShouldBe(NotSure("VERA can't read which site is open"));
+    }
+
     // An error page has the site's address as its title, a warning has words.
     [Theory]
     [InlineData("wikipedia.org", "wikipedia.org - Google Chrome", true)]

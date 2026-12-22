@@ -16,11 +16,10 @@ public sealed partial class UiKnowledge
     // The app itself: written into, it means its main place; checked, it may mean the whole window.
     private static readonly string[] AppWords = ["app", "application", "window"];
 
-    // Not "address field": a form on the page can have one.
+    // Not "address field" or "search bar at the top": a page can have one.
     private static readonly string[] AddressBarWords =
     [
         "address bar", "address and search bar", "search and address bar", "url bar", "location bar", "browser address bar", "browser's address bar",
-        "search bar at the top",
     ];
 
     // What a browser puts between the parts of a window's title.

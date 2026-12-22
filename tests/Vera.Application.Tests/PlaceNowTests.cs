@@ -138,6 +138,31 @@ public class PlaceNowTests
         place.Shown.ShouldBe("Untitled - Notepad");
     }
 
+    [Theory]
+    [InlineData("about:blank", "about:blank", "an empty page")]
+    [InlineData("chrome://newtab/", "chrome://newtab/", "an empty page")]
+    [InlineData("chrome://settings/", "chrome://settings/", "Cat")]
+    [InlineData("chrome://newtab/", "chrome://settings/", null)]
+    [InlineData("chrome://newtab/", null, null)]
+    [InlineData(null, null, null)]
+    [InlineData("https://emag.ro/", "https://emag.ro/", null)]
+    [InlineData("file:///C:/a.html", "file:///C:/a.html", null)]
+    public void The_same_page_of_the_browsers_own_is_told_in_words(string? before, string? after, string? shown)
+    {
+        static ScreenState Page(string? address) => Screen([Element(1, "Edit", 40, ""), Element(2, "Document", 100, address, height: 700)]);
+
+        PlaceNow.SameOwnPage(Page(before), Page(after)).ShouldBe(shown);
+    }
+
+    // Without the page nothing says whose page it is, whatever the address bar shows.
+    [Fact]
+    public void A_page_that_isnt_listed_is_not_known_as_the_browsers_own()
+    {
+        var screen = Screen([Element(1, "Edit", 40, "chrome://newtab/")]);
+
+        PlaceNow.SameOwnPage(screen, screen).ShouldBeNull();
+    }
+
     [Fact]
     public void The_only_field_above_the_page_is_the_address_bar() =>
         AddressBar(Element(1, "Edit", 40, ""), Element(2, "Document", 100, "https://emag.ro/", height: 700), Element(3, "Edit", 120, "emag.ro")).ShouldBe(1);
@@ -151,6 +176,17 @@ public class PlaceNowTests
     [InlineData("emag.ro", "shop.ro", null)]
     public void Of_more_fields_only_one_with_an_address_is_the_address_bar(string first, string second, int? bar) =>
         AddressBar(Element(1, "Edit", 20, first), Element(2, "Edit", 60, second)).ShouldBe(bar);
+
+    // On a Mac the page isn't listed, so the only field at the top can be the page's own search box.
+    [Theory]
+    [InlineData("emag.ro", 1)]
+    [InlineData("https://emag.ro/a", 1)]
+    [InlineData("about:blank", 1)]
+    [InlineData("cats", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Without_the_page_only_a_field_with_an_address_is_the_address_bar(string? text, int? bar) =>
+        AddressBar(Element(1, "Edit", 40, text)).ShouldBe(bar);
 
     [Fact]
     public void Without_a_field_at_the_top_there_is_no_address_bar()

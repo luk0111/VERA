@@ -458,7 +458,7 @@ public sealed class StepRunner(
             Typed = AddressTyped();
 
             // After enter, its own message says where it is.
-            if (outcome != StepOutcome.Done && going is null && _screen is { } last && OtherThanSite(last) is { } where)
+            if (outcome != StepOutcome.Done && going is null && _screen is { } last && OtherThanSite(last, surely: true) is { } where)
             {
                 Elsewhere = runner.Trail.Mask($"VERA is on {where}, not on {site!.Host}.");
             }
@@ -508,7 +508,8 @@ public sealed class StepRunner(
 
                 // An error page that was there before and hasn't changed says nothing about this try, until the wait is over.
                 var old = place.IsErrorPage && from.IsErrorPage && StepEffect.ShowsSamePage(typed.Before, seen);
-                var arrived = StepEffect.OfGoing(typed.Site, from, place, moved && !old);
+                var ownPage = PlaceNow.SameOwnPage(typed.Before, seen);
+                var arrived = StepEffect.OfGoing(typed.Site, from, place, moved && !old, ownPage);
 
                 // Another site may only be passed through: it counts once it was there twice in a row, and so does an error or a warning.
                 // The site from before never ends the wait: what changed on it may be an ad, while the new one is still loading.
@@ -517,7 +518,7 @@ public sealed class StepRunner(
                 {
                     SetPart(arrived.Kind, arrived.State, arrived.Text);
                     return arrived.State != PartState.Failed ? null
-                        : $"VERA couldn't get to {typed.Site.Host}. {(place.IsErrorPage ? "The browser shows an error." : $"It is still on {place.Host}.")}";
+                        : runner.Trail.Mask($"VERA couldn't get to {typed.Site.Host}. {(place.IsErrorPage ? "The browser shows an error." : $"It is still on {place.Host ?? ownPage}.")}");
                 }
 
                 lastEnd = end;
@@ -623,7 +624,10 @@ public sealed class StepRunner(
         }
 
         // Where a reading is when that isn't the test's site; null when it is, when nobody can tell, or when nobody asked for the parts.
-        private string? OtherThanSite(ScreenState screen) => _parts is null || site is null || !IsBrowser ? null : PlaceNow.OtherThan(site, screen);
+        private string? OtherThanSite(ScreenState screen, bool surely = false) =>
+            _parts is null || site is null || !IsBrowser ? null
+            : surely ? PlaceNow.SurelyOtherThan(site, screen)
+            : PlaceNow.OtherThan(site, screen);
 
         // How the step's search ended. For "is gone", finding nothing is what the step hopes for.
         private void Found(UiElement? element, string description)
