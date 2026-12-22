@@ -56,6 +56,9 @@ public sealed class DetectionAnswerParserTests
     [InlineData("Document", "Document")]
     [InlineData("Link", "Hyperlink")]
     [InlineData("Text", "Button")]
+    [InlineData("label", "Button")]
+    [InlineData("StaticText", "Button")]
+    [InlineData("ReadText", "Button")]
     public void Only_the_detectors_roles_are_kept(string given, string expected) =>
         DetectionAnswerParser.Parse($$"""[{"role":"{{given}}","label":"x","box_2d":[0,0,500,500]}]""", 100, 100, 10)
             .ShouldNotBeNull().Single().Role.ShouldBe(expected);

@@ -27,6 +27,10 @@ public class ObjectKindTests
     [InlineData("Link", "Hyperlink")]
     [InlineData("Gizmo", null)]
     [InlineData(null, null)]
+
+    // A "menu" may be the button that opens one, and an "option" a line of an open dropdown.
+    [InlineData("menu", null)]
+    [InlineData("option", null)]
     public void A_models_word_becomes_VERAs_role(string? word, string? role) =>
         UiKnowledge.Default.RoleOf(word).ShouldBe(role);
 
