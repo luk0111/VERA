@@ -31,10 +31,15 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
 {
     /// <summary>Added to the tester's words, so the reply starts with the sheet.</summary>
     internal const string Request = """
-        First write what you understood, as JSON between <task> and </task>, then the short sentence and the steps:
+        First write what you understood, as JSON between <task> and </task>, then the short sentence, then the steps between <steps> and </steps>:
         <task>
         {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
         </task>
+        <one short sentence>
+        <steps>
+        <one step per line, only in the forms you know>
+        </steps>
+        Before the first step, compare the window in <app> with where the test starts, for example the site it is about. If it isn't where the test starts, the first steps go there and the list ends with look again: in a web browser, type the site's address into the address bar and press enter. Never write a step for a page that isn't open yet.
         Write a question only when the answer would change what is tested, and then write no steps. Never write a password or another secret in it.
         """;
 

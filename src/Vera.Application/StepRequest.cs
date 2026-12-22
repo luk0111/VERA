@@ -13,11 +13,17 @@ public sealed class StepRequest(
     ChatSession session, IReadOnlyCollection<string> apiKeyNames, RiskRules? rules = null,
     Func<string, CancellationToken, Task<string?>>? send = null, Func<string, Task>? onReply = null, Action<string>? onProblem = null)
 {
+    private const string OnlyWords = "there were none between <steps> and </steps>, only words.";
+
     /// <summary>Null when the reply was stopped or failed.</summary>
     /// <param name="message">What the model is sent.</param>
     /// <param name="ct">The tester's stop.</param>
     /// <param name="asksForSheet">The message asks for a <see cref="TaskSheet"/>, so steps written again are asked for with it.</param>
-    public async Task<StepProposal?> AskAsync(string message, CancellationToken ct, bool asksForSheet = false)
+    /// <param name="needsSteps">The message is a test to write, so an answer in words is asked for again as steps, unless it is a question or a refusal.</param>
+    public Task<StepProposal?> AskAsync(string message, CancellationToken ct, bool asksForSheet = false, bool needsSteps = false) =>
+        AskAsync(message, asksForSheet, needsSteps ? OnlyAnswers : _ => false, ct);
+
+    private async Task<StepProposal?> AskAsync(string message, bool asksForSheet, Func<StepProposal, bool> lacksSteps, CancellationToken ct)
     {
         if (await SendAsync(message, ct) is not { } reply)
         {
@@ -30,13 +36,14 @@ public sealed class StepRequest(
         }
 
         var proposal = StepProposal.Read(reply, apiKeyNames, rules);
-        if (proposal.Problem is not { } problem)
+        var onlyWords = lacksSteps(proposal);
+        if ((onlyWords ? OnlyWords : proposal.Problem) is not { } problem)
         {
             return proposal;
         }
 
-        // JSON in the conversation makes the next JSON more likely.
-        if (StepProposal.IsActionJson(reply))
+        // JSON in the conversation makes the next JSON more likely, and steps in words more steps in words.
+        if (onlyWords || StepProposal.IsActionJson(reply))
         {
             session.ForgetLastReply();
         }
@@ -44,15 +51,31 @@ public sealed class StepRequest(
         // Once: without hearing why, the model writes the same steps again.
         onProblem?.Invoke(problem);
         reply = await SendAsync(ChatSession.StepsRefusedNote(problem, asksForSheet), ct);
-        return reply is null ? null : StepProposal.Read(reply, apiKeyNames, rules);
+        if (reply is null)
+        {
+            return null;
+        }
+
+        proposal = StepProposal.Read(reply, apiKeyNames, rules);
+        if (!onlyWords || !proposal.IsInWords)
+        {
+            return proposal;
+        }
+
+        // The tester would read a plan that never runs, and the model would write it again for every new try.
+        session.ForgetLastReply();
+        return proposal with { Problem = OnlyWords };
     }
+
+    private static bool OnlyAnswers(StepProposal proposal) =>
+        proposal is { Problem: null, Steps.Count: 0, Text.Length: > 0, Sheet: not { Question: not null } } && !ChatSession.IsRefusal(proposal.Text);
 
     /// <summary>Asks for the next steps after a batch that ended with <see cref="StepProposal.LookAgain"/>.</summary>
     /// <param name="ct">The tester's stop.</param>
     /// <param name="alsoSay">What else the model is told, on a line of its own; null adds nothing.</param>
     /// <param name="asksForSheet"><paramref name="alsoSay"/> asks for a <see cref="TaskSheet"/> (<see cref="AskAsync"/>).</param>
     public Task<StepProposal?> AskNextAsync(CancellationToken ct, string? alsoSay = null, bool asksForSheet = false) =>
-        AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", ct, asksForSheet);
+        AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", asksForSheet, p => p.IsInWords, ct);
 
     private async Task<string?> SendAsync(string message, CancellationToken ct)
     {

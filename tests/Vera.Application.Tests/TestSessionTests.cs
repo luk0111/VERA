@@ -213,6 +213,34 @@ public sealed class TestSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_plan_in_words_doesnt_come_back_every_time()
+    {
+        const string InWords = "To test that:\n1. Click the search box.\n2. Type \"cats\" and press Enter.";
+        var client = new FakeChatClient(InWords) { LaterReplies = [[InWords], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        var first = await session.WriteStepsAsync("Search for cats", Ct);
+        var second = await session.WriteStepsAsync("Search for cats", Ct);
+
+        first.Problem.ShouldNotBeNull();
+        client.Calls[2].ShouldNotContain(m => m.Role == ChatRole.Assistant);
+        second.Steps.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task The_model_is_told_to_go_to_the_right_page_first()
+    {
+        var client = new FakeChatClient(TwoSteps);
+
+        await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats on Wikipedia", Ct);
+
+        var told = client.Calls[0][^1].Text;
+        told.ShouldContain("isn't where the test starts");
+        told.ShouldContain("address bar");
+        told.ShouldContain("<steps>");
+    }
+
+    [Fact]
     public async Task Without_knowledge_no_sheet_is_asked_for()
     {
         var client = new FakeChatClient(OnlyAQuestion);

@@ -154,6 +154,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     /// <summary>Whether a step checks anything. Without one, "passed" only means that VERA could do the steps.</summary>
     public bool ChecksSomething => Steps.Any(IsCheck);
 
+    /// <summary>The reply lists what to do in words, which VERA can't run, instead of steps.</summary>
+    public bool IsInWords => Problem is null && Steps.Count == 0 && Sheet?.Question is null && Text.Split('\n').Count(l => ListMark().IsMatch(l.Trim())) > 1;
+
     /// <summary>
     /// What of a reply to show, also while it is still arriving: without the task sheet, the steps and what to find, and without a tag that has only
     /// partly arrived.

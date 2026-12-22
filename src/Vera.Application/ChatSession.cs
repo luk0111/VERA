@@ -476,7 +476,7 @@ public sealed partial class ChatSession
     /// <summary>True when the message names something in the app or testing itself, so a refusal of it is most likely the model's mistake.</summary>
     internal static bool LooksInScope(string message) => InScopeWords().IsMatch(message);
 
-    private static bool IsRefusal(string reply) => string.Equals(reply.Trim().Trim('"', '“', '”'), OffTopicReply, StringComparison.Ordinal);
+    internal static bool IsRefusal(string reply) => string.Equals(reply.Trim().Trim('"', '“', '”'), OffTopicReply, StringComparison.Ordinal);
 
     private static bool CouldBeRefusal(string replySoFar) =>
         OffTopicReply.StartsWith(replySoFar.Trim().Trim('"', '“', '”'), StringComparison.Ordinal);
