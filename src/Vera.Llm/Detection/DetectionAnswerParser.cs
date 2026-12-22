@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision.Detection;
 
 namespace Vera.Llm.Detection;
@@ -11,24 +12,6 @@ namespace Vera.Llm.Detection;
 /// </summary>
 internal static partial class DetectionAnswerParser
 {
-    private static readonly string[] Roles =
-        ["Button", "Edit", "CheckBox", "RadioButton", "ComboBox", "Hyperlink", "MenuItem", "TabItem", "ListItem", "Slider", "Document"];
-
-    // Other words models use for a place to type. As a Button, typing into it would be refused.
-    private static readonly Dictionary<string, string> FieldWords = new(StringComparer.Ordinal)
-    {
-        ["textbox"] = "Edit",
-        ["textfield"] = "Edit",
-        ["input"] = "Edit",
-        ["inputfield"] = "Edit",
-        ["searchbox"] = "Edit",
-        ["searchfield"] = "Edit",
-        ["editbox"] = "Edit",
-        ["textarea"] = "Document",
-        ["dropdown"] = "ComboBox",
-        ["select"] = "ComboBox",
-    };
-
     /// <returns>Null when the answer is not JSON with an element list (the caller may retry); an empty list when nothing in it is usable.</returns>
     public static IReadOnlyList<DetectedElement>? Parse(string answer, int imageWidth, int imageHeight, int max)
     {
@@ -130,11 +113,8 @@ internal static partial class DetectionAnswerParser
         return new DetectedElement(role, label, new ScreenRect(left, top, right - left, bottom - top));
     }
 
-    private static string Role(string? written)
-    {
-        var key = new string([.. (written ?? "").Where(char.IsLetter)]).ToLowerInvariant();
-        return Roles.FirstOrDefault(r => string.Equals(r, key, StringComparison.OrdinalIgnoreCase)) ?? FieldWords.GetValueOrDefault(key, "Button");
-    }
+    // A word VERA doesn't know, like no role, is something to click. A place to type has to be read as one: typing into a Button is refused.
+    private static string Role(string? written) => UiKnowledge.Default.RoleOf(written) ?? "Button";
 
     [GeneratedRegex(@"\b(document|text|editor)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex WritingArea();

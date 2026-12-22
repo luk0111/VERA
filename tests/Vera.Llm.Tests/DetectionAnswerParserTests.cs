@@ -54,7 +54,7 @@ public sealed class DetectionAnswerParserTests
     [InlineData("Hyperlink", "Hyperlink")]
     [InlineData("slider", "Slider")]
     [InlineData("Document", "Document")]
-    [InlineData("Link", "Button")]
+    [InlineData("Link", "Hyperlink")]
     [InlineData("Text", "Button")]
     public void Only_the_detectors_roles_are_kept(string given, string expected) =>
         DetectionAnswerParser.Parse($$"""[{"role":"{{given}}","label":"x","box_2d":[0,0,500,500]}]""", 100, 100, 10)
@@ -76,7 +76,14 @@ public sealed class DetectionAnswerParserTests
     [InlineData("Input", "Edit")]
     [InlineData("SearchBox", "Edit")]
     [InlineData("Dropdown", "ComboBox")]
-    public void Another_word_for_a_field_keeps_it_a_field(string given, string expected) =>
+    [InlineData("TextField", "Edit")]
+    [InlineData("SearchField", "Edit")]
+    [InlineData("EditBox", "Edit")]
+    [InlineData("InputField", "Edit")]
+    [InlineData("Select", "ComboBox")]
+    [InlineData("Switch", "CheckBox")]
+    [InlineData("Link", "Hyperlink")]
+    public void Another_word_for_a_kind_becomes_VERAs_role(string given, string expected) =>
         DetectionAnswerParser.Parse($$"""[{"role":"{{given}}","label":"x","box_2d":[0,0,500,500]}]""", 100, 100, 10)
             .ShouldNotBeNull().Single().Role.ShouldBe(expected);
 

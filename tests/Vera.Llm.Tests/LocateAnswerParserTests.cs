@@ -136,6 +136,7 @@ public sealed class LocateAnswerParserTests
     [InlineData("Select", "ComboBox")]
     [InlineData("button", "Button")]
     [InlineData("checkbox", "CheckBox")]
+    [InlineData("Switch", "CheckBox")]
     [InlineData("MENUITEM", "MenuItem")]
     [InlineData("Toolbar", "Toolbar")]
 

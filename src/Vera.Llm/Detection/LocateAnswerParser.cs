@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision.Detection;
 
 namespace Vera.Llm.Detection;
@@ -140,38 +141,12 @@ internal static class LocateAnswerParser
         }
 
         var key = new string([.. written.Where(char.IsLetter)]).ToLowerInvariant();
-        return TextRoles.Contains(key) ? null : Roles.TryGetValue(key, out var role) ? role : written.Trim();
+        return TextRoles.Contains(key) ? null : UiKnowledge.Default.RoleOf(written) ?? written.Trim();
     }
 
     // Text the model points at is something to act on, never a line VERA read ("Text" is the role of those lines, and "ReadText" of those read with OCR):
     // it gets the default role, so a field's label or placeholder is the field when a field is wanted, and a Button otherwise.
     private static readonly HashSet<string> TextRoles = new(StringComparer.Ordinal) { "text", "label", "statictext", "readtext" };
-
-    private static readonly Dictionary<string, string> Roles = new(StringComparer.Ordinal)
-    {
-        ["button"] = "Button",
-        ["edit"] = "Edit",
-        ["textbox"] = "Edit",
-        ["textfield"] = "Edit",
-        ["input"] = "Edit",
-        ["inputfield"] = "Edit",
-        ["searchbox"] = "Edit",
-        ["searchfield"] = "Edit",
-        ["editbox"] = "Edit",
-        ["textarea"] = "Document",
-        ["document"] = "Document",
-        ["combobox"] = "ComboBox",
-        ["dropdown"] = "ComboBox",
-        ["select"] = "ComboBox",
-        ["checkbox"] = "CheckBox",
-        ["radiobutton"] = "RadioButton",
-        ["hyperlink"] = "Hyperlink",
-        ["link"] = "Hyperlink",
-        ["menuitem"] = "MenuItem",
-        ["tabitem"] = "TabItem",
-        ["listitem"] = "ListItem",
-        ["slider"] = "Slider",
-    };
 
     private static bool Given(JsonElement root, string key, out JsonElement value) =>
         root.TryGetProperty(key, out value) && value.ValueKind != JsonValueKind.Null;
