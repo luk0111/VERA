@@ -1,24 +1,42 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Vera.Knowledge;
 
-/// <summary>What VERA knows about the objects on a screen, read from JSON files.</summary>
+/// <summary>What VERA knows about apps and the objects on a screen, read from JSON files.</summary>
 public sealed partial class UiKnowledge
 {
+    /// <summary>How a step names the place where an app's text is written.</summary>
+    public const string MainWritingArea = "the main writing area";
+
+    // Other words for that place; a writing area's tester words mean it too.
+    private static readonly string[] MainPlaceWords = ["main writing area", "app", "application", "window", "main page"];
+
+    // What a browser puts between the parts of a window's title.
+    private static readonly string[] TitleSeparators = [" - ", " – ", " — ", " | "];
+
+    private static readonly char[] Quotes = ['"', '\'', '“', '”', '„', '‘', '’', '«', '»', ' '];
+
     // A misspelled property must not be skipped without a word.
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
     };
 
-    private static readonly Lazy<UiKnowledge> BuiltIn = new(() => Read(Embedded("Objects")));
+    private static readonly Lazy<UiKnowledge> BuiltIn = new(() => Read(Embedded("Objects"), Embedded("Apps")));
 
     // By role as written, and by role or model word with only its letters.
     private readonly Dictionary<string, ObjectKind> _byRole = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ObjectKind> _byWord = new(StringComparer.OrdinalIgnoreCase);
 
-    private UiKnowledge(IReadOnlyList<ObjectKind> objects) => Objects = objects;
+    // By program and by site, as two lists: "outlook" is one of each.
+    private readonly Dictionary<string, AppKind> _byProgram = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AppKind> _bySite = new(StringComparer.OrdinalIgnoreCase);
+
+    private UiKnowledge(IReadOnlyList<ObjectKind> objects, IReadOnlyList<AppKind> apps) => (Objects, Apps) = (objects, apps);
 
     /// <summary>What the files that come with VERA say, read once.</summary>
     public static UiKnowledge Default => BuiltIn.Value;
@@ -26,12 +44,17 @@ public sealed partial class UiKnowledge
     /// <summary>The kinds of objects VERA knows.</summary>
     public IReadOnlyList<ObjectKind> Objects { get; }
 
+    /// <summary>The kinds of apps VERA knows.</summary>
+    public IReadOnlyList<AppKind> Apps { get; }
+
     /// <summary>Reads the kinds from the text of their files.</summary>
     /// <exception cref="FormatException">A file isn't right; the message starts with its name.</exception>
-    public static UiKnowledge Read(IEnumerable<(string File, string Json)> objects)
+    public static UiKnowledge Read(
+        IEnumerable<(string File, string Json)> objects, IEnumerable<(string File, string Json)> apps)
     {
         var kinds = new List<ObjectKind>();
-        var knowledge = new UiKnowledge(kinds);
+        var appKinds = new List<AppKind>();
+        var knowledge = new UiKnowledge(kinds, appKinds);
         foreach (var (file, json) in objects)
         {
             var kind = ReadObject(file, json);
@@ -44,6 +67,14 @@ public sealed partial class UiKnowledge
                     throw new FormatException($"{file}: \"{word}\" is already in another file.");
         }
 
+        foreach (var (file, json) in apps)
+        {
+            var app = ReadApp(file, json);
+            appKinds.Add(app);
+            Add(knowledge._byProgram, app.Programs, app, file);
+            Add(knowledge._bySite, app.Sites, app, file);
+        }
+
         return knowledge;
     }
 
@@ -54,22 +85,56 @@ public sealed partial class UiKnowledge
     public string? RoleOf(string? modelWord) =>
         modelWord is null ? null : _byWord.GetValueOrDefault(Letters(modelWord))?.Role;
 
+    /// <summary>
+    /// The kind of app, by its program's name. In a browser the window's title also counts: a site VERA knows gives its
+    /// kind. A title comes from any web page, so it is only compared, never followed.
+    /// </summary>
+    public AppKind AppOf(string program, string windowTitle)
+    {
+        var name = program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program;
+        var app = _byProgram.GetValueOrDefault(name, AppKind.Unknown);
+        return app.IsBrowser ? SiteIn(windowTitle) ?? app : app;
+    }
+
+    /// <summary>Whether a step's words for an element mean the app's main place to write, as "the page" does.</summary>
+    public bool MeansMainPlace(string description)
+    {
+        var words = description.Trim(Quotes);
+        words = Article().Replace(words, "").Trim(Quotes);
+        return MainPlaceWords.Contains(words, StringComparer.OrdinalIgnoreCase)
+            || Objects.Any(o => o.Id == "writing-area" && o.TesterWords.Contains(words, StringComparer.OrdinalIgnoreCase));
+    }
+
+    // A site puts its name near the end of the title, before the browser's; further back are the page's own words.
+    private AppKind? SiteIn(string title) =>
+        title.Split(TitleSeparators, StringSplitOptions.None)
+            .TakeLast(4)
+            .Reverse()
+            .Select(part => _bySite.GetValueOrDefault(UnreadCount().Replace(part.Trim(), "")))
+            .FirstOrDefault(app => app is not null);
+
+    [GeneratedRegex(@"^(the|an|a)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex Article();
+
+    // "(3) " before a site's name.
+    [GeneratedRegex(@"^\(\d+\)\s*")]
+    private static partial Regex UnreadCount();
+
+    // A program or a site two files share would leave VERA to guess the kind of app.
+    private static void Add(Dictionary<string, AppKind> byWord, IReadOnlyList<string> words, AppKind app, string file)
+    {
+        foreach (var word in words)
+            if (!byWord.TryAdd(word, app) && byWord[word] != app)
+                throw new FormatException($"{file}: \"{word}\" is already in another file.");
+    }
+
     private static bool HasBlank(IReadOnlyList<string>? words) => words?.Any(string.IsNullOrWhiteSpace) == true;
 
     private static string Letters(string word) => string.Concat(word.Where(char.IsLetter));
 
     private static ObjectKind ReadObject(string file, string json)
     {
-        ObjectKind? kind;
-        try
-        {
-            kind = JsonSerializer.Deserialize<ObjectKind>(json, Json);
-        }
-        catch (JsonException e)
-        {
-            throw new FormatException($"{file}: {e.Message}", e);
-        }
-
+        var kind = Parse<ObjectKind>(file, json);
         // The serializer leaves out what a file leaves out as null.
         if (kind is null || string.IsNullOrWhiteSpace(kind.Id) || string.IsNullOrWhiteSpace(kind.LooksLike)
             || kind.Roles is not { Count: > 0 } || kind.Can is null
@@ -77,6 +142,30 @@ public sealed partial class UiKnowledge
             throw new FormatException($"{file}: id, roles, can and looksLike are needed, with no empty words.");
 
         return kind with { ModelWords = kind.ModelWords ?? [], TesterWords = kind.TesterWords ?? [] };
+    }
+
+    private static AppKind ReadApp(string file, string json)
+    {
+        var app = Parse<AppKind>(file, json);
+        if (app is null || string.IsNullOrWhiteSpace(app.Id) || string.IsNullOrWhiteSpace(app.Name)
+            || HasBlank(app.Programs) || HasBlank(app.Sites)
+            || app.Writes is { } writes && (!Enum.IsDefined(writes.Part) || string.IsNullOrWhiteSpace(writes.Description)))
+            throw new FormatException(
+                $"{file}: id and name are needed, with no empty words; writes needs part and description.");
+
+        return app with { Programs = app.Programs ?? [], Sites = app.Sites ?? [] };
+    }
+
+    private static T? Parse<T>(string file, string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, Json);
+        }
+        catch (JsonException e)
+        {
+            throw new FormatException($"{file}: {e.Message}", e);
+        }
     }
 
     // The files of one folder, built into this library.

@@ -1,0 +1,7 @@
+{
+  "id": "chat",
+  "name": "chat app",
+  "programs": ["whatsapp", "whatsapp.root", "ms-teams", "teams", "microsoft teams", "slack", "discord", "telegram"],
+  "sites": ["whatsapp", "slack", "discord", "telegram", "telegram web", "microsoft teams"],
+  "writes": { "part": "bottom", "description": "the message box at the bottom" }
+}

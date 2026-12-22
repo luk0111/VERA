@@ -70,6 +70,6 @@ public class ObjectKindTests
     [InlineData("""{ "id": "b", "roles": ["Edit"], "can": [null], "looksLike": "x" }""")]
     [InlineData("""{ "id": "b", "roles": ["Edit"], "can": [""], "looksLike": "x" }""")]
     public void A_file_that_isnt_right_is_named(string json) =>
-        Should.Throw<FormatException>(() => UiKnowledge.Read([("good.json", Good), ("bad.json", json)]))
+        Should.Throw<FormatException>(() => UiKnowledge.Read([("good.json", Good), ("bad.json", json)], []))
             .Message.ShouldStartWith("bad.json");
 }
