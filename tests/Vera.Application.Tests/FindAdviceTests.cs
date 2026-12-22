@@ -21,6 +21,10 @@ public sealed class FindAdviceTests
         Lines(StepUse.Click, description).ShouldBe(["VERA will click it.", kind]);
 
     [Theory]
+    [InlineData("Next page")]
+    [InlineData("Add item")]
+    [InlineData("Save button")]
+    [InlineData("then the Save button")]
     [InlineData("Save")]
     [InlineData("the inbox")]
     [InlineData("the button next to the title")]
@@ -36,6 +40,16 @@ public sealed class FindAdviceTests
             .ShouldBe("This is a text editor: the place to write is the big page in the middle, even when it is empty.");
         FindAdvice.For(StepUse.Type, "the Search field", Knowledge, app).ShouldNotContain("This is a");
         FindAdvice.For(StepUse.Type, "the page", Knowledge, AppKind.Unknown).ShouldNotContain("This is a");
+    }
+
+    [Theory]
+    [InlineData("outlook.exe", "This is an email app: ")]
+    [InlineData("whatsapp.exe", "This is a chat app: ")]
+    public void The_app_kind_gets_the_right_article(string program, string start)
+    {
+        var app = Knowledge.AppOf(program, "Inbox");
+
+        FindAdvice.For(StepUse.Type, "the page", Knowledge, app).Split('\n')[^1].ShouldStartWith(start);
     }
 
     [Fact]

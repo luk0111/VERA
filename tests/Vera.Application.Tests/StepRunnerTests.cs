@@ -1567,7 +1567,7 @@ public sealed class StepRunnerTests : IDisposable
 
         await _llm.Received().DecideNextActionAsync(
             Arg.Is<TestTask>(t => t.Description.StartsWith("Click the search box\n", StringComparison.Ordinal)
-                && t.Description.Contains("VERA will type text into it.") && !t.Description.Contains("The goal of the test:")),
+                && t.Description.Contains("VERA will type text into it.") && t.Goal == null),
             Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
     }
 
@@ -1583,18 +1583,93 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_knowledge_a_goal_sends_nothing_with_the_list()
+    {
+        await NewRunner().RunAsync(1234, "Shop", Steps("click the magnifier"), null, null, null, Ct, goal: "Find cats");
+
+        await _llm.Received().DecideNextActionAsync(
+            Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+        await _llm.DidNotReceive().DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Goal != null || t.Description != "Click the magnifier"),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Without_knowledge_a_goal_sends_nothing_to_the_locator()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the Save button", Seen(8, "Button", "Save"));
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision, textReader: _reader)
+            .RunAsync(1234, "Shop", Steps("click the Save button"), null, null, null, Ct, goal: "Find cats");
+
+        await locating.Received().LocateAsync("the Save button", Arg.Any<LocateCare>(), false, Arg.Any<CancellationToken>());
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, default(LocateHint), Ct);
+    }
+
+    // The picture changed while VERA asked, so the model is asked again: with what it was told the first time.
+    [Fact]
+    public async Task Asked_again_after_the_picture_changed_the_locator_gets_the_same_hint()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the delete button", Seen(1, "Button", "Delete"));
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the delete button"), _ => Task.FromResult(true), null, null, Ct, goal: "Remove the cat");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        hints.Count.ShouldBe(2);
+        hints[0].ShouldNotBeNull().Goal.ShouldBe("Remove the cat");
+        hints[1].ShouldBe(hints[0]);
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    // The menu closed while VERA asked: what opened it is looked for again as its own step looked for it.
+    [Fact]
+    public async Task What_opened_a_menu_is_looked_for_again_with_its_own_hint()
+    {
+        var locating = Locating();
+        var item = Seen(2, "MenuItem", "Delete");
+        LocatorFinds(locating, "the File button", Seen(1, "Button", "File"));
+        var into = _locatedInto;
+        var asked = 0;
+        locating.LocateAsync("the delete entry", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            // Gone at the second question: the menu closed.
+            if (++asked == 2)
+            {
+                return new LocateResult(null, "Not there.", false);
+            }
+
+            into(item);
+            return new LocateResult(item, "Found it", false);
+        });
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the File button", "click the delete entry"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        var file = hints.Where(h => h!.Advice.Contains("A button is", StringComparison.Ordinal)).ToList();
+        file.Count.ShouldBe(2);
+        file[1].ShouldBe(file[0]);
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    [Fact]
     public async Task A_typed_secret_is_hidden_in_the_goal_the_model_gets_with_the_list()
     {
         _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
-        var asked = new List<string>();
-        _llm.DecideNextActionAsync(Arg.Do<TestTask>(t => asked.Add(t.Description)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+        var asked = new List<TestTask>();
+        _llm.DecideNextActionAsync(Arg.Do<TestTask>(asked.Add), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"), new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "Found it"));
 
         await NewKnowingRunner(_adapter).RunAsync(
             1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", "click the magnifier"), null, null, null, Ct, goal: "Log in with s3cret");
 
-        asked[^1].ShouldStartWith("Click the magnifier\nVERA will click it.");
-        asked[^1].ShouldEndWith("The goal of the test: Log in with ***");
+        asked[^1].Description.ShouldBe("Click the magnifier\nVERA will click it.");
+        asked[^1].Goal.ShouldBe("Log in with ***");
     }
 
     [Fact]
@@ -2287,6 +2362,15 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     private Action<UiElement> _locatedInto = _ => { };
+
+    // The hint of every question to the locator, in turn.
+    private static List<LocateHint?> HintsFor(ILocatingAdapter locating)
+    {
+        var hints = new List<LocateHint?>();
+        locating.When(l => l.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()))
+            .Do(call => hints.Add(call.ArgAt<LocateHint?>(3)));
+        return hints;
+    }
 
     // The locator finds the element; a box it drew is added to the latest reading, as ScreenAdapter does.
     private void LocatorFinds(ILocatingAdapter locating, string what, UiElement found)

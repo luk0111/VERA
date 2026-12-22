@@ -1072,8 +1072,10 @@ public sealed class StepRunner(
             }
             else
             {
+                // Told what the first question was told: for what opened a menu, that was the earlier step's question.
+                var hint = (opening ? opener : this)?.Hint(before, description);
                 (same, _screen) = await ElementFinder.FollowAsync(
-                    adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct).ConfigureAwait(false);
+                    adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct, hint).ConfigureAwait(false);
             }
 
             if (!opening && !ReferenceEquals(_screen, before))

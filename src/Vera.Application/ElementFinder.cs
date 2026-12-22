@@ -51,9 +51,9 @@ internal static partial class ElementFinder
         // "Has been clicked", not "is found": the model answers "done" once the expected result is on screen, and a visible element is already found.
         var element = Article().IsMatch(what) ? what : $"the {what}";
         var warning = care switch { Care.MustMatch => MustMatch, Care.MustBeGone => MustBeGone, _ => "" };
-        // On lines of their own, after what the model is asked to do.
-        var more = hint is null ? "" : $"\n{hint.Advice}" + (hint.Goal is null ? "" : $"\nThe goal of the test: {hint.Goal}");
-        var task = new TestTask($"Click {element}{more}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target);
+        // On lines of their own, after what the model is asked to do. The goal is not an instruction, so it goes beside them as data.
+        var more = hint is null ? "" : $"\n{hint.Advice}";
+        var task = new TestTask($"Click {element}{more}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target, hint?.Goal);
         var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
 
         // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
@@ -188,10 +188,12 @@ internal static partial class ElementFinder
     /// <param name="screen">The new reading, which came from <paramref name="adapter"/>.</param>
     /// <param name="what">What the element was looked for as, e.g. the step's description.</param>
     /// <param name="hide">Takes the secrets out of the adapter's latest reading, as every reading is.</param>
+    /// <param name="hint">What the model was told the first time, so it is told again; null says nothing.</param>
     /// <returns>The element, null when it's gone; and the reading to go on with: the adapter's latest, with <paramref name="screen"/>'s text, when the model was asked again.</returns>
     /// <exception cref="ModelGaveUpException">The model, asked again, said it can't tell.</exception>
     public static async Task<(UiElement? Element, ScreenState Screen)> FollowAsync(
-        IAppAdapter adapter, ScreenState screen, UiElement found, string what, Care care, bool wantsField, Func<ScreenState, ScreenState> hide, CancellationToken ct)
+        IAppAdapter adapter, ScreenState screen, UiElement found, string what, Care care, bool wantsField, Func<ScreenState, ScreenState> hide, CancellationToken ct,
+        LocateHint? hint = null)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(found);
@@ -208,7 +210,7 @@ internal static partial class ElementFinder
             return (null, screen);
         }
 
-        var (element, _) = await LocateAsync(locating, what, care, wantsField, ct).ConfigureAwait(false);
+        var (element, _) = await LocateAsync(locating, what, care, wantsField, ct, hint).ConfigureAwait(false);
         if (locating.Latest is not { } latest)
         {
             return (null, screen);

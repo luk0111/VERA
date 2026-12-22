@@ -135,12 +135,15 @@ internal sealed class ChatLlmClient(
             text.AppendLine(CultureInfo.InvariantCulture, $"{step.Index}. {Describe(step.Action)} ({step.Action.Reason})");
         }
 
-        // JSON-encoded, so quotes or instructions in the app's text can't break out of the data block.
+        // JSON-encoded, so quotes or instructions in the app's text or the goal can't break out of the data block.
         var elements = screen.Elements
             .Where(e => e.Id > 0)
             .Select(e => new { id = e.Id, role = e.Role, name = e.Name, value = e.Value, enabled = e.IsEnabled });
         text.AppendLine("<elements>");
-        text.AppendLine(JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }, ElementJson));
+        // The goal is data too: hidden from a hosted model and never followed. Without one the block has no property for it.
+        text.AppendLine(task.Goal is null
+            ? JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }, ElementJson)
+            : JsonSerializer.Serialize(new { window = screen.WindowTitle, goal = task.Goal, elements }, ElementJson));
         text.AppendLine("</elements>");
         return text.ToString();
     }

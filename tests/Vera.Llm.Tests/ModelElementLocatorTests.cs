@@ -113,6 +113,20 @@ public sealed class ModelElementLocatorTests
     }
 
     [Fact]
+    public async Task A_hosted_model_gets_no_email_address_from_the_goal()
+    {
+        var chat = new RecordingChatClient(BigBox);
+        using var hosted = new PersonalDataChatClient(chat, []);
+        var hint = new LocateHint("VERA will type text into it.", "Log in as ana@example.com");
+
+        await Locator(hosted).LocateAsync(Question("the Name field") with { Hint = hint }, Ct);
+
+        var text = string.Concat(chat.Calls.ShouldHaveSingleItem().Messages[^1].Contents.OfType<TextContent>().Select(t => t.Text));
+        text.ShouldContain("\"goal\":\"Log in as [email]\"");
+        text.ShouldNotContain("ana@example.com");
+    }
+
+    [Fact]
     public async Task A_close_up_gets_no_hint()
     {
         var chat = new RecordingChatClient(SmallBox, SmallBox);

@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using Vera.Knowledge;
 
 namespace Vera.Application;
@@ -16,7 +18,7 @@ internal enum StepUse
 /// The words that tell the model what it is looking for: what VERA will do with the element and what such an element looks like.
 /// They are instructions, so they come only from VERA's own files, never from the screen.
 /// </summary>
-internal static class FindAdvice
+internal static partial class FindAdvice
 {
     // What can be typed into; a step doesn't say which of the two it means.
     private static readonly string[] TypedInto = ["text-field", "writing-area"];
@@ -39,7 +41,8 @@ internal static class FindAdvice
 
         if (app.Writes is { } writes && knowledge.MeansMainPlace(description, appMeansIt: use == StepUse.Type))
         {
-            lines.Add($"This is a {app.Name}: the place to write is {writes.Description}.");
+            var article = "aeiou".Contains(app.Name[0], StringComparison.OrdinalIgnoreCase) ? "an" : "a";
+            lines.Add($"This is {article} {app.Name}: the place to write is {writes.Description}.");
         }
 
         if (doubt is not null)
@@ -51,8 +54,14 @@ internal static class FindAdvice
     }
 
     // The one kind the description ends with, e.g. a button for "the Save button". The longest words win: a "radio button" isn't a "button".
+    // Only after "the", "a" or "an": without one, the words are the element's own name, e.g. "Next page" or "Add item".
     private static IEnumerable<ObjectKind> Named(string description, UiKnowledge knowledge)
     {
+        if (!Article().IsMatch(description))
+        {
+            return [];
+        }
+
         var words = " " + description.TrimEnd(Ends);
         return knowledge.Objects
             .SelectMany(kind => kind.TesterWords.Select(word => (Kind: kind, Word: word)))
@@ -61,4 +70,7 @@ internal static class FindAdvice
             .Select(x => x.Kind)
             .Take(1);
     }
+
+    [GeneratedRegex(@"^\s*(the|a|an)\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Article();
 }
