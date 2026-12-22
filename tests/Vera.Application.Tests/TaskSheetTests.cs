@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Vera.Application.Tests;
 
 public sealed class TaskSheetTests
@@ -224,6 +226,44 @@ public sealed class TaskSheetTests
         sheet.After([("click A", StepOutcome.Done), ("expect title contains \"other\"", StepOutcome.Done)])
             .ShouldBe([("typed", ConditionState.NotChecked)]);
     }
+
+    [Theory]
+    [InlineData("\"https://www.wikipedia.org/wiki/Cat\"", "wikipedia.org")]
+    [InlineData("\"wikipedia.org\"", "wikipedia.org")]
+    [InlineData("\"javascript:alert(1)\"", null)]
+    [InlineData("\"a\\u202Eb.ro\"", null)]
+    [InlineData("\"null\"", null)]
+    [InlineData("null", null)]
+    [InlineData("5", null)]
+    [InlineData("[\"wikipedia.org\"]", null)]
+    public void The_site_is_read(string site, string? host) => Read($$"""{ "goal": "g", "site": {{site}} }""").ShouldNotBeNull().Site.ShouldBe(host);
+
+    [Fact]
+    public void A_sheet_without_a_site_still_opens()
+    {
+        Read(Sheet).ShouldNotBeNull().Site.ShouldBeNull();
+        JsonSerializer.Deserialize<TaskSheet>("""{ "Goal": "g", "StartsFrom": null, "PassesWhen": [], "Assumed": [] }""").ShouldNotBeNull().Site.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_later_part_keeps_the_site()
+    {
+        var first = new TaskSheet("g", null, [], []) { Site = "wikipedia.org" };
+
+        first.With(new TaskSheet("g", null, [], []) { Site = "emag.ro" }).Site.ShouldBe("wikipedia.org");
+    }
+
+    [Fact]
+    public void The_site_is_masked_too()
+    {
+        var sheet = new TaskSheet("g", null, [], []) { Site = "secret.ro" };
+
+        sheet.Masked(t => t.Replace("secret", "***", StringComparison.Ordinal)).Site.ShouldBe("***.ro");
+    }
+
+    [Fact]
+    public void The_request_asks_for_the_site() =>
+        TaskSheet.Request.ShouldContain("\"site\": \"<the address of the site the test is about, like wikipedia.org, or null>\"");
 
     [Fact]
     public void The_request_says_how_steps_are_counted() =>

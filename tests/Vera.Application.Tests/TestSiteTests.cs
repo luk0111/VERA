@@ -1,0 +1,72 @@
+namespace Vera.Application.Tests;
+
+public class TestSiteTests
+{
+    [Theory]
+    [InlineData("wikipedia.org", "wikipedia.org")]
+    [InlineData("WWW.Wikipedia.org", "wikipedia.org")]
+    [InlineData("wikipedia.org/", "wikipedia.org")]
+    [InlineData(" https://www.wikipedia.org/wiki/Cat ", "wikipedia.org")]
+    [InlineData("http://en.wikipedia.org?q=a@b:1", "en.wikipedia.org")]
+    [InlineData("my-shop.ro/cart#top", "my-shop.ro")]
+    [InlineData("http://192.168.0.1/admin", "192.168.0.1")]
+    public void An_address_gives_its_site(string address, string host) => TestSite.Read(address).ShouldBe(new TestSite(host));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("wikipedia")]
+    [InlineData("a b.ro")]
+    [InlineData("wikipedi\u0430.org")] // a Cyrillic a
+    [InlineData("https://wikipedi\u0430.org/")]
+    [InlineData("wikipedia..org")]
+    [InlineData("wikipedia.org.")]
+    [InlineData("www.ro")]
+    [InlineData("my_shop.ro")]
+    [InlineData("ana@shop.ro")]
+    [InlineData("https://ana:pw@shop.ro/")]
+    [InlineData("https://shop.ro@evil.com/")]
+    [InlineData("https://evil.com\\@shop.ro/")]
+    [InlineData("shop.ro:8080")]
+    [InlineData("https://shop.ro:443/a")]
+    [InlineData("192.168.0.1:8080")]
+    [InlineData("1.2.3.4")]
+    [InlineData("localhost:5000")]
+    [InlineData("ftp://shop.ro")]
+    [InlineData("file:///C:/a.html")]
+    [InlineData("shop.ro and emag.ro")]
+    [InlineData("shop.ro/a\nb")]
+    public void Only_a_plain_address_is_a_site(string? address) => TestSite.Read(address).ShouldBeNull();
+
+    [Fact]
+    public void A_site_is_at_most_253_characters()
+    {
+        var labels = string.Concat(Enumerable.Repeat(new string('a', 49) + ".", 5));
+
+        TestSite.Read(labels + "ro").ShouldNotBeNull();
+        TestSite.Read(labels + "abcd").ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("wikipedia.org", "wikipedia.org", SiteMatch.Yes)]
+    [InlineData("wikipedia.org", "en.wikipedia.org", SiteMatch.Yes)]
+    [InlineData("en.wikipedia.org", "wikipedia.org", SiteMatch.Yes)]
+    [InlineData("en.wikipedia.org", "ro.wikipedia.org", SiteMatch.Yes)]
+    [InlineData("bbc.co.uk", "itv.co.uk", SiteMatch.No)]
+    [InlineData("a.com.au", "b.com.au", SiteMatch.No)]
+    [InlineData("wikipedia.org", "google.com", SiteMatch.No)]
+    [InlineData("wikipedia.org", "notwikipedia.org", SiteMatch.No)]
+    [InlineData("google.com", "example.com", SiteMatch.No)]
+    public void A_place_is_on_the_site(string site, string host, SiteMatch match) =>
+        new TestSite(site).Match(new PlaceNow(host, "Cat", FromPage: true)).ShouldBe(match);
+
+    [Theory]
+    [InlineData("en.wikipedia.org", "Cat - Wikipedia", SiteMatch.Yes)]
+    [InlineData("bbc.co.uk", "BBC News", SiteMatch.Yes)]
+    [InlineData("wikipedia.org", "Wikipedians - Google Search", SiteMatch.Unknown)]
+    [InlineData("wikipedia.org", "New Tab", SiteMatch.Unknown)]
+    public void Without_an_address_the_title_counts(string site, string title, SiteMatch match) =>
+        new TestSite(site).Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
+}

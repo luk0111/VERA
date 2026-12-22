@@ -33,12 +33,13 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     internal const string Request = """
         First write what you understood, as JSON between <task> and </task>, then the short sentence, then the steps between <steps> and </steps>:
         <task>
-        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
+        {"goal": "<what the test proves, one sentence>", "startsFrom": "<what must be open or true first, or null>", "site": "<the address of the site the test is about, like wikipedia.org, or null>", "passesWhen": [{"text": "<one thing that must be true at the end>", "checkedBy": [<numbers of the expect steps that check it, counting every step from 1>]}], "assumed": ["<something the tester didn't say and you decided>"], "question": null}
         </task>
         <one short sentence>
         <steps>
         <one step per line, only in the forms you know>
         </steps>
+        site is null for a desktop app, and never a page the task didn't tell you about; a well-known site the task only names, as in "on Wikipedia", may be given by its address.
         Before the first step, compare the window in <app> with where the test starts, for example the site it is about. If it isn't where the test starts, the first steps go there and the list ends with look again: in a web browser, type the site's address into the address bar and press enter. Never write a step for a page that isn't open yet.
         Write a question only when the answer would change what is tested, and then write no steps. Never write a password or another secret in it.
         """;
@@ -46,6 +47,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     // More than this is more than the tester reads. Only for what was assumed: a condition left out, that nothing checks, would let the test pass.
     private const int MaxAssumed = 10;
     private const int MaxLength = 200;
+
+    /// <summary>The site the test is about, as <see cref="TestSite.Host"/>; null when it isn't about one.</summary>
+    public string? Site { get; init; }
 
     /// <summary>Null when there is no sheet, or it can't be read.</summary>
     /// <param name="steps">The steps of the same reply: <c>checkedBy</c> counts them from 1.</param>
@@ -83,7 +87,11 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
                 Text(Property(root, "startsFrom")),
                 [.. Joined(conditions)],
                 [.. Items(root, "assumed").Select(a => Text(a)).OfType<string>().Take(MaxAssumed)],
-                Text(Property(root, "question")));
+                Text(Property(root, "question")))
+            {
+                // Anything but an address is no site, and the rest of the sheet still counts.
+                Site = Property(root, "site") is { ValueKind: JsonValueKind.String } site ? TestSite.Read(site.GetString())?.Host : null,
+            };
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
         {
@@ -181,8 +189,9 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             PassesWhen = [.. PassesWhen.Select(c => c with { Text = mask(c.Text) })],
             Assumed = [.. Assumed.Select(mask)],
             Question = Question is null ? null : mask(Question),
+            Site = Site is null ? null : mask(Site),
         };
-        return (masked.Goal, masked.StartsFrom, masked.Question) == (Goal, StartsFrom, Question)
+        return (masked.Goal, masked.StartsFrom, masked.Question, masked.Site) == (Goal, StartsFrom, Question, Site)
             && masked.PassesWhen.SequenceEqual(PassesWhen) && masked.Assumed.SequenceEqual(Assumed) ? this : masked;
     }
 

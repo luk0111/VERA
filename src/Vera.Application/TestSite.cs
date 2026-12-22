@@ -1,0 +1,59 @@
+using System.Text.RegularExpressions;
+using Vera.Core;
+
+namespace Vera.Application;
+
+/// <summary>Whether a place is on the site a test is about.</summary>
+public enum SiteMatch
+{
+    Yes,
+    No,
+
+    /// <summary>The site can't be read, and the title doesn't name it.</summary>
+    Unknown,
+}
+
+/// <summary>The site a test is about.</summary>
+/// <param name="Host">In lower case and without <c>www.</c>, e.g. <c>wikipedia.org</c>.</param>
+public sealed partial record TestSite(string Host)
+{
+    // The longest name a site can have.
+    private const int MaxLength = 253;
+
+    /// <summary>
+    /// The site of an address a model wrote, which VERA may type into the address bar: null unless it is an <c>http(s)</c> address or a site with or without
+    /// a path, with no user name or port, and a name of only English letters, digits, dots and hyphens.
+    /// </summary>
+    public static TestSite? Read(string? address) =>
+        address?.Trim() is { } text && PlainStart().IsMatch(text)
+        && PageAddresses.HostOf(text) is { Length: <= MaxLength } host && host.Contains('.', StringComparison.Ordinal)
+            ? new TestSite(host)
+            : null;
+
+    /// <summary>Whether the place is on this site. A site often sends you to another part of itself, such as another language, which counts too.</summary>
+    public SiteMatch Match(PlaceNow place)
+    {
+        ArgumentNullException.ThrowIfNull(place);
+        if (place.Host is { } host)
+        {
+            return host == Host || IsUnder(host, Host) || IsUnder(Host, host) || AreSiblings(host, Host) ? SiteMatch.Yes : SiteMatch.No;
+        }
+
+        var name = Host.Split('.').MaxBy(label => label.Length)!;
+        return Regex.IsMatch(place.Title, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
+            ? SiteMatch.Yes
+            : SiteMatch.Unknown;
+    }
+
+    private static bool IsUnder(string host, string site) => host.EndsWith("." + site, StringComparison.Ordinal);
+
+    // en.wikipedia.org and ro.wikipedia.org are one site; bbc.co.uk and itv.co.uk aren't.
+    private static bool AreSiblings(string a, string b) =>
+        a.Split('.') is [_, .. var rest] && b.Split('.') is [_, .. var other]
+        && rest.Length >= 2 && rest[0] is not ("co" or "com" or "org" or "net" or "gov" or "edu" or "ac")
+        && rest.SequenceEqual(other);
+
+    // Up to the path: names with dots between them and nothing else, so no user name, port or letters that only look like English ones.
+    [GeneratedRegex(@"^(?:[Hh][Tt][Tt][Pp][Ss]?://)?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?=[/?#]|\z)", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainStart();
+}
