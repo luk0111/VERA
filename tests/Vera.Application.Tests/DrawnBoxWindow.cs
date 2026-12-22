@@ -12,7 +12,7 @@ namespace Vera.Application.Tests;
 /// </summary>
 internal sealed class DrawnBoxWindow
 {
-    private readonly ScreenState _read;
+    private ScreenState _read;
     private ScreenState _latest;
 
     public DrawnBoxWindow(ScreenRect window, params UiElement[] lines)
@@ -50,6 +50,9 @@ internal sealed class DrawnBoxWindow
 
     /// <summary>The boxes put back with Remember, as they were given.</summary>
     public List<UiElement> Remembered { get; } = [];
+
+    /// <summary>From now on the window shows these lines.</summary>
+    public void Reads(params UiElement[] lines) => _read = _read with { Elements = [_read.Elements[0], .. lines] };
 
     /// <summary>The locator draws <paramref name="box"/> for <paramref name="what"/>: it becomes the latest reading's next element.</summary>
     public void Draws(string what, UiElement box)

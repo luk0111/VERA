@@ -149,19 +149,36 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
     {
         ArgumentNullException.ThrowIfNull(text);
         await ClickAsync(target, ClickKind.Left, ct).ConfigureAwait(false);
+        await ActAsync(() => ReplaceTextAsync(text, ct)).ConfigureAwait(false);
+    }
+
+    /// <summary>Presses keys that put the focus in a field, after bringing the window to the front, then replaces the text there. The text is never logged.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task TypeAfterKeysAsync(string keys, string text, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var (_, window) = LatestReading();
+        await BeforeActingAsync(window, ct).ConfigureAwait(false);
         await ActAsync(async () =>
         {
-            await screen.KeyAsync("ctrl+a", ct: ct).ConfigureAwait(false);
-            if (text.Length == 0)
-            {
-                await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
-            }
-            else
-            {
-                // The text may be a filled-in secret, so only its length is logged.
-                await screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct).ConfigureAwait(false);
-            }
+            await screen.KeyAsync(keys, ct: ct).ConfigureAwait(false);
+            await ReplaceTextAsync(text, ct).ConfigureAwait(false);
         }).ConfigureAwait(false);
+    }
+
+    // In the field that has the focus.
+    private async Task ReplaceTextAsync(string text, CancellationToken ct)
+    {
+        await screen.KeyAsync("ctrl+a", ct: ct).ConfigureAwait(false);
+        if (text.Length == 0)
+        {
+            await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            // The text may be a filled-in secret, so only its length is logged.
+            await screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Presses a key or combo such as <c>Enter</c> or <c>Ctrl+S</c> in the app, after bringing its window to the front.</summary>

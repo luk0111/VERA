@@ -80,6 +80,8 @@ internal sealed class ChangingWindow(
 
     public Task TypeAsync(ActionTarget target, string text, CancellationToken ct) => throw new NotSupportedException();
 
+    public Task TypeAfterKeysAsync(string keys, string text, CancellationToken ct) => throw new NotSupportedException();
+
     public Task PressKeyAsync(string keys, CancellationToken ct) => throw new NotSupportedException();
 
     public Task ScrollAsync(ActionTarget target, int deltaY, int deltaX, CancellationToken ct) => throw new NotSupportedException();

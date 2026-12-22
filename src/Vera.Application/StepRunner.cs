@@ -320,6 +320,13 @@ public sealed class StepRunner(
     // Once a site is there, a page that is still loading gets this many more looks.
     private const int LooksToSettle = 3;
 
+    // Every common browser goes to its address bar with these; on a Mac the input layer presses Cmd for Ctrl.
+    private const string AddressBarKeys = "ctrl+l";
+
+    private const string AddressBarName = "field \"address bar\"";
+
+    private static string AddressBarKeysShown => OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L";
+
     private TimeSpan LooksApart => ReadEvery < LookEvery ? ReadEvery : LookEvery;
 
     /// <summary>An address that was typed into a browser's address bar.</summary>
@@ -590,7 +597,7 @@ public sealed class StepRunner(
         // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
         private TypedAddress? AddressTyped() =>
             _parts is not null && IsBrowser && step is TypeStep type && TestSite.TypedBy(type) is { } site
-            && _before is { } before && _element is { } field && !PlaceNow.OnPage(before)(field)
+            && _before is { } before && (GoesByKeys(type) || (_element is { } field && !PlaceNow.OnPage(before)(field)))
                 ? new TypedAddress(site, before)
                 : null;
 
@@ -681,7 +688,7 @@ public sealed class StepRunner(
         // On the picture, a field and a line of text are named by the text seen there, which may be what a field holds: the step's words name them instead.
         // An address bar the system gives no name, or only its content, is called just that.
         private string Called(UiElement element, string description) =>
-            MeansAddressBar(description) && element.Role == "Edit" && !HasOwnName(element) ? "field \"address bar\""
+            MeansAddressBar(description) && element.Role == "Edit" && !HasOwnName(element) ? AddressBarName
             : element.Source == ElementSource.Vision && (!IsDrawnBox(element) || FindElementService.AcceptsText(element))
                 ? StepCommand.Quote(description)
                 : ElementFinder.Describe(element);
@@ -746,6 +753,14 @@ public sealed class StepRunner(
         {
             switch (step)
             {
+                // On the picture nobody has to find the bar. A bar the system lists is clicked like anything else.
+                case ClickStep { Target: var clicksBar } when MeansAddressBar(clicksBar) && KnownAddressBar() is null:
+                    SetPart(StepPartKind.Find, PartState.Done, AddressBarName);
+                    Tell(StepPhase.Acting);
+                    await adapter.PressKeyAsync(AddressBarKeys, ct).ConfigureAwait(false);
+                    _acted = _clock.Elapsed;
+                    return (StepOutcome.Done, $"went to the address bar with {AddressBarKeysShown}");
+
                 case ClickStep click:
                     var button = await FittingAsync(click.Target).ConfigureAwait(false);
                     Found(button, click.Target);
@@ -763,6 +778,9 @@ public sealed class StepRunner(
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
                     return (StepOutcome.Done, $"clicked {ElementFinder.Describe(Reported(approvedButton, button))} (element {button.Id})");
+
+                case TypeStep intoBar when GoesByKeys(intoBar):
+                    return await TypeIntoAddressBarAsync(intoBar).ConfigureAwait(false);
 
                 case TypeStep type:
                     var field = await FittingAsync(type.Target).ConfigureAwait(false);
@@ -967,6 +985,32 @@ public sealed class StepRunner(
                 default:
                     throw new NotSupportedException($"VERA can't run \"{step}\" yet.");
             }
+        }
+
+        // A typed secret is covered where it was typed, so its field has to be found.
+        private bool GoesByKeys(TypeStep type) => MeansAddressBar(type.Target) && SecretPlaceholder.FindNames(type.Text).Count == 0;
+
+        // The address bar the system lists; null when nobody can tell which field it is, and always on the picture, where a field is only a box the model drew.
+        private UiElement? KnownAddressBar() => Locating is null ? PlaceNow.AddressBar(_screen!) : null;
+
+        // Neither the model nor what an earlier run found decides where the bar is: an address in a search box on the page is only searched for.
+        private async Task<(StepOutcome, string)> TypeIntoAddressBarAsync(TypeStep type)
+        {
+            var name = AddressBarName;
+            if (KnownAddressBar() is { } bar)
+            {
+                name = Called(bar, type.Target);
+                _element = bar;
+                Remember(bar, type.Target);
+                _found.Add(new ElementLookup(type.Target, bar, "The only field that can be the browser's address bar.", false, _screen!.WindowTitle, WindowOf(_screen)));
+                runner.Trail.Forget(ProcessId, bar);
+            }
+
+            SetPart(StepPartKind.Find, PartState.Done, name);
+            Tell(StepPhase.Acting);
+            await adapter.TypeAfterKeysAsync(AddressBarKeys, type.Text, ct).ConfigureAwait(false);
+            _acted = _clock.Elapsed;
+            return (StepOutcome.Done, $"typed into {name}, reached with {AddressBarKeysShown}");
         }
 
         private string? TextIn(UiElement element) => TextInside.Of(element, _texts is null ? _screen! : _screen! with { Texts = _texts });

@@ -65,8 +65,8 @@ internal static class StepEffect
 
     /// <summary>
     /// Whether anything shows that the browser went somewhere after enter: another title or address of the page, something else on it, or an address bar
-    /// that no longer shows the site that was typed. When the site was open before, an address bar read off a picture isn't enough: one misread letter
-    /// makes another site of it.
+    /// that no longer shows the site that was typed; one that never showed it says nothing. When the site was open before, an address bar read off a picture
+    /// isn't enough: one misread letter makes another site of it.
     /// </summary>
     /// <param name="before">The last reading before the address was typed.</param>
     /// <param name="typed">The last reading before enter: a list of suggestions may be open in it.</param>
@@ -81,6 +81,7 @@ internal static class StepEffect
 
         var wasThere = to.Match(PlaceNow.Of(before, isBrowser: true)) == SiteMatch.Yes;
         return !(wasThere && PlaceNow.Of(after, isBrowser: true).FromPicture)
+            && PlaceNow.InBar(after) != PlaceNow.InBar(typed)
             && to.Match(new PlaceNow(PlaceNow.InBar(after), "", FromPage: false)) == SiteMatch.No;
     }
 
@@ -133,6 +134,12 @@ internal static class StepEffect
         if (text is not null && (clears ? string.IsNullOrWhiteSpace(text) : ExactText.Contains(text, type.Text)))
         {
             return Done(clears ? "The field is empty" : "The text is in the field");
+        }
+
+        // On the picture nobody looked for the address bar, but the address in it is read at the top.
+        if (field is null && isBrowser && UiKnowledge.MeansAddressBar(type.Target) && TestSite.TypedBy(type) is { } site && PlaceNow.InBar(after) == site.Host)
+        {
+            return Done("The text is in the field");
         }
 
         // Dots or stars hide what is in the field, and in a box on the picture no text can also mean that it was read outside the box.
@@ -197,8 +204,9 @@ internal static class StepEffect
         screen.Elements is [{ Id: 0, Bounds: var window }, ..] ? element.Bounds with { X = element.Bounds.X - window.X, Y = element.Bounds.Y - window.Y } : null;
 
     // A box is only in the reading it was drawn on, and a text cursor can be read as a line: neither came or went because of the step.
+    // The window comes from the picture too, but it is always there, and readings are compared from its corner.
     private static ScreenState Listed(ScreenState screen) =>
-        screen with { Elements = [.. screen.Elements.Where(e => !StepRunner.IsDrawnBox(e) && !(e.Source == ElementSource.Vision && SamePage.IsCursor(e.Name)))] };
+        screen with { Elements = [.. screen.Elements.Where(e => e.Id == 0 || (!StepRunner.IsDrawnBox(e) && !(e.Source == ElementSource.Vision && SamePage.IsCursor(e.Name))))] };
 
     private static StepPart Done(string text) => new(StepPartKind.Check, PartState.Done, text);
 

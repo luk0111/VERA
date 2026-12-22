@@ -1392,10 +1392,11 @@ public sealed class StepPartsTests : IDisposable
         await ModelWasAskedAsync(0);
     }
 
+    // The keys go to the bar also when nobody can tell which of the two it is; then it isn't in the record.
     [Theory]
-    [InlineData("google.com", 0)]
-    [InlineData("", 1)]
-    public async Task Of_two_fields_at_the_top_the_one_with_an_address_is_the_address_bar(string address, int questions)
+    [InlineData("google.com", 1)]
+    [InlineData("", null)]
+    public async Task Of_two_fields_at_the_top_the_one_with_an_address_is_the_address_bar(string address, int? found)
     {
         var search = new UiElement(4, "Edit", "Search the web", new ScreenRect(360, 110, 100, 20), true, "search", "cats");
         Shows("Page", [.. Unsaid(address, "Page").Elements, search]);
@@ -1403,22 +1404,25 @@ public sealed class StepPartsTests : IDisposable
         var step = await StepAsync("type \"cats\" into the address bar", "Google Chrome");
 
         step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
-        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "cats", Arg.Any<CancellationToken>());
-        await ModelWasAskedAsync(questions);
+        (step.Found!.SingleOrDefault()?.Element?.Id).ShouldBe(found);
+        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "cats", Arg.Any<CancellationToken>());
+        await ModelWasAskedAsync(0);
     }
 
     // As on a Mac: the page isn't listed, so the only field at the top can be the page's own search box.
     [Theory]
-    [InlineData("google.com", 0)]
-    [InlineData("shoes", 1)]
-    [InlineData("", 1)]
-    public async Task Without_the_page_the_only_field_at_the_top_needs_an_address(string text, int questions)
+    [InlineData("google.com", "field \"Address\"")]
+    [InlineData("shoes", "field \"address bar\"")]
+    [InlineData("", "field \"address bar\"")]
+    public async Task Without_the_page_the_only_field_at_the_top_needs_an_address(string text, string found)
     {
         Shows("Page", Unsaid(text, "Page").Elements);
 
-        (await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+        var step = await StepAsync("type \"cats\" into the address bar", "Google Chrome");
 
-        await ModelWasAskedAsync(questions);
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        FindOf(step).ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, found));
+        await ModelWasAskedAsync(0);
     }
 
     [Theory]
@@ -1450,21 +1454,91 @@ public sealed class StepPartsTests : IDisposable
         await ModelWasAskedAsync(0);
     }
 
-    // Read with OCR no field is listed, only the box the model draws for this step.
-    [Fact]
-    public async Task On_a_picture_without_fields_the_model_shows_the_address_bar()
+    // Every common browser goes to its address bar with these keys, so nobody has to find it on the picture.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Typing_into_the_address_bar_goes_there_with_the_keys(bool picture)
     {
-        var window = new DrawnBoxWindow(Window.Bounds);
-        window.Draws("the address bar", DrawnBoxWindow.Box("Edit", "google.com", new ScreenRect(150, 110, 200, 20)));
-        _adapter = window.Adapter;
+        if (picture)
+        {
+            _adapter = OnPicture().Adapter;
+        }
+        else
+        {
+            Shows("Page", Site("google.com").Elements);
+        }
 
-        (await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+        var step = await StepAsync("type \"www.wikipedia.org\" into the address bar", "Google Chrome");
 
-        await window.Adapter.ReceivedWithAnyArgs(1).LocateAsync(default!, default, default, default, Ct);
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        step.Message.ShouldBe($"typed into {(picture ? "field \"address bar\"" : "field \"Address\"")}, reached with {(OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L")}");
+        step.Parts!.Take(3).ShouldBe([
+            new(StepPartKind.Page, PartState.Done, picture ? "Shop - cats" : "google.com"),
+            new(StepPartKind.Find, PartState.Done, picture ? "field \"address bar\"" : "field \"Address\""),
+            new(StepPartKind.Do, PartState.Done, "typed")]);
+        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "www.wikipedia.org", Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+        await ModelLocatedAsync(0);
+        await ModelWasAskedAsync(0);
     }
 
+    // A field the system lists is clicked, as before; on the picture the keys go there.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Clicking_the_address_bar_never_asks_the_model(bool picture)
+    {
+        if (picture)
+        {
+            _adapter = OnPicture().Adapter;
+        }
+        else
+        {
+            Shows("Page", Site("google.com").Elements);
+        }
+
+        var step = await StepAsync("click the address bar", "Google Chrome");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        await _adapter.Received(picture ? 1 : 0).PressKeyAsync("ctrl+l", Arg.Any<CancellationToken>());
+        await _adapter.Received(picture ? 0 : 1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await ModelLocatedAsync(0);
+        await ModelWasAskedAsync(0);
+    }
+
+    // The keys say nothing about where the bar is, and a typed secret is covered where it was typed.
     [Fact]
-    public async Task What_is_remembered_comes_before_the_only_field_at_the_top()
+    public async Task A_secret_goes_into_the_field_that_was_found()
+    {
+        _secrets.GetAsync("site", Arg.Any<CancellationToken>()).Returns("intranet.example");
+        Shows("Page", Site("google.com").Elements);
+
+        (await StepAsync("type \"{{secret:site}}\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "intranet.example", Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAfterKeysAsync(default!, default!, Ct);
+    }
+
+    [Theory]
+    [InlineData("google.com", "wikipedia.org", "The text is in the field", PartState.Done)]
+    [InlineData("google.com", "google.com", "VERA can't read this field", PartState.NotSure)]
+    public async Task On_a_picture_the_address_that_was_typed_is_read_at_the_top(string before, string after, string text, PartState state)
+    {
+        var window = new DrawnBoxWindow(Window.Bounds, ReadLine(before));
+        _adapter = window.Adapter;
+        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            window.Reads(ReadLine(after));
+            return Task.CompletedTask;
+        });
+
+        CheckOf(await StepAsync("type \"https://www.wikipedia.org/\" into the address bar", "Google Chrome")).ShouldBe(new StepPart(StepPartKind.Check, state, text));
+    }
+
+    // What an earlier test took for the address bar can be a field on the page.
+    [Fact]
+    public async Task What_is_remembered_doesnt_say_where_the_address_bar_is()
     {
         var folder = Path.Combine(_output, "memory");
         var memory = AppMemory.Open(folder, "Google Chrome", "Shop").ShouldNotBeNull();
@@ -1474,8 +1548,33 @@ public sealed class StepPartsTests : IDisposable
 
         await RunAsync(["type \"cats\" into the address bar"], "Google Chrome", memory: folder);
 
-        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "cats", Arg.Any<CancellationToken>());
-        await ModelWasAskedAsync(0);
+        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "cats", Arg.Any<CancellationToken>());
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_replay_goes_to_the_address_bar_with_the_keys_too()
+    {
+        _adapter = OnPicture().Adapter;
+        var line = "type \"wikipedia.org\" into the address bar";
+        var record = new RunRecord("Google Chrome", "Shop", DateTimeOffset.UnixEpoch, nameof(Verdict.Passed), [new StepRecord(1, line, nameof(StepOutcome.Done), "", [], null)]);
+
+        var result = await RunAsync([line], "Google Chrome", replay: new ReplaySource("run", record));
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "wikipedia.org", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task On_a_picture_the_site_is_checked_after_enter()
+    {
+        var onPage = ReadLine("Images") with { Id = 2, Bounds = new ScreenRect(150, 240, 120, 16) };
+        _adapter = new DrawnBoxWindow(Window.Bounds, ReadLine("google.com"), onPage).Adapter;
+
+        var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick);
+
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Failed, "Still on google.com, not on wikipedia.org"));
     }
 
     // The site the test is about, when the page is on another one.
@@ -1673,6 +1772,7 @@ public sealed class StepPartsTests : IDisposable
     {
         var (wasTyped, wasEntered, readings) = (false, false, 0);
         _adapter.TypeAsync(Arg.Any<ActionTarget>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
+        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
         _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasEntered = true));
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => wasEntered ? after[Math.Min(readings++, after.Length - 1)] : wasTyped ? typed : from);
     }
@@ -1745,6 +1845,17 @@ public sealed class StepPartsTests : IDisposable
 
     private async Task ModelWasAskedAsync(int times) =>
         await _llm.Received(times).DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+
+    // Read with OCR: the model is only asked where one element is.
+    private async Task ModelLocatedAsync(int times)
+    {
+        if (_adapter is ILocatingAdapter locating)
+        {
+            await locating.ReceivedWithAnyArgs(times).LocateAsync(default!, default, default, default, Ct);
+        }
+    }
+
+    private static DrawnBoxWindow OnPicture() => new(Window.Bounds);
 
     private async Task WasRead(int times) => await _adapter.Received(times).GetScreenStateAsync(Arg.Any<CancellationToken>());
 

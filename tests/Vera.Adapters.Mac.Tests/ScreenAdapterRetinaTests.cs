@@ -43,6 +43,32 @@ public sealed class ScreenAdapterRetinaTests
         _screen.Clicks.ShouldBe([(70, 40)]);
     }
 
+    // As for a browser's address bar: nothing is clicked.
+    [Theory]
+    [InlineData("wikipedia.org", "ctrl+l, ctrl+a, \"wikipedia.org\"")]
+    [InlineData("", "ctrl+l, ctrl+a, delete")]
+    public async Task Keys_that_go_to_a_field_come_before_the_text(string text, string keyboard)
+    {
+        await using var adapter = await StartedAsync();
+        await ReadAsync(adapter);
+
+        await adapter.TypeAfterKeysAsync("ctrl+l", text, Ct);
+
+        string.Join(", ", _screen.Keyboard).ShouldBe(keyboard);
+        _screen.Clicks.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Nothing_is_typed_in_a_window_that_moved()
+    {
+        await using var adapter = await StartedAsync();
+        await ReadAsync(adapter);
+        _geometry.Bounds = WindowPoints with { X = 101 };
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAfterKeysAsync("ctrl+l", "wikipedia.org", Ct))).Message.ShouldBe(ScreenAdapter.WindowMoved);
+        _screen.Keyboard.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task A_window_that_moved_is_noticed_in_points()
     {
@@ -153,6 +179,9 @@ public sealed class ScreenAdapterRetinaTests
 
         public List<(int X, int Y)> Clicks { get; } = [];
 
+        /// <summary>The keys as they were pressed, and typed text in quotes.</summary>
+        public List<string> Keyboard { get; } = [];
+
         public Task<ScreenFrame> ScreenshotAsync(double? scale = null, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<ScreenFrame> ScreenshotAreaAsync(int left, int top, int width, int height, CancellationToken ct = default)
@@ -175,8 +204,16 @@ public sealed class ScreenAdapterRetinaTests
 
         public Task DragAsync(int fromX, int fromY, int toX, int toY, MouseButton button = MouseButton.Left, CancellationToken ct = default) => Task.CompletedTask;
 
-        public Task TypeTextAsync(string text, TypeTextOptions? options = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task TypeTextAsync(string text, TypeTextOptions? options = null, CancellationToken ct = default)
+        {
+            Keyboard.Add($"\"{text}\"");
+            return Task.CompletedTask;
+        }
 
-        public Task KeyAsync(string combo, int repeat = 1, CancellationToken ct = default) => Task.CompletedTask;
+        public Task KeyAsync(string combo, int repeat = 1, CancellationToken ct = default)
+        {
+            Keyboard.Add(combo);
+            return Task.CompletedTask;
+        }
     }
 }

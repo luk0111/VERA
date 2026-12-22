@@ -21,6 +21,12 @@ public interface IAppAdapter : IAsyncDisposable
     /// <summary>Types <paramref name="text"/> into the target. The text is already resolved: it contains no secret placeholders.</summary>
     Task TypeAsync(ActionTarget target, string text, CancellationToken ct);
 
+    /// <summary>
+    /// Presses keys that put the focus in a field, e.g. <c>Ctrl+L</c> for a browser's address bar, and replaces the text there, like <see cref="TypeAsync"/> but without
+    /// a target: for a field that nobody has to find.
+    /// </summary>
+    Task TypeAfterKeysAsync(string keys, string text, CancellationToken ct);
+
     /// <summary>Presses keys, e.g. <c>Enter</c> or <c>Ctrl+S</c>.</summary>
     Task PressKeyAsync(string keys, CancellationToken ct);
 
