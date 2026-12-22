@@ -52,7 +52,7 @@ public sealed partial class ChatSession
         If the tester says it shows up after a click ("you will see it after you press Text"), they are telling you the way: propose that click for what they asked before, then look again.
 
         When the tester wants something tested or done in the app, propose steps VERA can run. Always ask in one short sentence first whether to run them, then write the steps, one per line, between a line with <steps> and a line with </steps>. Don't describe the steps anywhere else, and write nothing after </steps>.
-        A message that is itself an order, like: type "cats" into the search field and press enter, is such a request: propose the steps. Never answer with JSON, code or an action: you don't act in the app, VERA does.
+        A message that is itself an order, like: type "cats" into the search field and press enter, is such a request: propose the steps. Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.
         Only these forms are steps:
         click <what>
         right click <what>

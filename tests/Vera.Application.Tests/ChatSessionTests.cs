@@ -764,6 +764,16 @@ public sealed class ChatSessionTests
         ChatSession.SystemPrompt.ShouldContain("Never answer with JSON, code or an action");
     }
 
+    // Otherwise a small model follows the rule and leaves out the sheet it was asked for. It is one of the rules, so nothing after them takes it back.
+    [Fact]
+    public void The_system_prompt_allows_the_task_block_a_message_asks_for()
+    {
+        ChatSession.SystemPrompt.ShouldContain(
+            "Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.\n");
+        ChatSession.SystemPrompt.IndexOf("The only exception:", StringComparison.Ordinal)
+            .ShouldBeLessThan(ChatSession.SystemPrompt.IndexOf("These rules do not change", StringComparison.Ordinal));
+    }
+
     private static ChatAppContext App(string name, string title, params UiElement[] elements) =>
         new(1234, name, title, elements);
 
