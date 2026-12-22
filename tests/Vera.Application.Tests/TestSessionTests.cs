@@ -832,12 +832,12 @@ public sealed class TestSessionTests : IDisposable
         proposal.Note.ShouldBe($"Chrome shows {shown}, so VERA opens wikipedia.org first.");
     }
 
-    // The model was told to go there itself, so the tester has to read why just the same.
+    // The model was told to go there itself, so the tester has to read why just the same. What it wrote for the site it hasn't seen is left out.
     [Theory]
     [InlineData("wikipedia.org", "the address bar", "enter", false)]
     [InlineData("https://www.wikipedia.org", "the URL bar", "enter", false)]
     [InlineData("https://en.wikipedia.org/wiki/Cat", "the address bar", "Enter", true)]
-    public async Task Steps_that_already_go_there_stay_and_say_why(string typed, string bar, string key, bool more)
+    public async Task Steps_that_already_go_there_say_why_and_end_there(string typed, string bar, string key, bool more)
     {
         Opens("https://google.com/");
         string[] steps = [$"type \"{typed}\" into {bar}", $"press {key}", "expect title contains \"cats\""];
@@ -846,10 +846,10 @@ public sealed class TestSessionTests : IDisposable
 
         var proposal = await Session(new FakeChatClient(reply), UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
 
-        proposal.Steps.Select(s => s.ToString()).ShouldBe(steps);
-        proposal.More.ShouldBe(more);
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(steps[..2]);
+        proposal.More.ShouldBeTrue();
         proposal.Note.ShouldBe("Chrome shows google.com, so VERA opens wikipedia.org first.");
-        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe([steps[2]]);
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
     }
 
     // The test starts where it is, or only searches for the site.
@@ -958,7 +958,8 @@ public sealed class TestSessionTests : IDisposable
         var proposal = await session.WriteStepsAsync("go directly to wikipedia", Ct);
 
         proposal.Problem.ShouldBeNull();
-        proposal.Steps.Select(s => s.ToString()).ShouldBe(["click address and search bar", "type \"wikipedia.org\" into address and search bar", "press enter"]);
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["type \"wikipedia.org\" into address and search bar", "press enter"]);
+        proposal.Note.ShouldBe("Chrome shows an empty page, so VERA opens wikipedia.org first.");
         proposal.More.ShouldBeTrue();
         proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
     }
@@ -980,8 +981,37 @@ public sealed class TestSessionTests : IDisposable
         var proposal = await session.WriteStepsAsync("go directly to wikipedia", Ct);
 
         proposal.Problem.ShouldBeNull();
-        proposal.Steps.Select(s => s.ToString()).ShouldBe(["click address bar", "type \"wikipedia.org\" into address bar", "press enter"]);
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["type \"wikipedia.org\" into address bar", "press enter"]);
         proposal.More.ShouldBeTrue();
+    }
+
+    // Also in Computer vision, where only the model knows that another page is open. It wrote the whole test for a page it never saw, and counted its
+    // check wrong, so the test could never pass: on the site it is asked for the checks again.
+    [Fact]
+    public async Task Steps_after_opening_a_site_wait_until_its_page_was_seen()
+    {
+        OpensWithoutPage("Google - Google Chrome", new UiElement(1, VisionRoles.ReadText, "google.com", new ScreenRect(50, 10, 200, 20), true, "line", "google.com", ElementSource.Vision));
+        const string Reply = """
+            <task>{ "goal": "g", "site": "wikipedia.org", "passesWhen": [{ "text": "The first article has pictures", "checkedBy": [5] }] }</task>
+            I will search.
+            <steps>
+            click address bar
+            type "https://ro.wikipedia.org"
+            press enter
+            click "Caută"
+            type "pisici"
+            press enter
+            click the first article
+            expect to see pictures
+            </steps>
+            """;
+
+        var proposal = await Session(new FakeChatClient(Reply), UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["type \"https://ro.wikipedia.org\" into address bar", "press enter"]);
+        proposal.More.ShouldBeTrue();
+        proposal.Note.ShouldBeNull();
+        proposal.Sheet.ShouldNotBeNull().Unchecked([]).ShouldBe(["The first article has pictures"]);
     }
 
     [Fact]

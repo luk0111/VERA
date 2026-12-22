@@ -127,15 +127,20 @@ public sealed class TestSession(
     }
 
     // Steps for a site that isn't open were written for a page the model never saw. When the browser clearly shows something else, VERA opens the site
-    // instead of running them, and the next steps are written there. When the model's steps start by going there themselves, they stay, and the tester is only
-    // told why. Only here, for the first steps: later a test may leave its site on purpose.
+    // instead of running them, and the next steps are written there. When the model's steps start by going there themselves, those stay (EndingAtSite), and the
+    // tester is only told why. Only here, for the first steps: later a test may leave its site on purpose.
     // Steps that can't be used are replaced the same way: the model writes others once it sees the site.
     // A site read off a picture isn't clear enough: the model sees the page too, and writes the address itself when it is another site.
     private StepProposal SiteFirst(StepProposal proposal)
     {
-        if (knowledge?.IsBrowser(app.Name) != true || (proposal.Steps.Count == 0 && proposal.Problem is null) || chat.App is not { } read
-            || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
-            || PlaceNow.SurelyOtherThan(site, new ScreenState(read.WindowTitle, read.Elements, default, [])) is not { } other)
+        if (knowledge?.IsBrowser(app.Name) != true || (proposal.Steps.Count == 0 && proposal.Problem is null) || chat.App is not { } read)
+        {
+            return proposal;
+        }
+
+        var screen = new ScreenState(read.WindowTitle, read.Elements, default, []);
+        proposal = EndingAtSite(proposal, PlaceNow.Of(screen, isBrowser: true));
+        if (proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site || PlaceNow.SurelyOtherThan(site, screen) is not { } other)
         {
             return proposal;
         }
@@ -160,6 +165,21 @@ public sealed class TestSession(
             Sheet = sheet.WithoutChecks(),
             Note = note,
         };
+    }
+
+    // Steps that start by opening a site end there, and the model writes the rest once it sees the page: it often writes the whole test for a page it never
+    // saw, and counts its checks wrong. Not when the site is already open. Clicking the address bar first adds nothing, as typing into it does that.
+    private static StepProposal EndingAtSite(StepProposal proposal, PlaceNow now)
+    {
+        IReadOnlyList<StepCommand> steps = proposal.Steps is [ClickStep click, ..] && UiKnowledge.MeansAddressBar(click.Target) ? [.. proposal.Steps.Skip(1)] : proposal.Steps;
+        if (TestSite.OpenedBy(steps.ElementAtOrDefault(0), steps.ElementAtOrDefault(1)) is not { } opened || opened.Match(now) == SiteMatch.Yes)
+        {
+            return proposal;
+        }
+
+        return steps.Count == 2
+            ? proposal with { Steps = steps }
+            : proposal with { Steps = [steps[0], steps[1]], More = true, Sheet = proposal.Sheet?.WithoutChecks() };
     }
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)

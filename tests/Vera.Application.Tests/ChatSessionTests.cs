@@ -226,7 +226,7 @@ public sealed class ChatSessionTests
         ChatSession.NextBatchRequest.ShouldContain(StepProposal.LookAgain);
 
         // A reply often holds the whole test, and only its first part ran.
-        ChatSession.NextBatchRequest.ShouldContain($"Nothing you wrote after {StepProposal.LookAgain} ran");
+        ChatSession.NextBatchRequest.ShouldContain("Only the steps in the last <run> block ran, nothing else you wrote");
         ChatSession.NextBatchRequest.ShouldContain("expect");
     }
 
