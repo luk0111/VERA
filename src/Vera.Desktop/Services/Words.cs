@@ -53,6 +53,9 @@ internal static class Words
         _ => "Doing it…",
     };
 
+    /// <summary>What <see cref="ModelBusy.Now"/> says, short enough to fit beside <c>Step 12 of 12</c> in the small window.</summary>
+    public static string? Waiting(string? now) => now?.Replace($"{ModelBusy.LimitReached}, trying again in", "Model limit reached, waiting", StringComparison.Ordinal);
+
     /// <summary>Leaves out the sentence that sends the tester to a menu only the terminal app has.</summary>
     public static string WithoutTerminalMenu(string message) =>
         string.Join(". ", message.Split(". ").Where(s => !s.Contains("Settings →", StringComparison.Ordinal))) is { Length: > 0 } rest

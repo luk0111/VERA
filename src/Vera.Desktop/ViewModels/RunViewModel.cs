@@ -87,7 +87,10 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
         : NotInParts(Message);
 
     /// <summary>For a screen reader: the step, how it went, and with parts whether they are shown.</summary>
-    public string Spoken => $"{Number}. {Text}, {StateInWords}{(!HasParts ? "" : IsOpen ? ", open" : ", closed")}";
+    public string Spoken => $"{SpokenState}{(!HasParts ? "" : IsOpen ? ", open" : ", closed")}";
+
+    /// <summary>The same where the step can't be opened or closed.</summary>
+    public string SpokenState => $"{Number}. {Text}, {StateInWords}";
 
     /// <summary>What a click does. On an open step that isn't the picked one it only picks it, which shows its picture.</summary>
     public string ToggleTip => !IsOpen ? "Show what VERA did" : OnlyPicks ? "Show what VERA saw" : "Hide what VERA did";
@@ -194,6 +197,7 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
         Raise(nameof(ShowsMarks));
         Raise(nameof(Said));
         Raise(nameof(Spoken));
+        Raise(nameof(SpokenState));
         Raise(nameof(ToggleTip));
     }
 }
@@ -249,7 +253,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         : $"Step {step.Number} of {Steps.Count}";
 
     /// <summary>What VERA is doing, when no part of the step says it; else null.</summary>
-    public string? Activity => IsStopping ? "Stopping…" : _session.Waiting ?? _activity;
+    public string? Activity => IsStopping ? "Stopping…" : Words.Waiting(_session.Waiting) ?? _activity;
 
     public double Progress => Steps.Count == 0 ? 0 : 100.0 * Steps.Count(s => s.State == StepState.Done) / Steps.Count;
 
@@ -397,7 +401,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     void ITestScreen.LookingAgain() => _app.Post(() =>
     {
-        _activity = "Looking at the app to write the next steps…";
+        _activity = "Looking at the app for the next steps…";
         Raise(nameof(Activity));
     });
 

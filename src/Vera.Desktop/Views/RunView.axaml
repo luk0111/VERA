@@ -13,19 +13,22 @@
       <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
     </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="*,Auto">
-    <ScrollViewer Name="Page" Margin="0,6,0,0">
-      <StackPanel Margin="20,2,20,0" Spacing="8" MaxWidth="900">
-        <StackPanel Spacing="2">
-          <TextBlock Classes="title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-          <!-- Side by side while there is room, so the step under it doesn't move when there is something to say. -->
-          <WrapPanel ItemSpacing="10">
-            <TextBlock Classes="body" Text="{Binding Now}" MaxLines="2" TextTrimming="CharacterEllipsis" />
-            <TextBlock Classes="quiet" LineHeight="20" Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
-          </WrapPanel>
-        </StackPanel>
-        <ProgressBar Value="{Binding Progress}" Maximum="100" MinWidth="0" />
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Over what scrolls, so what VERA waits for is always there. -->
+    <StackPanel Margin="20,8,20,0" Spacing="8" MaxWidth="900">
+      <StackPanel Spacing="2">
+        <TextBlock Classes="title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+        <!-- Side by side while there is room, so the step under it doesn't move when there is something to say. -->
+        <WrapPanel ItemSpacing="10">
+          <TextBlock Classes="body" Text="{Binding Now}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <TextBlock Classes="quiet" LineHeight="20" Text="{Binding Activity}" IsVisible="{Binding Activity, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </WrapPanel>
+      </StackPanel>
+      <ProgressBar Value="{Binding Progress}" Maximum="100" MinWidth="0" />
+    </StackPanel>
 
+    <ScrollViewer Name="Page" Grid.Row="1" Margin="0,8,0,0">
+      <Panel Margin="20,0" MaxWidth="900" VerticalAlignment="Top">
         <!-- Both reach a little out at the sides, so the icons stay in line with the text above while a step is marked. -->
         <views:StepLines Name="Alone" Margin="-10,0" IsAlone="True" DataContext="{Binding Current}" IsVisible="{Binding $parent[views:RunView].((vm:RunViewModel)DataContext).ShowsCurrent, FallbackValue=False}" />
         <Grid Name="Doing" RowSpacing="10" IsVisible="{Binding ShowsDetails}">
@@ -44,11 +47,11 @@
             </Border>
           </StackPanel>
         </Grid>
-      </StackPanel>
+      </Panel>
     </ScrollViewer>
 
     <!-- Under what scrolls, so Stop is always there. -->
-    <WrapPanel Name="Buttons" Grid.Row="1" Margin="20,8,20,12" MaxWidth="900" ItemSpacing="8" LineSpacing="8">
+    <WrapPanel Name="Buttons" Grid.Row="2" Margin="20,8,20,12" MaxWidth="900" ItemSpacing="8" LineSpacing="8">
       <Button Name="Details" Classes="plain" Padding="12,8" Content="{Binding DetailsButton}" Command="{Binding DetailsCommand}" />
       <Button Name="Stop" Classes="plain" Padding="12,8" Content="Stop" Command="{Binding StopCommand}" />
       <TextBlock Classes="quiet" VerticalAlignment="Center" Text="or press Esc" IsVisible="{Binding CanPressEsc}" />

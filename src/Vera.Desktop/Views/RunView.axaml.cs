@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 
+using Vera.Application;
 using Vera.Desktop.ViewModels;
 
 namespace Vera.Desktop.Views;
@@ -21,12 +22,14 @@ public partial class RunView : UserControl
 
     private RunViewModel? _run;
     private StepLine? _last;
+    private StepPartLine? _part;
 
     public RunView()
     {
         InitializeComponent();
         SizeChanged += (_, e) => Arrange(e.NewSize.Width >= Wide);
-        Alone.SizeChanged += (_, _) => Alone.BringIntoView(); // Long texts can take more than there is room for.
+        Alone.SizeChanged += (_, _) => ShowPart();
+        Page.SizeChanged += (_, _) => ShowPart();
         Arrange(wide: false);
     }
 
@@ -62,6 +65,10 @@ public partial class RunView : UserControl
             case nameof(RunViewModel.ShowsDetails):
                 ShowRunning();
                 break;
+            case nameof(RunViewModel.Activity) when PartNow() != _part: // It is said again each second.
+                _part = PartNow();
+                ShowPart();
+                break;
         }
     }
 
@@ -72,6 +79,20 @@ public partial class RunView : UserControl
             if (_run is { ShowsDetails: true, Current: { } step } && StepList.ContainerFromItem(step) is { } line)
             {
                 line.BringIntoView(new Rect(line.Bounds.Size).Inflate(new Thickness(0, Around)));
+            }
+        },
+        DispatcherPriority.Loaded);
+
+    // The part VERA is on, or the last one it got to.
+    private StepPartLine? PartNow() => _run?.Current?.Parts.LastOrDefault(p => p.State != PartState.Waiting);
+
+    // Long texts can take more than there is room for: then the part VERA is on shows, with a little of what is above it.
+    private void ShowPart() => Dispatcher.UIThread.Post(
+        () =>
+        {
+            if (_run is { ShowsCurrent: true } && PartNow() is { } part && Alone.PartList.ContainerFromItem(part) is { } line)
+            {
+                line.BringIntoView(new Rect(line.Bounds.Size).Inflate(new Thickness(0, Around, 0, 0)));
             }
         },
         DispatcherPriority.Loaded);

@@ -28,7 +28,7 @@
     <Style Selector="TextBlock.said">
       <Setter Property="Margin" Value="36,-12,12,12" />
     </Style>
-    <Style Selector="Border.parts">
+    <Style Selector="Panel.parts">
       <Setter Property="Margin" Value="36,-6,12,12" />
     </Style>
   </UserControl.Styles>

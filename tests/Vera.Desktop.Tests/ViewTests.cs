@@ -56,6 +56,12 @@ public sealed class ViewTests : IDisposable
     private static readonly StepPart[] Finding =
         [Clicked[0], new(StepPartKind.Find, PartState.Running, "Looking for it…"), new(StepPartKind.Do, PartState.Waiting, ""), new(StepPartKind.Check, PartState.Waiting, "")];
 
+    private const string Busy = "The model is busy, trying again in 15 s";
+
+    // What VERA gets from the model's client, and what the window says for it.
+    private const string LimitReached = "The model's limit per minute is reached, trying again in 60 s";
+    private const string LimitSaid = "Model limit reached, waiting 60 s";
+
     private static readonly TestPlan Twelve = Plan with { Steps = FakeSession.Steps([.. Enumerable.Range(1, 12).Select(i => $"click the button number {i}")]) };
 
     private readonly FakeVera _vera = new();
@@ -337,6 +343,7 @@ public sealed class ViewTests : IDisposable
     }, width, height, (window, _) =>
     {
         LinesStandOut(window);
+        LinesStartUnderTheText(window);
         if (details)
         {
             Texts(window).ShouldContain("Clicking…");
@@ -371,7 +378,17 @@ public sealed class ViewTests : IDisposable
             window.GetVisualDescendants().OfType<Button>().ShouldNotContain(b => b.IsEffectivelyVisible && b.Classes.Contains("row"));
             window.GetVisualDescendants().OfType<PathIcon>().ShouldNotContain(i => i.IsEffectivelyVisible && i.Classes.Contains("mark"));
             Find<PathIcon>(window, i => i.Classes.Contains("whole")).Classes.ShouldContain("running");
+            SpokenRow().ShouldBe("2. click Shapes, running");
             LinesStandOut(window);
+        }
+
+        // Nothing opens or closes here, so that isn't said, and the text isn't said a second time.
+        string SpokenRow()
+        {
+            var row = ControlAutomationPeer.CreatePeerForElement(Find<ContentControl>(window, c => c is not Button && c.Classes.Contains("row")));
+            (row.IsControlElement(), row.GetAutomationControlType()).ShouldBe((true, AutomationControlType.Text));
+            row.GetChildren().ShouldAllBe(c => !c.IsControlElement());
+            return row.GetName();
         }
 
         OnlyStepTwoIsOpen();
@@ -384,6 +401,10 @@ public sealed class ViewTests : IDisposable
         await FlowTests.Until(() => Find<PathIcon>(window, i => i.Classes.Contains("small") && i.Classes.Contains("running")).Opacity < 0.9);
         icon.Opacity.ShouldBe(1);
 
+        ((ITestScreen)run).Finished(FakeSession.Done(2, Plan.Steps[1]) with { Parts = Clicked });
+        Dispatcher.UIThread.RunJobs();
+        SpokenRow().ShouldBe("2. click Shapes, done");
+
         await run.DetailsCommand.RunAsync();
         Dispatcher.UIThread.RunJobs();
         Texts(window).ShouldContain("3. expect the rectangle");
@@ -395,7 +416,6 @@ public sealed class ViewTests : IDisposable
     public Task A_busy_model_is_still_said() => ShowRunAsync("5-run-busy", dark: true, details: false, screen =>
         screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Finding)), 390, 300, (window, run) =>
     {
-        const string Busy = "The model is busy, trying again in 15 s";
         var step = Find<StepLines>(window, _ => true);
         var top = Top(step);
 
@@ -404,7 +424,7 @@ public sealed class ViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         Save(window, "5-run-busy-said-dark");
 
-        Texts(window).ShouldContain(Busy);
+        IsInView(Find<TextBlock>(window, t => t.Text == Busy), window).ShouldBeTrue();
         Top(step).ShouldBe(top);
         NothingIsCutOff(window);
 
@@ -417,7 +437,7 @@ public sealed class ViewTests : IDisposable
     [Theory]
     [MemberData(nameof(Themes))]
     public Task The_current_step_fits_the_small_window(bool dark) => ShowRunAsync("5-run-fits", dark, details: false, screen =>
-        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Finding)), 390, 300, (window, run) =>
+        screen.Activity(new StepActivity(11, Twelve.Steps[10], StepPhase.Finding, Finding)), 390, 300, async (window, run) =>
     {
         ITestScreen screen = run;
         Button Stop() => Find<Button>(window, b => b.Content as string == "Stop");
@@ -434,28 +454,93 @@ public sealed class ViewTests : IDisposable
         }
 
         Fits();
-        var height = Find<StepLines>(window, _ => true).Bounds.Height;
+        var (top, height) = (Top(Find<StepLines>(window, _ => true)), Find<StepLines>(window, _ => true).Bounds.Height);
         foreach (var parts in new[] { Clicking, Clicked })
         {
-            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, parts));
+            screen.Activity(new StepActivity(11, Twelve.Steps[10], StepPhase.Acting, parts));
             Fits();
             Find<StepLines>(window, _ => true).Bounds.Height.ShouldBe(height);
         }
 
+        // Whatever VERA waits for, it is said beside "Step 11 of 12".
+        foreach (var (waiting, said) in new[] { (Busy, Busy), (LimitReached, LimitSaid) })
+        {
+            _vera.Session.Waiting = waiting;
+            run.Tick();
+            Fits();
+            IsInView(Find<TextBlock>(window, t => t.Text == said), window).ShouldBeTrue();
+            Top(Find<StepLines>(window, _ => true)).ShouldBe(top);
+        }
+
+        Save(window, $"5-run-limit-{(dark ? "dark" : "light")}");
+        _vera.Session.Waiting = null;
+        run.Tick();
+
         // Nothing moves before the next step starts.
-        screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with { Parts = Clicked });
+        screen.Finished(FakeSession.Done(11, Twelve.Steps[10]) with { Parts = Clicked });
         Fits();
         Find<StepLines>(window, _ => true).Bounds.Height.ShouldBe(height);
         Save(window, $"5-run-between-{(dark ? "dark" : "light")}");
+        screen.LookingAgain();
+        Fits();
+        IsInView(Find<TextBlock>(window, t => t.Text == run.Activity), window).ShouldBeTrue();
+        Top(Find<StepLines>(window, _ => true)).ShouldBe(top);
 
-        // More than there is room for: the page scrolls to the step, and Stop stays.
-        screen.Activity(new StepActivity(3, Plan.Steps[2], StepPhase.Acting, [.. Clicking.Select(p => p with { Text = "a text that is so long that it needs two lines" })]));
-        Dispatcher.UIThread.RunJobs();
+        // The band ends with the step, also with room to spare.
+        window.Height = 400;
+        Fits();
+        Find<StepLines>(window, _ => true).Bounds.Height.ShouldBe(height);
+
+        // More than there is room for, also in the real window: only the step scrolls, to the part VERA is on. What is above it and Stop stay.
+        window.Height = 320;
+        var page = Find<ScrollViewer>(window, _ => true);
+        void Goes(PartState third, PartState fourth)
+        {
+            PartState[] states = [PartState.Done, PartState.Done, third, fourth];
+            screen.Activity(new StepActivity(12, Twelve.Steps[11], StepPhase.Acting, [.. Clicked.Zip(states, (p, s) => p with { State = s, Text = "a text that is so long that it needs two lines" })]));
+        }
+
+        void ShowsPart(string label)
+        {
+            Dispatcher.UIThread.RunJobs();
+            IsInView(Find<TextBlock>(window, t => t.Text == label).GetVisualParent<Grid>()!, window).ShouldBeTrue(label);
+            IsInView(Stop(), window).ShouldBeTrue();
+        }
+
+        Goes(PartState.Running, PartState.Waiting);
+        ShowsPart("Do");
         Save(window, $"5-run-wraps-{(dark ? "dark" : "light")}");
-        IsInView(Stop(), window).ShouldBeTrue();
-        var last = Find<TextBlock>(window, t => t.Text == "Check");
-        (Top(last) + last.Bounds.Height).ShouldBeLessThanOrEqualTo(Top(Stop()));
-    });
+        foreach (var (waiting, said) in new[] { (Busy, Busy), (LimitReached, LimitSaid) })
+        {
+            _vera.Session.Waiting = waiting;
+            run.Tick();
+            ShowsPart("Do");
+            TheTopIsInView(window, "Step 12 of 12", said);
+        }
+
+        Goes(PartState.Done, PartState.Running);
+        ShowsPart("Check");
+        TheTopIsInView(window, "Step 12 of 12", LimitSaid);
+        Save(window, $"5-run-wraps-limit-{(dark ? "dark" : "light")}");
+
+        // Only the next part moves it, not each second.
+        page.Offset = default;
+        run.Tick();
+        Dispatcher.UIThread.RunJobs();
+        page.Offset.ShouldBe(default);
+
+        // With the details hidden again, the window gets small after the step shows.
+        await run.DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        await run.DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        window.Height.ShouldBe(320);
+        ShowsPart("Check");
+
+        run.Stop();
+        Dispatcher.UIThread.RunJobs();
+        TheTopIsInView(window, "Step 12 of 12", "Stopping…");
+    }, Twelve);
 
     [Fact]
     public Task The_list_follows_the_running_step() => ShowRunAsync("5-run-follows", dark: true, details: true, screen =>
@@ -491,6 +576,25 @@ public sealed class ViewTests : IDisposable
         page.Offset.Y.ShouldBeGreaterThan(0);
         IsInView(Find<Button>(window, b => b.Content as string == "Stop"), window).ShouldBeTrue();
         Save(window, "5-run-follows-10-dark");
+
+        // What VERA waits for is said over the list, in the real window's height.
+        window.Height = 560;
+        Dispatcher.UIThread.RunJobs();
+        page.Offset.Y.ShouldBeGreaterThan(0);
+        foreach (var (waiting, said) in new[] { (Busy, Busy), (LimitReached, LimitSaid) })
+        {
+            _vera.Session.Waiting = waiting;
+            run.Tick();
+            Dispatcher.UIThread.RunJobs();
+            TheTopIsInView(window, "Step 10 of 12: click the button number 10", said);
+            Shows(10).ShouldBeTrue();
+        }
+
+        Save(window, "5-run-follows-10-limit-dark");
+        _vera.Session.Waiting = null;
+        run.Tick();
+        window.Height = 420;
+        Dispatcher.UIThread.RunJobs();
 
         // Only a new step moves the list.
         var offset = page.Offset;
@@ -673,6 +777,7 @@ public sealed class ViewTests : IDisposable
             "1. type \"wikipedia.org\" into the address bar, done, closed", $"2. {result.Steps[1].Text}, {went}, open", "3. click the first picture, not run",
         ]);
         LinesStandOut(window);
+        LinesStartUnderTheText(window);
 
         // With a click, then with the keyboard.
         list.ScrollIntoView(0);
@@ -682,6 +787,7 @@ public sealed class ViewTests : IDisposable
         result.Steps.Select(s => s.IsOpen).ShouldBe([true, outcome != StepOutcome.Done, false]);
         SpokenItems(list)[0].ShouldBe("1. type \"wikipedia.org\" into the address bar, done, open");
         LinesStandOut(window);
+        LinesStartUnderTheText(window);
         Save(window, $"7-result-parts-{outcome.ToString().ToLowerInvariant()}-{width}-first-{(dark ? "dark" : "light")}");
         foreach (var (key, step, open) in new[] { (PhysicalKey.Enter, 1, false), (PhysicalKey.Space, 1, true), (PhysicalKey.ArrowDown, 2, true), (PhysicalKey.Enter, 2, false) })
         {
@@ -1044,6 +1150,29 @@ public sealed class ViewTests : IDisposable
         }
     }
 
+    // The line beside the parts starts where the step's own text does.
+    private static void LinesStartUnderTheText(Window window)
+    {
+        var lines = window.GetVisualDescendants().OfType<Border>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("line")).ToList();
+        lines.ShouldNotBeEmpty();
+        foreach (var line in lines)
+        {
+            var text = line.FindAncestorOfType<StepLines>()!.GetVisualDescendants().OfType<TextBlock>().First(t => t.IsEffectivelyVisible && t.Classes.Contains("body"));
+            line.TranslatePoint(default, text)!.Value.X.ShouldBe(0);
+        }
+    }
+
+    // While a test runs: its name, the step's number, what VERA waits for and the progress.
+    private static void TheTopIsInView(Window window, string now, string said)
+    {
+        foreach (var text in new[] { Name, now, said })
+        {
+            IsInView(Find<TextBlock>(window, t => t.Text == text), window).ShouldBeTrue(text);
+        }
+
+        IsInView(Find<ProgressBar>(window, _ => true), window).ShouldBeTrue();
+    }
+
     // What a see-through color looks like on another one.
     private static Color Over(Color color, double opacity, Color behind)
     {
@@ -1064,9 +1193,13 @@ public sealed class ViewTests : IDisposable
 
     private static bool Says(Button button, string text) => button.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text);
 
+    // All of it: inside the window, and not scrolled away.
     private static bool IsInView(Control control, Window window) =>
-        control.TranslatePoint(default, window) is { X: >= 0, Y: >= 0 }
-        && control.TranslatePoint(new Point(control.Bounds.Width, control.Bounds.Height), window) is { } end && end.X <= window.ClientSize.Width && end.Y <= window.ClientSize.Height;
+        IsInside(control, window, window.ClientSize) && control.GetVisualAncestors().OfType<ScrollContentPresenter>().All(s => IsInside(control, s, s.Bounds.Size));
+
+    private static bool IsInside(Control control, Visual outer, Size size) =>
+        control.TranslatePoint(default, outer) is { X: >= 0, Y: >= 0 }
+        && control.TranslatePoint(new Point(control.Bounds.Width, control.Bounds.Height), outer) is { } end && end.X <= size.Width && end.Y <= size.Height;
 
     // For words too long for any line, which NothingIsCutOff doesn't allow.
     private static void NothingIsTooWide(Window window) => window.GetVisualDescendants().OfType<Control>()
@@ -1174,12 +1307,12 @@ public sealed class ViewTests : IDisposable
         mistakes.Lines.ShouldBeEmpty();
     });
 
-    private Task ShowRunAsync(string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Action<FloatingWindow, RunViewModel> check) =>
+    private Task ShowRunAsync(string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Action<FloatingWindow, RunViewModel> check, TestPlan? plan = null) =>
         ShowRunAsync(name, dark, details, tell, width, height, (window, run) =>
         {
             check(window, run);
             return Task.CompletedTask;
-        });
+        }, plan);
 
     // Alt+F4 on Windows: VERA would go on clicking with no window to stop it.
     [Fact]

@@ -16,7 +16,7 @@
                   Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Done}}"
                   Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
                   Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}" />
-        <TextBlock Grid.Column="1" Classes="body" Margin="10,0,0,0">
+        <TextBlock Grid.Column="1" Classes="body" Margin="10,0,0,0" AutomationProperties.AccessibilityView="Raw">
           <Run Text="{Binding Number, Mode=OneWay}" /><Run Text=". " /><Run Text="{Binding Text, Mode=OneWay}" />
         </TextBlock>
         <ItemsControl Name="Marks" Grid.Column="2" Margin="8,0,0,0" ItemsSource="{Binding Parts}">
@@ -48,7 +48,8 @@
           Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
           Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}">
     <StackPanel>
-      <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !#Toggle.IsVisible}" />
+      <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !#Toggle.IsVisible}"
+                      AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Text" AutomationProperties.Name="{Binding SpokenState}" />
       <Button Name="Toggle" Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}"
               Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding Spoken}">
         <Button.IsVisible>

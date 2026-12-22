@@ -6,6 +6,9 @@ namespace Vera.Llm;
 /// </summary>
 public sealed class ModelBusy(TimeProvider time)
 {
+    /// <summary>How <see cref="Now"/> starts when the provider's limit is why VERA waits.</summary>
+    public const string LimitReached = "The model's limit per minute is reached";
+
     private (string Why, DateTimeOffset Until)? _wait;
     private readonly Lock _lock = new();
 
@@ -25,7 +28,7 @@ public sealed class ModelBusy(TimeProvider time)
 
     internal async Task WaitAsync(LlmRateLimitException error, TimeSpan delay, CancellationToken ct)
     {
-        var why = error.Message == GeminiErrorHandler.RateLimitMessage ? "The model's limit per minute is reached" : "The model is busy";
+        var why = error.Message == GeminiErrorHandler.RateLimitMessage ? LimitReached : "The model is busy";
         lock (_lock)
         {
             _wait = (why, time.GetUtcNow() + delay);

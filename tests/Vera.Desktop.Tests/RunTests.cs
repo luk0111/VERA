@@ -57,6 +57,10 @@ public sealed class RunTests : IDisposable
         _vera.Session.Waiting = "The model is busy, trying again in 15 s";
 
         run.Activity.ShouldBe("The model is busy, trying again in 15 s");
+
+        // Shorter than elsewhere: it has to fit beside "Step 12 of 12".
+        _vera.Session.Waiting = "The model's limit per minute is reached, trying again in 7 s";
+        run.Activity.ShouldBe("Model limit reached, waiting 7 s");
     }
 
     [Fact]
@@ -69,7 +73,7 @@ public sealed class RunTests : IDisposable
         screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking));
         run.Activity.ShouldBeNull();
         screen.LookingAgain();
-        run.Activity.ShouldBe("Looking at the app to write the next steps…");
+        run.Activity.ShouldBe("Looking at the app for the next steps…");
         screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Clicking));
         run.Activity.ShouldBeNull();
         run.Stop();
