@@ -1,0 +1,141 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Vera.Application;
+
+/// <summary>Something that has to be true for the test to pass.</summary>
+/// <param name="Text">What has to be true, in plain words.</param>
+/// <param name="Checks">The text of the steps that check it, as <see cref="StepCommand"/> writes them, so deleting another step doesn't mix them up.</param>
+public sealed record PassCondition(string Text, IReadOnlyList<string> Checks);
+
+/// <summary>
+/// What the model understood from a task: the JSON between <c>&lt;task&gt;</c> and <c>&lt;/task&gt;</c> in its reply. A model wrote it, so it is read with care,
+/// and one that can't be read is left out: the steps work without it.
+/// </summary>
+/// <param name="Goal">What the test is about.</param>
+/// <param name="StartsFrom">How the app should be before the first step; null when not said.</param>
+/// <param name="PassesWhen">What has to be true for the test to pass.</param>
+/// <param name="Assumed">What the model decided on its own.</param>
+/// <param name="Question">What the model asks before it can write steps; null when it asks nothing.</param>
+public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnlyList<PassCondition> PassesWhen, IReadOnlyList<string> Assumed, string? Question = null)
+{
+    // More than this is a sheet the tester can't check at a glance.
+    private const int MaxEntries = 10;
+    private const int MaxLength = 200;
+
+    /// <summary>Null when there is no sheet, or it can't be read.</summary>
+    /// <param name="steps">The steps of the same reply: <c>checkedBy</c> counts them from 1.</param>
+    public static TaskSheet? Read(string reply, IReadOnlyList<StepCommand> steps)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+        ArgumentNullException.ThrowIfNull(steps);
+        var block = Block().Match(reply);
+        if (!block.Success)
+        {
+            return null;
+        }
+
+        var json = block.Groups["json"].Value;
+        if (StepProposal.Fence().Match(json) is { Success: true } fence)
+        {
+            json = fence.Groups["inside"].Value;
+        }
+
+        // A value of the wrong type makes JsonElement throw InvalidOperationException, so does half an emoji written as \ud800.
+        // Half an emoji in the reply itself is an ArgumentException.
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (Text(Property(root, "goal")) is not { } goal)
+            {
+                return null;
+            }
+
+            var conditions = new List<PassCondition>();
+            foreach (var entry in Items(root, "passesWhen"))
+            {
+                if (Text(Property(entry, "text")) is { } text)
+                {
+                    conditions.Add(new PassCondition(text, [.. ChecksOf(entry, steps)]));
+                }
+            }
+
+            return new TaskSheet(
+                goal,
+                Text(Property(root, "startsFrom")),
+                [.. Joined(conditions).Take(MaxEntries)],
+                [.. Items(root, "assumed").Select(a => Text(a)).OfType<string>().Take(MaxEntries)],
+                Text(Property(root, "question")));
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The conditions that no check step in these steps checks.</summary>
+    public IReadOnlyList<string> Unchecked(IReadOnlyList<string> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        return [.. PassesWhen.Where(c => !c.Checks.Any(steps.Contains)).Select(c => c.Text)];
+    }
+
+    /// <summary>Adds the checks of a later part of the test: conditions with the same text, case ignored, are joined; new ones are added.</summary>
+    public TaskSheet With(TaskSheet later)
+    {
+        ArgumentNullException.ThrowIfNull(later);
+        return this with { PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))] };
+    }
+
+    // For a reply that asks and writes steps anyway: the steps are used, and the tester reads what the model wasn't sure of.
+    internal TaskSheet AssumingTheQuestion() =>
+        Question is null ? this : this with { Assumed = [.. Assumed.Take(MaxEntries - 1), $"Not sure: {Question}"], Question = null };
+
+    private static IEnumerable<PassCondition> Joined(IEnumerable<PassCondition> conditions) => conditions
+        .GroupBy(c => c.Text, StringComparer.OrdinalIgnoreCase)
+        .Select(same => new PassCondition(same.Key, [.. same.SelectMany(c => c.Checks).Distinct()]));
+
+    // Only the numbers of expect steps count: a step that only does something checks nothing.
+    private static IEnumerable<string> ChecksOf(JsonElement condition, IReadOnlyList<StepCommand> steps)
+    {
+        foreach (var item in Items(condition, "checkedBy"))
+        {
+            if (item.ValueKind == JsonValueKind.Number && item.TryGetInt32(out var number) && number >= 1 && number <= steps.Count
+                && StepProposal.IsCheck(steps[number - 1]))
+            {
+                yield return steps[number - 1].ToString()!;
+            }
+        }
+    }
+
+    // Null when the property is missing or null.
+    private static JsonElement? Property(JsonElement from, string name) =>
+        from.TryGetProperty(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
+
+    private static IEnumerable<JsonElement> Items(JsonElement from, string name) =>
+        Property(from, name) is { } list ? list.EnumerateArray().Where(i => i.ValueKind != JsonValueKind.Null) : [];
+
+    // Null when there is none or it is blank; text the tester couldn't check by reading it makes the whole sheet unreadable.
+    private static string? Text(JsonElement? value)
+    {
+        if (value?.GetString()?.Trim() is not { Length: > 0 } text)
+        {
+            return null;
+        }
+
+        if (text.EnumerateRunes().Any(StepProposal.IsInvisible))
+        {
+            throw new JsonException("Invisible characters.");
+        }
+
+        // Not in the middle of a character that takes two.
+        return text.Length <= MaxLength ? text : text[..(char.IsHighSurrogate(text[MaxLength - 1]) ? MaxLength - 1 : MaxLength)];
+    }
+
+    // A </task> inside a JSON text doesn't end the block. A block never holds a line that starts the steps: then it wasn't closed where it should be.
+    [GeneratedRegex(
+        @"<task>(?<json>(?:""(?>(?:\\.|[^""\\\r\n])*)""|(?!^[ \t]*<steps>)[^""])*?)</task>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    internal static partial Regex Block();
+}

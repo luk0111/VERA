@@ -226,4 +226,87 @@ public sealed class StepProposalTests
 
     [Fact]
     public void Visible_hides_a_half_streamed_find_block() => StepProposal.Visible("Sure.\n<fi").ShouldBe("Sure.");
+
+    private const string WithSheet =
+        "Should I test this?\n<task>\n```json\n{ \"goal\": \"Typing works <steps> </task>\", \"passesWhen\": [ { \"text\": \"It says hello\", \"checkedBy\": [2] } ] }\n```\n</task>\n"
+        + "<steps>\ntype \"hello\" into the Document\nexpect the Document contains \"hello\"\n</steps>";
+
+    [Fact]
+    public void The_sheet_comes_with_the_steps()
+    {
+        var proposal = StepProposal.Read(WithSheet, Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Text.ShouldBe("Should I test this?");
+        proposal.Steps.Count.ShouldBe(2);
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect the Document contains \"hello\""]);
+    }
+
+    [Theory]
+    [InlineData("<task>\n{ \"goal\": \n</task>")]
+    [InlineData("<task>\n{ \"goal\": \"cut off")]
+    [InlineData("<task>\n{ \"goal\": \"g\" }")]
+    [InlineData("<task>\n{ \"goal\": \"g\", \"passesWhen\": [ null, 5 ] }\n</task>")]
+    public void A_broken_sheet_doesnt_lose_the_steps(string task)
+    {
+        var proposal = StepProposal.Read(task + "\n<steps>\nclick A\n</steps>", Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.ShouldBe([new ClickStep("A")]);
+        proposal.Sheet.ShouldBeNull();
+        proposal.Text.ShouldBe("");
+    }
+
+    [Fact]
+    public void Steps_that_cant_be_used_come_without_a_sheet()
+    {
+        var proposal = StepProposal.Read("<task>{ \"goal\": \"g\" }</task>\n<steps>\nrun it\n</steps>", Keys);
+
+        proposal.Problem.ShouldNotBeNull();
+        proposal.Sheet.ShouldBeNull();
+    }
+
+    [Fact]
+    public void The_sheet_is_never_shown()
+    {
+        for (var length = 0; length <= WithSheet.Length; length++)
+        {
+            var shown = StepProposal.Visible(WithSheet[..length]);
+
+            shown.ShouldNotContain("<");
+            shown.ShouldNotContain("goal");
+            shown.ShouldNotContain("{");
+            "Should I test this?".ShouldStartWith(shown.TrimEnd());
+        }
+    }
+
+    [Fact]
+    public void Words_after_the_sheet_are_shown() =>
+        StepProposal.Visible("<task>{ \"goal\": \"g\" }</task>\nShould I test this?\n<steps>\nclick A\n</steps>").ShouldBe("Should I test this?");
+
+    [Theory]
+    [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "Which file?")]
+    [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n<steps>\n</steps>", "Which file?")]
+    [InlineData("I need to know one thing.\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "I need to know one thing.")]
+    public void A_question_without_steps_is_the_answer(string reply, string text)
+    {
+        var proposal = StepProposal.Read(reply, Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.ShouldBeEmpty();
+        proposal.Text.ShouldBe(text);
+        proposal.Sheet.ShouldNotBeNull().Question.ShouldBe("Which file?");
+    }
+
+    [Fact]
+    public void A_question_with_steps_becomes_an_assumption()
+    {
+        var proposal = StepProposal.Read("<task>{ \"goal\": \"g\", \"assumed\": [\"a\"], \"question\": \"Which file?\" }</task>\n<steps>\nclick A\n</steps>", Keys);
+
+        proposal.Steps.ShouldBe([new ClickStep("A")]);
+        proposal.Text.ShouldBe("");
+        var sheet = proposal.Sheet.ShouldNotBeNull();
+        sheet.Assumed.ShouldBe(["a", "Not sure: Which file?"]);
+        sheet.Question.ShouldBeNull();
+    }
 }

@@ -611,7 +611,8 @@ internal static class ChatScreen
         else if (!StepProposal.IsActionJson(reply.ToString()))
         {
             // Some replies are only steps, without the sentence the model was asked for.
-            var text = StepProposal.Visible(reply.ToString());
+            // A question in the task sheet is shown when the model wrote nothing else.
+            var text = StepProposal.Read(reply.ToString(), settings.ApiKeyNames, settings.Rules).Text;
             AnsiConsole.Write(ReplyPanel(text.Length == 0 ? "Should I test this?" : text));
         }
 

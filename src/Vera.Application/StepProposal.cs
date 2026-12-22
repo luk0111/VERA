@@ -23,7 +23,11 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     /// <summary>The last line of a list after which the model needs to see the app again.</summary>
     public const string LookAgain = "look again";
 
+    /// <summary>What the model understood from the task; null when the reply has no readable sheet, or its steps can't be used.</summary>
+    public TaskSheet? Sheet { get; init; }
+
     private const string Open = "<steps>";
+    private const string TaskOpen = "<task>";
     private const string FindOpen = "<find>";
 
     /// <summary>Reads a finished reply. One bad line drops them all: a test with a step missing would check something else.</summary>
@@ -39,11 +43,15 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             return new StepProposal("", [], "the reply was JSON, not a sentence and steps.");
         }
 
-        var blocks = Block().Matches(reply);
+        // What the sheet says about steps is not a list of steps.
+        var outside = TaskSheet.Block().Replace(reply, "");
+        var blocks = Block().Matches(outside);
         var text = Visible(reply);
         if (blocks.Count == 0)
         {
-            return new StepProposal(text, [], reply.Contains(Open, StringComparison.OrdinalIgnoreCase) ? "the list of steps was cut off." : null);
+            return outside.Contains(Open, StringComparison.OrdinalIgnoreCase)
+                ? new StepProposal(text, [], "the list of steps was cut off.")
+                : WithoutSteps(reply, text);
         }
 
         if (blocks.Count > 1)
@@ -120,10 +128,18 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
 
         return steps.Count switch
         {
+            0 when WithoutSteps(reply, text) is { Sheet.Question: not null } asking => asking,
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps, More: more),
+            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, steps)?.AssumingTheQuestion() },
         };
+    }
+
+    // A reply without steps may be a question: then it is what the tester has to read, if the model wrote nothing else.
+    private static StepProposal WithoutSteps(string reply, string text)
+    {
+        var sheet = TaskSheet.Read(reply, []);
+        return new StepProposal(text.Length == 0 ? sheet?.Question ?? "" : text, []) { Sheet = sheet };
     }
 
     /// <summary>The numbers, from 1, of the steps the tester should look at before they run (<see cref="DeservesALook"/>).</summary>
@@ -132,14 +148,19 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         Steps.Select((step, i) => (step, number: i + 1)).Where(s => DeservesALook(s.step, rules)).Select(s => s.number).ToList();
 
     /// <summary>Whether a step checks anything. Without one, "passed" only means that VERA could do the steps.</summary>
-    public bool ChecksSomething => Steps.Any(s => s is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep);
+    public bool ChecksSomething => Steps.Any(IsCheck);
 
-    /// <summary>What of a reply to show, also while it is still arriving: everything before the steps, without a tag that has only partly arrived.</summary>
+    /// <summary>
+    /// What of a reply to show, also while it is still arriving: without the task sheet, the steps and what to find, and without a tag that has only
+    /// partly arrived.
+    /// </summary>
     public static string Visible(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        return HideTag(HideTag(reply, Open, Block()), FindOpen, ChatFind.Block());
+        return HideTag(HideTag(HideTag(reply, TaskOpen, TaskSheet.Block()), Open, Block()), FindOpen, ChatFind.Block());
     }
+
+    internal static bool IsCheck(StepCommand step) => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep;
 
     // Hides a whole block, an unfinished one, and the start of an opening tag that is still arriving.
     private static string HideTag(string reply, string open, Regex pattern)
@@ -216,7 +237,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
 
     // Characters the tester can't see, or that hide or reorder text (zero width, right to left, tags): they couldn't check such a step by reading it.
     // Whole characters, not halves: some are two chars long.
-    private static bool IsInvisible(Rune c) => c.Value != '\t' && Rune.GetUnicodeCategory(c) is
+    internal static bool IsInvisible(Rune c) => c.Value != '\t' && Rune.GetUnicodeCategory(c) is
         UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
         or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Surrogate
         || c.Value is 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800;
@@ -225,7 +246,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     private static partial Regex Block();
 
     [GeneratedRegex(@"^\s*```(json)?\s*(?<inside>.*?)\s*```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
-    private static partial Regex Fence();
+    internal static partial Regex Fence();
 
     // "1. ", "2) ", "- " in front of a step.
     [GeneratedRegex(@"^(\d+[.)]|[-*•])\s+")]
