@@ -54,6 +54,8 @@ public sealed partial class UiKnowledge
     public string? RoleOf(string? modelWord) =>
         modelWord is null ? null : _byWord.GetValueOrDefault(Letters(modelWord))?.Role;
 
+    private static bool HasBlank(IReadOnlyList<string>? words) => words?.Any(string.IsNullOrWhiteSpace) == true;
+
     private static string Letters(string word) => string.Concat(word.Where(char.IsLetter));
 
     private static ObjectKind ReadObject(string file, string json)
@@ -71,7 +73,7 @@ public sealed partial class UiKnowledge
         // The serializer leaves out what a file leaves out as null.
         if (kind is null || string.IsNullOrWhiteSpace(kind.Id) || string.IsNullOrWhiteSpace(kind.LooksLike)
             || kind.Roles is not { Count: > 0 } || kind.Can is null
-            || kind.Roles.Any(string.IsNullOrWhiteSpace) || kind.ModelWords?.Any(string.IsNullOrWhiteSpace) == true)
+            || HasBlank(kind.Roles) || HasBlank(kind.Can) || HasBlank(kind.ModelWords) || HasBlank(kind.TesterWords))
             throw new FormatException($"{file}: id, roles, can and looksLike are needed, with no empty words.");
 
         return kind with { ModelWords = kind.ModelWords ?? [], TesterWords = kind.TesterWords ?? [] };

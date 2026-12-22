@@ -35,6 +35,23 @@ public class ObjectKindTests
         UiKnowledge.Default.Objects.Where(o => o.TakesText).Select(o => o.Role)
             .ShouldBe(["Edit", "Document", "ComboBox"], ignoreOrder: true);
 
+    [Fact]
+    public void The_kinds_that_come_with_VERA_keep_their_role_and_size_limits() =>
+        UiKnowledge.Default.Objects.Select(o => (o.Id, o.Role, o.MinShare, o.MaxShare)).ShouldBe(
+        [
+            ("button", "Button", null, 0.25),
+            ("check-box", "CheckBox", null, 0.10),
+            ("dropdown", "ComboBox", null, 0.25),
+            ("link", "Hyperlink", null, null),
+            ("list-item", "ListItem", null, null),
+            ("menu-item", "MenuItem", null, 0.25),
+            ("radio-button", "RadioButton", null, 0.10),
+            ("slider", "Slider", null, 0.25),
+            ("tab", "TabItem", null, 0.10),
+            ("text-field", "Edit", null, null),
+            ("writing-area", "Document", 0.02, null),
+        ], ignoreOrder: true);
+
     [Theory]
     [InlineData("{ \"id\": ")]
     [InlineData("null")]
@@ -47,6 +64,11 @@ public class ObjectKindTests
     [InlineData("""{ "id": "b", "roles": ["Edit"], "can": [] }""")]
     [InlineData("""{ "id": "b", "roles": ["Button"], "can": [], "looksLike": "x" }""")]
     [InlineData("""{ "id": "b", "roles": ["Edit"], "modelWords": ["Kn-ob"], "can": [], "looksLike": "x" }""")]
+    [InlineData("""{ "id": "b", "roles": ["Edit"], "modelWords": [null], "can": [], "looksLike": "x" }""")]
+    [InlineData("""{ "id": "b", "roles": ["Edit"], "testerWords": [null], "can": [], "looksLike": "x" }""")]
+    [InlineData("""{ "id": "b", "roles": ["Edit"], "testerWords": [" "], "can": [], "looksLike": "x" }""")]
+    [InlineData("""{ "id": "b", "roles": ["Edit"], "can": [null], "looksLike": "x" }""")]
+    [InlineData("""{ "id": "b", "roles": ["Edit"], "can": [""], "looksLike": "x" }""")]
     public void A_file_that_isnt_right_is_named(string json) =>
         Should.Throw<FormatException>(() => UiKnowledge.Read([("good.json", Good), ("bad.json", json)]))
             .Message.ShouldStartWith("bad.json");
