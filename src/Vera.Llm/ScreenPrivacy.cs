@@ -457,7 +457,7 @@ public static partial class ScreenPrivacy
 
     // A "Document" that is written in, as Notepad's page. A web page is one too: it has its address as value, or controls in it.
     private static bool IsTextArea(UiElement e, IReadOnlyList<UiElement> elements) =>
-        e.Role == "Document" && (e.Source == ElementSource.Vision || !string.IsNullOrEmpty(e.Value)) && !PageAddress().IsMatch(e.Value ?? "")
+        e.Role == "Document" && (e.Source == ElementSource.Vision || !string.IsNullOrEmpty(e.Value)) && !PageAddresses.Matches(e.Value)
         && !elements.Any(c => !ReferenceEquals(c, e) && c.Id >= 1 && (IsControl(c) || IsField(c)) && Holds(e.Bounds, c.Bounds));
 
     // The covered copy, read once more: a line still private gets its private words covered, or all of it when they can't be placed.
@@ -699,9 +699,6 @@ public static partial class ScreenPrivacy
         SKRect OnPicture(ScreenRect area) => SKRect.Create(
             (area.X - window.X - Margin) * scaleX, (area.Y - window.Y - Margin) * scaleY, (area.Width + (2 * Margin)) * scaleX, (area.Height + (2 * Margin)) * scaleY);
     }
-
-    [GeneratedRegex(@"^(?:[a-z][a-z0-9+.-]*://|about:)\S*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex PageAddress();
 
     [GeneratedRegex(@"\b(user\s*name|username|user|login|log\s*in|e-?mail|account|account\s*name|utilizator)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex LoginField();

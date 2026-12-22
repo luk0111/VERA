@@ -63,6 +63,16 @@ public class AppKindTests
     public void Words_for_the_main_place(string description, bool means) =>
         UiKnowledge.Default.MeansMainPlace(description).ShouldBe(means);
 
+    [Theory]
+    [InlineData("the app", false)]
+    [InlineData("an application", false)]
+    [InlineData("\"the window\"", false)]
+    [InlineData("the main writing area", true)]
+    [InlineData("the page", true)]
+    [InlineData("main page", true)]
+    public void In_a_check_the_apps_own_name_means_the_whole_window(string description, bool means) =>
+        UiKnowledge.Default.MeansMainPlace(description, appMeansIt: false).ShouldBe(means);
+
     [Fact]
     public void The_apps_that_come_with_VERA_have_their_name_and_place_to_write() =>
         UiKnowledge.Default.Apps.Select(a => (a.Id, a.Name, a.IsBrowser, a.Writes)).ShouldBe(

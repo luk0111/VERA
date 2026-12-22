@@ -1486,6 +1486,22 @@ public sealed class StepRunnerTests : IDisposable
         await ModelWasAsked(0);
     }
 
+    // In a check these words mean the whole window: the text may be anywhere in it, not only on the page.
+    [Theory]
+    [InlineData("the app")]
+    [InlineData("the application")]
+    [InlineData("the window")]
+    public async Task Checking_what_the_app_contains_asks_the_model(string what)
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+        ScreenHasText("hello");
+        ModelPoints(what, 2);
+
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
     // Only a place to write into: another step, another description, an app of another kind and a runner without knowledge ask as before.
     [Theory]
     [InlineData("Notepad.exe", "click the page")]

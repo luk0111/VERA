@@ -11,7 +11,10 @@ public sealed partial class UiKnowledge
     public const string MainWritingArea = "the main writing area";
 
     // Other words for that place; a writing area's tester words mean it too.
-    private static readonly string[] MainPlaceWords = ["main writing area", "app", "application", "window", "main page"];
+    private static readonly string[] MainPlaceWords = ["main writing area", "main page"];
+
+    // The app itself: written into, it means its main place; checked, it may mean the whole window.
+    private static readonly string[] AppWords = ["app", "application", "window"];
 
     // What a browser puts between the parts of a window's title.
     private static readonly string[] TitleSeparators = [" - ", " – ", " — ", " | "];
@@ -97,11 +100,14 @@ public sealed partial class UiKnowledge
     }
 
     /// <summary>Whether a step's words for an element mean the app's main place to write, as "the page" does.</summary>
-    public bool MeansMainPlace(string description)
+    /// <param name="description">The step's words for the element.</param>
+    /// <param name="appMeansIt">Whether "the app", "the application" and "the window" mean it too, as when typing; in a check they mean the whole window.</param>
+    public bool MeansMainPlace(string description, bool appMeansIt = true)
     {
         var words = description.Trim(Quotes);
         words = Article().Replace(words, "").Trim(Quotes);
         return MainPlaceWords.Contains(words, StringComparer.OrdinalIgnoreCase)
+            || (appMeansIt && AppWords.Contains(words, StringComparer.OrdinalIgnoreCase))
             || Objects.Any(o => o.Id == "writing-area" && o.TesterWords.Contains(words, StringComparer.OrdinalIgnoreCase));
     }
 

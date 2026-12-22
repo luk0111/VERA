@@ -32,7 +32,7 @@ public sealed class MainPlaceFinderTests
     [InlineData(100, true)]
     [InlineData(101, false)]
     public void The_biggest_place_must_be_twice_the_next(int height, bool found) =>
-        (Find("Outlook.exe", Place(1, "Edit", 0, 300, 1000, 200), Place(2, "Edit", 0, 600, 1000, height)) is not null).ShouldBe(found);
+        (Find("Slack.exe", Place(1, "Edit", 0, 450, 1000, 200), Place(2, "Edit", 0, 600, 1000, height)) is not null).ShouldBe(found);
 
     [Fact]
     public void An_app_without_a_main_place_is_left_to_the_model() =>
@@ -55,7 +55,7 @@ public sealed class MainPlaceFinderTests
     {
         var body = Place(3, "Edit", 300, 300, 600, 200);
 
-        Find("chrome.exe", "New message - Gmail - Google Chrome",
+        Find("chrome.exe", "Notes - Google Docs - Google Chrome",
             Place(1, "Document", 0, 80, 1000, 720), Place(2, "Button", 300, 520, 80, 30), body).ShouldBe(body);
     }
 
@@ -64,6 +64,11 @@ public sealed class MainPlaceFinderTests
     public void A_web_page_with_nothing_in_it_yet_isnt_a_place_to_write() =>
         Find("chrome.exe", "Notes - Google Docs - Google Chrome",
             Place(1, "Document", 0, 80, 1000, 720) with { Value = "https://docs.google.com/document/d/1" }).ShouldBeNull();
+
+    [Fact]
+    public void A_blank_web_page_isnt_a_place_to_write() =>
+        Find("chrome.exe", "Notes - Google Docs - Google Chrome",
+            Place(1, "Document", 0, 80, 1000, 720) with { Value = "about:blank" }).ShouldBeNull();
 
     // For a check, the text VERA read on the page is listed too, as lines with numbers of their own.
     [Fact]
@@ -75,10 +80,17 @@ public sealed class MainPlaceFinderTests
         Find("Notepad.exe", page, line).ShouldBe(page);
     }
 
-    // An email may be written anywhere in the window, so with no message open a search field could be the only place left.
+    // A received message in a reading pane looks just like the body being written, so the model is asked.
     [Fact]
-    public void A_search_field_isnt_an_emails_body() =>
-        Find("Outlook.exe", Place(1, "Edit", 200, 10, 700, 30)).ShouldBeNull();
+    public void An_email_is_left_to_the_model() =>
+        Find("Outlook.exe", Place(1, "Document", 300, 100, 700, 650)).ShouldBeNull();
+
+    // An editor's find or file name field may be over the middle of the window, when its page is disabled or looks like a web page.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_small_field_over_the_middle_isnt_an_editors_page(bool enabled) =>
+        Find("Notepad.exe", Place(1, "Document", 0, 100, 1000, 650) with { IsEnabled = enabled }, Place(2, "Edit", 350, 390, 300, 25)).ShouldBeNull();
 
     [Theory]
     [InlineData("Password", "")]

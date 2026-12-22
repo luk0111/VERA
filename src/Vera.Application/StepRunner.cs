@@ -996,7 +996,7 @@ public sealed class StepRunner(
         private (UiElement Element, string Reason)? MainPlace(ScreenState screen, string description)
         {
             if (runner.Knowledge is not { } knowledge || appName is null || Locating is not null
-                || step is not (TypeStep or ExpectContainsStep) || !knowledge.MeansMainPlace(description))
+                || step is not (TypeStep or ExpectContainsStep) || !knowledge.MeansMainPlace(description, appMeansIt: step is TypeStep))
             {
                 return null;
             }
