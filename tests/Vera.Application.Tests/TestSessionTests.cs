@@ -883,6 +883,37 @@ public sealed class TestSessionTests : IDisposable
         (await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search", Ct)).Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
     }
 
+    // Steps VERA can't use, twice: the model still said which site the test is about, and it writes the rest there.
+    [Theory]
+    [InlineData("go to wikipedia.org")]
+    [InlineData("press enter\nlook again\nclick the first article")]
+    public async Task A_site_is_opened_even_when_the_steps_cant_be_used(string steps)
+    {
+        Opens("https://google.com/");
+        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box", steps, StringComparison.Ordinal));
+
+        var proposal = await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
+
+        client.Calls.Count.ShouldBe(2);
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
+        proposal.More.ShouldBeTrue();
+        proposal.Note.ShouldBe("Chrome shows google.com, so VERA opens wikipedia.org first.");
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Steps_that_cant_be_used_on_the_right_site_are_still_a_problem()
+    {
+        Opens("https://en.wikipedia.org/wiki/Cat");
+        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box", "go to wikipedia.org", StringComparison.Ordinal));
+
+        var proposal = await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Problem.ShouldNotBeNull().ShouldContain("go to wikipedia.org");
+        proposal.Steps.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task In_another_app_nothing_is_added()
     {
