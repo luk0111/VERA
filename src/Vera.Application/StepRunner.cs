@@ -78,7 +78,8 @@ public sealed class StepRunner(
     /// <param name="goal">What the test is for, in the tester's words or the task sheet's. The model reads it when it is asked for an element to click or type into,
     /// with the secrets typed so far hidden; null tells it nothing.</param>
     /// <param name="parts">Tell the parts of each step (<see cref="StepPart"/>) with its activity and its result. After each action the window is read again
-    /// to see whether it had an effect; the next step starts from that reading.</param>
+    /// to see whether it had an effect; the next step starts from that reading. Enter right after an address was typed into a browser's address bar
+    /// isn't done when the old page or an error page is still there after the wait.</param>
     /// <param name="stepsBefore">How many steps of the same test ran before these, so a message names a step by the number the tester sees.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
@@ -131,6 +132,7 @@ public sealed class StepRunner(
         var asksIn = askIn ?? front?.Current();
         Run? opener = null;
         ScreenState? lastReading = null;
+        TypedAddress? typed = null;
         int? changedNothing = null;
 
         var adapter = newAdapter(target);
@@ -155,8 +157,8 @@ public sealed class StepRunner(
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
                     var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, ct);
-                    result = await run.ExecuteAsync(lastReading).ConfigureAwait(false);
-                    lastReading = run.After;
+                    result = await run.ExecuteAsync(lastReading, typed).ConfigureAwait(false);
+                    (lastReading, typed) = (run.After, run.Typed);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
                     ct.ThrowIfCancellationRequested();
@@ -307,6 +309,12 @@ public sealed class StepRunner(
     private const int MoreLooks = 2;
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(0.5);
 
+    private TimeSpan LooksApart => ReadEvery < LookEvery ? ReadEvery : LookEvery;
+
+    /// <summary>An address that was typed into a browser's address bar.</summary>
+    /// <param name="Before">The last reading before it was typed: afterwards the bar shows the new address over the old page.</param>
+    private sealed record TypedAddress(TestSite Site, ScreenState Before);
+
     // One step: read, find with the model, act or check, save the screenshot.
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
@@ -355,9 +363,15 @@ public sealed class StepRunner(
         /// <summary>The last reading, taken after the action, for the step right after this one; null when there is none.</summary>
         public ScreenState? After { get; private set; }
 
+        /// <summary>The address this step typed into a browser's address bar, for the step right after this one; null when it did something else.</summary>
+        public TypedAddress? Typed { get; private set; }
+
         /// <param name="lastReading">What the step before read last, after its action; null reads the window.</param>
-        public async Task<StepResult> ExecuteAsync(ScreenState? lastReading)
+        /// <param name="typed">The address the step before typed.</param>
+        public async Task<StepResult> ExecuteAsync(ScreenState? lastReading, TypedAddress? typed)
         {
+            // Enter right after an address goes to its site.
+            var going = step is PressStep { Keys: var pressed } && pressed.ToLowerInvariant() is "enter" or "return" ? typed : null;
             StepOutcome outcome;
             string message;
 
@@ -370,7 +384,8 @@ public sealed class StepRunner(
                 _screen = await (lastReading is null ? ReadAsync() : WithTextAsync(lastReading)).ConfigureAwait(false);
                 if (_parts is not null)
                 {
-                    SetPart(StepPartKind.Page, PartState.Done, Place(_screen));
+                    // The address bar may already show the site that was only typed.
+                    SetPart(StepPartKind.Page, PartState.Done, Place(going?.Before ?? _screen));
                 }
 
                 (outcome, message) = await DoStepAsync().ConfigureAwait(false);
@@ -409,8 +424,17 @@ public sealed class StepRunner(
 
             if (outcome == StepOutcome.Done && StateOf(StepPartKind.Check) == PartState.Waiting)
             {
-                await LookAfterAsync().ConfigureAwait(false);
+                if (going is null)
+                {
+                    await LookAfterAsync().ConfigureAwait(false);
+                }
+                else if (await ArriveAsync(going).ConfigureAwait(false) is { } whyNot)
+                {
+                    (outcome, message) = (StepOutcome.NotDone, whyNot);
+                }
             }
+
+            Typed = AddressTyped();
 
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
         }
@@ -418,26 +442,10 @@ public sealed class StepRunner(
         // Reads the window after the action and says whether it had an effect. That never changes how the step went: it is done.
         private async Task LookAfterAsync()
         {
-            _phase = StepPhase.Reading;
-            SetPart(StepPartKind.Check, PartState.Running, "Looking at what changed…");
             for (var looks = 0; ; looks++)
             {
-                ScreenState seen;
-                try
+                if (await SeeAfterAsync().ConfigureAwait(false) is not { } seen)
                 {
-                    After = await ReadWindowAsync().ConfigureAwait(false);
-
-                    // On the picture a field has no value of its own: what is in it is read there. A typed secret isn't compared.
-                    seen = step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0 && _element?.Source == ElementSource.Vision
-                        ? await ScreenTextReading.AddAsync(runner.TextReader, After, ct, listLines: false).ConfigureAwait(false)
-                        : After;
-                }
-#pragma warning disable CA1031 // Whatever is wrong with the window now, the next step reads it again and says so.
-                catch (Exception) when (!ct.IsCancellationRequested)
-#pragma warning restore CA1031
-                {
-                    After = null;
-                    SetPart(StepPartKind.Check, PartState.NotSure, "VERA can't see the window now");
                     return;
                 }
 
@@ -450,9 +458,71 @@ public sealed class StepRunner(
                     return;
                 }
 
-                await Task.Delay(runner.ReadEvery < LookEvery ? runner.ReadEvery : LookEvery, ct).ConfigureAwait(false);
+                await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
             }
         }
+
+        // Reads the window after enter until the site that was typed is there, or the step's wait is over. A page that is still loading shows the old site,
+        // so only then is it still there. Returns why the step isn't done, the only time a look after an action decides that; null when the test goes on.
+        private async Task<string?> ArriveAsync(TypedAddress typed)
+        {
+            var over = _clock.Elapsed + runner._wait;
+            string? elsewhere = null;
+            while (true)
+            {
+                if (await SeeAfterAsync().ConfigureAwait(false) is not { } seen)
+                {
+                    return null;
+                }
+
+                var place = StepEffect.PlaceAfterGoing(typed.Site, typed.Before, _before!, seen);
+                var arrived = StepEffect.OfGoing(typed.Site, PlaceNow.Of(typed.Before, IsBrowser), place);
+
+                // Another site may only be passed through: it counts once it was there twice in a row.
+                var other = arrived.State == PartState.NotSure ? place.Host : null;
+                if (arrived.State == PartState.Done || (other is not null && other == elsewhere) || _clock.Elapsed >= over)
+                {
+                    SetPart(arrived.Kind, arrived.State, arrived.Text);
+                    return arrived.State != PartState.Failed ? null
+                        : $"VERA couldn't get to {typed.Site.Host}. {(place.IsErrorPage ? "The browser shows an error." : $"It is still on {place.Host}.")}";
+                }
+
+                elsewhere = other;
+                await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
+            }
+        }
+
+        // One reading after the action, kept for the next step. Null when the window can't be read, which the Check part then says.
+        private async Task<ScreenState?> SeeAfterAsync()
+        {
+            _phase = StepPhase.Reading;
+            SetPart(StepPartKind.Check, PartState.Running, "Looking at what changed…");
+            try
+            {
+                After = await ReadWindowAsync().ConfigureAwait(false);
+
+                // On the picture a field has no value of its own: what is in it is read there. A typed secret isn't compared.
+                return step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0 && _element?.Source == ElementSource.Vision
+                    ? await ScreenTextReading.AddAsync(runner.TextReader, After, ct, listLines: false).ConfigureAwait(false)
+                    : After;
+            }
+#pragma warning disable CA1031 // Whatever is wrong with the window now, the next step reads it again and says so.
+            catch (Exception) when (!ct.IsCancellationRequested)
+#pragma warning restore CA1031
+            {
+                After = null;
+                SetPart(StepPartKind.Check, PartState.NotSure, "VERA can't see the window now");
+                return null;
+            }
+        }
+
+        // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
+        private TypedAddress? AddressTyped() =>
+            _parts is not null && IsBrowser && step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0
+            && TestSite.Read(PageAddresses.HostOf(type.Text)) is { } site
+            && _before is { } before && _element is { } field && !PlaceNow.OnPage(before)(field)
+                ? new TypedAddress(site, before)
+                : null;
 
         private void Tell(StepPhase phase)
         {

@@ -1,6 +1,7 @@
 using Vera.Core;
 using Vera.Knowledge;
 using Vera.Vision;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -26,6 +27,62 @@ internal static class StepEffect
             : OtherPage(before, after, isBrowser, typed: false)
                 ?? (LooksOther(before, after) || WasTicked(element, before, after) ? Done("The screen changed") : NotSure(NothingChanged));
     }
+
+    /// <summary>The Check part of going to a site: enter, after its address was typed. Failed when the browser didn't go there.</summary>
+    /// <param name="to">The site that was typed.</param>
+    /// <param name="before">Where the browser was before the address was typed.</param>
+    /// <param name="after">Where it is now, from <see cref="PlaceAfterGoing"/>.</param>
+    public static StepPart OfGoing(TestSite to, PlaceNow before, PlaceNow after)
+    {
+        ArgumentNullException.ThrowIfNull(to);
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+
+        // A title that named the site while another one was open, as a search for it does, says nothing until it changes.
+        var isThere = to.Match(after) == SiteMatch.Yes
+            && (after.Host is not null || after.Title != before.Title || to.Match(before) == SiteMatch.Yes);
+        return isThere ? Done($"Opened {after.Host ?? to.Host}")
+            : after.IsErrorPage ? Failed("The page couldn't be opened")
+            : after.Host is null ? NotSure("VERA can't read which site is open")
+            : after.Host == before.Host ? Failed($"Still on {after.Host}, not on {to.Host}")
+            : NotSure($"Opened {after.Host} instead of {to.Host}");
+    }
+
+    /// <summary>
+    /// Where a browser is after enter. The address bar shows a typed address before its site is open, so unless the page itself says its address,
+    /// the browser is still where it was until the title or something on the page changed.
+    /// </summary>
+    /// <param name="before">The last reading before the address was typed.</param>
+    /// <param name="typed">The last reading before enter: a list of suggestions may be open in it.</param>
+    /// <param name="after">A reading after enter.</param>
+    public static PlaceNow PlaceAfterGoing(TestSite to, ScreenState before, ScreenState typed, ScreenState after)
+    {
+        ArgumentNullException.ThrowIfNull(to);
+        var (was, now) = (PlaceNow.Of(before, isBrowser: true), PlaceNow.Of(after, isBrowser: true));
+        return now.FromPage || now.Host is null ? now
+            : ShowsSamePage(before, after) || ShowsSamePage(typed, after) ? now with { Host = was.Host }
+
+            // The old address over a page that changed: which one is right isn't clear.
+            : now.Host == was.Host && to.Match(now) != SiteMatch.Yes ? now with { Host = null }
+            : now;
+    }
+
+    // Lines read off a picture are never at quite the same place twice, so they are compared as SamePage does.
+    private static bool ShowsSamePage(ScreenState then, ScreenState now)
+    {
+        var (was, seen) = (PageOnly(then), PageOnly(now));
+        return then.WindowTitle == now.WindowTitle && SamePage.Of(was, seen) is not null
+            && ElementFinder.Seen(WithoutLines(was)) == ElementFinder.Seen(WithoutLines(seen));
+    }
+
+    private static ScreenState PageOnly(ScreenState screen)
+    {
+        var (onPage, listed) = (PlaceNow.OnPage(screen), Listed(screen));
+        return listed with { Elements = [.. listed.Elements.Where(e => e.Id == 0 || onPage(e))], Texts = [] };
+    }
+
+    private static ScreenState WithoutLines(ScreenState screen) =>
+        screen with { Elements = [.. screen.Elements.Where(e => e.Role != VisionRoles.ReadText)] };
 
     private static StepPart OfTyping(TypeStep type, UiElement? field, ScreenState before, ScreenState after, bool isBrowser)
     {
@@ -69,8 +126,8 @@ internal static class StepEffect
         var otherTitle = from.Title != to.Title;
 
         // A site that couldn't be read before may have been open already.
-        return to.Host is not null && to.Host != from.Host && (from.Host is not null || otherTitle) && (to.FromPage || !typed) ? Done($"Opened {to.Host}")
-            : otherTitle ? Done("The page changed")
+        return to.Host is not null && !to.IsErrorPage && to.Host != from.Host && (from.Host is not null || otherTitle) && (to.FromPage || !typed) ? Done($"Opened {to.Host}")
+            : otherTitle || (to.IsErrorPage && !from.IsErrorPage) ? Done("The page changed")
             : null;
     }
 
@@ -109,6 +166,8 @@ internal static class StepEffect
         screen with { Elements = [.. screen.Elements.Where(e => !StepRunner.IsDrawnBox(e) && !(e.Source == ElementSource.Vision && SamePage.IsCursor(e.Name)))] };
 
     private static StepPart Done(string text) => new(StepPartKind.Check, PartState.Done, text);
+
+    private static StepPart Failed(string text) => new(StepPartKind.Check, PartState.Failed, text);
 
     private static StepPart NotSure(string text) => new(StepPartKind.Check, PartState.NotSure, text);
 }

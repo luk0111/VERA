@@ -10,7 +10,10 @@ namespace Vera.Application;
 public sealed record PlaceNow(string? Host, string Title, bool FromPage)
 {
     /// <summary>The site, or the window's title when there is none.</summary>
-    public string Shown => Host ?? Title;
+    public string Shown => Host is null || IsErrorPage ? Title : Host;
+
+    /// <summary>Whether the browser shows its own page about an error: Chrome and Edge give it a site of its own.</summary>
+    internal bool IsErrorPage => Host == "chromewebdata";
 
     /// <summary>Where the reading is. Only a browser has a site.</summary>
     /// <param name="screen">A reading, with the window as its first element.</param>
@@ -23,7 +26,7 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
             return new(null, screen.WindowTitle, FromPage: false);
         }
 
-        var pages = screen.Elements.Where(e => e.Id >= 1 && e.Role is "Document" or "WebArea").ToList();
+        var pages = Pages(screen);
         // A frame is a page too, inside the one that counts and smaller than it.
         var address = pages.MaxBy(p => (long)p.Bounds.Width * p.Bounds.Height)?.Value;
         var page = PageAddresses.HostOf(address);
@@ -39,6 +42,23 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
             .FirstOrDefault(h => h is not null);
         return new(bar ?? ReadAtTop(screen.Elements, window), screen.WindowTitle, FromPage: false);
     }
+
+    /// <summary>
+    /// Tells which elements of a browser's reading are on the page, and not in the browser's own bar: by the page's place, or by height when the page isn't
+    /// listed, as on a Mac or a picture. Without a window everything is.
+    /// </summary>
+    internal static Func<UiElement, bool> OnPage(ScreenState screen)
+    {
+        if (screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
+        {
+            return _ => true;
+        }
+
+        var pages = Pages(screen);
+        return pages.Count > 0 ? e => pages.Any(p => Holds(p.Bounds, e.Bounds)) : e => !IsAtTop(e.Bounds, window);
+    }
+
+    private static List<UiElement> Pages(ScreenState screen) => [.. screen.Elements.Where(e => e.Id >= 1 && e.Role is "Document" or "WebArea")];
 
     // An address such as about:blank or a file's: the site of a frame or of the address bar isn't this page's.
     private static bool NamesNoSite(string? address) =>

@@ -83,6 +83,11 @@ public class PlaceNowTests
         PlaceNow.Of(new ScreenState("Cat", [window, line], default, []), isBrowser: true).Host.ShouldBe("emag.ro");
     }
 
+    // Chrome and Edge give their own error page this address.
+    [Fact]
+    public void A_browsers_error_page_shows_the_title() =>
+        Browser(Element(2, "Document", 100, "chrome-error://chromewebdata/", height: 700)).Shown.ShouldBe("Cat");
+
     [Fact]
     public void Another_app_shows_its_title()
     {
