@@ -80,6 +80,38 @@ public class TestSiteTests
     public void Without_an_address_the_title_counts(string site, string title, SiteMatch match) =>
         new TestSite(site).Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
 
+    // Some sites open at another address, and then name themselves at the end of the title.
+    [Theory]
+    [InlineData("gmail.com", "mail.google.com", "Inbox (3) - ana@gmail.com - Gmail - Google Chrome", SiteMatch.Yes)]
+    [InlineData("gmail.com", "mail.google.com", "Inbox - ana@gmail.com - Gmail - Personal - Microsoft\u200b Edge", SiteMatch.Yes)]
+    [InlineData("outlook.com", "outlook.live.com", "Mail - Ana - Outlook - Google Chrome", SiteMatch.Yes)]
+    [InlineData("gmail.com", "mail.google.com", "Inbox | GMAIL", SiteMatch.Yes)]
+    [InlineData("gmail.com", "mail.google.com", "Inbox \u2013 Gmail", SiteMatch.Yes)]
+    [InlineData("gmail.com", "mail.google.com", "Inbox \u2014 Gmail \u2014 Mozilla Firefox", SiteMatch.Yes)]
+    [InlineData("gmail.com", "mail.google.com", "Gmail", SiteMatch.Yes)]
+    [InlineData("gmail.com", "accounts.google.com", "Gmail - Sign in", SiteMatch.No)]
+    [InlineData("wikipedia.org", "google.com", "wikipedia - Google Search - Google Chrome", SiteMatch.No)]
+    [InlineData("wikipedia.org", "news.example.com", "News about Wikipedia", SiteMatch.No)]
+    [InlineData("google.com", "example.com", "Cats - Google Chrome", SiteMatch.No)]
+    [InlineData("192.168.0.1", "example.com", "Router - 192", SiteMatch.No)]
+    public void At_another_address_only_the_end_of_the_title_names_the_site(string site, string host, string title, SiteMatch match) =>
+        new TestSite(site).Match(new PlaceNow(host, title, FromPage: true)).ShouldBe(match);
+
+    // Chrome and Edge show their errors and their warnings at the same address. Only an error has the site's address for its title.
+    [Theory]
+    [InlineData("wikipedia.org - Google Chrome", SiteMatch.No)]
+    [InlineData("wikipedia.org", SiteMatch.No)]
+    [InlineData("example.com/a - Personal - Microsoft\u200b Edge", SiteMatch.No)]
+    [InlineData("example.com is not available - Google Chrome", SiteMatch.No)]
+    [InlineData("localhost - Google Chrome", SiteMatch.No)]
+    [InlineData("192.168.0.1 - Google Chrome", SiteMatch.No)]
+    [InlineData("Privacy error - Google Chrome", SiteMatch.Unknown)]
+    [InlineData("Eroare de confiden\u021bialitate - Google Chrome", SiteMatch.Unknown)]
+    [InlineData("Security error - Wikipedia", SiteMatch.Unknown)]
+    [InlineData("Google Chrome", SiteMatch.Unknown)]
+    public void An_error_page_is_another_place_and_a_warning_may_be_the_site(string title, SiteMatch match) =>
+        new TestSite("wikipedia.org").Match(new PlaceNow("chromewebdata", title, FromPage: true)).ShouldBe(match);
+
     // One or two letters are in many titles, so there they have to stand by themselves.
     [Theory]
     [InlineData("x.com", "X", SiteMatch.Yes)]

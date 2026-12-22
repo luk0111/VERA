@@ -457,8 +457,8 @@ public sealed class StepRunner(
 
             Typed = AddressTyped();
 
-            // Going somewhere, its own message says where it is.
-            if (outcome != StepOutcome.Done && !goesToSite && going is null && _screen is { } last && OtherThanSite(last) is { } where)
+            // After enter, its own message says where it is.
+            if (outcome != StepOutcome.Done && going is null && _screen is { } last && OtherThanSite(last) is { } where)
             {
                 Elsewhere = runner.Trail.Mask($"VERA is on {where}, not on {site!.Host}.");
             }
@@ -621,14 +621,7 @@ public sealed class StepRunner(
         }
 
         // Where a reading is when that isn't the test's site; null when it is, when nobody can tell, or when nobody asked for the parts.
-        private string? OtherThanSite(ScreenState screen)
-        {
-            var place = PlaceNow.Of(screen, IsBrowser);
-            return _parts is null || site?.Match(place) != SiteMatch.No ? null
-                : place.IsErrorPage ? "an error page"
-                : PlaceNow.IsEmptyPage(screen) ? "an empty page"
-                : place.Host;
-        }
+        private string? OtherThanSite(ScreenState screen) => _parts is null || site is null || !IsBrowser ? null : PlaceNow.OtherThan(site, screen);
 
         // How the step's search ended. For "is gone", finding nothing is what the step hopes for.
         private void Found(UiElement? element, string description)

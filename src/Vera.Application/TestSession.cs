@@ -126,7 +126,7 @@ public sealed class TestSession(
         if (knowledge?.IsBrowser(app.Name) != true || proposal.Steps.Count == 0 || chat.App is not { } read
             || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
             || proposal.Steps.OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text))
-            || OtherPage(new ScreenState(read.WindowTitle, read.Elements, default, []), site, knowledge) is not { } other)
+            || OtherPage(new ScreenState(read.WindowTitle, read.Elements, default, []), site) is not { } other)
         {
             return proposal;
         }
@@ -141,16 +141,10 @@ public sealed class TestSession(
         };
     }
 
-    // What the browser shows when that isn't the site; null when it is, or when there may be something to lose on a page VERA can't place.
-    private static string? OtherPage(ScreenState screen, TestSite site, UiKnowledge known)
-    {
-        var place = PlaceNow.Of(screen, isBrowser: true);
-        return place.IsErrorPage ? "an error page"
-            : PlaceNow.IsEmptyPage(screen) ? "an empty page"
-            : PlaceNow.IsBrowsersOwn(screen) ? (known.WithoutBrowser(place.Title).Trim() is { Length: > 0 } title ? title : "a page of its own")
-            : site.Match(place) == SiteMatch.No ? place.Host
-            : null;
-    }
+    // What the browser shows instead of the site; null when there may be something to lose on the page. A line read off a picture is too little to leave it:
+    // the model sees the page too, and writes the address itself when it is another site.
+    private static string? OtherPage(ScreenState screen, TestSite site) =>
+        PlaceNow.Of(screen, isBrowser: true).FromPicture ? null : PlaceNow.OtherThan(site, screen);
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)
     {

@@ -1057,6 +1057,25 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "Opened mail.google.com instead of gmail.com"));
     }
 
+    [Theory]
+    [InlineData("windows")]
+    [InlineData("mac")]
+    public async Task A_site_that_opens_at_another_address_is_there_by_its_name(string reading)
+    {
+        const string Title = "Inbox (3) - ana@gmail.com - Gmail - Google Chrome";
+        if (reading == "mac")
+        {
+            Goes(from: Unsaid("google.com", "Google"), Unsaid("gmail.com", "Google"), Unsaid("mail.google.com", Title));
+        }
+        else
+        {
+            Goes(from: Site("google.com"), OnceTyped("google.com", "gmail.com"), Site("mail.google.com", title: Title));
+        }
+
+        CheckOf(await EnterAsync(Long, "gmail.com")).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened mail.google.com"));
+        await WasRead(3);
+    }
+
     // With the typed address still in the bar, something new on the page can be an ad while the site is loading.
     [Fact]
     public async Task A_page_that_changes_while_the_site_loads_is_waited_for()
@@ -1231,12 +1250,49 @@ public sealed class StepPartsTests : IDisposable
         step.Message.ShouldEndWith(" VERA is on google.com, not on wikipedia.org.");
     }
 
-    [Theory]
-    [InlineData("chrome-error://chromewebdata/", "an error page")]
-    [InlineData("chrome://newtab/", "an empty page")]
-    public async Task A_page_that_is_no_site_has_no_address_to_show(string address, string shown)
+    [Fact]
+    public async Task A_site_at_another_address_is_the_right_one()
     {
-        Shows("New Tab", Window, Bar(""), new UiElement(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", address));
+        Shows("Mail - Ana - Outlook - Google Chrome", Site("outlook.live.com").Elements);
+
+        var step = (await RunAsync(["click the cart"], "Google Chrome", site: new TestSite("outlook.com"))).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, "outlook.live.com"));
+        step.Message.ShouldNotContain("VERA is on");
+    }
+
+    // It may be the site's own warning, which the tester wants to click through.
+    [Fact]
+    public async Task A_warning_page_isnt_another_place()
+    {
+        Shows("Privacy error - Google Chrome", Browsers("chrome-error://chromewebdata/"));
+
+        var step = (await RunAsync(["click the cart"], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, "Privacy error - Google Chrome"));
+        step.Message.ShouldNotContain("VERA is on");
+    }
+
+    // Enter was never pressed, so only this message can say where the browser is.
+    [Fact]
+    public async Task An_address_that_couldnt_be_typed_says_where_the_browser_is()
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var step = (await RunAsync(["type \"wikipedia.org\" into the cart"], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
+
+        PageOf(step).ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, "google.com"));
+        step.Message.ShouldBe("I can't find \"the cart\" on this screen. There is no such element. VERA is on google.com, not on wikipedia.org.");
+    }
+
+    [Theory]
+    [InlineData("chrome-error://chromewebdata/", "example.com - Google Chrome", "an error page")]
+    [InlineData("chrome://newtab/", "New Tab - Google Chrome", "an empty page")]
+    [InlineData("about:blank", "about:blank - Google Chrome", "an empty page")]
+    [InlineData("chrome://settings/", "Settings - Google Chrome", "Settings")]
+    public async Task A_page_that_is_no_site_has_no_address_to_show(string address, string title, string shown)
+    {
+        Shows(title, Browsers(address));
 
         var step = (await RunAsync(["click the cart"], "Google Chrome", site: Wikipedia)).Steps.ShouldHaveSingleItem();
 
@@ -1325,6 +1381,10 @@ public sealed class StepPartsTests : IDisposable
         ];
         return State(title, host is null ? all[..2] : all);
     }
+
+    // A page of the browser's own, at this address.
+    private static UiElement[] Browsers(string address) =>
+        [Window, Bar(""), new(3, "Document", "Page", new ScreenRect(100, 140, 400, 250), true, "page", address)];
 
     private static ScreenState OnceTyped(string host, string typed = "wikipedia.org") => Site(host, typed);
 

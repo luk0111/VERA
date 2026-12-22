@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision.Detection;
 
 namespace Vera.Application;
@@ -10,11 +11,22 @@ namespace Vera.Application;
 /// <param name="FromPage">Whether the page itself said its address.</param>
 public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 {
+    /// <summary>Whether <see cref="Host"/> was read off a picture: one misread letter makes another site of it, and a bookmark or a file's name can look like one.</summary>
+    public bool FromPicture { get; init; }
+
     /// <summary>The site, or the window's title when there is none.</summary>
     public string Shown => Host is null || IsErrorPage ? Title : Host;
 
     /// <summary>Whether the browser shows a page of its own instead of the site, an error or a warning: Chrome and Edge give both this site.</summary>
     internal bool IsErrorPage => Host == "chromewebdata";
+
+    /// <summary>
+    /// Whether that page says that a site couldn't be opened, and not a warning the tester may want to click through: only an error has the site's address
+    /// for its title, or at its start.
+    /// </summary>
+    internal bool CouldntOpen =>
+        IsErrorPage && UiKnowledge.Default.WithoutBrowser(Title).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries) is [var first, ..]
+        && (PageAddresses.HostOf(first) is not null || Uri.CheckHostName(first) is UriHostNameType.IPv4 or UriHostNameType.IPv6);
 
     /// <summary>Where the reading is. Only a browser has a site.</summary>
     /// <param name="screen">A reading, with the window as its first element.</param>
@@ -34,27 +46,49 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
             return new(page, screen.WindowTitle, FromPage: true);
         }
 
-        return new(InBar(screen), screen.WindowTitle, FromPage: false);
+        var (host, fromPicture) = ReadBar(screen);
+        return new(host, screen.WindowTitle, FromPage: false) { FromPicture = fromPicture };
     }
 
-    /// <summary>Whether the page itself says that it is one of the browser's own, such as a new tab or the settings: there is nothing on it to lose.</summary>
-    internal static bool IsBrowsersOwn(ScreenState screen) => PageAddress(screen) is { } address && OwnPage().IsMatch(address);
-
-    /// <summary>Whether that page is a new tab, or one with nothing on it.</summary>
-    internal static bool IsEmptyPage(ScreenState screen) => PageAddress(screen) is { } address && EmptyPage().IsMatch(address);
+    /// <summary>
+    /// What a browser shows when that clearly isn't the site, in words for the tester, e.g. <c>google.com</c> or <c>an empty page</c>; null when it is the site,
+    /// or when nobody can tell.
+    /// </summary>
+    internal static string? OtherThan(TestSite site, ScreenState screen)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        var place = Of(screen, isBrowser: true);
+        var address = PageAddress(screen) ?? "";
+        return EmptyPage().IsMatch(address) ? "an empty page"
+            : OwnPage().IsMatch(address) ? (UiKnowledge.Default.WithoutBrowser(place.Title).Trim() is { Length: > 0 } title ? title : "a page of its own")
+            : site.Match(place) != SiteMatch.No ? null
+            : place.IsErrorPage ? "an error page"
+            : place.Host;
+    }
 
     /// <summary>The site in a browser's address bar, open or only typed; null when it can't be read.</summary>
-    internal static string? InBar(ScreenState screen)
+    internal static string? InBar(ScreenState screen) => ReadBar(screen).Host;
+
+    private static (string? Host, bool FromPicture) ReadBar(ScreenState screen)
     {
         if (screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
         {
-            return null;
+            return (null, false);
         }
 
         // A Mac's reading doesn't list the page itself, so the height also keeps the page's own fields and lines out.
         var pages = Pages(screen);
         var atTop = screen.Elements.Where(e => e.Id >= 1 && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds))).ToList();
-        return atTop.Where(e => e.Role == "Edit").Select(e => SiteOf(e.Value)).FirstOrDefault(h => h is not null) ?? ReadLines(atTop);
+        foreach (var field in atTop.Where(e => e.Role == "Edit"))
+        {
+            if (SiteOf(field.Value) is { } host)
+            {
+                return (host, field.Source == ElementSource.Vision);
+            }
+        }
+
+        var read = ReadLines(atTop);
+        return (read, read is not null);
     }
 
     /// <summary>
@@ -75,7 +109,7 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
     // What the page says its address is. A frame is a page too, inside the one that counts and smaller than it.
     private static string? PageAddress(ScreenState screen) => Pages(screen).MaxBy(p => (long)p.Bounds.Width * p.Bounds.Height)?.Value?.Trim();
 
-    // The computer a file is on, or an extension's number, is no site.
+    // The computer a file is on, an extension's number or the name of a browser's own page is no site.
     private static string? SiteOf(string? address) => address is not null && NoSite().IsMatch(address) ? null : PageAddresses.HostOf(address);
 
     private static List<UiElement> Pages(ScreenState screen) => [.. screen.Elements.Where(e => e.Id >= 1 && e.Role is "Document" or "WebArea")];
@@ -89,7 +123,7 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
     {
         var hosts = atTop
             .Where(e => TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText))
-            .Select(e => PageAddresses.HostOf(e.Name))
+            .Select(e => SiteOf(e.Name))
             .OfType<string>()
             .Distinct()
             .ToList();
@@ -106,13 +140,14 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
         return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
     }
 
-    [GeneratedRegex(@"^\s*(?:file|[a-z]+-extension):", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // chrome-error is IsErrorPage.
+    [GeneratedRegex(@"^\s*(?!https?:|chrome-error:)[a-z][a-z0-9+.-]*://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NoSite();
 
-    // Not chrome-error: that one is IsErrorPage.
-    [GeneratedRegex(@"^(?:about|chrome|chrome-search|edge|brave|opera|vivaldi|arc):", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // There is nothing to lose on such a page. Firefox's about:reader shows a page of a site.
+    [GeneratedRegex(@"^(?:about(?!:reader)|chrome|chrome-search|edge|brave|opera|vivaldi|arc):", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OwnPage();
 
-    [GeneratedRegex(@"^(?:about:|(?:chrome|chrome-search|edge|brave|opera|vivaldi|arc)://(?:new-?tab|startpage|local-ntp))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:about:(?:blank|newtab|home)(?![\w-])|(?:chrome|chrome-search|edge|brave|opera|vivaldi|arc)://(?:new-?tab|startpage|local-ntp))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmptyPage();
 }

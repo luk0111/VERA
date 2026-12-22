@@ -6,6 +6,7 @@ using Vera.Core;
 using Vera.Files;
 using Vera.Knowledge;
 using Vera.Llm;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -656,6 +657,8 @@ public sealed class TestSessionTests : IDisposable
         """<task>{ "goal": "Cats are found", "startsFrom": "Wikipedia is open", "site": "wikipedia.org", "passesWhen": [{ "text": "The cats are shown.", "checkedBy": [2] }], "assumed": ["In English"] }</task>"""
         + "\nI'll search.\n<steps>\nclick the search box\nexpect title contains \"cats\"\n</steps>";
 
+    private static string About(string site) => AboutWikipedia.Replace("wikipedia.org", site, StringComparison.Ordinal);
+
     private static readonly string[] ToWikipedia = ["type \"wikipedia.org\" into the address bar", "press enter"];
 
     [Fact]
@@ -694,6 +697,9 @@ public sealed class TestSessionTests : IDisposable
     [InlineData("file://server/form.html")]
     [InlineData("data:text/html,<p>a</p>")]
     [InlineData("chrome-extension://abcdef/form.html")]
+    [InlineData("safari-web-extension://abcdef/form.html")]
+    [InlineData("devtools://devtools/bundled/devtools_app.html")]
+    [InlineData("about:reader?url=https%3A%2F%2Fexample.com%2Fa")]
     public async Task A_site_that_cant_be_read_stays_open(string? address)
     {
         Opens(address);
@@ -701,8 +707,70 @@ public sealed class TestSessionTests : IDisposable
         await StaysAsync(AboutWikipedia);
     }
 
+    // A half-written mail would be lost.
+    [Theory]
+    [InlineData("gmail.com", "https://mail.google.com/mail/u/0/", "Inbox (3) - ana@gmail.com - Gmail - Google Chrome")]
+    [InlineData("outlook.com", "https://outlook.live.com/mail/0/", "Mail - Ana - Outlook - Google Chrome")]
+    public async Task A_site_open_at_another_address_stays_open(string site, string address, string title)
+    {
+        Opens(address, title);
+
+        await StaysAsync(About(site));
+    }
+
+    // The tester may want to click through it.
+    [Fact]
+    public async Task A_warning_about_the_site_stays_open()
+    {
+        Opens("chrome-error://chromewebdata/", "Privacy error - Google Chrome");
+
+        await StaysAsync(AboutWikipedia);
+    }
+
+    // One line that was read wrong, a file's name in a tab, or a bookmark says too little to leave a page.
+    [Theory]
+    [InlineData("en.wikipedla.org")]
+    [InlineData("invoice.pdf")]
+    [InlineData("emag.ro")]
+    public async Task A_page_read_off_a_picture_stays_open(string line)
+    {
+        foreach (var role in new[] { TextLines.Role, VisionRoles.ReadText })
+        {
+            OpensWithoutPage("Page - Google Chrome", new UiElement(1, role, line, new ScreenRect(50, 10, 200, 20), true, line, line, ElementSource.Vision));
+
+            await StaysAsync(AboutWikipedia);
+        }
+    }
+
+    // On a Mac the page doesn't say its address, but the address bar is a field.
+    [Theory]
+    [InlineData("Google - Google Chrome")]
+    [InlineData("wikipedia - Google Search - Google Chrome")]
+    public async Task On_a_Mac_the_address_bar_counts(string title)
+    {
+        OpensWithoutPage(title, MacBar("google.com"));
+
+        var proposal = await Session(new FakeChatClient(AboutWikipedia), UiKnowledge.Default, "Google Chrome").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(ToWikipedia);
+        proposal.Note.ShouldBe("Google Chrome shows google.com, so VERA opens wikipedia.org first.");
+    }
+
+    [Theory]
+    [InlineData("gmail.com", "mail.google.com", "Inbox (3) - ana@gmail.com - Gmail - Google Chrome")]
+    [InlineData("wikipedia.org", "emag.ro", "Cat - Wikipedia - Google Chrome - Ana")]
+    public async Task On_a_Mac_a_title_that_names_the_site_keeps_it_open(string site, string bar, string title)
+    {
+        OpensWithoutPage(title, MacBar(bar));
+
+        await StaysAsync(About(site), "Google Chrome");
+    }
+
     // There is nothing to lose on a page of the browser's own.
     [Theory]
+    [InlineData("about:newtab", "New Tab - Google Chrome", "an empty page")]
+    [InlineData("about:home", "Home - Google Chrome", "an empty page")]
+    [InlineData("about:preferences", "Settings - Google Chrome", "Settings")]
     [InlineData("about:blank", "about:blank - Google Chrome", "an empty page")]
     [InlineData("chrome://newtab/", "New Tab - Google Chrome", "an empty page")]
     [InlineData("chrome://new-tab-page/", "Fil\u0103 nou\u0103 - Google Chrome", "an empty page")]
@@ -866,6 +934,12 @@ public sealed class TestSessionTests : IDisposable
 
     private void Opens(string? address, string title = "Shop - cats") =>
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Browser(address, title));
+
+    // A browser whose page isn't listed: on a Mac, or read as a picture.
+    private void OpensWithoutPage(string title, UiElement atTop) => _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>())
+        .Returns(new ScreenState(title, [new(0, "Window", title, new ScreenRect(0, 0, 400, 300), true, "window"), atTop], Png(), []));
+
+    private static UiElement MacBar(string address) => new(1, "Edit", "Address and search bar", new ScreenRect(50, 10, 200, 20), true, "bar", address);
 
     // One address until enter is pressed, another one after it.
     private void OpensOnEnter(string before, string after, string title = "Shop - cats")

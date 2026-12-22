@@ -78,6 +78,26 @@ public class PlaceNowTests
     public void Two_addresses_at_the_top_of_a_picture_leave_the_site_unknown() =>
         Browser(Line(VisionRoles.ReadText, 10, "Node.js"), Line(VisionRoles.ReadText, 40, "emag.ro")).Host.ShouldBeNull();
 
+    // One misread letter in a line makes another site of it; what a field says is what the browser says.
+    [Fact]
+    public void An_address_read_off_a_picture_says_so()
+    {
+        Browser(Line(TextLines.Role, 40, "en.wikipedla.org")).FromPicture.ShouldBeTrue();
+        Browser(Line(VisionRoles.ReadText, 40, "invoice.pdf")).FromPicture.ShouldBeTrue();
+        Browser(Element(1, "Edit", 40, "emag.ro") with { Source = ElementSource.Vision }).FromPicture.ShouldBeTrue();
+
+        Browser(Element(1, "Edit", 40, "emag.ro")).FromPicture.ShouldBeFalse();
+        Browser(Element(1, "Document", 100, "https://emag.ro/", height: 700)).FromPicture.ShouldBeFalse();
+        Browser().FromPicture.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("emag.ro:8080", "emag.ro")]
+    [InlineData("localhost:5000", "localhost")]
+    [InlineData("HTTPS://emag.ro/a", "emag.ro")]
+    public void An_address_with_a_port_or_without_its_start_is_a_site(string address, string host) =>
+        Browser(Element(1, "Edit", 40, address)).Host.ShouldBe(host);
+
     [Fact]
     public void A_window_left_of_the_main_screen_is_counted_from_its_own_corner()
     {
@@ -96,6 +116,10 @@ public class PlaceNowTests
     [Theory]
     [InlineData("file://server/a.html")]
     [InlineData("chrome-extension://abcdef/a.html")]
+    [InlineData("safari-web-extension://abcdef/a.html")]
+    [InlineData("devtools://devtools/bundled/devtools_app.html")]
+    [InlineData("chrome://settings/")]
+    [InlineData("ftp://shop.ro/a")]
     public void Only_a_site_is_a_host(string address)
     {
         Browser(Element(1, "Document", 100, address, height: 700)).ShouldBe(new PlaceNow(null, "Cat", FromPage: true));
