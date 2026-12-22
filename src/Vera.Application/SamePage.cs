@@ -5,7 +5,8 @@ namespace Vera.Application;
 
 /// <summary>
 /// A later reading of the page the model was asked about, read with OCR: the window is as big, and the same lines are at about the same places in it.
-/// So what the model said about the first reading still holds. The numbers in a line may have changed (a clock, a total), but not where it is.
+/// The numbers in a line may have changed (a clock, a total), but not where it is. So what the model picked is most likely still there, but not for sure:
+/// rows that differ only in their numbers look the same after they are scrolled or sorted.
 /// </summary>
 internal sealed class SamePage
 {
@@ -19,7 +20,7 @@ internal sealed class SamePage
 
     /// <summary>
     /// What the lines say now, where they were when the model was asked, moved with the window. So a box the model drew holds the same lines,
-    /// also when one got wider or moved a little over the box's edge.
+    /// also when one got wider or moved a little over the box's edge. A cursor is where it is now.
     /// </summary>
     public IReadOnlyList<ScreenText> Texts { get; }
 
@@ -38,7 +39,7 @@ internal sealed class SamePage
 
         return Pairs(then.Elements.Where(IsLine), now.Elements.Where(IsLine), e => e.Name, e => e.Bounds, Moved) is { } lines
             && Pairs(then.Texts, now.Texts, t => t.Text, t => t.Bounds, Moved) is { } texts
-                ? new SamePage(lines, [.. texts.Select(t => t.Now with { Bounds = Moved(t.Then.Bounds) })])
+                ? new SamePage(lines, [.. texts.Select(t => t.Now with { Bounds = Moved(t.Then.Bounds) }), .. now.Texts.Where(t => IsCursor(t.Text))])
                 : null;
     }
 

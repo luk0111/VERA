@@ -930,92 +930,100 @@ public sealed class StepRunner(
         private static string NotFound(string description, string reason) => $"I can't find {StepCommand.Quote(description)} on this screen. {reason}".TrimEnd();
 
         // Waits for text in an element of a window read with OCR. A blinking cursor is enough for a new picture, and a new picture has no boxes and no answers from
-        // the one before. So the model's answer is kept while the page stays the same (SamePage); on another page the old box may be over something else, and only
-        // a new answer counts. The model is asked at most three times: at the start, when the text appears on a page it wasn't asked about, and about the last reading.
+        // the one before. So the last answer is kept while the page looks the same (SamePage), but only to know when to ask again: numbers don't count there, so
+        // another row's number may now be where the element was. The check passes only from an answer about that very reading.
+        // The model is asked at the start, when the text appears, and about the last reading if the page changed: at most three times. Then the wait goes on without it.
         private async Task<(UiElement? Element, string NotFound)> WaitForTextAsync(string description, string text, Func<UiElement, bool> decided)
         {
-            // About the latest reading; null when there is none. The element is null when it isn't there.
-            (UiElement? Element, string Reason)? answer;
-
-            // Why the model, asked about the latest reading, gave no answer.
-            string? noAnswer;
-
-            // The model's last answer: the element, and the page it is on.
-            UiElement? found = null;
-            ScreenState? page = null;
+            const int MostQuestions = 3;
             var questions = 0;
+
+            // The last answer, as run.json records it, and the page it is about. Why the last question got none.
+            ElementLookup? last = null;
+            ScreenState? page = null;
+            string? noAnswer = null;
+
+            // Of the latest reading: whether a question about it was answered (null when none was asked), whether it is still the page of the last answer,
+            // and where that answer's element is on it.
+            bool? answered;
+            SamePage? same;
+            UiElement? kept;
             _lookedFor = description;
             do
             {
-                (_texts, noAnswer) = (null, null);
-                answer = Kept();
-                if (answer is null && WithoutAsking(_screen!, description) is not null)
-                {
-                    answer = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
-                }
+                answered = null;
+                same = page is null ? null : SamePage.Of(page, _screen!);
+                kept = same is null || last?.Element is not { } found ? null
+                    : IsDrawnBox(found) ? Moved(found, WindowOf(page!)!, WindowOf(_screen!)!)
+                    : same.Line(found);
+                _texts = same?.Texts;
 
-                if (answer is null && (questions == 0 || (questions == 1 && ExactText.IsOn(_screen!, text) && (page is null || SamePage.Of(page, _screen!) is null))))
+                if (questions == 0 || (questions == 1 && same is null && ExactText.IsOn(_screen!, text)) || (questions < MostQuestions && HasText(kept)))
                 {
-                    answer = await QuestionAsync().ConfigureAwait(false);
-                }
-
-                if (answer?.Element is { } here && decided(here))
-                {
-                    break;
+                    answered = await AskedAsync().ConfigureAwait(false);
+                    if (answered == true && last!.Element is { } here && decided(here))
+                    {
+                        break;
+                    }
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
-            if (answer is null && noAnswer is null)
+            if (answered is null && kept is null && questions < MostQuestions)
             {
-                answer = await QuestionAsync().ConfigureAwait(false);
+                answered = await AskedAsync().ConfigureAwait(false);
             }
 
-            _element = answer?.Element;
-            Settle(description, _element, answer?.Reason ?? noAnswer);
-            return answer is var (element, reason)
-                ? (element, NotFound(description, reason))
-                : throw new StepNotDoneException($"VERA can't tell where {StepCommand.Quote(description)} is on the page as it is now. {noAnswer}");
-
-            (UiElement? Element, string Reason)? Kept()
+            // Not asked about this reading, the last answer can still say that the text isn't there: on the same page, and not in the element's place.
+            var stillWithout = answered is null && same is not null && (kept is null ? last!.Element is null : !HasText(kept));
+            if (answered != true && !stillWithout)
             {
-                if (found is null || page is null || SamePage.Of(page, _screen!) is not { } same)
-                {
-                    return null;
-                }
-
-                var kept = IsDrawnBox(found)
-                    ? ElementFinder.Same(_screen!.Elements, found) ?? PutBack(_screen, found, WindowOf(page)!).Element
-                    : same.Line(found);
-                if (kept is null)
-                {
-                    return null;
-                }
-
-                _texts = same.Texts;
-                return (kept, _found[^1].Reason);
+                noAnswer ??= $"It asked the AI {Times(questions)}, and then the page changed again.";
+                _element = null;
+                _found[^1] = new ElementLookup(description, null, noAnswer, WindowTitle: _screen!.WindowTitle, Window: WindowOf(_screen));
+                throw new StepNotDoneException($"VERA can't tell where {StepCommand.Quote(description)} is on the page as it is now. {noAnswer}");
             }
 
-            // The first question's exceptions end the step. After a later one the wait goes on: the page may change again.
-            async Task<(UiElement? Element, string Reason)?> QuestionAsync()
+            // A box is put in this reading like any box the model drew, so what is typed in it is covered in the saved picture.
+            _element = answered == true ? last!.Element
+                : kept is not null && IsDrawnBox(kept) ? PutBack(_screen!, last!.Element!, WindowOf(page!)!).Element
+                : kept;
+            _found[^1] = last!;
+            Settle(description, _element);
+            return (_element, NotFound(description, last!.Reason));
+
+            bool HasText(UiElement? element) => element is not null && TextIn(element) is { } read && Holds(element, read, text);
+
+            // Whether there is an answer about the latest reading. The first question's exceptions end the step. After a later one the wait goes on: the page may change again.
+            async Task<bool> AskedAsync()
             {
-                questions++;
+                // What a replay or the app's memory knows costs no question.
+                if (WithoutAsking(_screen!, description) is null)
+                {
+                    questions++;
+                }
+
                 _texts = null;
                 Tell(StepPhase.Finding);
                 try
                 {
                     var (element, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
-                    (found, page) = (element, _screen);
 
                     // Found, but not in the reading: that isn't "not there".
                     noAnswer = element is null && reason == ElementFinder.LostReason ? reason : null;
-                    return noAnswer is null ? (element, reason) : null;
                 }
                 catch (Exception e) when (questions > 1 && e is ModelGaveUpException or UnreadableAnswerException or InvalidOperationException)
                 {
                     noAnswer = e.Message;
-                    return null;
                 }
+
+                if (noAnswer is not null)
+                {
+                    return false;
+                }
+
+                (last, page) = (_found[^1], _screen);
+                return true;
             }
         }
 

@@ -33,6 +33,9 @@ public sealed class ContainsWaitTests : IDisposable
         step.Message.ShouldBe("text area \"Document\" has \"bye\", which doesn't contain \"hello 42\".");
         window.Readings.ShouldBeGreaterThan(3);
         window.Questions.ShouldBe(1);
+
+        // In the last reading like any box the model drew, so what is typed in it is covered in the saved picture.
+        window.Latest!.Elements.ShouldContain(e => e.Role == "Document");
     }
 
     [Fact]
@@ -58,16 +61,16 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBeLessThanOrEqualTo(2);
     }
 
-    // As after a clock ticked or a percentage went up: nothing moved, so the box is still right.
+    // A percentage went up: the old box says when to ask, and only the answer about this reading passes.
     [Fact]
-    public async Task A_number_that_changes_asks_nothing()
+    public async Task A_number_that_becomes_the_text_is_asked_about_once()
     {
         var window = Shows(reading => [("File", Above), ($"hello {39 + reading}", Inside)]);
 
         var step = await RunAsync(window, Expect);
 
         step.Outcome.ShouldBe(StepOutcome.Done);
-        window.Questions.ShouldBe(1);
+        window.Questions.ShouldBe(2);
     }
 
     [Fact]
@@ -79,8 +82,6 @@ public sealed class ContainsWaitTests : IDisposable
 
         step.Outcome.ShouldBe(StepOutcome.Done);
         window.Questions.ShouldBe(2);
-
-        // In the reading like any box the model drew, so what is typed in it is covered in the saved picture.
         window.Latest!.Elements.ShouldContain(e => e.Role == "Document");
     }
 
@@ -133,10 +134,10 @@ public sealed class ContainsWaitTests : IDisposable
     {
         var window = new ChangingWindow(
             reading => (reading < 3 ? Place : Place with { X = 700, Y = 500 }, [("File", Above), ($"hello {(reading < 4 ? 1 : 42)}", Inside)]),
-            (_, _) => ChangingWindow.Found(Document(Place)));
+            (_, screen) => ChangingWindow.Found(Document(screen.Elements[0].Bounds)));
 
         (await RunAsync(window, Expect)).Outcome.ShouldBe(StepOutcome.Done);
-        window.Questions.ShouldBe(1);
+        window.Questions.ShouldBe(2);
     }
 
     [Fact]
@@ -164,7 +165,7 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBe(2);
     }
 
-    // The model picks a line VERA read: its new text is read there, not asked for.
+    // The model picks a line VERA read: its new text is read there, and asked about once it is the one looked for.
     [Fact]
     public async Task A_line_is_read_again_where_it_was()
     {
@@ -177,7 +178,7 @@ public sealed class ContainsWaitTests : IDisposable
         step.Outcome.ShouldBe(StepOutcome.Done);
         step.Message.ShouldBe("text \"Total: 1042 lei\" contains \"1042\"");
         step.Found.ShouldNotBeNull().ShouldHaveSingleItem().Element.ShouldNotBeNull().Name.ShouldBe("Total: 1042 lei");
-        window.Questions.ShouldBe(1);
+        window.Questions.ShouldBe(2);
     }
 
     [Fact]
@@ -289,6 +290,88 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBe(2);
     }
 
+    // Numbers don't count for the same page, so another row's 42 can come to where the row was that the model picked.
+    [Theory]
+    [MemberData(nameof(MovedNumbers))]
+    public async Task Another_number_at_the_old_place_fails(string how, (string, ScreenRect)[] before, int then, (string, ScreenRect)[] after, int now, bool draws)
+    {
+        var window = Picks(draws, reading => reading < 3 ? (before, then) : (after, now));
+
+        var step = await RunAsync(window, "expect the quantity contains \"42\"");
+
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed, how);
+        step.Message.ShouldContain($"has \"{after[now].Item1}\", which doesn't contain \"42\".");
+        window.Questions.ShouldBe(2);
+    }
+
+    public static TheoryData<string, (string, ScreenRect)[], int, (string, ScreenRect)[], int, bool> MovedNumbers()
+    {
+        static (string, ScreenRect)[] Rows(params string[] texts) => [.. texts.Select((t, i) => (t, Row(i)))];
+        static (string, ScreenRect)[] Cells(params string[] texts) => [.. texts.Select((t, i) => (t, new ScreenRect(10 + (60 * i), 40, 20, 16)))];
+
+        var data = new TheoryData<string, (string, ScreenRect)[], int, (string, ScreenRect)[], int, bool>();
+        foreach (var draws in new[] { false, true })
+        {
+            data.Add("orders scrolled", Rows("Order 40", "Order 41", "Order 42", "Order 43"), 1, Rows("Order 41", "Order 42", "Order 43", "Order 44"), 0, draws);
+            data.Add("quantities scrolled", Rows("Qty: 1", "Qty: 1", "Qty: 1", "Qty: 42"), 2, Rows("Qty: 1", "Qty: 1", "Qty: 42", "Qty: 5"), 1, draws);
+            data.Add("two rows scrolled", Rows("Qty: 9", "Qty: 5"), 0, Rows("Qty: 42", "Qty: 9"), 1, draws);
+            data.Add("two rows sorted", Rows("Qty: 9", "Qty: 42"), 0, Rows("Qty: 42", "Qty: 9"), 1, draws);
+            data.Add("42 scrolls in", Rows("Qty: 1", "Qty: 1", "Qty: 1"), 2, Rows("Qty: 1", "Qty: 1", "Qty: 42"), 1, draws);
+            data.Add("cells scrolled sideways", Cells("7", "9", "42"), 1, Cells("9", "42", "5"), 0, draws);
+        }
+
+        return data;
+    }
+
+    // Each time the 42 is where the quantity was. After the third question the wait goes on without the model.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task After_three_questions_only_the_page_of_the_last_answer_fails(bool draws, bool changesAgain)
+    {
+        var window = Picks(draws, reading => reading is 1 or 3 || (reading > 3 && !changesAgain)
+            ? ([("Qty: 9", Row(0)), ("Qty: 42", Row(1))], 0)
+            : ([("Qty: 42", Row(0)), ("Qty: 9", Row(1))], 1));
+
+        var step = await RunAsync(window, "expect the quantity contains \"42\"");
+
+        window.Readings.ShouldBeGreaterThan(4);
+        window.Questions.ShouldBe(3);
+        if (!changesAgain)
+        {
+            step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+            step.Message.ShouldContain("has \"Qty: 9\", which doesn't contain \"42\".");
+            return;
+        }
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA can't tell where \"the quantity\" is on the page as it is now. It asked the AI 3 times, and then the page changed again.");
+        step.Found.ShouldNotBeNull().ShouldHaveSingleItem().Element.ShouldBeNull();
+    }
+
+    // An empty field: its cursor is all there is to read, or nothing while it blinks.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_window_with_only_a_cursor_is_waited_for(bool blinks)
+    {
+        var window = Shows(reading => reading > 4 ? [("hello 42", Inside)] : blinks && reading % 2 == 0 ? [] : [("|", Inside with { Width = 2 })]);
+
+        (await RunAsync(window, Expect)).Outcome.ShouldBe(StepOutcome.Done);
+        window.Questions.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task A_window_with_only_a_cursor_doesnt_have_the_text()
+    {
+        var window = Shows(_ => [("|", Inside with { Width = 2 })]);
+
+        (await RunAsync(window, Expect)).Outcome.ShouldBe(StepOutcome.CheckFailed);
+        window.Questions.ShouldBe(1);
+    }
+
     // The clock gets wider at 10:00, and the cursor is read as a line of its own or at the end of one.
     [Theory]
     [InlineData(false)]
@@ -345,10 +428,10 @@ public sealed class ContainsWaitTests : IDisposable
     {
         var window = new ChangingWindow(
             reading => (Place, [("Total", Row(1)), (reading < 3 ? "9" : "1000042", new ScreenRect(200, 60, reading < 3 ? 10 : 70, 16))]),
-            (_, _) => ChangingWindow.Found(OnScreen("Edit", "Total", new ScreenRect(195, 55, 20, 26))));
+            (question, _) => ChangingWindow.Found(OnScreen("Edit", "Total", new ScreenRect(195, 55, question == 1 ? 20 : 80, 26))));
 
         (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.Done);
-        window.Questions.ShouldBe(1);
+        window.Questions.ShouldBe(2);
     }
 
     [Theory]
@@ -440,6 +523,24 @@ public sealed class ContainsWaitTests : IDisposable
         changes.Questions.ShouldBe(1);
     }
 
+    // Another page came in between, with the line remembered from the first run. What run.json says is of the answer that gave the line.
+    [Fact]
+    public async Task What_is_recorded_is_of_the_answer_that_found_it()
+    {
+        var memory = Path.Combine(_output, "memory");
+        async Task<StepResult> CheckAsync(ChangingWindow window, string text) =>
+            (await RunnerFor(window, memory).RunAsync(
+                1234, "Shop - cats", [StepParser.Parse($"expect the total contains \"{text}\"")!], null, null, null, Ct, appName: "Shop")).Steps.ShouldHaveSingleItem();
+
+        (await CheckAsync(Totals(draws: false, _ => [("Total: 42", Row(1))]), "42")).Outcome.ShouldBe(StepOutcome.Done);
+        var step = await CheckAsync(Totals(draws: false, reading => reading == 2 ? [("Order", Row(0)), ("Total: 42", Row(4))] : [("Total: 9", Row(1))]), "50");
+
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        var found = step.Found.ShouldNotBeNull().ShouldHaveSingleItem();
+        found.Element.ShouldNotBeNull().Name.ShouldBe("Total: 9");
+        (found.Reason, found.FromMemory).ShouldBe(("Found it", false));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -459,8 +560,23 @@ public sealed class ContainsWaitTests : IDisposable
         new(reading => (Place, lines(reading)), (question, screen) =>
             givesUp?.Invoke(question) == true ? ChangingWindow.GaveUp
             : screen.Elements.FirstOrDefault(e => e.Name.StartsWith("Total", StringComparison.Ordinal)) is not { } line ? ChangingWindow.NotThere
-            : ChangingWindow.Found(draws
-                ? DrawnBoxWindow.Box("Edit", "Total", new ScreenRect(line.Bounds.X - 4, line.Bounds.Y - 2, line.Bounds.Width + 8, line.Bounds.Height + 4)) : line));
+            : ChangingWindow.Found(draws ? BoxAround(line) : line));
+
+    // A model that always knows which line it is, by its number among the lines, also when lines differ only in their numbers.
+    private static ChangingWindow Picks(bool draws, Func<int, ((string, ScreenRect)[] Lines, int Picked)> read)
+    {
+        var picked = 0;
+        return new(
+            reading =>
+            {
+                (var lines, picked) = read(reading);
+                return (Place, lines);
+            },
+            (_, screen) => ChangingWindow.Found(draws ? BoxAround(screen.Elements[picked + 1]) : screen.Elements[picked + 1]));
+    }
+
+    private static UiElement BoxAround(UiElement line) =>
+        DrawnBoxWindow.Box("Edit", "Total", new ScreenRect(line.Bounds.X - 4, line.Bounds.Y - 2, line.Bounds.Width + 8, line.Bounds.Height + 4));
 
     private static UiElement OnScreen(string role, string name, ScreenRect box) =>
         DrawnBoxWindow.Box(role, name, box with { X = Place.X + box.X, Y = Place.Y + box.Y });
