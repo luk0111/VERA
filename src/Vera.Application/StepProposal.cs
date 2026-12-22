@@ -256,7 +256,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     [GeneratedRegex(@"^\s*```(json)?(?<inside>.*)```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Fence();
 
-    // After a whole <task> it takes { or a code fence to know that it starts a sheet.
+    // After a whole <task> it takes {, [, " or a code fence to know that it starts a sheet.
     [GeneratedRegex(@"(?:<|<s|<st|<ste|<step|<steps|<f|<fi|<fin|<find|<t|<ta|<tas|<task|<task>\s*`{0,2})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ArrivingTag();
 

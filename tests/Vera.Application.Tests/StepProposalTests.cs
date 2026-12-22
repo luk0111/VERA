@@ -293,6 +293,26 @@ public sealed class StepProposalTests
         StepProposal.Read(reply, Keys).ShouldSatisfyAllConditions(p => p.Text.ShouldBe(text), p => p.Problem.ShouldBeNull(), p => p.Sheet.ShouldNotBeNull());
     }
 
+    // A sheet that isn't an object can't be read, and its text is still VERA's to hide.
+    [Theory]
+    [InlineData("Hi.\n<task>\n[{ \"goal\": \"g\" }]\n</task>")]
+    [InlineData("Hi.\n<task> \"the goal\" </task>")]
+    [InlineData("Hi.\n<task>[\"the goal\"")]
+    public void A_sheet_that_isnt_an_object_is_never_shown(string sheet)
+    {
+        var reply = sheet + Steps;
+        for (var length = 0; length <= reply.Length; length++)
+        {
+            var shown = StepProposal.Visible(reply[..length]);
+
+            shown.ShouldNotContain("goal");
+            "Hi.".ShouldStartWith(shown.TrimEnd());
+        }
+
+        StepProposal.Read(reply, Keys).ShouldSatisfyAllConditions(
+            p => p.Text.ShouldBe("Hi."), p => p.Sheet.ShouldBeNull(), p => p.Problem.ShouldBeNull(), p => p.Steps.Count.ShouldBe(1));
+    }
+
     // The tester's own text can be about tags: a step must do and check exactly what it says.
     [Theory]
     [InlineData("")]

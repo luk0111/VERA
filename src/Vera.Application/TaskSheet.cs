@@ -150,9 +150,10 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
 
     private static bool IsWhole(Match block) => block.Groups["json"].Success;
 
-    // <task> starts a sheet only before { or a code fence: a sentence may mention the tag. A </task> inside a JSON text doesn't end the sheet.
+    // <task> starts a sheet only before {, [, " or a code fence: a sentence may mention the tag. Only {…} can be read, but none of them is shown.
+    // A </task> inside a JSON text doesn't end the sheet.
     // A sheet never holds a line that starts the steps: then it wasn't closed where it should be.
-    private const string Start = @"<task>(?=\s*(?:\{|```))";
+    private const string Start = @"<task>(?=\s*(?:[{\[""]|```))";
     private const string Whole = Start + @"(?<json>(?>(?:""(?>(?:\\.|[^""\\\r\n])*)""|(?!</task>|^[ \t]*<steps>)[^""])*))</task>";
 
     // Read from left to right, each part whole, so a <task> in the steps is the steps' own text, and <steps> in a sheet the sheet's.
