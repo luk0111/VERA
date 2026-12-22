@@ -28,17 +28,17 @@ public static class DesktopAdapterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers a <see cref="Func{IElementDetector, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector and reuse threshold,
+    /// Registers a <see cref="Func{IElementDetector, IElementLocator, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector, locator (or none) and reuse threshold,
     /// and one <see cref="VisionReadingCache"/> all of them share. Needs an <see cref="IScreen"/> registered. The caller disposes each adapter.
     /// </summary>
     public static IServiceCollection AddVeraScreenAdapter(this IServiceCollection services)
     {
         services.AddSingleton<VisionReadingCache>();
-        return services.AddSingleton<Func<IElementDetector, double, IAppAdapter>>(sp =>
+        return services.AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
             var cache = sp.GetRequiredService<VisionReadingCache>();
-            return (detector, reuseThreshold) => new ScreenAdapter(screen, detector, cache, reuseThreshold);
+            return (detector, locator, reuseThreshold) => new ScreenAdapter(screen, detector, locator, cache, reuseThreshold);
         });
     }
 }

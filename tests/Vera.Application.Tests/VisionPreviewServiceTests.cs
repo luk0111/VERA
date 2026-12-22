@@ -3,6 +3,7 @@ using SkiaSharp;
 using Vera.Core;
 using Vera.Input;
 using Vera.Vision;
+using Vera.Vision.Detection;
 using Vera.Vision.Frames;
 
 namespace Vera.Application.Tests;
@@ -197,6 +198,52 @@ public sealed class VisionPreviewServiceTests
         await new VisionPreviewService(t => { seen = t; return _adapter; }, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
 
         seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
+    // Read with OCR, the model never gets the list: /preview saves the picture with the lines OCR found, without marks and without the model.
+    [Fact]
+    public async Task Preview_in_ocr_reading_saves_the_ocr_boxes()
+    {
+        var total = new UiElement(1, VisionRoles.ReadText, "Total", new ScreenRect(110, 150, 80, 20), true, "vision:ReadText:Total", Source: ElementSource.Vision);
+        var pay = new UiElement(2, VisionRoles.ReadText, "Pay", new ScreenRect(300, 350, 40, 20), true, "vision:ReadText:Pay", Source: ElementSource.Vision);
+        var locating = OcrReading(Window, total, pay);
+
+        var result = await new VisionPreviewService(_ => locating, ImagePipeline.Default, _frames, maxElements: 1, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult("frame-1", null));
+        var draft = (FrameDraft)_frames.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IFrameSink.Write)).GetArguments()[0]!;
+        draft.Source.ShouldBe(FrameSources.Preview);
+        draft.BoundariesOrigin.ShouldBe(BoundaryOrigins.Ocr);
+        draft.Boundaries.ShouldBe(
+        [
+            new FrameBoundary(1, VisionRoles.ReadText, "Total", new ScreenRect(10, 50, 80, 20)),
+            new FrameBoundary(2, VisionRoles.ReadText, "Pay", new ScreenRect(200, 250, 40, 20)),
+        ]);
+        draft.Stages.Select(s => s.Name).ShouldBe(["original"]);
+        draft.SentPng.ShouldBe(draft.Stages[0].Png);
+    }
+
+    // A window with no text at all is a valid OCR reading: the locator still finds things on it.
+    [Fact]
+    public async Task Preview_in_ocr_reading_of_a_window_without_text_still_saves_the_picture()
+    {
+        var locating = OcrReading(Window);
+
+        var result = await new VisionPreviewService(_ => locating, ImagePipeline.Default, _frames, 80, mode: InteractionMode.Vision).PreviewAsync(App, "Shop", 0, Ct);
+
+        result.ShouldBe(new PreviewResult("frame-1", null));
+        _frames.Received(1).Write(Arg.Is<FrameDraft>(d => d.BoundariesOrigin == BoundaryOrigins.Ocr && d.Boundaries.Count == 0));
+    }
+
+    private static ILocatingAdapter OcrReading(params UiElement[] elements)
+    {
+        using var bitmap = new SKBitmap(400, 300);
+        bitmap.Erase(SKColors.White);
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop", elements, data.ToArray(), []));
+        return locating;
     }
 
     private VisionPreviewService Service(int maxElements = 80) => new(_ => _adapter, ImagePipeline.Default, _frames, maxElements);

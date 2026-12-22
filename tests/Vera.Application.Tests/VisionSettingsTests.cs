@@ -22,6 +22,41 @@ public sealed class VisionSettingsTests
         Should.Throw<VeraConfigurationException>(() => VisionSettings.ReadReuseThreshold(Config(new() { ["Vision:Detection:ReuseThreshold"] = value })));
 
     [Fact]
+    public void Reading_defaults_to_ocr() =>
+        VisionSettings.ReadReading(Config([])).ShouldBe(VisionReading.Ocr);
+
+    [Theory]
+    [InlineData("ModelList")]
+    [InlineData("modellist")]
+    public void Reading_model_list_is_read(string value) =>
+        VisionSettings.ReadReading(Config(new() { ["Vision:Reading"] = value })).ShouldBe(VisionReading.ModelList);
+
+    [Theory]
+    [InlineData("Model")]
+    [InlineData("1")]
+    [InlineData("")]
+    public void A_bad_reading_value_is_a_configuration_error(string value) =>
+        Should.Throw<VeraConfigurationException>(() => VisionSettings.ReadReading(Config(new() { ["Vision:Reading"] = value })))
+            .Message.ShouldContain("Vision:Reading");
+
+    [Fact]
+    public void Zoom_below_defaults_to_40_and_can_be_set()
+    {
+        VisionSettings.ReadZoomBelow(Config([])).ShouldBe(40);
+        VisionSettings.ReadZoomBelow(Config(new() { ["Vision:Locate:ZoomBelow"] = "0" })).ShouldBe(0);
+        VisionSettings.ReadZoomBelow(Config(new() { ["Vision:Locate:ZoomBelow"] = "64" })).ShouldBe(64);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("1001")]
+    [InlineData("12.5")]
+    [InlineData("small")]
+    public void A_zoom_below_outside_0_to_1000_is_refused(string value) =>
+        Should.Throw<VeraConfigurationException>(() => VisionSettings.ReadZoomBelow(Config(new() { ["Vision:Locate:ZoomBelow"] = value })))
+            .Message.ShouldContain("Vision:Locate:ZoomBelow");
+
+    [Fact]
     public void No_vision_section_gives_the_default_chain() =>
         VisionSettings.ReadPipeline(Config([])).ShouldBeSameAs(ImagePipeline.Default);
 

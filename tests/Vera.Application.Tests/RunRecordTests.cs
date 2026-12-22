@@ -106,6 +106,59 @@ public sealed class RunRecordTests : IDisposable
         System.Text.Json.JsonSerializer.Serialize(RunRecordFile.Load(_output)).ShouldBe(System.Text.Json.JsonSerializer.Serialize(record));
     }
 
+    // A run saved before located boxes were kept has no source or window: it loads as it was, and replays as before.
+    [Fact]
+    public void An_old_run_file_without_the_new_fields_still_loads()
+    {
+        Directory.CreateDirectory(_output);
+        File.WriteAllText(Path.Combine(_output, RunRecordFile.Name), """
+            {
+              "app": "Shop",
+              "windowTitle": "Shop - cats",
+              "started": "2026-12-12T10:00:00+00:00",
+              "verdict": "Passed",
+              "steps": [
+                {
+                  "number": 1,
+                  "step": "click the search button",
+                  "outcome": "Done",
+                  "message": "clicked button \"Search\" (element 2)",
+                  "found": [
+                    {
+                      "description": "the search button",
+                      "element": { "role": "Button", "name": "Search", "locator": "go", "occurrence": 1, "x": 320, "y": 110, "width": 60, "height": 20 },
+                      "reason": "Found it"
+                    }
+                  ],
+                  "screenshot": "01.png"
+                }
+              ],
+              "replayOf": null,
+              "proposedByVera": false
+            }
+            """);
+
+        var element = RunRecordFile.Load(_output).Steps[0].Found[0].Element.ShouldNotBeNull();
+
+        element.ShouldBe(new ElementRecord("Button", "Search", "go", 1, 320, 110, 60, 20));
+        ReplaySource.Element(element).Source.ShouldBe(ElementSource.UiTree);
+    }
+
+    // A box the model drew is found again only where the window is as big: its window's place and size are kept with it.
+    [Fact]
+    public async Task A_located_box_is_saved_with_its_window_size()
+    {
+        var window = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        window.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+
+        var result = await new StepRunner(_ => window.Adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop - cats", [StepParser.Parse("click the delete icon")!], null, null, null, Ct, appName: "Shop");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        RunRecordFile.Load(result.Folder).Steps[0].Found.ShouldHaveSingleItem().Element.ShouldBe(
+            new ElementRecord("Button", "Delete", "vision:Button:Delete", 1, 300, 120, 20, 20, Source: "Vision", WindowWidth: 400, WindowHeight: 300, WindowX: 100, WindowY: 100));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))

@@ -15,7 +15,7 @@ namespace Vera.Adapters.Desktop;
 /// Units: the geometry's window bounds are in what <see cref="IScreen.ScreenshotAreaAsync"/> takes (Windows: pixels, macOS: points).
 /// Elements, and the points clicks are given in, are in the screenshot's pixels: on a Retina Mac two per point, on Windows the same.
 /// </remarks>
-public sealed partial class ScreenAdapter : IAppAdapter
+public sealed partial class ScreenAdapter : ILocatingAdapter
 {
     internal const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     internal const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
@@ -35,7 +35,13 @@ public sealed partial class ScreenAdapter : IAppAdapter
 
     private readonly IScreen _screen;
     private readonly IElementDetector _detector;
+
+    // Asks the model "where is X?" when the window was read with OCR; null when the model lists the elements itself.
+    private readonly IElementLocator? _locator;
     private readonly VisionReadingCache _cache;
+
+    // Which of the cache's readings the latest state is, so the model's answers are kept and reused for that picture only.
+    private long _reading;
     private readonly double _reuseThreshold;
     private readonly IWindowGeometry _geometry;
     private readonly TimeProvider _time;
@@ -43,11 +49,14 @@ public sealed partial class ScreenAdapter : IAppAdapter
 
     // The latest reading: the window in its screenshot's pixels (clicks are mapped with it) and in the geometry's units ("the window moved" is checked with it).
     private ScreenState? _state;
+    private IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> _words = new Dictionary<int, IReadOnlyList<TextPiece>>();
+    private bool _listedByModel;
     private ScreenRect? _windowPixels;
     private ScreenRect? _windowBounds;
 
+    /// <param name="locator">Finds one element by asking "where is X?"; null when the detector's model lists the elements.</param>
     /// <param name="reuseThreshold">How different a window's picture may be from the cached one and still reuse its elements, as in <see cref="ScreenSimilarity.AlmostSame"/>.</param>
-    internal ScreenAdapter(IScreen screen, IElementDetector detector, VisionReadingCache cache, double reuseThreshold, IWindowGeometry geometry, TimeProvider time)
+    internal ScreenAdapter(IScreen screen, IElementDetector detector, IElementLocator? locator, VisionReadingCache cache, double reuseThreshold, IWindowGeometry geometry, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(detector);
@@ -56,6 +65,7 @@ public sealed partial class ScreenAdapter : IAppAdapter
         ArgumentNullException.ThrowIfNull(time);
         _screen = screen;
         _detector = detector;
+        _locator = locator;
         _cache = cache;
         _reuseThreshold = reuseThreshold;
         _geometry = geometry;
@@ -94,19 +104,32 @@ public sealed partial class ScreenAdapter : IAppAdapter
             var png = (ReadOnlyMemory<byte>)frame.Png;
             var pixels = InImagePixels(bounds, frame);
 
-            if (!_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements))
+            IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> words;
+            bool listedByModel;
+            if (_cache.TryGet(_window, bounds, png, _reuseThreshold, out var elements, out var reading, out var keptWords, out var exact))
             {
-                elements = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
+                // Only a reading of lines read with OCR is kept as exact. Both come with the reading: another adapter may put a new one right after.
+                words = keptWords;
+                listedByModel = _locator is null || !exact;
+            }
+            else
+            {
+                (elements, listedByModel, words) = await DetectAsync(title, pixels, png, ct).ConfigureAwait(false);
+                listedByModel |= _locator is null;
 
                 // Only the window itself means the detection failed: /refresh, Find and steps must ask again, not reuse nothing.
-                if (elements.Count > 1)
-                {
-                    _cache.Put(_window, bounds, png, elements);
-                }
+                // Read with OCR, a window may truly have no text (icons only, a login splash): the locator still finds things on it.
+                // Listed by the model because OCR couldn't run, nothing is a failed reading again.
+                // Read with OCR, the reading and the model's answers about it count only for the very same picture: "Total: 41" and "Total: 42" look almost the same.
+                var ocr = !listedByModel;
+                reading = elements.Count > 1 || ocr ? _cache.Put(_window, bounds, png, elements, words, exact: ocr) : 0;
             }
 
             var state = new ScreenState(title, elements, png, []);
             _state = state;
+            _words = words;
+            _listedByModel = listedByModel;
+            _reading = reading;
             _windowPixels = pixels;
             _windowBounds = bounds;
             return state;
@@ -192,6 +215,157 @@ public sealed partial class ScreenAdapter : IAppAdapter
         await ActAsync(() => _screen.MoveAsync(point.X, point.Y, ct)).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public ScreenState? Latest => _state;
+
+    /// <inheritdoc/>
+    public bool CanLocate => _locator is not null;
+
+    /// <inheritdoc/>
+    public bool ListedByModel => _listedByModel;
+
+    /// <summary>
+    /// Asks the locator where the element is on the latest reading's picture, with the read lines of text that might be it marked by their numbers.
+    /// The same question on the same reading is answered from the cache, without the model, whether the element was found or not there;
+    /// an answer where the model gave up is never kept. A box the model drew becomes a new numbered element.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The model lists the elements itself (no locator).</exception>
+    /// <exception cref="InvalidOperationException">No reading yet, or the model took too long.</exception>
+    public async Task<LocateResult> LocateAsync(string what, LocateCare care, bool wantsField, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(what);
+        if (_locator is null)
+        {
+            throw new NotSupportedException("Finding one element needs the window read with OCR.");
+        }
+
+        var (state, window) = LatestReading();
+        var key = $"{care}|{wantsField}|{what}";
+        var reading = _reading;
+
+        // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
+        if (_cache.TryGetLocated(_window, reading, key, state.ScreenshotPng, out var known, out var why))
+        {
+            if (known is null)
+            {
+                return new LocateResult(null, why, false);
+            }
+
+            if (state.Elements.Contains(known))
+            {
+                return new LocateResult(known, "Found on this picture before.", false);
+            }
+
+            // Another adapter asked on this reading after this one read it: its box is the answer, and joins this reading once. The cache numbered it, so
+            // only an element this adapter added before that numbering could have its number (then the model is asked again).
+            if (state.Elements.All(e => e.Id != known.Id))
+            {
+                _state = state with { Elements = [.. state.Elements, known] };
+                return new LocateResult(known, "Found on this picture before.", false);
+            }
+        }
+
+        var matches = LocateCandidates.Match(state.Elements, what);
+
+        // The numbers are the elements' own, so a picked number is the element; the boxes are in the picture's pixels, which start at the window's corner.
+        var candidates = matches
+            .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
+            .ToList();
+        var shown = state.Elements
+            .Where(e => e.Id >= 1)
+            .Select(e => new LocateCandidate(e.Id, e.Name, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }))
+            .ToList();
+        var question = new LocateQuestion(state.ScreenshotPng, state.WindowTitle, what, care, candidates, wantsField, shown);
+
+        using var limit = new CancellationTokenSource(ReadLimit, _time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        LocateAnswer answer;
+        try
+        {
+            answer = await _locator.LocateAsync(question, both.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (limit.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"The model took longer than {ReadLimit.TotalSeconds:0} s to find \"{what}\". Try again, or pick a faster model in Settings.");
+        }
+
+        UiElement? element;
+        switch (answer)
+        {
+            case Picked picked:
+                // The locator only answers numbers it marked; anything else would be a click somewhere unknown.
+                element = matches.FirstOrDefault(e => e.Id == picked.Number);
+                if (element is null)
+                {
+                    return new LocateResult(null, "The model picked a number that wasn't marked.", true);
+                }
+
+                break;
+
+            case Boxed boxed:
+                element = Append(state, reading, key, boxed.Element.Role, boxed.Element.Name, boxed.Element.Bounds with { X = boxed.Element.Bounds.X + window.X, Y = boxed.Element.Bounds.Y + window.Y });
+                return new LocateResult(element, answer.Reason, false);
+
+            case GaveUp gaveUp:
+                return new LocateResult(null, gaveUp.Reason, true);
+
+            default:
+                _cache.AddNotThere(_window, reading, key, answer.Reason, state.ScreenshotPng);
+                return new LocateResult(null, answer.Reason, false);
+        }
+
+        _cache.AddLocated(_window, reading, key, element);
+        return new LocateResult(element, answer.Reason, false);
+    }
+
+    /// <inheritdoc/>
+    public UiElement? Narrow(UiElement element, string what)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        ArgumentNullException.ThrowIfNull(what);
+        if (element.Role != VisionRoles.ReadText || _state is not { } state || !_words.TryGetValue(element.Id, out var words)
+            || state.Elements.FirstOrDefault(e => e.Id == element.Id && e.Role == VisionRoles.ReadText && e.Bounds == element.Bounds) is not { } line
+            || LocateCandidates.NamedWords(line.Name, words, what) is not var (first, last))
+        {
+            return null;
+        }
+
+        var (start, end) = (words[first].Start, words[last].Start + words[last].Length);
+        var named = words.Skip(first).Take(last - first + 1).Select(w => w.Bounds).ToList();
+        var (left, top) = (named.Min(b => b.X), named.Min(b => b.Y));
+        var bounds = new ScreenRect(left, top, named.Max(b => b.X + b.Width) - left, named.Max(b => b.Y + b.Height) - top);
+        var name = line.Name[start..end];
+        if (state.Elements.FirstOrDefault(e => e.Role == VisionRoles.ReadText && e.Name == name && e.Bounds == bounds) is { } known)
+        {
+            return known;
+        }
+
+        var occurrence = state.Elements.Count(e => e.Id >= 1 && e.Role == VisionRoles.ReadText && e.Name == name) + 1;
+        var part = new UiElement(
+            Reserve(state), VisionRoles.ReadText, name, bounds, line.IsEnabled, "vision:" + Locators.Counted($"{VisionRoles.ReadText}:{name}", occurrence), name,
+            ElementSource.Vision, occurrence);
+        _state = state with { Elements = [.. state.Elements, part] };
+        return part;
+    }
+
+    /// <summary>Adds the element to the latest reading with the next number, when the window is as big as it was when the element was found.</summary>
+    /// <param name="element">Its box is on the screen, in the screenshot's pixels, where the window is now.</param>
+    /// <param name="windowWidth">The window's width when the element was found, in the screenshot's pixels.</param>
+    /// <param name="windowHeight">The window's height when the element was found, in the screenshot's pixels.</param>
+    public bool Remember(UiElement element, int windowWidth, int windowHeight)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (_state is not { } state || _windowPixels is not { } window || window.Width != windowWidth || window.Height != windowHeight)
+        {
+            return false;
+        }
+
+        var added = element with { Id = Reserve(state) };
+        _state = state with { Elements = [.. state.Elements, added] };
+        return true;
+    }
+
     /// <summary>VERA attaches to running apps; starting one comes with replay.</summary>
     public Task RestartAsync(CancellationToken ct) => throw new NotSupportedException("Restarting the app isn't supported yet.");
 
@@ -253,8 +427,9 @@ public sealed partial class ScreenAdapter : IAppAdapter
     private Task<ScreenFrame> ScreenshotAsync(ScreenRect bounds, CancellationToken ct) =>
         _screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height, ct);
 
-    // `window` is in the screenshot's pixels.
-    private async Task<IReadOnlyList<UiElement>> DetectAsync(string title, ScreenRect window, ReadOnlyMemory<byte> png, CancellationToken ct)
+    // `window` is in the screenshot's pixels. ListedByModel: the model listed the elements because OCR couldn't run.
+    // Words: where the words of each line read with OCR are, by the line's number, placed like the elements.
+    private async Task<(IReadOnlyList<UiElement> Elements, bool ListedByModel, IReadOnlyDictionary<int, IReadOnlyList<TextPiece>> Words)> DetectAsync(string title, ScreenRect window, ReadOnlyMemory<byte> png, CancellationToken ct)
     {
         // One overall limit: retries and rate-limit waits inside the model client could otherwise hold the tester for many minutes.
         using var limit = new CancellationTokenSource(ReadLimit, _time);
@@ -271,13 +446,44 @@ public sealed partial class ScreenAdapter : IAppAdapter
         }
 
         // The detector's boxes are in the screenshot's pixels; elements are placed where the window is, like the system adapters' elements.
+        // A line of text read with OCR is its own value, so "expect the total contains 42" can be checked on it.
         var raws = detected
-            .Select(d => new RawElement(d.Role, d.Name, d.Bounds with { X = d.Bounds.X + window.X, Y = d.Bounds.Y + window.Y }, true, false, "", null))
+            .Select(d => new RawElement(
+                d.Role, d.Name, d.Bounds with { X = d.Bounds.X + window.X, Y = d.Bounds.Y + window.Y }, true, false, "", d.Role == VisionRoles.ReadText ? d.Name : null))
             .ToList();
-        return ElementNumbering.Number(title, window, raws)
+        var elements = ElementNumbering.Number(title, window, raws)
             .Select(e => e with { Source = ElementSource.Vision, Locator = "vision:" + e.Locator })
             .ToList();
+        ScreenRect Placed(ScreenRect r) => r with { X = r.X + window.X, Y = r.Y + window.Y };
+        var words = new Dictionary<int, IReadOnlyList<TextPiece>>();
+        foreach (var e in elements.Where(e => e.Role == VisionRoles.ReadText))
+        {
+            if (detected.FirstOrDefault(d => d.Role == VisionRoles.ReadText && d.Name == e.Name && Placed(d.Bounds) == e.Bounds && d.Words is { Count: > 0 }) is { Words: { } found })
+            {
+                words[e.Id] = [.. found.Select(w => w with { Bounds = Placed(w.Bounds) })];
+            }
+        }
+
+        return (elements, detected is ModelListedElements, words);
     }
+
+    // A box the model drew, named like DetectAsync names them, e.g. "vision:Button:Close#2" for the second Close. The cache numbers it under its lock,
+    // after every element of the reading, so another adapter on the same reading can't give its own box the same number; the latest state then
+    // gets the reading's elements it didn't have yet, e.g. a box another adapter added.
+    private UiElement Append(ScreenState state, long reading, string key, string role, string name, ScreenRect bounds)
+    {
+        var occurrence = state.Elements.Count(e => e.Id >= 1 && e.Role == role && e.Name == name) + 1;
+        var drawn = new UiElement(
+            0, role, name, bounds, IsEnabled: true, "vision:" + Locators.Counted($"{role}:{name}", occurrence), Source: ElementSource.Vision, Occurrence: occurrence);
+        var (element, cached) = _cache.AddDrawn(_window, reading, key, drawn, state.Elements.Select(e => e.Id));
+        var ids = state.Elements.Select(e => e.Id).ToHashSet();
+        IEnumerable<UiElement> added = cached is null ? [element] : cached.Where(e => !ids.Contains(e.Id));
+        _state = state with { Elements = [.. state.Elements, .. added] };
+        return element;
+    }
+
+    // The next number for an element only this adapter keeps (a part of a line, a box put back): the cache keeps it from boxes other adapters draw on the reading.
+    private int Reserve(ScreenState state) => _cache.Reserve(_window, _reading, state.Elements.Select(e => e.Id));
 
     // The window in pixels is what points are mapped with.
     private (ScreenState State, ScreenRect Window) LatestReading() =>
