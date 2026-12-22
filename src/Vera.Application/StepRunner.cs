@@ -305,8 +305,8 @@ public sealed class StepRunner(
         // The model's first pick, when it was refused and the second is on the same place: what the step acts on may still be what the first name says.
         private UiElement? _firstCalled;
 
-        // A box the model drew that was refused for another one. It stays in the adapter's readings of the same picture, but it isn't on the screen.
-        private UiElement? _refused;
+        // What the model picked and VERA refused in this step. The boxes stay in the adapter's readings of the same picture, and the model can go back to them.
+        private readonly List<UiElement> _refused = [];
 
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
@@ -655,7 +655,7 @@ public sealed class StepRunner(
                     || (element.Source == ElementSource.Vision && (element.Role == VisionRoles.ReadText || IsDrawnBox(element)) && opener?.Step is RightClickStep or HoverStep))
                 && await FollowAsync(element, description).ConfigureAwait(false) is null
                 && opener is { _element: { } opened, _lookedFor: { } openedAs }
-                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && opener.RiskyAs(again) is null)
+                && await FollowAsync(opened, openedAs, opening: true).ConfigureAwait(false) is { IsEnabled: true } again && opener.RiskyAs(again) is null && !opener.MayBeRefused(opened, again))
             {
                 NeverDo(again);
                 if (opener.Step is HoverStep)
@@ -683,18 +683,29 @@ public sealed class StepRunner(
             return await StillThereAsync(element, description).ConfigureAwait(false);
         }
 
+        // Asked again without the doubt, the model can go back to a pick VERA refused, and that one can have the same name as the one used instead:
+        // after a refused pick only what is on the same place counts.
+        private bool MayBeRefused(UiElement before, UiElement again) => _refused.Count > 0 && !ElementFinder.SamePlace(before, again);
+
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
         // Asked again on a changed picture, the model may point at something else: only what the tester approved is acted on.
         private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true)
         {
             _element = await FollowAsync(element, description).ConfigureAwait(false);
+            var mayBeRefused = _element is not null && MayBeRefused(element, _element);
+            if (mayBeRefused)
+            {
+                // Not in run.json either: a replay would act on it.
+                Settle(description, null, DidntFit);
+            }
+
             if (_element is null || !(_element.IsEnabled || !mustBeEnabled))
             {
                 throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
             }
 
             NeverDo(_element);
-            return ElementFinder.SameThing(element, _element)
+            return ElementFinder.SameThing(element, _element) && !mayBeRefused
                 ? _element
                 : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
         }
@@ -1149,6 +1160,7 @@ public sealed class StepRunner(
             }
 
             // Until the second look settles it, the record says nothing was found: a replay would act on what VERA refused here.
+            _refused.Add(first);
             Settle(description, null, DidntFit);
             Tell(StepPhase.Finding);
             var (again, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act, doubt).ConfigureAwait(false);
@@ -1177,11 +1189,16 @@ public sealed class StepRunner(
             var second = Check(Ready(again));
             if (second.Doubt is { } still && (fit.Blocks || second.Blocks || !ElementFinder.SamePlace(first, second.Element)))
             {
+                _refused.Add(second.Element);
                 throw fit.Blocks && second.Blocks ? CantTakeText(second.Element) : NotSure(still);
             }
 
-            // Only a box drawn for this question: in a list of the window's elements the refused one is there whatever the step looks for.
-            _refused = Locating is not null && IsDrawnBox(first) && first.Id != second.Element.Id ? first : null;
+            // The very same box after all.
+            if (first.Id == second.Element.Id && first.Bounds == second.Element.Bounds)
+            {
+                _refused.Clear();
+            }
+
             Settle(description, second.Element, reason);
             return second.Element;
 
@@ -1247,9 +1264,14 @@ public sealed class StepRunner(
 
             // Left in, a refused button would make a page the step writes in look like a web page, whose text isn't covered.
             // Done here, not when it is refused: every later reading of the same picture has it again.
-            if (_refused is { } refused)
+            // Only a box drawn for this step's question: in a list of the window's elements the refused one is there whatever the step looks for.
+            // A field or text area stays: what is typed in it is covered because it is in the list.
+            if (Locating is not null && _refused.Count > 0)
             {
-                _screen = _screen with { Elements = [.. _screen.Elements.Where(e => e.Id != refused.Id || e.Id == _element?.Id || !IsDrawnBox(e) || e.Bounds != refused.Bounds)] };
+                _screen = _screen with
+                {
+                    Elements = [.. _screen.Elements.Where(e => !IsDrawnBox(e) || FindElementService.AcceptsText(e) || !_refused.Exists(r => r.Id == e.Id && r.Bounds == e.Bounds))],
+                };
             }
 
             // For a model elsewhere the picture is covered like the model's (#31): the tester looks here for the black boxes.

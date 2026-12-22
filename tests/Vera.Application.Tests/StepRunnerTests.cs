@@ -1825,15 +1825,61 @@ public sealed class StepRunnerTests : IDisposable
         ScreenHasText("Dear diary");
         var locating = Locating();
         LocatorAnswers(locating, "the notes", Tab, Drawn(2, "Document", "Notes", Window.Bounds));
-        var runner = new StepRunner(
-            _ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
-            privacy: new PrivacyChoice { Kinds = CoverKinds.Typed }, knowledge: UiKnowledge.Default);
 
-        var result = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
 
         result.Verdict.ShouldBe(Verdict.Passed);
         using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
         saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
+    // The picture of a step that stops is saved too, with every box the model took back or VERA refused.
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("the same tab")]
+    [InlineData("another button")]
+    [InlineData("gives up")]
+    public async Task What_was_typed_is_covered_when_the_step_stops_after_a_refused_pick(string second)
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating(Drawn(9, "Document", "Page", Window.Bounds));
+        LocatorAnswers(locating, "the notes", Tab, second switch
+        {
+            "the same tab" => Tab,
+            "another button" => Drawn(2, "Button", "Send", new ScreenRect(400, 350, 60, 20)),
+            _ => null,
+        });
+        if (second == "gives up")
+        {
+            LocatorGivesUpAfter(locating, "the notes", Tab);
+        }
+
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
+    // A refused field is still a field, and what is typed in it is private.
+    [Theory]
+    [InlineData("Edit")]
+    [InlineData("ComboBox")]
+    [InlineData("Document")]
+    public async Task What_was_typed_in_a_refused_field_stays_covered(string role)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("birthday present", new ScreenRect(10, 6, 200, 16), 0.9)]);
+        var locating = Locating();
+        LocatorAnswers(
+            locating, "the main writing area", Drawn(1, role, "Search", new ScreenRect(110, 105, 200, 20)), Drawn(2, "Edit", "Message", new ScreenRect(110, 370, 300, 24)));
+
+        var result = await NewCoveringRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"hello\" into the main writing area"), null, null, null, Ct, appName: "Slack.exe");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("typed into field \"Message\" (element 2)");
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 13).ShouldBe(SKColors.Black);
     }
 
     [Fact]
@@ -1884,14 +1930,7 @@ public sealed class StepRunnerTests : IDisposable
     public async Task A_model_that_gives_up_on_the_second_look_stops_the_step()
     {
         var locating = Locating();
-        LocatorAnswers(locating, "the start area", BigButton);
-        var asked = 0;
-        var into = _locatedInto;
-        locating.LocateAsync("the start area", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            into(BigButton);
-            return asked++ == 0 ? new LocateResult(BigButton, "Found it", false) : new LocateResult(null, "Too blurry", true);
-        });
+        LocatorGivesUpAfter(locating, "the start area", BigButton);
 
         var result = await RunKnowingAsync(locating, "click the start area");
 
@@ -2019,6 +2058,63 @@ public sealed class StepRunnerTests : IDisposable
         hints[2].ShouldBe(hints[0]);
     }
 
+    // Asked again after the question, without the doubt, the model may go back to the box VERA refused. It can have the approved one's name.
+    [Theory]
+    [InlineData("click the start area")]
+    [InlineData("double click the start area")]
+    public async Task A_refused_pick_that_comes_back_after_the_question_is_not_clicked(string line)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, BigDelete);
+        var hints = HintsFor(locating);
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), what => { questions.Add(what); return Task.FromResult(true); }, null, null, Ct);
+
+        questions.Count.ShouldBe(1);
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("What VERA found changed after the question (now button \"Delete account\"), so it did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        hints.Count.ShouldBe(3);
+        hints[2].ShouldBe(hints[0]);
+
+        // A replay would click what is recorded.
+        Saved(result).ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("Button", "Delete account")]
+    [InlineData("Hyperlink", "Remove")]
+    public async Task What_was_approved_after_a_refused_pick_is_clicked_at_its_place(string role, string name)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, Drawn(3, role, name, SmallDelete.Bounds with { X = SmallDelete.Bounds.X + 3 }));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the start area"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(3), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The step before opened the menu with its second pick: opening it again must not click the one refused then.
+    [Fact]
+    public async Task A_menu_is_not_opened_again_with_a_refused_pick()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the menu area", BigButton, Drawn(2, "Button", "Start", new ScreenRect(400, 350, 60, 20)), BigButton);
+        LocatorAnswers(locating, "delete all", Drawn(3, "MenuItem", "Delete all", new ScreenRect(400, 300, 60, 20)), null);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the menu area", "click delete all"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
     [Theory]
     [InlineData("click the start area")]
     [InlineData("double click the start area")]
@@ -2118,6 +2214,8 @@ public sealed class StepRunnerTests : IDisposable
     private static readonly UiElement BigButton = Drawn(1, "Button", "Start", new ScreenRect(100, 100, 250, 200));
 
     private static readonly UiElement BigDelete = BigButton with { Name = "Delete account" };
+
+    private static readonly UiElement SmallDelete = Drawn(2, "Button", "Delete account", new ScreenRect(400, 350, 60, 20));
 
     private static readonly UiElement Tab = Drawn(1, "TabItem", "Notes", new ScreenRect(110, 105, 60, 20));
 
@@ -2845,6 +2943,11 @@ public sealed class StepRunnerTests : IDisposable
     private StepRunner NewKnowingRunner(IAppAdapter adapter, TimeSpan? wait = null) =>
         new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default);
 
+    // For a model elsewhere, with "everything typed" ticked: the saved picture is covered as the model's.
+    private StepRunner NewCoveringRunner(IAppAdapter adapter) =>
+        new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
+            privacy: new PrivacyChoice { Kinds = CoverKinds.Typed }, knowledge: UiKnowledge.Default);
+
     private Task<StepRunResult> RunKnowingAsync(string? app, params string[] lines) =>
         NewKnowingRunner(_adapter)
             .RunAsync(1234, "Shop", Steps(lines), null, null, null, Ct, appName: app);
@@ -2874,6 +2977,19 @@ public sealed class StepRunnerTests : IDisposable
 
         locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Next());
         locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ => Next());
+    }
+
+    // The locator finds the element once, and gives up when asked again.
+    private void LocatorGivesUpAfter(ILocatingAdapter locating, string what, UiElement found)
+    {
+        LocatorAnswers(locating, what, found);
+        var asked = 0;
+        var into = _locatedInto;
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            into(found);
+            return asked++ == 0 ? new LocateResult(found, "Found it", false) : new LocateResult(null, "Too blurry", true);
+        });
     }
 
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
