@@ -1,0 +1,9 @@
+{
+  "id": "slider",
+  "roles": ["Slider"],
+  "modelWords": ["range"],
+  "testerWords": ["slider"],
+  "can": ["click", "drag"],
+  "looksLike": "a handle that moves along a line",
+  "maxShare": 0.25
+}

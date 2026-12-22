@@ -12,6 +12,7 @@
     <Project Path="src/Vera.Files/Vera.Files.csproj" />
     <Project Path="src/Vera.Input.Abstractions/Vera.Input.Abstractions.csproj" />
     <Project Path="src/Vera.Input/Vera.Input.csproj" />
+    <Project Path="src/Vera.Knowledge/Vera.Knowledge.csproj" />
     <Project Path="src/Vera.Llm/Vera.Llm.csproj" />
     <Project Path="src/Vera.Protos/Vera.Protos.csproj" />
     <Project Path="src/Vera.RemoteAgent/Vera.RemoteAgent.csproj" />
@@ -31,6 +32,7 @@
     <Project Path="tests/Vera.Desktop.Tests/Vera.Desktop.Tests.csproj" />
     <Project Path="tests/Vera.Files.Tests/Vera.Files.Tests.csproj" />
     <Project Path="tests/Vera.Input.Tests/Vera.Input.Tests.csproj" />
+    <Project Path="tests/Vera.Knowledge.Tests/Vera.Knowledge.Tests.csproj" />
     <Project Path="tests/Vera.Llm.Tests/Vera.Llm.Tests.csproj" />
     <Project Path="tests/Vera.Reporting.Tests/Vera.Reporting.Tests.csproj" />
     <Project Path="tests/Vera.Secrets.Tests/Vera.Secrets.Tests.csproj" />

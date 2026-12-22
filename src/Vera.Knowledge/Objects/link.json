@@ -1,0 +1,8 @@
+{
+  "id": "link",
+  "roles": ["Hyperlink"],
+  "modelWords": ["link"],
+  "testerWords": ["link"],
+  "can": ["click"],
+  "looksLike": "text that opens another page"
+}

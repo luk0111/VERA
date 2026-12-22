@@ -1,0 +1,9 @@
+{
+  "id": "dropdown",
+  "roles": ["ComboBox"],
+  "modelWords": ["dropdown", "select", "dropdownlist"],
+  "testerWords": ["dropdown", "list box", "combo box"],
+  "can": ["click", "type"],
+  "looksLike": "a box with a chosen value and a small arrow",
+  "maxShare": 0.25
+}

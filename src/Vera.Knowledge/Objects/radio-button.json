@@ -1,0 +1,9 @@
+{
+  "id": "radio-button",
+  "roles": ["RadioButton"],
+  "modelWords": ["radio", "option"],
+  "testerWords": ["radio button", "option"],
+  "can": ["click"],
+  "looksLike": "a small circle, one choice of several",
+  "maxShare": 0.10
+}

@@ -1,0 +1,9 @@
+{
+  "id": "button",
+  "roles": ["Button", "SplitButton"],
+  "modelWords": ["pushbutton", "iconbutton", "togglebutton"],
+  "testerWords": ["button", "icon"],
+  "can": ["click"],
+  "looksLike": "a small area with a word or an icon to press",
+  "maxShare": 0.25
+}

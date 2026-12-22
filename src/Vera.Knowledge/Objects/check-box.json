@@ -1,0 +1,9 @@
+{
+  "id": "check-box",
+  "roles": ["CheckBox"],
+  "modelWords": ["switch", "toggle"],
+  "testerWords": ["check box", "checkbox", "switch"],
+  "can": ["click"],
+  "looksLike": "a small square or switch that is on or off",
+  "maxShare": 0.10
+}
