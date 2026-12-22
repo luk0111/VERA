@@ -111,10 +111,21 @@ public sealed class TaskSheetTests
 
         var sheet = Read($$"""{ "goal": "g", "passesWhen": [{{conditions}}], "assumed": [{{assumed}}] }""").ShouldNotBeNull();
 
-        sheet.PassesWhen.Count.ShouldBe(10);
         sheet.PassesWhen.ShouldAllBe(c => c.Text.Length <= 200);
         sheet.Assumed.Count.ShouldBe(10);
         sheet.Assumed[0].ShouldBe(new string('a', 199)); // not half an emoji
+    }
+
+    // One left out here that nothing checks would let the test pass.
+    [Fact]
+    public void Every_condition_of_a_long_list_counts()
+    {
+        var conditions = string.Join(",", Enumerable.Range(1, 15).Select(i => $$"""{ "text": "c{{i}}", "checkedBy": [{{(i == 15 ? 1 : 2)}}] }"""));
+
+        var sheet = Read($$"""{ "goal": "g", "passesWhen": [{{conditions}}] }""").ShouldNotBeNull();
+
+        sheet.PassesWhen.Count.ShouldBe(15);
+        sheet.Unchecked([Check]).ShouldBe(["c15"]);
     }
 
     [Fact]

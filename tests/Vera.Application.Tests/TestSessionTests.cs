@@ -534,6 +534,32 @@ public sealed class TestSessionTests : IDisposable
         texts.ShouldAllBe(t => !t.Contains(Secret) && t.Contains(SecretPlaceholder.MaskText));
     }
 
+    // A check is a step's own text: masked, it would no longer be found among the steps, and the test could never pass.
+    [Fact]
+    public async Task A_condition_keeps_its_check_when_the_check_names_the_secret()
+    {
+        const string Secret = "s3cret-pin";
+        const string Check = $"expect no \"{Secret}\"";
+        var window = new UiElement(0, "Window", "Shop - cats", new ScreenRect(0, 0, 400, 300), true, "window");
+        var box = new UiElement(1, "Edit", "Pin", new ScreenRect(10, 10, 80, 20), true, "pin", "");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - cats", [window, box], Png(), []));
+        _secrets.GetAsync("pin", Arg.Any<CancellationToken>()).Returns(Secret);
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
+        var plan = Plan("type \"{{secret:pin}}\" into Pin", Check);
+        var session = Session(new FakeChatClient());
+
+        var first = await session.RunAsync(plan with { Sheet = Sheeted(($"{Secret} is hidden", Check)) }, _screen, false, Ct);
+        var again = await session.RunAsync(plan with { Sheet = first.Sheet }, _screen, false, Ct);
+
+        foreach (var result in new[] { first, again })
+        {
+            result.Verdict.ShouldBe(Verdict.Passed);
+            result.Sheet.ShouldNotBeNull().After(result.Steps.Select(s => (s.Step.ToString()!, s.Result?.Outcome)))
+                .ShouldBe([($"{SecretPlaceholder.MaskText} is hidden", ConditionState.Met)]);
+        }
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))

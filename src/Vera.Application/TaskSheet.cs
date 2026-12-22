@@ -38,8 +38,8 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         Write a question only when the answer would change what is tested, and then write no steps. Never write a password or another secret in it.
         """;
 
-    // More than this is a sheet the tester can't check at a glance.
-    private const int MaxEntries = 10;
+    // More than this is more than the tester reads. Only for what was assumed: a condition left out, that nothing checks, would let the test pass.
+    private const int MaxAssumed = 10;
     private const int MaxLength = 200;
 
     /// <summary>Null when there is no sheet, or it can't be read.</summary>
@@ -76,8 +76,8 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             return new TaskSheet(
                 goal,
                 Text(Property(root, "startsFrom")),
-                [.. Joined(conditions).Take(MaxEntries)],
-                [.. Items(root, "assumed").Select(a => Text(a)).OfType<string>().Take(MaxEntries)],
+                [.. Joined(conditions)],
+                [.. Items(root, "assumed").Select(a => Text(a)).OfType<string>().Take(MaxAssumed)],
                 Text(Property(root, "question")));
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
@@ -118,7 +118,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         return this with
         {
             PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))],
-            Assumed = [.. Assumed.Concat(later.Assumed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxEntries)],
+            Assumed = [.. Assumed.Concat(later.Assumed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAssumed)],
         };
     }
 
@@ -141,16 +141,21 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     // This sheet itself when there was nothing to mask.
     internal TaskSheet Masked(Func<string, string> mask)
     {
-        var masked = new TaskSheet(
-            mask(Goal), StartsFrom is null ? null : mask(StartsFrom), [.. PassesWhen.Select(c => c with { Text = mask(c.Text) })], [.. Assumed.Select(mask)],
-            Question is null ? null : mask(Question));
+        var masked = this with
+        {
+            Goal = mask(Goal),
+            StartsFrom = StartsFrom is null ? null : mask(StartsFrom),
+            PassesWhen = [.. PassesWhen.Select(c => c with { Text = mask(c.Text) })],
+            Assumed = [.. Assumed.Select(mask)],
+            Question = Question is null ? null : mask(Question),
+        };
         return (masked.Goal, masked.StartsFrom, masked.Question) == (Goal, StartsFrom, Question)
             && masked.PassesWhen.SequenceEqual(PassesWhen) && masked.Assumed.SequenceEqual(Assumed) ? this : masked;
     }
 
     // For a reply that asks and writes steps anyway: the steps are used, and the tester reads what the model wasn't sure of.
     internal TaskSheet AssumingTheQuestion() =>
-        Question is null ? this : this with { Assumed = [.. Assumed.Take(MaxEntries - 1), $"Not sure: {Question}"], Question = null };
+        Question is null ? this : this with { Assumed = [.. Assumed.Take(MaxAssumed - 1), $"Not sure: {Question}"], Question = null };
 
     private static IEnumerable<PassCondition> Joined(IEnumerable<PassCondition> conditions) => conditions
         .GroupBy(c => c.Text, StringComparer.OrdinalIgnoreCase)
