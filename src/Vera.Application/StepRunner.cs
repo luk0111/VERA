@@ -505,24 +505,32 @@ public sealed class StepRunner(
                         : await IsGoneAsync(gone.Target).ConfigureAwait(false);
 
                 case ExpectContainsStep contains:
+                    // Blank text is in any text, so for text read off the picture it would pass without a check.
+                    bool BlankOnPicture(UiElement e) => e.Source == ElementSource.Vision && string.IsNullOrWhiteSpace(contains.Text);
+
                     // Text that can't be read won't become readable by waiting.
                     var (holder, missing) = await WaitForAsync(
                         contains.Target,
-                        e => TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text)).ConfigureAwait(false);
+                        e => BlankOnPicture(e) || TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text)).ConfigureAwait(false);
                     if (holder is null)
                     {
                         return (StepOutcome.CheckFailed, missing);
                     }
 
+                    // A line VERA read is named by its text, which may be the password: then the step's words name it instead.
+                    var holderName = MayShowPassword(holder) && !IsDrawnBox(holder)
+                        ? StepCommand.Quote(contains.Target)
+                        : ElementFinder.Describe(holder);
                     return TextInside.Of(holder, _screen!) switch
                     {
-                        null => (StepOutcome.NotDone, $"VERA can't read the text of {ElementFinder.Describe(holder)}."),
+                        _ when BlankOnPicture(holder) => (StepOutcome.NotDone, "The text to look for is blank, so VERA can't check it on the picture."),
+                        null => (StepOutcome.NotDone, $"VERA can't read the text of {holderName}."),
                         var inside when Holds(holder, inside, contains.Text) =>
-                            (StepOutcome.Done, $"{ElementFinder.Describe(holder)} contains {StepCommand.Quote(contains.Text)}"),
+                            (StepOutcome.Done, $"{holderName} contains {StepCommand.Quote(contains.Text)}"),
                         _ when MayShowPassword(holder) => (StepOutcome.CheckFailed,
-                            $"{ElementFinder.Describe(holder)} doesn't contain {StepCommand.Quote(contains.Text)}."),
+                            $"{holderName} doesn't contain {StepCommand.Quote(contains.Text)}."),
                         var inside => (StepOutcome.CheckFailed,
-                            $"{ElementFinder.Describe(holder)} has {StepCommand.Quote(inside.TrimEnd('\r', '\n'))}, which doesn't contain {StepCommand.Quote(contains.Text)}."),
+                            $"{holderName} has {StepCommand.Quote(inside.TrimEnd('\r', '\n'))}, which doesn't contain {StepCommand.Quote(contains.Text)}."),
                     };
 
                 case ExpectTitleStep title:

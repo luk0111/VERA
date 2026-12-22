@@ -2068,6 +2068,35 @@ public sealed class StepRunnerTests : IDisposable
         step.Message.ShouldNotContain("hunter2");
     }
 
+    [Theory]
+    [InlineData("hello", StepOutcome.CheckFailed, "\"the second line\" doesn't contain \"hello\".")]
+    [InlineData("hunt", StepOutcome.Done, "\"the second line\" contains \"hunt\"")]
+    public async Task A_line_read_in_a_window_with_a_password_is_named_by_the_step_s_words(string text, StepOutcome outcome, string message)
+    {
+        var locating = DocumentWithText(("Password", 60), ("hunter2", 90));
+        LocatorFinds(locating, "the second line", ReadLine(2, "hunter2") with { Value = "hunter2" });
+
+        var result = await RunLocatingAsync(locating, $"expect the second line contains \"{text}\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(outcome);
+        step.Message.ShouldBe(message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Blank_text_is_never_found_in_text_read_off_the_picture(string text)
+    {
+        var locating = DocumentWithText(("hello", 60));
+
+        var result = await RunLocatingAsync(locating, $"expect the Document contains \"{text}\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("The text to look for is blank, so VERA can't check it on the picture.");
+    }
+
     // A text area the model drew under the top 40 pixels, with no value of its own, and the lines read at these heights of the picture.
     private ILocatingAdapter DocumentWithText(params (string Text, int Y)[] lines)
     {
