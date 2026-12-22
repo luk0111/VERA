@@ -68,12 +68,16 @@ public sealed class StepRow : ObservableObject
 /// <summary>"VERA will do this": the tester reads the steps, changes them if needed, and starts the test.</summary>
 public sealed class StepsViewModel : ObservableObject, ITestPage
 {
+    // Typing the address and pressing enter.
+    private const int StepsToSite = 2;
+
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
     private readonly List<string> _leftOut = [];
     private ITestSession _session;
     private TaskSheet? _sheet;
     private UnderstoodViewModel? _understood;
+    private string? _note;
     private string? _warning;
     private string? _error;
 
@@ -103,6 +107,13 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     }
 
     public ObservableCollection<StepRow> Steps { get; } = [];
+
+    /// <summary>Why the first two steps open a site; null when they don't, or when the tester changed them.</summary>
+    public string? Note
+    {
+        get => _note;
+        private set => Set(ref _note, value);
+    }
 
     /// <summary>VERA can't know yet what comes after these steps.</summary>
     public bool LooksAgain => _plan.LookAgain;
@@ -184,7 +195,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         // Said, so the saved test tells which conditions it was run without.
         var without = _leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", _leftOut.Select(c => c.TrimEnd('.')))}.";
         _app.Talk.Tester(same ? $"Run the test.{without}" : $"I changed the steps.{without} Run these:\n{Conversation.Numbered(now)}");
-        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet) { Note = same ? _plan.Note : null });
+        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet) { Note = Note });
     }
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
@@ -220,6 +231,9 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     private void Look()
     {
         var steps = Steps.Select(s => Parse(s.Text)).ToList();
+        Note = steps.Take(StepsToSite).SequenceEqual(_plan.Steps.Take(StepsToSite)) ? _plan.Note : null;
+        Understood?.IsNotOpenYet = Note is not null;
+
         var risky = steps.Select((s, i) => (s, number: i + 1)).Where(s => s.s is not null && StepProposal.DeservesALook(s.s, _app.Vera.Rules)).Select(s => s.number).ToList();
         var checks = LooksAgain || new StepProposal("", [.. steps.OfType<StepCommand>()]).ChecksSomething;
         var about = risky.Count > 0 ? $"Look at step {string.Join(", ", risky)}: it may send, change or delete something."

@@ -12,7 +12,7 @@ namespace Vera.Application;
 /// <param name="Sheet">What the model understood from the task; null when it didn't say.</param>
 public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, bool ProposedByVera, TaskSheet? Sheet = null)
 {
-    /// <summary><see cref="StepProposal.Note"/>, for steps the tester didn't change.</summary>
+    /// <summary><see cref="StepProposal.Note"/>, while the first two steps, which open the site, are as VERA wrote them.</summary>
     public string? Note { get; init; }
 }
 

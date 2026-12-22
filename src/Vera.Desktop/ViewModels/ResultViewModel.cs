@@ -10,6 +10,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     private readonly AppViewModel _app;
     private readonly PastTest _test;
     private readonly ITestSession? _ranIn;
+    private readonly string? _note;
     private ITestSession? _session;
     private StepLine? _selected;
     private string? _notice;
@@ -17,9 +18,10 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
 
     /// <param name="session">The test that just ran; null for one from the past.</param>
     /// <param name="notice">Something the tester should know besides the result.</param>
-    public ResultViewModel(AppViewModel app, PastTest test, ITestSession? session, string? notice = null)
+    /// <param name="note"><see cref="TestPlan.Note"/> of the test that just ran, whose first steps are still the first ones here.</param>
+    public ResultViewModel(AppViewModel app, PastTest test, ITestSession? session, string? notice = null, string? note = null)
     {
-        (_app, _test, _session, _ranIn, _notice) = (app, test, session, session, notice);
+        (_app, _test, _session, _ranIn, _notice, _note) = (app, test, session, session, notice, note);
         Ending = EndingOf.Test(test);
         Steps = [.. test.Steps.Select((step, i) => Line(i + 1, step))];
 
@@ -156,5 +158,5 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
 
     // Every step VERA ended up with, also those it wrote on the way. When there are more to write, only the session that wrote these knows how the test goes on.
     private TestPlan? Plan() => _test.Commands() is { } steps && (!_test.Unfinished || _session == _ranIn)
-        ? new TestPlan(steps, LookAgain: _test.Unfinished, _test.ProposedByVera, _test.Sheet) : null;
+        ? new TestPlan(steps, LookAgain: _test.Unfinished, _test.ProposedByVera, _test.Sheet) { Note = _note } : null;
 }

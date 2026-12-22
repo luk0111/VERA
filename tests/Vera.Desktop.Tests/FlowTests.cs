@@ -257,6 +257,125 @@ public sealed class FlowTests : IDisposable
     }
 
     [Fact]
+    public async Task The_steps_page_says_why_VERA_opens_a_site_first()
+    {
+        var steps = await SiteFirstAsync();
+
+        steps.Note.ShouldBe(WhyFirst);
+        var understood = steps.Understood.ShouldNotBeNull();
+        (understood.Site, understood.IsNotOpenYet, understood.SpokenSite).ShouldBe(("wikipedia.org", true, "Where: wikipedia.org, not open yet"));
+        _app.Talk.Lines[^1].Text.ShouldBe(
+            $"I'll look for cats.\n{WhyFirst}\n1. type \"wikipedia.org\" into the address bar\n2. press enter\nThen I look at the app again and write the next steps.");
+
+        // It ran, so nobody knows any more what is open.
+        await RunAsync(steps);
+        var result = (ResultViewModel)_app.Page!;
+        result.Understood.ShouldNotBeNull();
+        (result.Understood.Site, result.Understood.IsNotOpenYet, result.Understood.SpokenSite).ShouldBe(("wikipedia.org", false, "Where: wikipedia.org"));
+    }
+
+    // The steps are then all of the test, also those VERA wrote on the way.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_test_the_note_is_there_only_with_the_way_there(bool changed)
+    {
+        var steps = await SiteFirstAsync();
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(
+            FakeSession.Passed(plan with { Steps = [.. plan.Steps, .. FakeSession.Steps("click the first result")] }) with { Sheet = plan.Sheet });
+        if (changed)
+        {
+            steps.Steps[1].Text = "press tab";
+        }
+
+        await RunAsync(steps);
+        await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+
+        var again = _app.Page.ShouldBeOfType<StepsViewModel>();
+        again.Steps.Count.ShouldBe(3);
+        again.Note.ShouldBe(changed ? null : WhyFirst);
+        again.Understood!.IsNotOpenYet.ShouldBe(!changed);
+        again.Steps[2].Text = "click the second result";
+        again.Note.ShouldBe(changed ? null : WhyFirst);
+        await RunAsync(again);
+        _vera.Session.Plans[^1].Note.ShouldBe(changed ? null : WhyFirst);
+    }
+
+    // A saved sheet can hold a text that was masked.
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("***.org")]
+    [InlineData("{{secret:site}}")]
+    public async Task Without_a_site_there_is_no_where(string? site)
+    {
+        var understood = (await StepsAsync(Sheet with { Site = site })).Understood.ShouldNotBeNull();
+
+        (understood.Site, understood.IsNotOpenYet).ShouldBe((null, false));
+    }
+
+    [Fact]
+    public async Task A_site_that_is_open_has_no_label()
+    {
+        var steps = await StepsAsync(Sheet with { Site = "wikipedia.org" });
+
+        steps.Note.ShouldBeNull();
+        (steps.Understood!.Site, steps.Understood.IsNotOpenYet, steps.Understood.SpokenSite).ShouldBe(("wikipedia.org", false, "Where: wikipedia.org"));
+    }
+
+    [Theory]
+    [InlineData("the first is changed")]
+    [InlineData("the second is changed")]
+    [InlineData("the first is deleted")]
+    [InlineData("the second is deleted")]
+    [InlineData("a step before them")]
+    [InlineData("a step between them")]
+    public async Task Changing_the_way_there_drops_the_note(string change)
+    {
+        var steps = await SiteFirstAsync();
+        var raised = new List<string?>();
+        steps.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+        steps.Understood!.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        // A step after them, and other spaces, change nothing about the way there.
+        await steps.AddCommand.RunAsync();
+        steps.Steps[2].Text = "click the search box";
+        steps.Steps[1].Text = " Press enter ";
+        steps.Note.ShouldBe(WhyFirst);
+        steps.Understood.IsNotOpenYet.ShouldBeTrue();
+
+        string[] now = change switch
+        {
+            "the first is changed" => ["type \"wikipedia.com\" into the address bar", "press enter", "click the search box"],
+            "the second is changed" => ["type \"wikipedia.org\" into the address bar", "press tab", "click the search box"],
+            "a step before them" => ["press esc", "type \"wikipedia.org\" into the address bar", "press enter"],
+            "a step between them" => ["type \"wikipedia.org\" into the address bar", "press esc", "press enter"],
+            "the first is deleted" => ["press enter", "click the search box"],
+            _ => ["type \"wikipedia.org\" into the address bar", "click the search box"],
+        };
+        if (now.Length < steps.Steps.Count)
+        {
+            await steps.Steps[change.Contains("first", StringComparison.Ordinal) ? 0 : 1].DeleteCommand.RunAsync();
+        }
+
+        foreach (var (row, text) in steps.Steps.Zip(now))
+        {
+            row.Text = text;
+        }
+
+        steps.Note.ShouldBeNull();
+        (steps.Understood.Site, steps.Understood.IsNotOpenYet, steps.Understood.SpokenSite).ShouldBe(("wikipedia.org", false, "Where: wikipedia.org"));
+        raised.ShouldContain(nameof(StepsViewModel.Note));
+        raised.ShouldContain(nameof(UnderstoodViewModel.IsNotOpenYet));
+        raised.ShouldContain(nameof(UnderstoodViewModel.SpokenSite));
+
+        await RunAsync(steps);
+        var plan = _vera.Session.Plans.ShouldHaveSingleItem();
+        plan.Note.ShouldBeNull();
+        plan.Steps.Select(s => s.ToString()).ShouldBe(now);
+    }
+
+    [Fact]
     public async Task Changed_steps_are_the_testers_own()
     {
         var steps = await StepsAsync();
@@ -626,6 +745,21 @@ public sealed class FlowTests : IDisposable
     private Task<StepsViewModel> StepsAsync(TaskSheet sheet, bool more = false)
     {
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle"), More: more) { Sheet = sheet });
+        return StepsAsync();
+    }
+
+    private const string WhyFirst = "Chrome shows google.com, so VERA opens wikipedia.org first.";
+
+    // Another site is open than the one the test is about.
+    private Task<StepsViewModel> SiteFirstAsync()
+    {
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Sheet = plan.Sheet });
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal(
+            "I'll look for cats.", FakeSession.Steps("type \"wikipedia.org\" into the address bar", "press enter"), More: true)
+        {
+            Sheet = new TaskSheet("Cats are found", null, [], []) { Site = "wikipedia.org" },
+            Note = WhyFirst,
+        });
         return StepsAsync();
     }
 

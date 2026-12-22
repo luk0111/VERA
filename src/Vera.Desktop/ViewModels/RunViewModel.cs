@@ -363,7 +363,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             notSaved = "This test couldn't be saved, so it won't be in your past tests.";
         }
 
-        _app.Show(new ResultViewModel(_app, test, _session, notSaved));
+        _app.Show(new ResultViewModel(_app, test, _session, notSaved, _plan.Note));
     }
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>

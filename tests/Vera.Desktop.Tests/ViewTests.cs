@@ -42,6 +42,16 @@ public sealed class ViewTests : IDisposable
         [.. Enumerable.Range(0, 30).Select(i => new PassCondition($"{i}{new string(i % 2 == 0 ? 'W' : 'i', 190)}", [])), new PassCondition("A rectangle is shown", ["expect the rectangle"])],
         [.. Enumerable.Range(0, 10).Select(i => $"{i} {new string('m', 190)}")]);
 
+    // Another site is open than the one the test is about.
+    private static readonly TestPlan ToWikipedia = new(
+        FakeSession.Steps("type \"wikipedia.org\" into the address bar", "press enter"), LookAgain: true, ProposedByVera: true,
+        new TaskSheet("Searching for cats leads to an article with pictures", null, [], []) { Site = "wikipedia.org" })
+    {
+        Note = "Chrome shows google.com, so VERA opens wikipedia.org first.",
+    };
+
+    private static readonly string LongSite = $"{string.Join('.', Enumerable.Repeat(new string('w', 60), 4))}.org";
+
     private static readonly StepPart[] Clicked =
     [
         new(StepPartKind.Page, PartState.Done, "Document1 - Word"), new(StepPartKind.Find, PartState.Done, "tab \"Insert\""),
@@ -209,6 +219,76 @@ public sealed class ViewTests : IDisposable
         Press(window, "Leave out");
         Texts(Find<UnderstoodView>(window, _ => true)).ShouldNotContain("The rectangle is red");
         window.GetVisualDescendants().OfType<TextBlock>().ShouldNotContain(t => t.IsEffectivelyVisible && TextOf(t).StartsWith("Nothing checks", StringComparison.Ordinal));
+    });
+
+    [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 1040, 720)]
+    [InlineData(false, 420, 640)]
+    [InlineData(true, 420, 640)]
+    public Task Steps_with_a_site(bool dark, int width, int height) => ShowAsync($"4-steps-site-{width}", dark, app =>
+    {
+        app.Show(new StepsViewModel(app, new FakeSession(new RunningAppInfo(5, "Chrome", "Google")), "search for cats on Wikipedia", ToWikipedia));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsCutOff(window);
+        var card = Find<UnderstoodView>(window, _ => true);
+        Texts(card).ShouldBe(["Where", "wikipedia.org", "not open yet", "Goal", ToWikipedia.Sheet!.Goal]);
+        var where = Find<StackPanel>(window, p => AutomationProperties.GetName(p) == "Where: wikipedia.org, not open yet");
+        ControlAutomationPeer.CreatePeerForElement(where).GetName().ShouldBe("Where: wikipedia.org, not open yet");
+        var label = Find<Border>(window, b => b.Classes.Contains("quiet"));
+        ((ISolidColorBrush)label.Background!).Color.A.ShouldBe((byte)0);
+        var note = Find<TextBlock>(window, t => t.Text == ToWikipedia.Note);
+        Top(note).ShouldBeGreaterThan(Top(card) + card.Bounds.Height);
+        Top(note).ShouldBeLessThan(Top(Find<TextBox>(window, _ => true)));
+
+        // The whole step can be read, on two lines when there is no room.
+        var step = Find<TextPresenter>(window, t => t.Text == "type \"wikipedia.org\" into the address bar");
+        step.TextLayout.TextLines.Count.ShouldBe(width < 500 ? 2 : 1);
+        step.TextLayout.Width.ShouldBeLessThanOrEqualTo(step.Bounds.Width + 1);
+
+        // The border is quiet, but not where the tester types.
+        var field = step.FindAncestorOfType<TextBox>()!;
+        var border = field.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_BorderElement");
+        var quiet = ((ISolidColorBrush)border.BorderBrush!).Color;
+        field.Focus();
+        Dispatcher.UIThread.RunJobs();
+        ((ISolidColorBrush)border.BorderBrush!).Color.ShouldNotBe(quiet);
+        Find<Button>(window, b => b.Content as string == "Run the test").BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"4-steps-site-{width}-end-{(dark ? "dark" : "light")}");
+
+        ((StepsViewModel)((AppViewModel)window.DataContext!).Page!).Steps[1].Text = "press tab";
+        Dispatcher.UIThread.RunJobs();
+        Texts(card).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet.Goal]);
+        AutomationProperties.GetName(where).ShouldBe("Where: wikipedia.org");
+        note.IsEffectivelyVisible.ShouldBeFalse();
+    });
+
+    [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 420, 640)]
+    public Task A_result_with_a_site(bool dark, int width, int height) => ShowAsync($"7-result-site-{width}", dark, app =>
+    {
+        app.Show(new ResultViewModel(app, Ran(ToWikipedia.Sheet!), _vera.Session));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsCutOff(window);
+        Texts(Find<UnderstoodView>(window, _ => true)).ShouldBe(["Where", "wikipedia.org", "Goal", ToWikipedia.Sheet!.Goal]);
+    });
+
+    // As a saved test can have it; the longest name a site can have is as wide as any window.
+    [Fact]
+    public Task A_sheet_with_only_a_long_site_still_shows() => ShowAsync("4-steps-only-site", dark: true, app =>
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Name, ToWikipedia with { Sheet = new TaskSheet("", null, [], []) { Site = LongSite } }));
+        return Task.CompletedTask;
+    }, 420, 640, window =>
+    {
+        NothingIsTooWide(window);
+        Texts(Find<UnderstoodView>(window, _ => true)).ShouldBe(["Where", LongSite, "not open yet"]);
     });
 
     [Theory]

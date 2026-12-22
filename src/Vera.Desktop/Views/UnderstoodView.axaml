@@ -7,8 +7,18 @@
   <!-- What the model understood from the task. Its words are shown as plain text. -->
   <Border Classes="card" Padding="16,14">
     <StackPanel Spacing="12">
-      <StackPanel Spacing="4">
-        <TextBlock Classes="dim" Text="What VERA understood" />
+      <StackPanel Spacing="4" IsVisible="{Binding Site, Converter={x:Static ObjectConverters.IsNotNull}}"
+                  AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Text" AutomationProperties.Name="{Binding SpokenSite}">
+        <TextBlock Classes="dim" Text="Where" AutomationProperties.AccessibilityView="Raw" />
+        <WrapPanel ItemSpacing="10" LineSpacing="4">
+          <TextBlock Classes="body" Text="{Binding Site}" AutomationProperties.AccessibilityView="Raw" />
+          <Border Classes="label state quiet" IsVisible="{Binding IsNotOpenYet}">
+            <TextBlock Text="not open yet" AutomationProperties.AccessibilityView="Raw" />
+          </Border>
+        </WrapPanel>
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding HasGoal}">
+        <TextBlock Classes="dim" Text="{Binding GoalLabel}" />
         <TextBlock Classes="body" Text="{Binding Goal}" />
       </StackPanel>
       <StackPanel Spacing="4" IsVisible="{Binding StartsFrom, Converter={x:Static ObjectConverters.IsNotNull}}">

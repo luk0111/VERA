@@ -17,16 +17,18 @@
         <views:UnderstoodView DataContext="{Binding Understood}" />
       </Panel>
 
+      <TextBlock Classes="quiet" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
       <ItemsControl ItemsSource="{Binding Steps}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:StepRow">
             <StackPanel Margin="0,0,0,8" Spacing="4">
               <Grid ColumnDefinitions="28,*,Auto">
                 <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
-                <TextBox Grid.Column="1" Text="{Binding Text}" PlaceholderText="e.g. click the search button" />
-                <Button Grid.Column="2" Classes="plain" Margin="8,0,0,0" Padding="10,8" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
+                <TextBox Grid.Column="1" Text="{Binding Text}" TextWrapping="Wrap" BorderBrush="{DynamicResource BorderSubtleBrush}" PlaceholderText="e.g. click the search button" />
+                <Button Grid.Column="2" Classes="plain" Margin="8,0,0,0" Padding="10,8" VerticalAlignment="Center" Background="Transparent" BorderThickness="0" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
                         AutomationProperties.Name="Delete this step">
-                  <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" />
+                  <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" Foreground="{DynamicResource MutedBrush}" />
                 </Button>
               </Grid>
               <TextBlock Classes="error" Margin="28,0,0,0" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />

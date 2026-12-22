@@ -272,7 +272,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             }
             else
             {
-                _app.Talk.Vera($"{proposal.Text}\n{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
+                _app.Talk.Vera($"{proposal.Text}\n{(proposal.Note is { } note ? $"{note}\n" : "")}{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
                 _app.Show(new StepsViewModel(_app, _session, _asked.Count > 0 ? _asked[0] : what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet) { Note = proposal.Note }));
             }
         }

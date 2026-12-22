@@ -35,9 +35,36 @@ public sealed class ConditionLine(string text, ConditionState? state, Action<str
 /// <summary>"What VERA understood": the model's <see cref="TaskSheet"/> above the steps, and in the result with what became of each condition.</summary>
 /// <param name="ran">The steps of a test that ran; null before that.</param>
 /// <param name="leaveOut">Takes a condition out of the test; null when that is no longer possible.</param>
-public sealed class UnderstoodViewModel(TaskSheet sheet, IReadOnlyList<PastStep>? ran = null, Action<string>? leaveOut = null)
+public sealed class UnderstoodViewModel(TaskSheet sheet, IReadOnlyList<PastStep>? ran = null, Action<string>? leaveOut = null) : ObservableObject
 {
+    private bool _isNotOpenYet;
+
+    /// <summary>The site the test is about; null when there is none, or when a saved one can't be read, e.g. because it was masked.</summary>
+    public string? Site { get; } = TestSite.Read(sheet.Site)?.Host;
+
+    /// <summary>VERA opens the site before the rest of the test. Never in a result.</summary>
+    public bool IsNotOpenYet
+    {
+        get => _isNotOpenYet;
+        internal set
+        {
+            if (Set(ref _isNotOpenYet, value && Site is not null && ran is null))
+            {
+                Raise(nameof(SpokenSite));
+            }
+        }
+    }
+
+    /// <summary>For a screen reader, in one go.</summary>
+    public string SpokenSite => $"Where: {Site}{(IsNotOpenYet ? ", not open yet" : "")}";
+
     public string Goal => sheet.Goal;
+
+    /// <summary>A saved sheet can be without one.</summary>
+    public bool HasGoal => !string.IsNullOrWhiteSpace(Goal);
+
+    /// <summary>The card's first line says whose words these are, unless that is the site.</summary>
+    public string GoalLabel => Site is null ? "What VERA understood" : "Goal";
 
     /// <summary>Null when the model didn't say.</summary>
     public string? StartsFrom => sheet.StartsFrom;
