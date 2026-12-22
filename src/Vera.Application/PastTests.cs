@@ -4,11 +4,17 @@ using System.Text.Json.Serialization;
 
 namespace Vera.Application;
 
+/// <summary>A <see cref="StepPart"/> of a past test.</summary>
+/// <param name="Kind">A <see cref="StepPartKind"/>, or one another version of VERA knows.</param>
+/// <param name="State">A <see cref="PartState"/>, or one another version of VERA knows.</param>
+public sealed record PastPart(string Kind, string State, string Text);
+
 /// <summary>One step of a past test.</summary>
 /// <param name="Text">The step as it is written, with <c>{{secret:name}}</c> and never the secret.</param>
 /// <param name="Outcome">A <see cref="StepOutcome"/>; null when the step wasn't reached.</param>
 /// <param name="Screenshot">The picture's path; null when there is none.</param>
-public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot);
+/// <param name="Parts"><see cref="StepResult.Parts"/>; null when the step has none, and for a test from before this was kept.</param>
+public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot, IReadOnlyList<PastPart>? Parts = null);
 
 /// <summary>One thing that was said while a test was made and ran.</summary>
 /// <param name="ByVera">False for the tester.</param>
@@ -42,6 +48,11 @@ public sealed record PastTest(
             return null;
         }
     }
+
+    // A part with something missing is left out: the test still opens.
+    private static PastStep WholeParts(PastStep step) => step.Parts is null
+        ? step
+        : step with { Parts = [.. step.Parts.Where(p => p is { Kind: not null, State: not null, Text: not null })] };
 }
 
 // A sheet that can't be read is left out: the test still opens.
@@ -151,11 +162,17 @@ public sealed class PastTests(string folder)
         {
             // A file from something else can leave any of them out.
             return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
-                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false ? test with { File = path } : null;
+                && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false
+                ? test with { File = path, Steps = [.. test.Steps.Select(WholeParts)] } : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
         {
             return null;
         }
     }
+
+    // A part with something missing is left out: the test still opens.
+    private static PastStep WholeParts(PastStep step) => step.Parts is null
+        ? step
+        : step with { Parts = [.. step.Parts.Where(p => p is { Kind: not null, State: not null, Text: not null })] };
 }

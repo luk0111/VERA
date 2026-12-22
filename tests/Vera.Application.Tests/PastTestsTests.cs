@@ -75,6 +75,50 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void Parts_are_saved_and_read()
+    {
+        var past = new PastTests(_folder);
+        PastPart[] parts = [new("Page", "Done", "gmail.com"), new("Check", "Waiting", "")];
+        past.Save(Test("One", "Word", 9) with { Steps = [new PastStep("click Insert", "Done", null, null, parts), new PastStep("click Delete", null, null, null)] });
+
+        var steps = past.List().ShouldHaveSingleItem().Steps;
+
+        steps[0].Parts.ShouldBe(parts);
+        steps[1].Parts.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_test_from_before_parts_still_opens()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(
+            Path.Combine(_folder, "old.json"),
+            """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert","Outcome":"Done"}],"ProposedByVera":true}""");
+
+        new PastTests(_folder).List().ShouldHaveSingleItem().Steps.ShouldHaveSingleItem().Parts.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_part_from_another_version_doesnt_lose_the_test()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(
+            Path.Combine(_folder, "test.json"),
+            """
+            {"Name":"One","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","ProposedByVera":true,"Steps":[{"Text":"click Insert","Parts":[
+                {"Kind":"Smell","State":"Faint","Text":"roses"},
+                {"Kind":"Page","State":"Done","Text":null},
+                {"State":"Done","Text":"no kind"},
+                {"Kind":"Page","Text":"no state"},
+                null]}]}
+            """);
+
+        var step = new PastTests(_folder).List().ShouldHaveSingleItem().Steps.ShouldHaveSingleItem();
+
+        step.Parts.ShouldBe([new PastPart("Smell", "Faint", "roses")]);
+    }
+
+    [Fact]
     public void A_sheet_is_saved_with_the_test()
     {
         var past = new PastTests(_folder);

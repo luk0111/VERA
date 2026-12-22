@@ -146,6 +146,22 @@ public sealed class RunTests : IDisposable
     }
 
     [Fact]
+    public async Task The_parts_are_saved_with_the_test()
+    {
+        StepPart[] parts = [new(StepPartKind.Page, PartState.Done, "gmail.com"), new(StepPartKind.Check, PartState.NotSure, "nothing changed")];
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(new TestResult(
+            Verdict.Inconclusive, true,
+            [new TestStep(plan.Steps[0], FakeSession.Done(1, plan.Steps[0]) with { Parts = parts }), new TestStep(plan.Steps[1], null)], null));
+
+        _app.RunTest(_vera.Session, "Insert a rectangle", Plan);
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        var steps = _vera.Past.List().ShouldHaveSingleItem().Steps;
+        steps[0].Parts.ShouldBe([new PastPart("Page", "Done", "gmail.com"), new PastPart("Check", "NotSure", "nothing changed")]);
+        steps[1].Parts.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task A_past_test_shows_its_steps_before_it_runs_again()
     {
         await ResultAsync(Verdict.Passed, null, StepOutcome.Done);

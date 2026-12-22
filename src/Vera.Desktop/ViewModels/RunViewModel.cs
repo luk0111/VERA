@@ -173,7 +173,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
         var test = new PastTest(
             Name, App.Name, started, result.Verdict.ToString(),
-            [.. result.Steps.Select(s => new PastStep(s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath)))],
+            [.. result.Steps.Select(s => new PastStep(
+                s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)))],
             _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished);
         var ended = new ResultViewModel(_app, test, _session);
         _app.Talk.Vera($"{ended.Headline}. {ended.Details}");
@@ -251,6 +252,9 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         Raise(nameof(Now));
         Raise(nameof(Progress));
     }
+
+    private static List<PastPart>? Saved(IReadOnlyList<StepPart>? parts) =>
+        parts?.Select(p => new PastPart(p.Kind.ToString(), p.State.ToString(), p.Text)).ToList();
 
     // Past tests are opened from another folder too.
     private static string? FullPath(string? path) => path is null ? null : Path.GetFullPath(path);
