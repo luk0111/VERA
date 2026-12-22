@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -28,6 +29,16 @@ public sealed class ViewTests : IDisposable
     private const string Name = "Make a new document and insert a rectangle";
 
     private static readonly TestPlan Plan = new(FakeSession.Steps("click the Insert tab", "click Shapes", "expect the rectangle"), LookAgain: false, ProposedByVera: true);
+
+    private static readonly TaskSheet Understood = new(
+        "A rectangle can be inserted in a new document", "Word is open with an empty document",
+        [new PassCondition("A rectangle is shown in the document", ["expect the rectangle"]), new PassCondition("The rectangle is red", [])],
+        ["Any size of rectangle counts, because the task doesn't say one"]);
+
+    private static readonly TaskSheet Long = new(
+        new string('W', 200), string.Join(' ', Enumerable.Repeat("<b>[link](http://x)</b>", 9)),
+        [.. Enumerable.Range(0, 30).Select(i => new PassCondition($"{i}{new string(i % 2 == 0 ? 'W' : 'i', 190)}", [])), new PassCondition("A rectangle is shown", ["expect the rectangle"])],
+        [.. Enumerable.Range(0, 10).Select(i => $"{i} {new string('m', 190)}")]);
 
     private readonly FakeVera _vera = new();
 
@@ -144,6 +155,97 @@ public sealed class ViewTests : IDisposable
         app.Show(steps);
         await steps.AddCommand.RunAsync();
         await steps.RunCommand.RunAsync();
+    });
+
+    // Beside the icon the window is small.
+    [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 1040, 720)]
+    [InlineData(false, 420, 640)]
+    [InlineData(true, 420, 640)]
+    public Task Steps_with_what_VERA_understood(bool dark, int width, int height) => ShowAsync($"4-steps-understood-{width}", dark, app =>
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Name, Plan with { Sheet = Understood }));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsCutOff(window);
+        var card = Find<UnderstoodView>(window, _ => true);
+        Top(card).ShouldBeGreaterThan(Top(Find<TextBlock>(window, t => t.Text == "VERA will do this")));
+        Top(card).ShouldBeLessThan(Top(Find<TextBox>(window, _ => true)));
+        Texts(card).ShouldBe([
+            "What VERA understood", Understood.Goal, "Starts from", Understood.StartsFrom!, "Passes when", .. Understood.PassesWhen.Select(c => c.Text),
+            "Leave out", "VERA assumed", .. Understood.Assumed,
+        ], ignoreOrder: true);
+        AutomationProperties.GetName(Find<Button>(window, b => Says(b, "Leave out"))).ShouldBe("Leave out: The rectangle is red");
+        Find<Button>(window, b => b.Content as string == "Run the test").BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"4-steps-understood-{width}-end-{(dark ? "dark" : "light")}");
+
+        Press(window, "Leave out");
+        Texts(Find<UnderstoodView>(window, _ => true)).ShouldNotContain("The rectangle is red");
+        window.GetVisualDescendants().OfType<TextBlock>().ShouldNotContain(t => t.IsEffectivelyVisible && TextOf(t).StartsWith("Nothing checks", StringComparison.Ordinal));
+    });
+
+    [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 1040, 720)]
+    [InlineData(false, 420, 640)]
+    [InlineData(true, 420, 640)]
+    public Task A_result_with_what_VERA_understood(bool dark, int width, int height) => ShowAsync($"7-result-understood-{width}", dark, app =>
+    {
+        var sheet = Understood with { PassesWhen = [.. Understood.PassesWhen, new PassCondition("The document is still open", ["expect the document"])] };
+        app.Show(new ResultViewModel(app, Ran(sheet), _vera.Session));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsCutOff(window);
+        var card = Find<UnderstoodView>(window, _ => true);
+        Top(card).ShouldBeGreaterThan(Top(Find<TextBlock>(window, t => t.Text == "Found a problem")));
+        Top(card).ShouldBeLessThan(Top(Find<ListBox>(window, _ => true)));
+        Texts(card).ShouldBe([
+            "What VERA understood", Understood.Goal, "Starts from", Understood.StartsFrom!, "Passes when", .. Understood.PassesWhen.Select(c => c.Text),
+            "The document is still open", "Not met", "Not checked", "Met", "VERA assumed", .. Understood.Assumed,
+        ], ignoreOrder: true);
+        Find<Image>(window, _ => true).BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        Save(window, $"7-result-understood-{width}-end-{(dark ? "dark" : "light")}");
+    });
+
+    // The model's words: as text, whatever they say, and never wider than the window.
+    [Theory]
+    [InlineData(1040, 720)]
+    [InlineData(420, 640)]
+    public Task A_very_long_sheet_fits_the_steps_page(int width, int height) => ShowAsync($"4-steps-long-{width}", dark: false, app =>
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Name, Plan with { Sheet = Long }));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsTooWide(window);
+        var run = Find<Button>(window, b => b.Content as string == "Run the test");
+        run.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        IsInView(run, window).ShouldBeTrue();
+    });
+
+    [Theory]
+    [InlineData(1040, 720)]
+    [InlineData(420, 640)]
+    public Task A_very_long_sheet_fits_the_result(int width, int height) => ShowAsync($"7-result-long-{width}", dark: false, app =>
+    {
+        app.Show(new ResultViewModel(app, Ran(Long), _vera.Session));
+        return Task.CompletedTask;
+    }, width, height, window =>
+    {
+        NothingIsTooWide(window);
+        Top(Find<UnderstoodView>(window, _ => true)).ShouldBeGreaterThan(Top(Find<TextBlock>(window, t => t.Text == "Found a problem")));
+        IsInView(Find<Button>(window, b => b.Content as string == "Run again"), window).ShouldBeTrue();
+        var steps = Find<ListBox>(window, _ => true);
+        steps.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        IsInView(steps, window).ShouldBeTrue();
+        IsInView(Find<Button>(window, b => b.Content as string == "Run again"), window).ShouldBeTrue();
     });
 
     [Theory]
@@ -521,6 +623,29 @@ public sealed class ViewTests : IDisposable
         picture.Bounds.Width.ShouldBeGreaterThan(250);
         Top(picture).ShouldBeGreaterThan(Top(steps) + steps.Bounds.Height);
     });
+
+    // A problem at the last step that ran; the last one wasn't reached.
+    private PastTest Ran(TaskSheet sheet) => new(Name, "Word", DateTimeOffset.Now, "Failed", [
+        new PastStep("click the Insert tab", "Done", "clicked tab \"Insert\"", Picture()),
+        new PastStep("expect the document", "Done", "the document is shown", Picture()),
+        new PastStep("expect the rectangle", "CheckFailed", "The rectangle isn't on the screen.", Picture()),
+        new PastStep("click Shapes", null, null, null),
+    ], true, Problem: "The rectangle isn't on the screen.", Sheet: sheet);
+
+    private static List<string> Texts(Control inside) =>
+        [.. inside.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(TextOf).Where(t => t.Length > 0)];
+
+    private static bool Says(Button button, string text) => button.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text);
+
+    private static bool IsInView(Control control, Window window) =>
+        control.TranslatePoint(default, window) is { X: >= 0, Y: >= 0 }
+        && control.TranslatePoint(new Point(control.Bounds.Width, control.Bounds.Height), window) is { } end && end.X <= window.ClientSize.Width && end.Y <= window.ClientSize.Height;
+
+    // For words too long for any line, which NothingIsCutOff doesn't allow.
+    private static void NothingIsTooWide(Window window) => window.GetVisualDescendants().OfType<Control>()
+        .Where(c => c is TextBlock or Button && c.IsEffectivelyVisible)
+        .Where(c => c.TranslatePoint(new Point(c.Bounds.Width, 0), window)!.Value.X > window.ClientSize.Width || (c is TextBlock t && t.TextLayout.Width > t.Bounds.Width + 1))
+        .ShouldBeEmpty();
 
     private static double Top(Control control) => control.TranslatePoint(default, (Visual)TopLevel.GetTopLevel(control)!)!.Value.Y;
 

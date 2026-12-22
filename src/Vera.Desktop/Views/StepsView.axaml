@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.StepsView"
              x:DataType="vm:StepsViewModel">
   <ScrollViewer>
@@ -11,6 +12,10 @@
           <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
         </TextBlock>
       </StackPanel>
+
+      <Panel IsVisible="{Binding Understood, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <views:UnderstoodView DataContext="{Binding Understood}" />
+      </Panel>
 
       <ItemsControl ItemsSource="{Binding Steps}">
         <ItemsControl.ItemTemplate>

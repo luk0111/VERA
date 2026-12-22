@@ -34,23 +34,28 @@
       </Border>
     </StackPanel>
 
-    <!-- Scrolls only in a narrow window. -->
+    <!-- Scrolls in a narrow window, and when there is more above the steps. -->
     <ScrollViewer Name="Went" Grid.Row="1" Margin="0,16" IsVisible="{Binding !ShowsTalk}">
-      <Grid Name="Doing">
-        <ListBox Name="StepList" Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
-          <ListBox.ItemTemplate>
-            <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
-          </ListBox.ItemTemplate>
-        </ListBox>
-        <DockPanel Name="Saw">
-          <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
-          <Border Classes="card" Padding="6">
-            <Panel>
-              <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
-              <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
-            </Panel>
-          </Border>
-        </DockPanel>
+      <Grid RowDefinitions="Auto,*">
+        <Panel Margin="0,0,0,16" IsVisible="{Binding Understood, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <views:UnderstoodView DataContext="{Binding Understood}" />
+        </Panel>
+        <Grid Name="Doing" Grid.Row="1">
+          <ListBox Name="StepList" Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <DockPanel Name="Saw">
+            <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
+            <Border Classes="card" Padding="6">
+              <Panel>
+                <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
+                <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
+              </Panel>
+            </Border>
+          </DockPanel>
+        </Grid>
       </Grid>
     </ScrollViewer>
 

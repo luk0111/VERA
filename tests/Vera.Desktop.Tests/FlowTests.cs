@@ -332,6 +332,132 @@ public sealed class FlowTests : IDisposable
         _vera.Past.List()[0].Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect the rectangle"]);
     }
 
+    [Fact]
+    public async Task The_steps_page_shows_what_VERA_understood()
+    {
+        var steps = await StepsAsync(Sheet with { StartsFrom = "A document is open", Assumed = ["Any rectangle counts"] });
+
+        var understood = steps.Understood.ShouldNotBeNull();
+        understood.Goal.ShouldBe("A rectangle is inserted");
+        understood.StartsFrom.ShouldBe("A document is open");
+        understood.Conditions.Select(c => (c.Text, c.State, c.StateText)).ShouldBe([("A rectangle is shown", null, "")]);
+        understood.HasAssumed.ShouldBeTrue();
+        understood.Assumed.ShouldBe(["Any rectangle counts"]);
+        steps.Warning.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Without_a_sheet_the_steps_page_is_as_before()
+    {
+        var steps = await StepsAsync();
+
+        steps.Understood.ShouldBeNull();
+        steps.Warning.ShouldBeNull();
+        await RunAsync(steps);
+        _app.Page.ShouldBeOfType<ResultViewModel>().Understood.ShouldBeNull();
+        _vera.Session.Plans.ShouldHaveSingleItem().Sheet.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_condition_nothing_checks_is_a_warning()
+    {
+        var steps = await StepsAsync(Sheet with { PassesWhen = [.. Sheet.PassesWhen, new PassCondition("It is red.", []), new PassCondition("It is big", [])] });
+
+        steps.Warning.ShouldBe("Nothing checks: It is red; It is big. The test can't pass until a step checks it, or you leave it out.");
+        steps.Understood!.Conditions.Select(c => c.CanLeaveOut).ShouldBe([false, true, true]);
+
+        // It comes after what the page warned about already, and doesn't hide it.
+        steps.Steps[0].Text = "click Delete";
+        steps.Warning!.Split('\n').ShouldBe([
+            "Look at step 1: it may send, change or delete something.",
+            "Nothing checks: It is red; It is big. The test can't pass until a step checks it, or you leave it out.",
+        ]);
+    }
+
+    [Fact]
+    public async Task A_condition_whose_step_is_changed_or_deleted_is_a_warning()
+    {
+        const string Warning = "Nothing checks: A rectangle is shown. The test can't pass until a step checks it, or you leave it out.";
+        var steps = await StepsAsync(Sheet);
+        var condition = steps.Understood!.Conditions.ShouldHaveSingleItem();
+        condition.CanLeaveOut.ShouldBeFalse();
+
+        steps.Steps[1].Text = "expect the circle";
+        steps.Warning.ShouldBe(Warning);
+        condition.CanLeaveOut.ShouldBeTrue();
+
+        // As VERA reads it, not letter by letter.
+        steps.Steps[1].Text = "  Expect the rectangle ";
+        steps.Warning.ShouldBeNull();
+        condition.CanLeaveOut.ShouldBeFalse();
+
+        await steps.Steps[1].DeleteCommand.RunAsync();
+        steps.Warning!.ShouldStartWith("No step checks a result");
+        steps.Warning.ShouldEndWith($"\n{Warning}");
+        condition.CanLeaveOut.ShouldBeTrue();
+
+        await steps.AddCommand.RunAsync();
+        steps.Steps[1].Text = "expect the rectangle";
+        steps.Warning.ShouldBeNull();
+        condition.CanLeaveOut.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_condition_can_be_left_out()
+    {
+        var steps = await StepsAsync(Sheet with { PassesWhen = [.. Sheet.PassesWhen, new PassCondition("It is red", []), new PassCondition("It is big", [])] });
+
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        steps.Warning.ShouldBe("Nothing checks: It is big. The test can't pass until a step checks it, or you leave it out.");
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+
+        steps.Warning.ShouldBeNull();
+        steps.Understood!.Conditions.Select(c => c.Text).ShouldBe(["A rectangle is shown"]);
+        await RunAsync(steps);
+        var plan = _vera.Session.Plans.ShouldHaveSingleItem();
+        plan.Sheet.ShouldNotBeNull().PassesWhen.ShouldBe(Sheet.PassesWhen);
+        plan.ProposedByVera.ShouldBeTrue();
+    }
+
+    // More steps come later, and they may check it.
+    [Fact]
+    public async Task When_VERA_looks_again_an_unchecked_condition_is_no_warning()
+    {
+        var steps = await StepsAsync(Sheet with { PassesWhen = [new PassCondition("It is red", [])] }, more: true);
+
+        steps.LooksAgain.ShouldBeTrue();
+        steps.Warning.ShouldBeNull();
+        steps.Understood!.Conditions.ShouldHaveSingleItem().CanLeaveOut.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void The_result_shows_each_condition()
+    {
+        var sheet = Sheet with
+        {
+            PassesWhen =
+            [
+                new PassCondition("Shown", ["expect a"]), new PassCondition("Red", ["expect b"]), new PassCondition("Big", []),
+                new PassCondition("Saved", ["expect c"]), new PassCondition("Closed", ["expect d"]),
+            ],
+        };
+        var test = new PastTest(
+            "Insert a rectangle", "Word", DateTimeOffset.Now, "Failed",
+            [new("expect a", "Done", null, null), new("expect b", "CheckFailed", null, null), new("expect c", null, null, null), new("expect d", "FromALaterVersion", null, null)],
+            true, Sheet: sheet);
+
+        var understood = new ResultViewModel(_app, test, session: null).Understood.ShouldNotBeNull();
+
+        understood.Goal.ShouldBe("A rectangle is inserted");
+        understood.Conditions.Select(c => (c.Text, c.State, c.StateText)).ShouldBe([
+            ("Shown", ConditionState.Met, "Met"), ("Red", ConditionState.NotMet, "Not met"), ("Big", ConditionState.NotChecked, "Not checked"),
+            ("Saved", ConditionState.NotChecked, "Not checked"), ("Closed", ConditionState.NotChecked, "Not checked"),
+        ]);
+        understood.Conditions.ShouldAllBe(c => !c.CanLeaveOut);
+    }
+
+    private static readonly TaskSheet Sheet = new("A rectangle is inserted", null, [new PassCondition("A rectangle is shown", ["expect the rectangle"])], []);
+
     private async Task<WriteTestViewModel> WriteAsync(string text = "")
     {
         await _app.WriteTestAsync(FakeVera.Word);
@@ -344,6 +470,12 @@ public sealed class FlowTests : IDisposable
     {
         await (await WriteAsync("Insert a rectangle")).MakeStepsCommand.RunAsync();
         return _app.Page.ShouldBeOfType<StepsViewModel>();
+    }
+
+    private Task<StepsViewModel> StepsAsync(TaskSheet sheet, bool more = false)
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle"), More: more) { Sheet = sheet });
+        return StepsAsync();
     }
 
     private async Task RunAsync(StepsViewModel steps)

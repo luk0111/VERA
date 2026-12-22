@@ -71,6 +71,8 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
     private ITestSession _session;
+    private TaskSheet? _sheet;
+    private UnderstoodViewModel? _understood;
     private string? _warning;
     private string? _error;
 
@@ -82,7 +84,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
             Add(step.ToString()!);
         }
 
-        Look();
+        Understand(plan.Sheet);
     }
 
     public RunningAppInfo App => _session.App;
@@ -92,12 +94,19 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 
     public string AppName => Words.AppName(_session.App.Name);
 
+    /// <summary>What the model understood from the task; null when it didn't say.</summary>
+    public UnderstoodViewModel? Understood
+    {
+        get => _understood;
+        private set => Set(ref _understood, value);
+    }
+
     public ObservableCollection<StepRow> Steps { get; } = [];
 
     /// <summary>VERA can't know yet what comes after these steps.</summary>
     public bool LooksAgain => _plan.LookAgain;
 
-    /// <summary>Steps that may change something, or a test that checks nothing.</summary>
+    /// <summary>Steps that may change something, a test that checks nothing, or conditions no step checks.</summary>
     public string? Warning
     {
         get => _warning;
@@ -172,7 +181,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         var same = steps.SequenceEqual(_plan.Steps);
         var now = steps.OfType<StepCommand>().ToList();
         _app.Talk.Tester(same ? "Run the test." : $"I changed the steps. Run these:\n{Conversation.Numbered(now)}");
-        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _plan.Sheet));
+        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet));
     }
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
@@ -192,14 +201,42 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         return write;
     }
 
+    private void Understand(TaskSheet? sheet)
+    {
+        _sheet = sheet;
+        Understood = sheet is null ? null : new UnderstoodViewModel(sheet, leaveOut: condition => Understand(sheet.Without(condition)));
+        Look();
+    }
+
     private void Look()
     {
         var steps = Steps.Select(s => Parse(s.Text)).ToList();
         var risky = steps.Select((s, i) => (s, number: i + 1)).Where(s => s.s is not null && StepProposal.DeservesALook(s.s, _app.Vera.Rules)).Select(s => s.number).ToList();
         var checks = LooksAgain || new StepProposal("", [.. steps.OfType<StepCommand>()]).ChecksSomething;
-        Warning = risky.Count > 0 ? $"Look at step {string.Join(", ", risky)}: it may send, change or delete something."
+        var about = risky.Count > 0 ? $"Look at step {string.Join(", ", risky)}: it may send, change or delete something."
             : checks ? null
             : "No step checks a result, so \"Passed\" would only mean VERA could do the steps. Add one, e.g. expect the results list.";
+        var open = Unchecked(steps);
+        var missing = open.Count == 0 ? null
+            : $"Nothing checks: {string.Join("; ", open.Select(c => c.TrimEnd('.')))}. The test can't pass until a step checks it, or you leave it out.";
+        Warning = about is null || missing is null ? about ?? missing : $"{about}\n{missing}";
+    }
+
+    // Also marks them, so each can be left out. When VERA looks again, the steps written then may still check them.
+    private IReadOnlyList<string> Unchecked(IReadOnlyList<StepCommand?> steps)
+    {
+        if (_sheet is null || LooksAgain)
+        {
+            return [];
+        }
+
+        var open = _sheet.Unchecked([.. steps.OfType<StepCommand>().Select(s => s.ToString()!)]);
+        foreach (var condition in Understood?.Conditions ?? [])
+        {
+            condition.CanLeaveOut = open.Contains(condition.Text);
+        }
+
+        return open;
     }
 
     private static StepCommand? Parse(string text)

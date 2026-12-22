@@ -27,6 +27,8 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
             Picture = step.Screenshot,
         })];
 
+        Understood = test.Sheet is { } sheet ? new UnderstoodViewModel(sheet, test.Steps) : null;
+
         // The step everyone asks about first: the one that went wrong, else the last one that ran.
         _selected = Steps.FirstOrDefault(s => s.State is StepState.Problem or StepState.Unfinished) ?? Steps.LastOrDefault(s => s.State != StepState.Waiting);
     }
@@ -49,6 +51,9 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         Ending.Stopped => $"VERA did {Steps.Count(s => s.State == StepState.Done)} of {Steps.Count} steps before that.",
         _ => $"{(_test.Problem ?? "Something went wrong.").TrimEnd()} This doesn't mean {AppName} is broken.",
     };
+
+    /// <summary>What the test was about and which conditions were met; null when the model didn't say.</summary>
+    public UnderstoodViewModel? Understood { get; }
 
     public IReadOnlyList<StepLine> Steps { get; }
 

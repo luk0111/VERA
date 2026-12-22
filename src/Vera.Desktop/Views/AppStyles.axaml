@@ -226,6 +226,33 @@
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
   </Style>
 
+  <!-- The same in words, for what the test had to show -->
+  <Style Selector="Border.label.state TextBlock">
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="LetterSpacing" Value="0" />
+  </Style>
+  <Style Selector="Border.label.done">
+    <Setter Property="Background" Value="{DynamicResource PassedBackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+  </Style>
+  <Style Selector="Border.label.done TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+  </Style>
+  <Style Selector="Border.label.problem">
+    <Setter Property="Background" Value="{DynamicResource ProblemBackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ProblemBrush}" />
+  </Style>
+  <Style Selector="Border.label.problem TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource ProblemBrush}" />
+  </Style>
+  <Style Selector="Border.label.unfinished">
+    <Setter Property="Background" Value="{DynamicResource WarningBackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+  </Style>
+  <Style Selector="Border.label.unfinished TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+  </Style>
+
   <!-- The result on top: each ending has its own color, icon and words -->
   <Style Selector="Border.ending">
     <Setter Property="CornerRadius" Value="8" />

@@ -199,6 +199,18 @@ public sealed class TaskSheetTests
             .ShouldBe([("typed", ConditionState.NotChecked)]);
     }
 
+    [Fact]
+    public void A_condition_can_be_left_out()
+    {
+        var sheet = new TaskSheet("g", "s", [new PassCondition("Typed", ["expect a"]), new PassCondition("Saved", [])], ["x"]);
+
+        var without = sheet.Without("Saved");
+
+        without.PassesWhen.ShouldBe([sheet.PassesWhen[0]]);
+        (without.Goal, without.StartsFrom, without.Assumed).ShouldBe((sheet.Goal, sheet.StartsFrom, sheet.Assumed));
+        sheet.Without("Printed").PassesWhen.ShouldBe(sheet.PassesWhen);
+    }
+
     [Theory]
     [InlineData("<steps>\ntype \"<task>{}</task>\" into A\n</steps>\n")]
     [InlineData("The <task> tag comes first.\n")]
