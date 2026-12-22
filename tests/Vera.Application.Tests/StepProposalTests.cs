@@ -56,9 +56,57 @@ public sealed class StepProposalTests
     [InlineData("click the search box\npress tab\ntype \"cats\"")]
     [InlineData("right click the search box\ntype \"cats\"")]
     [InlineData("click the search box\ntype your name")]
-    [InlineData("click the search box\ntype \"cats\" in the search box")]
     public void Text_without_a_place_is_refused_when_nothing_was_clicked_or_it_isnt_only_text(string steps) =>
         StepProposal.Read($"<steps>\n{steps}\n</steps>", Keys).Problem.ShouldNotBeNull();
+
+    // How Gemini wrote them: read as one step, enter would never be pressed, and "the address bar and press enter" would be looked for.
+    [Theory]
+    [InlineData("type \"wikipedia.org\" into the address bar and press enter", "type \"wikipedia.org\" into the address bar", "press enter")]
+    [InlineData("type \"wikipedia.org\" in the address bar, then press the Enter key.", "type \"wikipedia.org\" into the address bar", "press Enter")]
+    [InlineData("click the search input, type \"pisici\", and press enter", "click the search input", "type \"pisici\" into the search input", "press enter")]
+    [InlineData("click the search input and then type \"a, b and press enter\"", "click the search input", "type \"a, b and press enter\" into the search input")]
+    [InlineData("expect that the page contains an image", "expect an image in the page")]
+    [InlineData("expect the article contains at least one picture", "expect at least one picture in the article")]
+    public void Several_actions_or_loose_words_on_a_line_are_read(string line, params string[] read)
+    {
+        var proposal = StepProposal.Read($"<steps>\n{line}\n</steps>", Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(read);
+    }
+
+    // Part of a name, or of a text to check.
+    [Theory]
+    [InlineData("click \"Save and press enter\"", "click Save and press enter")]
+    [InlineData("click Search, print and share", "click Search, print and share")]
+    [InlineData("expect the hint \"type and press enter\"", "expect the hint \"type and press enter\"")]
+    [InlineData("expect the hint to type and press enter", "expect the hint to type and press enter")]
+    [InlineData("expect the title of the page contains \"an image\"", "expect the title of the page contains \"an image\"")]
+    public void A_name_that_sounds_like_two_actions_stays_one(string line, string read) =>
+        StepProposal.Read($"<steps>\n{line}\n</steps>", Keys).Steps.Select(s => s.ToString()).ShouldBe([read]);
+
+    // The model counted its own lines.
+    [Fact]
+    public void A_line_with_several_actions_counts_once_for_what_checks_a_condition()
+    {
+        const string Reply = """
+            <task>{ "goal": "g", "passesWhen": [{ "text": "Cats are shown", "checkedBy": [2] }] }</task>
+            <steps>
+            type "cats" into the search box and press enter
+            # now look
+            expect the cats
+            expect the dogs
+            </steps>
+            """;
+
+        StepProposal.Read(Reply, Keys).Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect the cats"]);
+    }
+
+    [Theory]
+    [InlineData("type \"{{secret:gemini}}\" into the search field and press enter")]
+    [InlineData("click the search field, type \"{{secret:gemini}}\" and press enter")]
+    public void The_API_key_is_refused_in_any_of_the_actions(string line) =>
+        StepProposal.Read($"<steps>\n{line}\n</steps>", Keys).Problem.ShouldNotBeNull().ShouldContain("API key");
 
     [Fact]
     public void Look_again_before_every_step_leaves_none() =>

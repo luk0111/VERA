@@ -70,6 +70,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         }
 
         var steps = new List<StepCommand>();
+
+        // One for each line, as the model counted them in its sheet: a line can hold several.
+        var numbered = new List<StepCommand>();
         var more = false;
         foreach (var raw in blocks[0].Groups["lines"].Value.Split('\n'))
         {
@@ -87,54 +90,19 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
                 break;
             }
 
-            // Models click a field and then only say what to type: it goes there.
-            if (OnlyText().IsMatch(line) && steps is [.., ClickStep clicked])
+            var before = steps.Count;
+            foreach (var action in StepWording.Actions(line))
             {
-                line = $"{line} into {clicked.Target}";
-            }
-
-            if (HiddenValue().IsMatch(line))
-            {
-                return new StepProposal(text, [], $"\"{line}\" uses a value that is hidden for privacy.");
-            }
-
-            if (line.EnumerateRunes().Any(IsInvisible))
-            {
-                return new StepProposal(text, [], "a step had invisible characters in it.");
-            }
-
-            // Text in the app could talk the model into this; the tester would see only the secret's name.
-            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
-            {
-                return new StepProposal(text, [], "a step would type VERA's own API key into the app.");
-            }
-
-            try
-            {
-                if (StepParser.Parse(line) is { } step)
+                if (Add(StepWording.WithPlace(action, steps.LastOrDefault()), steps, apiKeyNames, rules) is { } problem)
                 {
-                    // The model means a button; a tester's typo is only told when it runs.
-                    if (step is PressStep press && !StepParser.IsCombo(press.Keys) && !StepParser.IsKeyName(press.Keys))
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" presses something that isn't a key. For a button or link write click, e.g. click {press.Keys}.");
-                    }
-
-                    if (step switch { ClickStep c => c.Target, DoubleClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" would {never}. VERA never does that in steps the AI proposes; write the step yourself if you mean it.");
-                    }
-
-                    if (ExpectGoneStep.Problem(step) is { } gone)
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" can't be checked. {gone}");
-                    }
-
-                    steps.Add(step);
+                    return new StepProposal(text, [], problem);
                 }
             }
-            catch (FormatException e)
+
+            // A comment is no step.
+            if (steps.Count > before)
             {
-                return new StepProposal(text, [], $"\"{line}\" isn't a step VERA knows. {e.Message}");
+                numbered.Add(steps[^1]);
             }
         }
 
@@ -143,8 +111,58 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             0 when WithoutSteps(reply, text) is { Sheet.Question: not null } asking => asking,
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, steps)?.AssumingTheQuestion() },
+            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, numbered)?.AssumingTheQuestion() },
         };
+    }
+
+    // Adds the step on the line; says why not when it can't be used.
+    private static string? Add(string line, List<StepCommand> steps, IReadOnlyCollection<string> apiKeyNames, RiskRules rules)
+    {
+        if (HiddenValue().IsMatch(line))
+        {
+            return $"\"{line}\" uses a value that is hidden for privacy.";
+        }
+
+        if (line.EnumerateRunes().Any(IsInvisible))
+        {
+            return "a step had invisible characters in it.";
+        }
+
+        // Text in the app could talk the model into this; the tester would see only the secret's name.
+        if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
+        {
+            return "a step would type VERA's own API key into the app.";
+        }
+
+        try
+        {
+            if (StepParser.Parse(line) is { } step)
+            {
+                // The model means a button; a tester's typo is only told when it runs.
+                if (step is PressStep press && !StepParser.IsCombo(press.Keys) && !StepParser.IsKeyName(press.Keys))
+                {
+                    return $"\"{line}\" presses something that isn't a key. For a button or link write click, e.g. click {press.Keys}.";
+                }
+
+                if (step switch { ClickStep c => c.Target, DoubleClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
+                {
+                    return $"\"{line}\" would {never}. VERA never does that in steps the AI proposes; write the step yourself if you mean it.";
+                }
+
+                if (ExpectGoneStep.Problem(step) is { } gone)
+                {
+                    return $"\"{line}\" can't be checked. {gone}";
+                }
+
+                steps.Add(step);
+            }
+        }
+        catch (FormatException e)
+        {
+            return $"\"{line}\" isn't a step VERA knows. {e.Message}";
+        }
+
+        return null;
     }
 
     // A reply without steps may be a question. The tester has to see it, or they would answer something they never read.
@@ -297,10 +315,6 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     // "1. ", "2) ", "- " in front of a step.
     [GeneratedRegex(@"^(\d+[.)]|[-*•])\s+")]
     private static partial Regex ListMark();
-
-    // type "cats", with nothing after the text.
-    [GeneratedRegex(@"^type\s+""(?:[^""\\]|\\.)*""$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex OnlyText();
 
     [GeneratedRegex(@"\[(email|phone|card number|code|hidden)\]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HiddenValue();

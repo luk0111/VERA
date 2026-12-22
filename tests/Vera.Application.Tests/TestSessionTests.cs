@@ -292,8 +292,22 @@ public sealed class TestSessionTests : IDisposable
         await session.WriteStepsAsync(" Cats ", Ct);
         await session.WriteStepsAsync("Search for dogs", Ct);
 
-        client.Calls[1][^1].Text.ShouldBe($"{Answer}Cats\n{Ask}\n{TaskSheet.Request}");
+        client.Calls[1][^1].Text.ShouldBe($"{Answer}Cats\n{Write}Search\n{Ask}\n{TaskSheet.Request}");
         client.Calls[2][^1].Text.ShouldStartWith($"{Write}Search for dogs\n");
+    }
+
+    // Without the test again, the model forgets the steps' forms: the answer alone says nothing about them.
+    [Fact]
+    public async Task Every_answer_repeats_the_test_it_is_about()
+    {
+        var client = new FakeChatClient(OnlyAQuestion) { LaterReplies = [[OnlyAQuestion], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+
+        await session.WriteStepsAsync("Search", Ct);
+        await session.WriteStepsAsync("Animals", Ct);
+        await session.WriteStepsAsync("Cats", Ct);
+
+        client.Calls[2][^1].Text.ShouldStartWith($"{Answer}Cats\n{Write}Search\n");
     }
 
     [Fact]
@@ -335,7 +349,7 @@ public sealed class TestSessionTests : IDisposable
         stopNow = false;
         await session.WriteStepsAsync("Cats", Ct);
 
-        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n{Write}Search\n");
     }
 
     [Fact]
@@ -349,7 +363,7 @@ public sealed class TestSessionTests : IDisposable
         var proposal = await session.WriteStepsAsync("Cats", Ct);
         await session.WriteStepsAsync("Search for dogs", Ct);
 
-        client.Calls[1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+        client.Calls[1][^1].Text.ShouldStartWith($"{Answer}Cats\n{Write}Search\n");
         proposal.Sheet.ShouldNotBeNull().Goal.ShouldBe("Cats are found");
         client.Calls[^1][^1].Text.ShouldStartWith($"{Write}Search for dogs\n");
     }
@@ -365,7 +379,7 @@ public sealed class TestSessionTests : IDisposable
         (await session.WriteStepsAsync("Cats", Ct)).Problem.ShouldNotBeNull();
         await session.WriteStepsAsync("Cats", Ct);
 
-        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n{Write}Search\n");
     }
 
     [Fact]
@@ -557,7 +571,7 @@ public sealed class TestSessionTests : IDisposable
         (await session.WriteStepsAsync("Cats", Ct)).Steps.ShouldBeEmpty();
         await session.WriteStepsAsync("Cats", Ct);
 
-        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n{Write}Search\n");
     }
 
     [Fact]

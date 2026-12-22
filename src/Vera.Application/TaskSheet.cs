@@ -37,7 +37,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         </task>
         <one short sentence>
         <steps>
-        <one step per line, only in the forms you know>
+        <one action per line, only in the forms you know: typing and then pressing enter are two lines>
         </steps>
         site is null for a desktop app, and never a page the task didn't tell you about; a well-known site the task only names, as in "on Wikipedia", may be given by its address.
         Before the first step, compare the window in <app> with where the test starts, for example the site it is about. If it isn't where the test starts, the first steps go there and the list ends with look again: in a web browser, type the site's address into the address bar and press enter. Never write a step for a page that isn't open yet.

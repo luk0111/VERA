@@ -85,6 +85,9 @@ public sealed class TestSession(
     // The model asked something instead of writing steps, so what the tester writes next answers it.
     private bool _asked;
 
+    // What the tester wrote before the model asked: an answer alone doesn't say that steps are wanted, and the model then forgets their forms.
+    private string _what = "";
+
     // The site VERA opens instead of the steps the model wrote last, until the model is told that those never ran.
     private TestSite? _opensFirst;
 
@@ -103,9 +106,9 @@ public sealed class TestSession(
         _isWriting = true;
 
         // In a window everything the tester writes is a test; the chat would also take it as a question.
-        var message = _asked
-            ? $"The tester's answer to your question: {what.Trim()}"
-            : $"Write the steps to test this in the app, with a check at the end: {what.Trim()}";
+        var answer = _asked ? $"The tester's answer to your question: {what.Trim()}\n" : "";
+        _what = _asked ? _what : what.Trim();
+        var message = $"{answer}Write the steps to test this in the app, with a check at the end: {_what}";
         if (knowledge is not null)
         {
             message = $"{message}\n{WhereToType(knowledge)}\n{TaskSheet.Request}";
