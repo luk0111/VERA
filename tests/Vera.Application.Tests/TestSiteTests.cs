@@ -59,6 +59,9 @@ public class TestSiteTests
     [InlineData("wikipedia.org", "google.com", SiteMatch.No)]
     [InlineData("wikipedia.org", "notwikipedia.org", SiteMatch.No)]
     [InlineData("google.com", "example.com", SiteMatch.No)]
+    [InlineData("192.168.0.1", "192.168.0.1", SiteMatch.Yes)]
+    [InlineData("192.168.0.1", "10.168.0.1", SiteMatch.No)]
+    [InlineData("192.168.0.1", "[::1]", SiteMatch.No)]
     public void A_place_is_on_the_site(string site, string host, SiteMatch match) =>
         new TestSite(site).Match(new PlaceNow(host, "Cat", FromPage: true)).ShouldBe(match);
 
@@ -67,6 +70,26 @@ public class TestSiteTests
     [InlineData("bbc.co.uk", "BBC News", SiteMatch.Yes)]
     [InlineData("wikipedia.org", "Wikipedians - Google Search", SiteMatch.Unknown)]
     [InlineData("wikipedia.org", "New Tab", SiteMatch.Unknown)]
+    [InlineData("abc.info", "Contact info", SiteMatch.Unknown)]
+    [InlineData("abc.info", "News from ABC today", SiteMatch.Yes)]
+    [InlineData("192.168.0.1", "192 results", SiteMatch.Unknown)]
     public void Without_an_address_the_title_counts(string site, string title, SiteMatch match) =>
+        new TestSite(site).Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
+
+    // One or two letters are in many titles, so there they have to stand by themselves.
+    [Theory]
+    [InlineData("x.com", "X", SiteMatch.Yes)]
+    [InlineData("x.com", "Home / X", SiteMatch.Yes)]
+    [InlineData("x.com", "x - Home", SiteMatch.Yes)]
+    [InlineData("x.com", "Home | X", SiteMatch.Yes)]
+    [InlineData("x.com", "Home \u2013 X", SiteMatch.Yes)]
+    [InlineData("x.com", "X \u2014 Home", SiteMatch.Yes)]
+    [InlineData("x.com", "Mac OS X", SiteMatch.Unknown)]
+    [InlineData("x.com", "X marks the spot", SiteMatch.Unknown)]
+    [InlineData("x.com", "Home-X", SiteMatch.Unknown)]
+    [InlineData("x.com", "Shop.com", SiteMatch.Unknown)]
+    [InlineData("hp.com", "Laptops - HP", SiteMatch.Yes)]
+    [InlineData("hp.com", "The best HP laptops", SiteMatch.Unknown)]
+    public void A_short_name_in_a_title_has_to_stand_by_itself(string site, string title, SiteMatch match) =>
         new TestSite(site).Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
 }

@@ -124,6 +124,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
     /// <summary>
     /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, apart from case, spaces and final punctuation, are joined
     /// and new ones are added; an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
+    /// The site is the first one that was named.
     /// </summary>
     public TaskSheet With(TaskSheet later)
     {
@@ -132,6 +133,7 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         {
             PassesWhen = [.. Joined(PassesWhen.Concat(later.PassesWhen))],
             Assumed = [.. Assumed.Concat(later.Assumed).Distinct(StringComparer.OrdinalIgnoreCase).Take(MaxAssumed)],
+            Site = Site ?? later.Site,
         };
     }
 

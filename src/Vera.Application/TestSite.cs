@@ -20,6 +20,9 @@ public sealed partial record TestSite(string Host)
     // The longest name a site can have.
     private const int MaxLength = 253;
 
+    // A shorter name counts in a title only when it stands by itself there, e.g. "Home / X".
+    private const int ShortestWord = 3;
+
     /// <summary>
     /// The site of an address a model wrote, which VERA may type into the address bar: null unless it is an <c>http(s)</c> address or a site with or without
     /// a path, with no user name or port, and a name of only English letters, digits, dots and hyphens.
@@ -36,14 +39,29 @@ public sealed partial record TestSite(string Host)
         ArgumentNullException.ThrowIfNull(place);
         if (place.Host is { } host)
         {
-            return host == Host || IsUnder(host, Host) || IsUnder(Host, host) || AreSiblings(host, Host) ? SiteMatch.Yes : SiteMatch.No;
+            // The numbers of an IP address aren't names, so a part of one says nothing.
+            var same = host == Host
+                || (!IsIpAddress(host) && !IsIpAddress(Host) && (IsUnder(host, Host) || IsUnder(Host, host) || AreSiblings(host, Host)));
+            return same ? SiteMatch.Yes : SiteMatch.No;
         }
 
-        var name = Host.Split('.').MaxBy(label => label.Length)!;
-        return Regex.IsMatch(place.Title, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
-            ? SiteMatch.Yes
-            : SiteMatch.Unknown;
+        return !IsIpAddress(Host) && IsNamedIn(place.Title) ? SiteMatch.Yes : SiteMatch.Unknown;
     }
+
+    // By the site's own name, without its ending: "wikipedia" for en.wikipedia.org, "x" for x.com.
+    private bool IsNamedIn(string title)
+    {
+        var name = Host.Split('.').SkipLast(1).DefaultIfEmpty(Host).MaxBy(label => label.Length)!;
+        var word = Regex.Escape(name);
+
+        // One or two letters are in many titles by chance.
+        var pattern = name.Length < ShortestWord
+            ? $@"\A{word}(?:\z| [-|/–—] )| [-|/–—] {word}\z"
+            : $@"(?<![\p{{L}}\p{{N}}]){word}(?![\p{{L}}\p{{N}}])";
+        return Regex.IsMatch(title.Trim(), pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    private static bool IsIpAddress(string host) => Uri.CheckHostName(host) is UriHostNameType.IPv4 or UriHostNameType.IPv6;
 
     private static bool IsUnder(string host, string site) => host.EndsWith("." + site, StringComparison.Ordinal);
 

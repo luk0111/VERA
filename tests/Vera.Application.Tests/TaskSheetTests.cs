@@ -254,6 +254,10 @@ public sealed class TaskSheetTests
     }
 
     [Fact]
+    public void A_later_part_may_be_the_first_to_name_the_site() =>
+        new TaskSheet("g", null, [], []).With(new TaskSheet("g", null, [], []) { Site = "emag.ro" }).Site.ShouldBe("emag.ro");
+
+    [Fact]
     public void The_site_is_masked_too()
     {
         var sheet = new TaskSheet("g", null, [], []) { Site = "secret.ro" };
