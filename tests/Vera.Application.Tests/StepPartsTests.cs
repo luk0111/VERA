@@ -16,7 +16,7 @@ public sealed class StepPartsTests : IDisposable
     private static readonly UiElement Delete = new(4, "Button", "Delete account", new ScreenRect(110, 200, 120, 20), true, "del");
 
     private readonly string _output = Path.Combine(Path.GetTempPath(), "vera-parts-tests", Guid.NewGuid().ToString("N"));
-    private readonly IAppAdapter _adapter = Substitute.For<IAppAdapter>();
+    private IAppAdapter _adapter = Substitute.For<IAppAdapter>();
     private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
     private readonly ISecretStore _secrets = Substitute.For<ISecretStore>();
     private readonly List<StepActivity> _activities = [];
@@ -93,9 +93,10 @@ public sealed class StepPartsTests : IDisposable
         var step = await StepAsync("click the cart");
 
         step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("I can't find \"the cart\" on this screen. There is no such element.");
         step.Parts.ShouldBe([
             new(StepPartKind.Page, PartState.Done, "Shop"),
-            new(StepPartKind.Find, PartState.Failed, step.Message),
+            new(StepPartKind.Find, PartState.Failed, "I can't find \"the cart\" on this screen."),
             new(StepPartKind.Do, PartState.Waiting, "")]);
     }
 
@@ -105,7 +106,8 @@ public sealed class StepPartsTests : IDisposable
         var step = await StepAsync("scroll down until the cart");
 
         step.Parts!.Select(p => p.State).ShouldBe([PartState.Done, PartState.Failed, PartState.Waiting]);
-        step.Parts![1].Text.ShouldBe(step.Message);
+        step.Message.ShouldEndWith("The model's last answer: There is no such element.");
+        step.Parts![1].Text.ShouldBe("I can't find \"the cart\", and the window doesn't scroll down.");
         _activities.ShouldContain(a => a.Parts![2].State == PartState.Running && a.Parts[2].Text == "Scrolling…");
     }
 
@@ -145,12 +147,12 @@ public sealed class StepPartsTests : IDisposable
     }
 
     [Theory]
-    [InlineData("expect the cart", PartState.NotSure)]
-    [InlineData("expect \"Cart\"", PartState.NotSure)]
-    [InlineData("expect the cart contains \"1\"", PartState.NotSure)]
-    [InlineData("expect no results", PartState.Done)]
-    [InlineData("expect no \"Results\"", PartState.Done)]
-    public async Task A_check_that_doesnt_hold_fails_the_check_part(string line, PartState find)
+    [InlineData("expect the cart", PartState.NotSure, "I can't find \"the cart\" on this screen.")]
+    [InlineData("expect \"Cart\"", PartState.NotSure, "The text isn't there")]
+    [InlineData("expect the cart contains \"1\"", PartState.NotSure, "I can't find \"the cart\" on this screen.")]
+    [InlineData("expect no results", PartState.Done, "link \"Results\" is still shown.")]
+    [InlineData("expect no \"Results\"", PartState.Done, "The text is still there")]
+    public async Task A_check_that_doesnt_hold_fails_the_check_part(string line, PartState find, string check)
     {
         ModelPoints("results", 3);
 
@@ -158,7 +160,7 @@ public sealed class StepPartsTests : IDisposable
 
         step.Outcome.ShouldBe(StepOutcome.CheckFailed);
         step.Parts!.Select(p => p.State).ShouldBe([PartState.Done, find, PartState.Failed]);
-        step.Parts![2].Text.ShouldBe(step.Message);
+        step.Parts![2].Text.ShouldBe(check);
     }
 
     [Fact]
@@ -190,6 +192,95 @@ public sealed class StepPartsTests : IDisposable
 
         (await PartsAsync(line))[1].ShouldBe(new StepPart(StepPartKind.Find, state, text));
 
+        Told().ShouldNotContain("ana@home.ro");
+    }
+
+    // The model names a box by the text it sees in it, so a filled field is called what it holds.
+    [Theory]
+    [InlineData("click the search box")]
+    [InlineData("right click the search box")]
+    [InlineData("double click the search box")]
+    [InlineData("hover over the search box")]
+    [InlineData("scroll down 3 in the search box")]
+    [InlineData("scroll down until the search box")]
+    [InlineData("type \"dogs\" into the search box")]
+    [InlineData("expect the search box")]
+    [InlineData("expect the search box contains \"dogs\"")]
+    [InlineData("expect no search box")]
+    public async Task A_field_drawn_on_the_picture_is_named_by_the_steps_words(string line)
+    {
+        ModelPoints("search box", 1);
+        foreach (var role in new[] { "Edit", "ComboBox", "Document" })
+        {
+            Shows("Shop", Window, Drawn(1, role, "ana@home.ro"));
+
+            var step = await StepAsync(line);
+
+            step.Message.ShouldContain("ana@home.ro");
+            step.Parts![1].ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, line.StartsWith("expect no", StringComparison.Ordinal) ? "\"search box\"" : "\"the search box\""));
+        }
+
+        Told().ShouldNotContain("ana@home.ro");
+    }
+
+    [Theory]
+    [InlineData("click the search box")]
+    [InlineData("double click the search box")]
+    [InlineData("hover over the search box")]
+    [InlineData("expect the search box")]
+    public async Task A_line_read_off_the_picture_is_named_by_the_steps_words(string line)
+    {
+        Shows("Shop", Window, ReadLine("ana@home.ro"));
+
+        var step = await StepAsync(line);
+
+        step.Message.ShouldContain("ana@home.ro");
+        step.Parts![1].ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, "\"the search box\""));
+        Told().ShouldNotContain("ana@home.ro");
+    }
+
+    [Theory]
+    [InlineData("Button", "button \"Search\"")]
+    [InlineData("Hyperlink", "link \"Search\"")]
+    [InlineData("TabItem", "tab \"Search\"")]
+    public async Task Another_box_drawn_on_the_picture_keeps_its_name(string role, string named)
+    {
+        Shows("Shop", Window, SearchBox, Drawn(2, role, "Search"));
+
+        (await PartsAsync("click the search button"))[1].Text.ShouldBe(named);
+    }
+
+    [Fact]
+    public async Task What_failed_names_each_field_by_its_own_words()
+    {
+        ModelPoints("the old field", 1);
+        ModelPoints("the new field", 2);
+        Shows("Shop", Window, Drawn(1, "Edit", "ana@home.ro"), Drawn(2, "Edit", "Delete mia@home.ro"));
+
+        var refused = await StepAsync("drag the old field to the new field", approveRisky: _ => Task.FromResult(false));
+
+        refused.Message.ShouldBe("Stopped: dropping onto field \"Delete mia@home.ro\" wasn't approved.");
+        refused.Parts![2].ShouldBe(new StepPart(StepPartKind.Do, PartState.Failed, "Stopped: dropping onto \"the new field\" wasn't approved."));
+
+        Shows("Shop", Window, Drawn(1, "Edit", "ana@home.ro") with { IsEnabled = false });
+        (await PartsAsync("click the old field"))[1].Text.ShouldBe("\"the old field\" is disabled.");
+        Told().ShouldNotContain("@home.ro");
+    }
+
+    [Fact]
+    public async Task A_field_that_went_away_is_named_by_the_steps_words()
+    {
+        ModelPoints("the old field", 1);
+        Shows("Shop", Window, Drawn(1, "Edit", "Delete ana@home.ro"));
+
+        var step = await StepAsync("click the old field", approveRisky: _ =>
+        {
+            Shows("Shop", Window, SearchButton);
+            return Task.FromResult(true);
+        });
+
+        step.Message.ShouldStartWith("field \"Delete ana@home.ro\" isn't there any more");
+        step.Parts![2].Text.ShouldStartWith("\"the old field\" isn't there any more");
         Told().ShouldNotContain("ana@home.ro");
     }
 
@@ -225,14 +316,49 @@ public sealed class StepPartsTests : IDisposable
         _secrets.GetAsync("login", Arg.Any<CancellationToken>()).Returns("hunter22");
         var trail = new SecretTrail();
 
-        // The message about the missing element comes from the model, which may repeat what it saw.
-        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description.StartsWith("Click the cart", StringComparison.Ordinal)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
-            .Returns(new AgentAction(AgentActionType.Fail, null, null, "I only see hunter22."));
+        await RunAsync(["type \"{{secret:login}}\" into the search box", "click the hunter22 cart"], trail: trail);
 
-        await RunAsync(["type \"{{secret:login}}\" into the search box", "click the cart"], trail: trail);
-
-        Told().ShouldContain("I only see ***.");
+        Told().ShouldContain("I can't find \"the *** cart\" on this screen.");
         Told().ShouldNotContain("hunter22");
+    }
+
+    // The model may repeat what it saw, also what was typed or what a field holds.
+    [Theory]
+    [InlineData("click the cart", AgentActionType.Fail, "I can't find \"the cart\" on this screen.")]
+    [InlineData("hover over the cart", AgentActionType.Fail, "I can't find \"the cart\" on this screen.")]
+    [InlineData("expect the cart", AgentActionType.Fail, "I can't find \"the cart\" on this screen.")]
+    [InlineData("expect the cart contains \"1\"", AgentActionType.Fail, "I can't find \"the cart\" on this screen.")]
+    [InlineData("scroll down until the cart", AgentActionType.Fail, "I can't find \"the cart\", and the window doesn't scroll down.")]
+    [InlineData("click the cart", AgentActionType.GiveUp, "The AI gave up.")]
+    [InlineData("click the cart", AgentActionType.Click, "The AI pointed at a spot, not at one of the numbered elements, so VERA can't tell which it is.")]
+    public async Task What_the_model_says_is_in_no_part(string line, AgentActionType answer, string text)
+    {
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description.StartsWith("Click the cart", StringComparison.Ordinal)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(answer, null, null, "I only see a search box with red shoes."));
+
+        var step = (await RunAsync(["type \"red shoes\" into the search box", line])).Steps[^1];
+
+        step.Message.ShouldContain("red shoes");
+        step.Parts!.Single(p => p.State == PartState.Failed).Text.ShouldBe(text);
+        Told().ShouldNotContain("red shoes");
+    }
+
+    // The page changes with every reading, so the last answer is about another page.
+    [Fact]
+    public async Task What_the_model_says_about_the_last_page_is_in_no_part()
+    {
+        var window = new ChangingWindow(
+            reading => (Window.Bounds, [(new string('x', reading), new ScreenRect(10, 60, 80, 16))]),
+            (question, _) => question == 1 ? ChangingWindow.Found(Drawn(1, "Edit", "ana@home.ro")) : new(null, "I only see red shoes.", GaveUp: true));
+        _adapter = window;
+
+        var step = (await RunAsync(["expect the search box contains \"dogs\""], wait: TimeSpan.FromMilliseconds(200), textReader: window)).Steps.ShouldHaveSingleItem();
+
+        step.Message.ShouldContain("red shoes");
+        step.Parts!.Select(p => p.State).ShouldBe([PartState.Done, PartState.Failed, PartState.Waiting]);
+        step.Parts![1].Text.ShouldBe("VERA can't tell where \"the search box\" is on the page as it is now.");
+        Told().ShouldNotContain("red shoes");
+        Told().ShouldNotContain("ana@home.ro");
     }
 
     [Theory]
@@ -265,6 +391,34 @@ public sealed class StepPartsTests : IDisposable
     public async Task A_check_that_waits_for_the_text_has_found_its_element()
     {
         await RunAsync(["expect the search box contains \"dogs\""], wait: TimeSpan.FromMilliseconds(200));
+
+        _activities.ShouldContain(a => a.Phase == StepPhase.Waiting && a.Parts![1].State == PartState.Done && a.Parts[2].State == PartState.Running);
+    }
+
+    [Theory]
+    [InlineData("expect the search box contains \"dogs\"")]
+    [InlineData("expect no search box")]
+    [InlineData("expect no \"Results\"")]
+    public async Task On_a_picture_a_check_that_waits_has_found_its_element(string line)
+    {
+        var window = new ChangingWindow(
+            _ => (Window.Bounds, [("Results", new ScreenRect(10, 60, 80, 16))]),
+            (_, _) => ChangingWindow.Found(Drawn(1, "Edit", "ana@home.ro")));
+        _adapter = window;
+
+        await RunAsync([line], wait: TimeSpan.FromMilliseconds(200), textReader: window);
+
+        _activities.ShouldContain(a => a.Phase == StepPhase.Waiting && a.Parts![1].State == PartState.Done && a.Parts[2].State == PartState.Running);
+    }
+
+    [Theory]
+    [InlineData("expect no results")]
+    [InlineData("expect no \"Results\"")]
+    public async Task What_is_still_shown_is_found_while_the_check_waits(string line)
+    {
+        ModelPoints("results", 3);
+
+        await RunAsync([line], wait: TimeSpan.FromMilliseconds(200));
 
         _activities.ShouldContain(a => a.Phase == StepPhase.Waiting && a.Parts![1].State == PartState.Done && a.Parts[2].State == PartState.Running);
     }
@@ -305,8 +459,9 @@ public sealed class StepPartsTests : IDisposable
 
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private Task<StepRunResult> RunAsync(
-        string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true) =>
-        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, knowledge: UiKnowledge.Default)
+        string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true,
+        ITextReader? textReader = null) =>
+        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, knowledge: UiKnowledge.Default)
             .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), Ct, appName: app, parts: parts);
 
     // Every part's text that was ever reported.
@@ -314,6 +469,10 @@ public sealed class StepPartsTests : IDisposable
 
     private static UiElement ReadLine(string text) =>
         new(1, VisionRoles.ReadText, text, new ScreenRect(110, 110, 80, 16), true, $"ReadText:{text}", text, ElementSource.Vision);
+
+    // A box the model drew, with the text it saw in it as its name.
+    private static UiElement Drawn(int id, string role, string name) =>
+        DrawnBoxWindow.Box(role, name, new ScreenRect(110, 80 + (30 * id), 200, 20)) with { Id = id, Value = name };
 
     private void Shows(string title, params UiElement[] elements) =>
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(title, elements, ReadOnlyMemory<byte>.Empty, []));

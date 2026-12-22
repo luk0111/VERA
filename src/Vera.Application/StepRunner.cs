@@ -310,6 +310,9 @@ public sealed class StepRunner(
         // What the model picked and VERA refused in this step. The boxes stay in the adapter's readings of the same picture, and the model can go back to them.
         private readonly List<UiElement> _refused = [];
 
+        // Every element the step had in hand, with the step's words for it: a part's text may have to use those instead of its name.
+        private readonly List<(UiElement Element, string Description)> _calledAs = [];
+
         // For a box the model drew on an earlier reading of the same page: what the lines say now, where they were then. Null: as the latest reading has them.
         private IReadOnlyList<ScreenText>? _texts;
 
@@ -328,6 +331,9 @@ public sealed class StepRunner(
         {
             StepOutcome outcome;
             string message;
+
+            // The message without what the model said, when it has that: the model may repeat typed text or what a field holds, and no part shows those.
+            string? withoutReason = null;
             try
             {
                 _clock.Start();
@@ -342,7 +348,11 @@ public sealed class StepRunner(
             }
             catch (StepNotDoneException e)
             {
-                (outcome, message) = (StepOutcome.NotDone, e.Message);
+                (outcome, message, withoutReason) = (StepOutcome.NotDone, e.Message, e.WithoutReason);
+            }
+            catch (ModelGaveUpException e)
+            {
+                (outcome, message, withoutReason) = (StepOutcome.NotDone, e.Message, e.WithoutReason);
             }
             catch (SecretNotFoundException e)
             {
@@ -355,13 +365,13 @@ public sealed class StepRunner(
                     : "";
                 (outcome, message) = (StepOutcome.NotDone, e.Message + hint);
             }
-            catch (Exception e) when (e is ModelGaveUpException or ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
+            catch (Exception e) when (e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
                 or InputRejectedException or ScreenUnavailableException)
             {
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
             }
 
-            EndParts(outcome, message);
+            EndParts(outcome, withoutReason ?? message);
             var screenshot = await SaveAsync().ConfigureAwait(false);
             if (_acted is { } acted)
             {
@@ -441,25 +451,29 @@ public sealed class StepRunner(
             }
         }
 
-        // A line of text read off the picture is named by what it says. For a step about a field that may be what the field holds,
-        // and elsewhere it may be a password: then the step's words name it instead.
-        private string Called(UiElement element, string description) =>
-            element.Source == ElementSource.Vision && !IsDrawnBox(element) && (step is TypeStep or ExpectContainsStep || MayShowPassword(element))
+        // On the picture, a field and a line of text are named by the text seen there, which may be what a field holds: the step's words name them instead.
+        private static string Called(UiElement element, string description) =>
+            element.Source == ElementSource.Vision && (!IsDrawnBox(element) || FindElementService.AcceptsText(element))
                 ? StepCommand.Quote(description)
                 : ElementFinder.Describe(element);
 
         // The same in a message, which names elements as Describe does.
         private string CalledIn(string message)
         {
-            foreach (var found in _found)
+            foreach (var (element, description) in _calledAs)
             {
-                foreach (var element in new[] { found.Element, _element }.Concat(_refused).OfType<UiElement>())
-                {
-                    message = message.Replace(ElementFinder.Describe(element), Called(element, found.Description), StringComparison.Ordinal);
-                }
+                message = message.Replace(ElementFinder.Describe(element), Called(element, description), StringComparison.Ordinal);
             }
 
             return message;
+        }
+
+        private void Remember(UiElement? element, string description)
+        {
+            if (element is not null)
+            {
+                _calledAs.Add((element, description));
+            }
         }
 
         // What the step's end means for its parts.
@@ -476,9 +490,17 @@ public sealed class StepRunner(
                     break;
 
                 case StepOutcome.CheckFailed:
-                    // The message says what the element holds.
-                    var withoutText = step is ExpectContainsStep && StateOf(StepPartKind.Find) == PartState.Done;
-                    SetPart(StepPartKind.Check, PartState.Failed, withoutText ? "The text isn't there" : CalledIn(message));
+                    SetPart(StepPartKind.Check, PartState.Failed, step switch
+                    {
+                        ExpectShownStep { Exact: true } => "The text isn't there",
+                        ExpectGoneStep { Exact: true } => "The text is still there",
+
+                        // The message says what the element holds.
+                        ExpectContainsStep when StateOf(StepPartKind.Find) == PartState.Done => "The text isn't there",
+                        ExpectContainsStep contains => CantFind(contains.Target),
+                        ExpectShownStep shown => CantFind(shown.Target),
+                        _ => CalledIn(message),
+                    });
                     break;
 
                 // Between two parts, e.g. when the tester says no to a click, the next one is what didn't happen.
@@ -653,10 +675,10 @@ public sealed class StepRunner(
                         return await ExactTextShownAsync(shown.Target).ConfigureAwait(false);
                     }
 
-                    var (seen, notSeen) = await WaitForAsync(shown.Target, _ => true, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
+                    var (seen, whyNot) = await WaitForAsync(shown.Target, _ => true, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     Found(seen, shown.Target);
                     return seen is null
-                        ? (StepOutcome.CheckFailed, notSeen)
+                        ? (StepOutcome.CheckFailed, NotFound(shown.Target, whyNot).Message)
                         : (StepOutcome.Done, $"{ElementFinder.Describe(seen)} is shown");
 
                 case ExpectGoneStep gone:
@@ -671,13 +693,13 @@ public sealed class StepRunner(
                     // Text that can't be read won't become readable by waiting.
                     bool Decided(UiElement e) => BlankOnPicture(e) || TextIn(e) is not { } read || Holds(e, read, contains.Text);
 
-                    var (holder, missing) = await (Locating is null
+                    var (holder, whyMissing) = await (Locating is null
                         ? WaitForAsync(contains.Target, Decided)
                         : WaitForTextAsync(contains.Target, contains.Text, Decided)).ConfigureAwait(false);
                     Found(holder, contains.Target);
                     if (holder is null)
                     {
-                        return (StepOutcome.CheckFailed, missing);
+                        return (StepOutcome.CheckFailed, NotFound(contains.Target, whyMissing).Message);
                     }
 
                     // A line VERA read is named by its text, which may be the password: then the step's words name it instead.
@@ -903,10 +925,11 @@ public sealed class StepRunner(
                     Found(null, text);
                     return (StepOutcome.Done, $"VERA sees no {StepCommand.Quote(text)} on this screen");
                 }
+
+                SetPart(StepPartKind.Find, PartState.Done, TheText);
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
-            SetPart(StepPartKind.Find, PartState.Done, TheText);
             return (StepOutcome.CheckFailed, $"{StepCommand.Quote(text)} is still shown.");
         }
 
@@ -928,16 +951,15 @@ public sealed class StepRunner(
                     asked = seen;
                     Tell(StepPhase.Finding);
                     (_element, _) = await AskAsync(_screen, description, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
+                    Found(_element, description);
                     if (_element is null)
                     {
-                        Found(null, description);
                         return (StepOutcome.Done, $"VERA sees no {description} on this screen");
                     }
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
-            Found(_element, description);
             return (StepOutcome.CheckFailed, $"{ElementFinder.Describe(_element!)} is still shown.");
         }
 
@@ -977,7 +999,7 @@ public sealed class StepRunner(
 
                 if (scrolls == MaxScrolls)
                 {
-                    throw new StepNotDoneException($"I scrolled {direction} {Times(scrolls)} and can't find {StepCommand.Quote(until.Target)}.{Because(reason)}");
+                    throw StepNotDoneException.Because($"I scrolled {direction} {Times(scrolls)} and can't find {StepCommand.Quote(until.Target)}.", LastAnswer(reason));
                 }
 
                 await ScrollWindowAsync(sign * notches, vertical).ConfigureAwait(false);
@@ -985,9 +1007,11 @@ public sealed class StepRunner(
                 // Same elements in the same places, and the same picture: there is nothing more that way.
                 if (ElementFinder.Seen(_screen) == seen && _screen.ScreenshotPng.Span.SequenceEqual(before.ScreenshotPng.Span))
                 {
-                    throw new StepNotDoneException(scrolls == 0
-                        ? $"I can't find {StepCommand.Quote(until.Target)}, and the window doesn't scroll {direction}.{Because(reason)}"
-                        : $"I scrolled {direction} to the end and can't find {StepCommand.Quote(until.Target)}.{Because(reason)}");
+                    throw StepNotDoneException.Because(
+                        scrolls == 0
+                            ? $"I can't find {StepCommand.Quote(until.Target)}, and the window doesn't scroll {direction}."
+                            : $"I scrolled {direction} to the end and can't find {StepCommand.Quote(until.Target)}.",
+                        LastAnswer(reason));
                 }
 
                 // Jumped past a part nobody has seen: go half of the way back, then in smaller steps.
@@ -1034,14 +1058,14 @@ public sealed class StepRunner(
             ? ElementFinder.Seen(now) == ElementFinder.Seen(before)
             : ScreenSimilarity.AlmostSame(before.ScreenshotPng, now.ScreenshotPng, ScreenSimilarity.DefaultThreshold);
 
-        private static string Because(string reason) => reason.Length == 0 ? "" : $" The model's last answer: {reason}";
+        private static string LastAnswer(string reason) => reason.Length == 0 ? "" : $"The model's last answer: {reason}";
 
         private static string Times(int count) => count == 1 ? "once" : string.Create(CultureInfo.InvariantCulture, $"{count} times");
 
-        // The element the model picks for the description, waiting for the app until it's there and ready; or why there is none.
+        // The element the model picks for the description, waiting for the app until it's there and ready; or why there is none, in the model's words or VERA's.
         // The model is asked only when the window's elements changed since it was last asked; read with OCR, on every reading, since an icon can come
         // without the text changing. The element it found is followed without it.
-        private async Task<(UiElement? Element, string NotFound)> WaitForAsync(string description, Func<UiElement, bool> ready, ElementFinder.Care care = ElementFinder.Care.Act)
+        private async Task<(UiElement? Element, string Reason)> WaitForAsync(string description, Func<UiElement, bool> ready, ElementFinder.Care care = ElementFinder.Care.Act)
         {
             UiElement? element = null;
             string? asked = null;
@@ -1085,16 +1109,18 @@ public sealed class StepRunner(
                 throw new StepNotDoneException(ElementFinder.NoElementsReason);
             }
 
-            return (element, NotFound(description, reason));
+            return (element, reason);
         }
 
-        private static string NotFound(string description, string reason) => $"I can't find {StepCommand.Quote(description)} on this screen. {reason}".TrimEnd();
+        private static string CantFind(string description) => $"I can't find {StepCommand.Quote(description)} on this screen.";
+
+        private static StepNotDoneException NotFound(string description, string reason) => StepNotDoneException.Because(CantFind(description), reason);
 
         // Waits for text in an element of a window read with OCR. A blinking cursor is enough for a new picture, and a new picture has no boxes and no answers from
         // the one before. So the last answer is kept while the page looks the same (SamePage), but only to know when to ask again: numbers don't count there, so
         // another row's number may now be where the element was. The check passes only from an answer about that very reading.
         // The model is asked at the start, when the text appears, and about the last reading if the page changed: at most three times. Then the wait goes on without it.
-        private async Task<(UiElement? Element, string NotFound)> WaitForTextAsync(string description, string text, Func<UiElement, bool> decided)
+        private async Task<(UiElement? Element, string Reason)> WaitForTextAsync(string description, string text, Func<UiElement, bool> decided)
         {
             const int MostQuestions = 3;
             var questions = 0;
@@ -1122,9 +1148,14 @@ public sealed class StepRunner(
                 if (questions == 0 || (questions == 1 && same is null && ExactText.IsOn(_screen!, text)) || (questions < MostQuestions && HasText(kept)))
                 {
                     answered = await AskedAsync().ConfigureAwait(false);
-                    if (answered == true && last!.Element is { } here && decided(here))
+                    if (answered == true && last!.Element is { } here)
                     {
-                        break;
+                        if (decided(here))
+                        {
+                            break;
+                        }
+
+                        Found(here, description);
                     }
                 }
             }
@@ -1142,7 +1173,10 @@ public sealed class StepRunner(
                 noAnswer ??= $"It asked the AI {Times(questions)}, and then the page changed again.";
                 _element = null;
                 _found[^1] = new ElementLookup(description, null, noAnswer, WindowTitle: _screen!.WindowTitle, Window: WindowOf(_screen));
-                throw new StepNotDoneException($"VERA can't tell where {StepCommand.Quote(description)} is on the page as it is now. {noAnswer}");
+
+                // Found on an earlier page only: it's the search that didn't end, not the check.
+                SetPart(StepPartKind.Find, PartState.Running, Looking);
+                throw StepNotDoneException.Because($"VERA can't tell where {StepCommand.Quote(description)} is on the page as it is now.", noAnswer);
             }
 
             // A box is put in this reading like any box the model drew, so what is typed in it is covered in the saved picture.
@@ -1151,7 +1185,7 @@ public sealed class StepRunner(
                 : kept;
             _found[^1] = last!;
             Settle(description, _element);
-            return (_element, NotFound(description, last!.Reason));
+            return (_element, last!.Reason);
 
             bool HasText(UiElement? element) => element is not null && TextIn(element) is { } read && Holds(element, read, text);
 
@@ -1208,8 +1242,8 @@ public sealed class StepRunner(
         // An element to scroll in, drop on or hover over: found. Being disabled doesn't matter for these.
         private async Task<UiElement> FoundAsync(string description)
         {
-            var (element, notFound) = await WaitForAsync(description, _ => true).ConfigureAwait(false);
-            return NotText(element ?? throw new StepNotDoneException(notFound));
+            var (element, reason) = await WaitForAsync(description, _ => true).ConfigureAwait(false);
+            return NotText(element ?? throw NotFound(description, reason));
         }
 
         // The Windows and Mac adapters act only on what the system listed, not on a line of text VERA read.
@@ -1265,6 +1299,7 @@ public sealed class StepRunner(
 
             _found.RemoveAll(f => f.Description == description);
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
+            Remember(element, description);
             return (element, reason);
         }
 
@@ -1401,6 +1436,7 @@ public sealed class StepRunner(
                     adapter, before, element, description, care, wantsField: !opening && step is TypeStep, screen => runner.Trail.Hide(ProcessId, screen), ct, hint).ConfigureAwait(false);
             }
 
+            Remember(same, description);
             if (!opening && !ReferenceEquals(_screen, before))
             {
                 // Asked again, or put back: the latest answer counts, as for any question about the element.
@@ -1418,10 +1454,10 @@ public sealed class StepRunner(
         // The element to click or type into: found, and enabled.
         private async Task<UiElement> UsableAsync(string description)
         {
-            var (element, notFound) = await WaitForAsync(description, e => e.IsEnabled).ConfigureAwait(false);
+            var (element, reason) = await WaitForAsync(description, e => e.IsEnabled).ConfigureAwait(false);
             if (element is null)
             {
-                throw new StepNotDoneException(notFound);
+                throw NotFound(description, reason);
             }
 
             return Ready(element);
@@ -1466,6 +1502,7 @@ public sealed class StepRunner(
             while (again is { IsEnabled: false } && await ReadAgainAsync().ConfigureAwait(false))
             {
                 again = ElementFinder.Same(_screen!.Elements, again);
+                Remember(again, description);
             }
 
             if (again is null)
@@ -1506,6 +1543,7 @@ public sealed class StepRunner(
             if (element is not null)
             {
                 _element = element;
+                Remember(element, description);
                 _screen = _screen! with { Elements = [.. _screen.Elements.Select(e => e.Id == element.Id ? element : e)] };
             }
 
@@ -1649,6 +1687,11 @@ public sealed class StepRunner(
 
     private RiskRules Rules => rules ?? RiskRules.Default;
 
-    // A step VERA can't do; the message is shown to the tester.
-    private sealed class StepNotDoneException(string message) : Exception(message);
+    // A step VERA can't do; the message is shown to the tester. WithoutReason: the message without the model's own words, for the step's parts.
+    private sealed class StepNotDoneException(string message, string? withoutReason = null) : Exception(message)
+    {
+        public string WithoutReason { get; } = withoutReason ?? message;
+
+        public static StepNotDoneException Because(string what, string reason) => new($"{what} {reason}".TrimEnd(), what);
+    }
 }

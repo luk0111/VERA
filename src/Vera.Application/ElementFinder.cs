@@ -331,15 +331,19 @@ internal static partial class ElementFinder
 internal sealed class ModelGaveUpException : Exception
 {
     public ModelGaveUpException(string reason)
-        : base($"The AI gave up: {reason}")
+        : this($"The AI gave up: {reason}", "The AI gave up.")
     {
     }
 
-    private ModelGaveUpException(string message, Exception? inner)
-        : base(message, inner)
-    {
-    }
+    private ModelGaveUpException(string message, string withoutReason)
+        : base(message) => WithoutReason = withoutReason;
 
-    public static ModelGaveUpException PointedAtSpot(string reason) =>
-        new($"The AI pointed at a spot, not at one of the numbered elements, so VERA can't tell which it is. {reason}".TrimEnd(), null);
+    /// <summary>The message without the model's own words, which can repeat what it saw on the screen.</summary>
+    public string WithoutReason { get; }
+
+    public static ModelGaveUpException PointedAtSpot(string reason)
+    {
+        const string Spot = "The AI pointed at a spot, not at one of the numbered elements, so VERA can't tell which it is.";
+        return new($"{Spot} {reason}".TrimEnd(), Spot);
+    }
 }
