@@ -274,19 +274,24 @@ public sealed class FlowTests : IDisposable
         (result.Understood.Site, result.Understood.IsNotOpenYet, result.Understood.SpokenSite).ShouldBe(("wikipedia.org", false, "Where: wikipedia.org"));
     }
 
-    // Enter is how VERA gets to the site; the tester didn't ask for it and nothing is sent.
-    [Fact]
-    public async Task VERAs_own_way_to_the_site_is_not_warned_about()
+    // Enter after a site's address only opens the site, whoever wrote it: VERA, the model, or a past test that is run again.
+    [Theory]
+    [InlineData("Chrome", null, "type \"wikipedia.org\" into the address bar", "press enter")]
+    [InlineData("opera.exe", null, "type \"https://en.wikipedia.org/wiki/Cat\" into the URL bar", "press Return")]
+    [InlineData("Chrome", null, "click the search box", "type \"wikipedia.org\" into the address bar", "press enter")]
+    [InlineData("Chrome", "2", "type \"cats\" into the address bar", "press enter")]
+    [InlineData("Chrome", "2", "type \"wikipedia.org\" into the search box", "press enter")]
+    [InlineData("Chrome", "3", "type \"wikipedia.org\" into the address bar", "press tab", "press enter")]
+    [InlineData("Chrome", "2, 3", "type \"wikipedia.org\" into the address bar", "press delete", "press enter")]
+    [InlineData("Chrome", "3", "type \"wikipedia.org\" into the address bar", "press enter", "press enter")]
+    [InlineData("Chrome", "1, 2", "type \"https://wikipedia.org/{{secret:page}}\" into the address bar", "press enter")]
+    [InlineData("Chrome", "1", "press enter")]
+    [InlineData("Word", "2", "type \"wikipedia.org\" into the address bar", "press enter")]
+    public void Enter_that_only_opens_a_site_is_not_warned_about(string app, string? named, params string[] lines)
     {
-        var steps = await SiteFirstAsync();
-        steps.Warning.ShouldBeNull();
+        var steps = new StepsViewModel(_app, new FakeSession(new RunningAppInfo(5, app, "Google")), "cats", new TestPlan(FakeSession.Steps(lines), LookAgain: true, ProposedByVera: true));
 
-        await steps.AddCommand.RunAsync();
-        steps.Steps[2].Text = "press enter";
-        steps.Warning.ShouldBe("Look at step 3: it may send, change or delete something.");
-
-        steps.Steps[0].Text = "type \"wikipedia.com\" into the address bar";
-        steps.Warning.ShouldBe("Look at step 2, 3: it may send, change or delete something.");
+        steps.Warning.ShouldBe(named is null ? null : $"Look at step {named}: it may send, change or delete something.");
     }
 
     // The steps are then all of the test, also those VERA wrote on the way.

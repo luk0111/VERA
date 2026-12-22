@@ -37,6 +37,15 @@ public sealed partial record TestSite(string Host)
     /// <summary>The site that opens when this text is typed into the address bar; null when it isn't an address. More is allowed than in <see cref="Read"/>, such as a port.</summary>
     internal static TestSite? Typed(string text) => Read(text) ?? Read(PageAddresses.HostOf(text));
 
+    /// <summary>The site whose address this step types, wherever it types it; null when it types something else, or a secret.</summary>
+    internal static TestSite? TypedBy(TypeStep step) => SecretPlaceholder.FindNames(step.Text).Count == 0 ? Typed(step.Text) : null;
+
+    /// <summary>The site these two steps open in a browser, by typing its address into the address bar and pressing enter; null when they do something else.</summary>
+    internal static TestSite? OpenedBy(StepCommand? first, StepCommand? second) =>
+        first is TypeStep type && UiKnowledge.MeansAddressBar(type.Target) && IsEnter(second) ? TypedBy(type) : null;
+
+    internal static bool IsEnter(StepCommand? step) => step is PressStep { Keys: var keys } && keys.ToLowerInvariant() is "enter" or "return";
+
     /// <summary>
     /// Whether the place is on this site. A site often sends you to another part of itself, such as another language, or opens at another address and names
     /// itself at the end of the title, as gmail.com does on mail.google.com: those count too. On a browser's warning nobody can tell, as it may be about this site.

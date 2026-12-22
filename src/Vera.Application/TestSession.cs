@@ -123,14 +123,25 @@ public sealed class TestSession(
     }
 
     // Steps for a site that isn't open were written for a page the model never saw. When the browser clearly shows something else, VERA opens the site
-    // instead of running them, and the next steps are written there. Only here, for the first steps: later a test may leave its site on purpose.
+    // instead of running them, and the next steps are written there. When the model's steps start by going there themselves, they stay, and the tester is only
+    // told why. Only here, for the first steps: later a test may leave its site on purpose.
     // A site read off a picture isn't clear enough: the model sees the page too, and writes the address itself when it is another site.
     private StepProposal SiteFirst(StepProposal proposal)
     {
         if (knowledge?.IsBrowser(app.Name) != true || proposal.Steps.Count == 0 || chat.App is not { } read
             || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
-            || proposal.Steps.OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text))
             || PlaceNow.SurelyOtherThan(site, new ScreenState(read.WindowTitle, read.Elements, default, [])) is not { } other)
+        {
+            return proposal;
+        }
+
+        var note = $"{AppNames.Shown(app.Name)} shows {other}, so VERA opens {site.Host} first.";
+        if (TestSite.OpenedBy(proposal.Steps[0], proposal.Steps.ElementAtOrDefault(1)) is { } opened && site.IsAddressedBy(opened.Host))
+        {
+            return proposal with { Note = note };
+        }
+
+        if (proposal.Steps.OfType<TypeStep>().Any(t => site.IsAddressedBy(t.Text)))
         {
             return proposal;
         }
@@ -141,7 +152,7 @@ public sealed class TestSession(
             Steps = [new TypeStep(site.Host, "the address bar"), new PressStep("enter")],
             More = true,
             Sheet = sheet.WithoutChecks(),
-            Note = $"{AppNames.Shown(app.Name)} shows {other}, so VERA opens {site.Host} first.",
+            Note = note,
         };
     }
 

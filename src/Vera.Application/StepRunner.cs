@@ -384,7 +384,7 @@ public sealed class StepRunner(
         public async Task<StepResult> ExecuteAsync(ScreenState? lastReading, TypedAddress? typed)
         {
             // Enter right after an address goes to its site.
-            var going = step is PressStep { Keys: var pressed } && pressed.ToLowerInvariant() is "enter" or "return" ? typed : null;
+            var going = TestSite.IsEnter(step) ? typed : null;
 
             // Those steps start on another site because they leave it.
             var goesToSite = site is not null && (step is TypeStep { Text: var address } ? site.IsAddressedBy(address) : going is not null && site.IsAddressedBy(going.Site.Host));
@@ -588,8 +588,7 @@ public sealed class StepRunner(
 
         // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
         private TypedAddress? AddressTyped() =>
-            _parts is not null && IsBrowser && step is TypeStep type && SecretPlaceholder.FindNames(type.Text).Count == 0
-            && TestSite.Typed(type.Text) is { } site
+            _parts is not null && IsBrowser && step is TypeStep type && TestSite.TypedBy(type) is { } site
             && _before is { } before && _element is { } field && !PlaceNow.OnPage(before)(field)
                 ? new TypedAddress(site, before)
                 : null;

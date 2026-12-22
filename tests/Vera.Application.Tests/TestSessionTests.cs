@@ -791,15 +791,60 @@ public sealed class TestSessionTests : IDisposable
         proposal.Note.ShouldBe($"Chrome shows {shown}, so VERA opens wikipedia.org first.");
     }
 
+    // The model was told to go there itself, so the tester has to read why just the same.
     [Theory]
-    [InlineData("wikipedia.org")]
-    [InlineData("https://www.wikipedia.org")]
-    [InlineData("https://en.wikipedia.org/wiki/Cat")]
-    public async Task Steps_that_already_go_there_stay(string typed)
+    [InlineData("wikipedia.org", "the address bar", "enter", false)]
+    [InlineData("https://www.wikipedia.org", "the URL bar", "enter", false)]
+    [InlineData("https://en.wikipedia.org/wiki/Cat", "the address bar", "Enter", true)]
+    public async Task Steps_that_already_go_there_stay_and_say_why(string typed, string bar, string key, bool more)
+    {
+        Opens("https://google.com/");
+        string[] steps = [$"type \"{typed}\" into {bar}", $"press {key}", "expect title contains \"cats\""];
+        var reply = AboutWikipedia.Replace("\"checkedBy\": [2]", "\"checkedBy\": [3]", StringComparison.Ordinal)
+            .Replace("click the search box\nexpect title contains \"cats\"", string.Join('\n', more ? [.. steps, "look again"] : steps), StringComparison.Ordinal);
+
+        var proposal = await Session(new FakeChatClient(reply), UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
+
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(steps);
+        proposal.More.ShouldBe(more);
+        proposal.Note.ShouldBe("Chrome shows google.com, so VERA opens wikipedia.org first.");
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe([steps[2]]);
+    }
+
+    // The test starts where it is, or only searches for the site.
+    [Theory]
+    [InlineData("press esc", "type \"wikipedia.org\" into the address bar", "press enter")]
+    [InlineData("type \"wikipedia.org\" into the address bar", "press esc", "press enter")]
+    [InlineData("type \"wikipedia.org\" into the search box", "press enter", "press tab")]
+    public async Task Steps_that_go_there_later_or_otherwise_stay_as_they_are(params string[] steps)
     {
         Opens("https://google.com/");
 
-        await StaysAsync(AboutWikipedia.Replace("click the search box", $"type \"{typed}\" into the address bar\npress enter", StringComparison.Ordinal), steps: 3);
+        await StaysAsync(AboutWikipedia.Replace("click the search box", string.Join('\n', steps), StringComparison.Ordinal), steps: 4);
+    }
+
+    [Fact]
+    public async Task On_the_right_site_nothing_is_said_about_steps_that_go_there()
+    {
+        Opens("https://en.wikipedia.org/wiki/Cat");
+
+        await StaysAsync(AboutWikipedia.Replace("click the search box", "type \"wikipedia.org\" into the address bar\npress enter", StringComparison.Ordinal), steps: 3);
+    }
+
+    // The model's own steps ran, so it isn't told otherwise.
+    [Fact]
+    public async Task The_models_own_way_there_counts_as_its_own_steps()
+    {
+        OpensOnEnter("https://google.com/", "https://en.wikipedia.org/", "Wikipedia - cats");
+        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box\nexpect title contains \"cats\"", string.Join('\n', [.. ToWikipedia, "look again"]), StringComparison.Ordinal))
+        {
+            LaterReplies = [[TwoSteps]],
+        };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+
+        await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
+
+        client.Calls[1][^1].Text.ShouldNotContain("none of them ran");
     }
 
     [Fact]

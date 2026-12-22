@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 using Vera.Core;
+using Vera.Knowledge;
 
 namespace Vera.Application;
 
@@ -253,6 +254,12 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         TypeStep t => SecretPlaceholder.FindNames(t.Text).Count > 0,
         _ => false,
     };
+
+    /// <summary>Whether a step only opens a site and sends nothing: enter, right after a browser's address bar got the site's address.</summary>
+    /// <param name="before">The step before it; null when there is none.</param>
+    /// <param name="app">The program the steps are for.</param>
+    public static bool OnlyOpensASite(StepCommand step, StepCommand? before, string app) =>
+        UiKnowledge.Default.IsBrowser(app) && TestSite.OpenedBy(before, step) is not null;
 
     // Characters the tester can't see, or that hide or reorder text (zero width, right to left, tags): they couldn't check such a step by reading it.
     // Whole characters, not halves: some are two chars long.
