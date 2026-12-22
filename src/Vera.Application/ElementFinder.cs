@@ -220,6 +220,11 @@ internal static partial class ElementFinder
         return (element is null ? null : now.Elements.FirstOrDefault(e => e.Id == element.Id), now);
     }
 
+    /// <summary>The line of text read where <paramref name="line"/> was, whatever it says now: longer, shorter or the same. Null when no line is there.</summary>
+    public static UiElement? LineAt(IReadOnlyList<UiElement> elements, UiElement line) => elements
+        .Where(e => e.Id >= 1 && e.Role == line.Role && e.Source == line.Source && (ClickInside(line, e) || ClickInside(e, line)))
+        .MaxBy(e => Overlap(e.Bounds, line.Bounds));
+
     // Intersection over union of two boxes: 1 for the same box, 0 for boxes that don't touch.
     private static double Overlap(ScreenRect a, ScreenRect b)
     {

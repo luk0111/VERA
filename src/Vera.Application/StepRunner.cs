@@ -308,6 +308,9 @@ public sealed class StepRunner(
         // What the model picked and VERA refused in this step. The boxes stay in the adapter's readings of the same picture, and the model can go back to them.
         private readonly List<UiElement> _refused = [];
 
+        // How often the locator was asked in this step.
+        private int _questions;
+
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
 
@@ -520,9 +523,11 @@ public sealed class StepRunner(
                     bool BlankOnPicture(UiElement e) => e.Source == ElementSource.Vision && string.IsNullOrWhiteSpace(contains.Text);
 
                     // Text that can't be read won't become readable by waiting.
-                    var (holder, missing) = await WaitForAsync(
-                        contains.Target,
-                        e => BlankOnPicture(e) || TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text)).ConfigureAwait(false);
+                    bool Decided(UiElement e) => BlankOnPicture(e) || TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text);
+
+                    var (holder, missing) = await (Locating is null
+                        ? WaitForAsync(contains.Target, Decided)
+                        : WaitForTextAsync(contains.Target, contains.Text, Decided)).ConfigureAwait(false);
                     if (holder is null)
                     {
                         return (StepOutcome.CheckFailed, missing);
@@ -917,9 +922,96 @@ public sealed class StepRunner(
                 throw new StepNotDoneException(ElementFinder.NoElementsReason);
             }
 
-            var notFound = $"I can't find {StepCommand.Quote(description)} on this screen.";
-            return (element, reason.Length == 0 ? notFound : $"{notFound} {reason}");
+            return (element, NotFound(description, reason));
         }
+
+        private static string NotFound(string description, string reason) => $"I can't find {StepCommand.Quote(description)} on this screen. {reason}".TrimEnd();
+
+        // How often the model may be asked where the element of a contains check is: once, and once more when the window changed meanwhile.
+        private const int MostQuestions = 2;
+
+        // Waits for text in an element of a window read with OCR. A blinking cursor is enough for a new picture, and a new picture has no boxes and no answers from
+        // the one before. So while the window's size and lines stay the same, the element is kept where it is and nothing is asked. After the last question
+        // it is kept there too: the model said where it is, so the text not being there is a check that failed.
+        private async Task<(UiElement? Element, string NotFound)> WaitForTextAsync(string description, string text, Func<UiElement, bool> decided)
+        {
+            UiElement? known = null, here;
+            ScreenRect? window = null;
+            string? asked = null;
+            var reason = "";
+            _lookedFor = description;
+            do
+            {
+                here = null;
+                var seen = SizeAndLines(_screen!);
+                if (_questions < MostQuestions && ShouldAsk(seen))
+                {
+                    asked = seen;
+                    Tell(StepPhase.Finding);
+                    try
+                    {
+                        (known, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
+                        here = known;
+                    }
+                    catch (Exception e) when (known is not null && e is ModelGaveUpException or UnreadableAnswerException or InvalidOperationException)
+                    {
+                        // No answer this time: the last one still says where it is.
+                    }
+                }
+
+                var isAnswer = here is not null;
+                here ??= known is null || window is null ? null : Kept(known, window);
+                if (here is not null)
+                {
+                    (known, window) = (here, WindowOf(_screen!));
+                    Settle(description, here);
+
+                    // A kept box on a picture without any text yet: the page may still be opening.
+                    if (decided(here) && (isAnswer || TextInside.Of(here, _screen!) is not null))
+                    {
+                        break;
+                    }
+                }
+            }
+            while (await ReadAgainAsync().ConfigureAwait(false));
+
+            _element = here;
+            return here is null && known is not null && !IsAsBigAs(window)
+                ? throw new StepNotDoneException($"The window's size changed, so VERA can't tell where {StepCommand.Quote(description)} is any more.")
+                : (here, NotFound(description, reason));
+
+            // Not found yet, the last question waits until the text is on the screen, or for the last reading: a page may still be opening.
+            // An answer from the first run, in a replay, costs no question.
+            bool ShouldAsk(string seen) => known is not null
+                ? seen != asked || (!IsDrawnBox(known) && window is not null && Kept(known, window) is null)
+                : _questions == 0 || (seen != asked && (ExactText.IsOn(_screen!, text) || _clock.Elapsed >= runner._wait));
+        }
+
+        // Without digits, as in ElementFinder.Seen: a clock or a percentage moves nothing.
+        private static string SizeAndLines(ScreenState screen) => string.Join('\n', screen.Elements
+            .Where(e => e.Role == VisionRoles.ReadText).Select(e => e.Name)
+            .Concat(screen.Texts.Select(t => t.Text))
+            .Select(line => new string([.. line.Where(c => !char.IsDigit(c))]))
+            .Prepend($"{WindowOf(screen)?.Width}x{WindowOf(screen)?.Height}"));
+
+        private bool IsAsBigAs(ScreenRect? window) => WindowOf(_screen!) is { } now && window is not null && (now.Width, now.Height) == (window.Width, window.Height);
+
+        // An element found in an earlier reading, on the latest one without the model, moved as far as the window moved since. Null in a window of another size.
+        // A line VERA read is whatever is read there now: its text may be what changed.
+        private UiElement? Kept(UiElement element, ScreenRect window)
+        {
+            if (!IsAsBigAs(window))
+            {
+                return null;
+            }
+
+            return IsDrawnBox(element)
+                ? ElementFinder.Same(_screen!.Elements, element) ?? PutBack(_screen, element, window).Element
+                : ElementFinder.LineAt(_screen!.Elements, Moved(element, window, WindowOf(_screen)!));
+        }
+
+        private static UiElement Moved(UiElement element, ScreenRect from, ScreenRect to) =>
+            element with { Bounds = element.Bounds with { X = element.Bounds.X + to.X - from.X, Y = element.Bounds.Y + to.Y - from.Y } };
 
         // Waits a little and reads the window again; false once the step has waited long enough.
         private async Task<bool> ReadAgainAsync()
@@ -996,6 +1088,7 @@ public sealed class StepRunner(
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
+                _questions++;
                 (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
@@ -1066,16 +1159,20 @@ public sealed class StepRunner(
         // A box the model drew in an earlier run, put back on the latest reading without the model, moved as far as the window moved since.
         // Only when the window is as big as it was: in a window of another size the box may be somewhere else (Resized). Null for anything else.
         // Only when the window is read with OCR: a box isn't in such a reading. When the model lists the elements, a box it didn't list went away.
-        private (UiElement? Element, bool Resized) PutBack(ScreenState screen, ElementRecord record)
+        private (UiElement? Element, bool Resized) PutBack(ScreenState screen, ElementRecord record) => ReplaySource.IsDrawnBox(record)
+            ? PutBack(screen, ReplaySource.Element(record), new ScreenRect(record.WindowX!.Value, record.WindowY!.Value, record.WindowWidth!.Value, record.WindowHeight!.Value))
+            : (null, false);
+
+        // was: the window when the box was found.
+        private (UiElement? Element, bool Resized) PutBack(ScreenState screen, UiElement box, ScreenRect was)
         {
-            if (!ReplaySource.IsDrawnBox(record) || Locating is not { } locating || WindowOf(screen) is not { } window)
+            if (Locating is not { } locating || WindowOf(screen) is not { } window)
             {
                 return (null, false);
             }
 
-            var known = ReplaySource.Element(record);
-            var moved = known with { Bounds = known.Bounds with { X = known.Bounds.X + window.X - record.WindowX!.Value, Y = known.Bounds.Y + window.Y - record.WindowY!.Value } };
-            if (!locating.Remember(moved, record.WindowWidth!.Value, record.WindowHeight!.Value))
+            var moved = Moved(box, was, window);
+            if (!locating.Remember(moved, was.Width, was.Height))
             {
                 return (null, true);
             }
