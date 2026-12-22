@@ -186,6 +186,37 @@ public sealed class ScreenAdapterLocateTests
     }
 
     [Fact]
+    public async Task What_the_step_is_for_asks_again_too()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        var hint = new LocateHint("VERA will type text into it.") { Typing = "cats", Next = "press enter" };
+        LocateHint[] hints = [hint, hint with { Typing = "dogs" }, hint with { Next = "press tab" }, hint with { Careful = true }];
+        foreach (var each in hints)
+        {
+            _locator.Answers.Enqueue(new NotThere("No"));
+            await adapter.LocateAsync("Save", LocateCare.Act, wantsField: true, each, Ct);
+        }
+
+        _locator.Questions.Select(q => q.Hint).ShouldBe(hints);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_the_model_compared_comes_with_the_element(bool found)
+    {
+        await using var adapter = await StartedAsync(new FakeScreen());
+        await ReadAsync(adapter);
+        var compared = new ComparedPlaces([new PlaceOption("the menu", "open the menu")], 0, Sure: false);
+        _locator.Answers.Enqueue(found
+            ? new Boxed(new DetectedElement("Button", "Menu", new ScreenRect(10, 10, 40, 40)), "r") { Compared = compared }
+            : new NotThere("No") { Compared = compared });
+
+        (await adapter.LocateAsync("the menu", LocateCare.Act, wantsField: false, new LocateHint("VERA will click it."), Ct)).Compared.ShouldBe(compared);
+    }
+
+    [Fact]
     public async Task The_same_hint_is_answered_from_before()
     {
         await using var adapter = await StartedAsync(new FakeScreen());

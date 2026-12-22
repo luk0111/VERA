@@ -33,6 +33,12 @@ public enum PartState
 /// <param name="Text">A few words, e.g. <c>button "Search"</c>; empty while it waits. Never typed text, what a field holds or a full address.</param>
 public sealed record StepPart(StepPartKind Kind, PartState State, string Text)
 {
+    /// <summary>
+    /// Under Find: the other place the step could have meant, and what it would have done. In the model's words, which can repeat text from the screen,
+    /// so it is only shown and never saved. Null when there was no other place.
+    /// </summary>
+    public string? Note { get; init; }
+
     /// <summary>The parts of a step, in the order they happen.</summary>
     public static IReadOnlyList<StepPartKind> KindsOf(StepCommand step) => step switch
     {

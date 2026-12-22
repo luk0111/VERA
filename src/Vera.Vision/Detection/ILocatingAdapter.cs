@@ -6,7 +6,11 @@ namespace Vera.Vision.Detection;
 /// <param name="Element">The element, or null when it is not there or the model gave up.</param>
 /// <param name="Reason">Why, in words for the report.</param>
 /// <param name="GaveUp">True when the model could not tell, which is different from "not there".</param>
-public sealed record LocateResult(UiElement? Element, string Reason, bool GaveUp);
+public sealed record LocateResult(UiElement? Element, string Reason, bool GaveUp)
+{
+    /// <summary>The places the model compared first; null when it wasn't asked to, or the answer comes from an earlier question.</summary>
+    public ComparedPlaces? Compared { get; init; }
+}
 
 /// <summary>An adapter that can find one named element on its window by itself.</summary>
 public interface ILocatingAdapter : IAppAdapter

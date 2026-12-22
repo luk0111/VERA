@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using Microsoft.Extensions.AI;
 
@@ -39,10 +40,15 @@ internal sealed class ChatLlmClient(
         Black boxes on the screenshot cover private things, such as passwords and email addresses, on purpose: never guess what is under them. A label on a box, such as [email], says what kind of thing it covers.
         """;
 
+    // The same, but the answer starts with the places it compared.
+    private static readonly string ComparingPrompt = $"{SystemPrompt.Replace("{\"action\"", $"{{{ComparedPlacesReader.Form}\"action\"", StringComparison.Ordinal)}\n{ComparedPlacesReader.Instruction}";
+
     /// <summary>How many lines of text VERA read the model gets, besides its share of the elements.</summary>
     internal const int MaxTextLines = 60;
 
     private static readonly ChatOptions Options = new() { ResponseFormat = ChatResponseFormat.Json };
+
+    private static readonly ChatOptions CarefulOptions = new() { ResponseFormat = ChatResponseFormat.Json, Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Medium } };
 
     public async Task<AgentAction> DecideNextActionAsync(TestTask task, ScreenState screen, IReadOnlyList<AgentStep> history, CancellationToken ct)
     {
@@ -72,7 +78,7 @@ internal sealed class ChatLlmClient(
 
         ChatMessage[] messages =
         [
-            new(ChatRole.System, SystemPrompt),
+            new(ChatRole.System, task.Compare ? ComparingPrompt : SystemPrompt),
             new(ChatRole.User,
             [
                 new TextContent(Describe(task, screen, history)),
@@ -83,7 +89,7 @@ internal sealed class ChatLlmClient(
         // One retry: a small model sometimes answers in prose or picks a number that is not on the screen.
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var response = await chat.GetResponseAsync(messages, Options, ct).ConfigureAwait(false);
+            var response = await chat.GetResponseAsync(messages, task.Careful ? CarefulOptions : Options, ct).ConfigureAwait(false);
             if (AgentAnswerParser.Parse(response.Text, screen.Elements, image.Pipeline.Map.ToOriginal) is { } action)
             {
                 if (frame is not null)
@@ -140,13 +146,18 @@ internal sealed class ChatLlmClient(
             .Where(e => e.Id > 0)
             .Select(e => new { id = e.Id, role = e.Role, name = e.Name, value = e.Value, enabled = e.IsEnabled });
         text.AppendLine("<elements>");
-        // The goal is data too: hidden from a hosted model and never followed. Without one the block has no property for it.
-        text.AppendLine(task.Goal is null
-            ? JsonSerializer.Serialize(new { window = screen.WindowTitle, elements }, ElementJson)
-            : JsonSerializer.Serialize(new { window = screen.WindowTitle, goal = task.Goal, elements }, ElementJson));
+        // What the step is for is data too: hidden from a hosted model and never followed. What isn't known has no property in the block.
+        text.AppendLine(JsonSerializer.Serialize(new Block(screen.WindowTitle, task.Typing, task.Next, task.Goal, elements), ElementJson));
         text.AppendLine("</elements>");
         return text.ToString();
     }
+
+    private sealed record Block(
+        [property: JsonPropertyName("window")] string Window,
+        [property: JsonPropertyName("typing"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Typing,
+        [property: JsonPropertyName("next"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Next,
+        [property: JsonPropertyName("goal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Goal,
+        [property: JsonPropertyName("elements")] IEnumerable<object> Elements);
 
     // What the model did, with where a drag dropped and how far a scroll went, so it can tell what is left to do.
     private static string Describe(AgentAction action)

@@ -1746,6 +1746,37 @@ public sealed class StepRunnerTests : IDisposable
         last.Advice.ShouldBe("VERA will click it.\nA button is a small area with a word or an icon to press.");
     }
 
+    // The tester ticked that nothing typed goes to the model.
+    [Fact]
+    public async Task Hidden_typing_isnt_told_to_the_locator()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        LocatorFinds(locating, "the notes", Seen(8, "Edit", "Notes"));
+        var hints = HintsFor(locating);
+
+        await NewCoveringRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"cats\" into the search box", "type \"dogs\" into the notes"), null, null, null, Ct);
+
+        hints.Select(h => (h!.Typing, h.Next)).ShouldBe([("[hidden]", "type \"[hidden]\" into the notes"), ("[hidden]", null)]);
+    }
+
+    [Theory]
+    [InlineData("0722 333 444", "[hidden]")]
+    [InlineData("cats", "cats")]
+    public async Task Hidden_numbers_arent_told_to_the_locator(string text, string? told)
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        var hints = HintsFor(locating);
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
+                privacy: new PrivacyChoice { Kinds = CoverKinds.Numbers }, knowledge: UiKnowledge.Default)
+            .RunAsync(1234, "Shop", Steps($"type \"{text}\" into the search box"), null, null, null, Ct);
+
+        hints.ShouldHaveSingleItem()!.Typing.ShouldBe(told);
+    }
+
     // Notepad's page, as Gemini Flash Lite gives it: typing into it was refused, because a button can't take text.
     [Fact]
     public async Task Typing_into_a_page_the_model_calls_a_button_works()

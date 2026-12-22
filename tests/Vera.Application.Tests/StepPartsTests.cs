@@ -1641,6 +1641,198 @@ public sealed class StepPartsTests : IDisposable
         keyboard.ShouldBe(["enter"]);
     }
 
+    // The run passed, but what was typed isn't in the field: it may be the wrong one, and VERA would go straight to it next time.
+    [Theory]
+    [InlineData("ana@home.ro", false)]
+    [InlineData("cats", true)]
+    public async Task A_field_that_shows_something_else_isnt_remembered(string shows, bool remembered)
+    {
+        var folder = Path.Combine(_output, "memory");
+        Shows("Shop", Window, SearchBox with { Value = shows });
+
+        (await RunAsync(["type \"cats\" into the search box"], memory: folder)).Verdict.ShouldBe(Verdict.Passed);
+
+        (AppMemory.Open(folder, "Shop", "Shop")!.Find("the search box") is not null).ShouldBe(remembered);
+    }
+
+    // What the model is told, and what it compared.
+    private static readonly UiElement Filter = new(5, "Edit", "Filter products", new ScreenRect(110, 240, 200, 20), true, "filter", "");
+    private static readonly PlaceOption ThePageSearch = new("The search box in the page", "It would search Google for it.");
+
+    [Fact]
+    public async Task The_model_is_told_what_is_typed_and_what_comes_next()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var asked = AskedInTurn(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
+
+        await RunAsync(
+            ["type \"{{secret:pw}}\" into the search box", "click the search button", "type \"s3cret cats\" into the search box", "press enter", "expect the results"], "Shop.exe", trail: new SecretTrail());
+
+        asked.Select(t => (t.Typing, t.Next)).ShouldBe([
+            ("{{secret:pw}}", "click the search button"),
+            (null, "type \"*** cats\" into the search box"),
+            ("*** cats", "press enter"),
+            (null, null)]);
+        asked.Select(t => t.Compare).ShouldBe([true, true, true, false]);
+        asked.ShouldAllBe(t => !t.Careful);
+    }
+
+    [Fact]
+    public async Task The_place_that_wasnt_chosen_is_a_note_under_find()
+    {
+        AskedInTurn(Points(1, sure: true, new PlaceOption("the address bar", "open the site"), ThePageSearch));
+
+        var step = await StepAsync("type \"cats\" into the box");
+
+        FindOf(step).ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, "field \"Search\"") { Note = "Not the search box in the page: that would search Google for it" });
+        step.Parts!.Where(p => p.Kind != StepPartKind.Find).ShouldAllBe(p => p.Note == null);
+    }
+
+    [Fact]
+    public async Task One_place_needs_no_note()
+    {
+        AskedInTurn(Points(1, sure: false, ThePageSearch));
+
+        FindOf(await StepAsync("type \"cats\" into the box")).Note.ShouldBeNull();
+        await ModelWasAskedAsync(1);
+    }
+
+    [Fact]
+    public async Task A_note_shows_no_typed_secret_and_no_address()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        AskedInTurn(
+            Points(1, sure: true, new PlaceOption("the box", "take it")),
+            Points(2, sure: true, new PlaceOption("the button", "go"), new PlaceOption("the link with s3cret", "open https://shop.ro/reset?token=1")));
+
+        var result = await RunAsync(["type \"{{secret:pw}}\" into the box", "click the button"], trail: new SecretTrail());
+
+        FindOf(result.Steps[1]).Note.ShouldBe("Not the link with ***: that would open shop.ro");
+    }
+
+    [Fact]
+    public async Task When_the_model_isnt_sure_it_thinks_once_more()
+    {
+        var asked = AskedInTurn(
+            Points(1, sure: false, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")),
+            Points(5, sure: false, new PlaceOption("the filter", "filter the list"), new PlaceOption("the search box", "search the shop")));
+        Shows("Shop", Window, SearchBox, SearchButton, Filter);
+
+        var step = await StepAsync("type \"cats\" into the box");
+
+        step.Message.ShouldBe("typed into field \"Filter products\" (element 5)");
+        FindOf(step).Note.ShouldBe("Not the search box: that would search the shop");
+        asked.Select(t => t.Careful).ShouldBe([false, true]);
+        asked[1].Description.ShouldContain("Your last answer didn't fit: another place seems to fit as well.");
+    }
+
+    [Fact]
+    public async Task A_pick_that_doesnt_fit_is_thought_about_more()
+    {
+        var asked = AskedInTurn(Points(2, sure: true, new PlaceOption("the button", "search")), Points(1, sure: true, new PlaceOption("the box", "take the text")));
+
+        (await StepAsync("type \"cats\" into the box")).Outcome.ShouldBe(StepOutcome.Done);
+
+        asked.Select(t => t.Careful).ShouldBe([false, true]);
+    }
+
+    // Typing that did nothing at all: the other place is tried, once.
+    [Fact]
+    public async Task Typing_that_changed_nothing_goes_to_the_other_place_once()
+    {
+        AskedInTurn(
+            Points(1, sure: true, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")),
+            Points(5, sure: true, new PlaceOption("the filter", "filter the list")));
+        TypingShows(5, "cats");
+
+        var result = await RunAsync(["type \"cats\" into the box", "press tab"]);
+
+        result.Steps[0].Message.ShouldBe("typed into field \"Filter products\" (element 5). Typing into field \"Search\" did nothing, so VERA used this place.");
+        FindOf(result.Steps[0]).Text.ShouldBe("field \"Filter products\"");
+        CheckOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "The text is in the field"));
+        result.Steps[0].Found!.ShouldHaveSingleItem().Element!.Id.ShouldBe(5);
+        await _adapter.Received(2).TypeAsync(Arg.Any<ActionTarget>(), "cats", Arg.Any<CancellationToken>());
+        await ModelWasAskedAsync(2);
+    }
+
+    [Theory]
+    [InlineData("type \"cats\" into the box", 1, false)] // The model saw no other place.
+    [InlineData("type \"{{secret:pw}}\" into the box", 1, true)]
+    [InlineData("click the box", 1, true)]
+    public async Task Nothing_else_is_tried(string line, int questions, bool otherPlace)
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        PlaceOption[] places = [new("the search box", "search the shop"), new("the filter", "filter the list")];
+        AskedInTurn(Points(1, sure: true, places[..(otherPlace ? 2 : 1)]), Points(5, sure: true, places[1]));
+        Shows("Shop", Window, SearchBox, SearchButton, Filter);
+
+        await StepAsync(line);
+
+        await ModelWasAskedAsync(questions);
+    }
+
+    // A caret, or a letter VERA didn't read: the field looks other than before, so something may have been typed.
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task A_field_that_looks_other_isnt_left(bool looksOther, int questions)
+    {
+        AskedInTurn(
+            Points(1, sure: true, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")),
+            Points(5, sure: true, new PlaceOption("the filter", "filter the list")));
+        UiElement[] elements = [Window, SearchBox, SearchButton, Filter];
+        var caret = SearchBox.Bounds with { X = SearchBox.Bounds.X - Window.Bounds.X + 3, Y = SearchBox.Bounds.Y - Window.Bounds.Y + 2, Width = 1, Height = 10 };
+        ShowsInTurn(n => State("Shop", elements) with { ScreenshotPng = PictureWith(n > 1 && looksOther ? caret : null) });
+
+        await StepAsync("type \"cats\" into the box");
+
+        await ModelWasAskedAsync(questions);
+    }
+
+    [Fact]
+    public async Task There_is_never_a_third_question()
+    {
+        AskedInTurn(
+            Points(1, sure: false, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")));
+        Shows("Shop", Window, SearchBox, SearchButton, Filter);
+
+        (await StepAsync("type \"cats\" into the box")).Message.ShouldBe("typed into field \"Search\" (element 1)");
+
+        await ModelWasAskedAsync(2);
+    }
+
+    // A field that writes a phone number its own way took it.
+    [Fact]
+    public async Task Text_the_field_changed_isnt_typed_again()
+    {
+        AskedInTurn(Points(1, sure: true, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")));
+        TypingShows(1, "07 22 33");
+
+        var step = await StepAsync("type \"072233\" into the box");
+
+        CheckOf(step).Text.ShouldBe("The field shows something else");
+        await ModelWasAskedAsync(1);
+    }
+
+    // The first field is still what the step used, with all that is known about it.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Without_a_better_place_the_first_one_stays(int second)
+    {
+        AskedInTurn(
+            Points(1, sure: true, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")),
+            Points(second, sure: true, new PlaceOption("the filter", "filter the list")));
+
+        var step = await StepAsync("type \"cats\" into the box");
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("typed into field \"Search\" (element 1)");
+        step.Found!.ShouldHaveSingleItem().Element!.Id.ShouldBe(1);
+        CheckOf(step).Text.ShouldBe("The field shows something else");
+        await _adapter.Received(1).TypeAsync(Arg.Any<ActionTarget>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
     // The site the test is about, when the page is on another one.
 
     private static readonly TestSite Wikipedia = new("wikipedia.org");
@@ -1908,6 +2100,23 @@ public sealed class StepPartsTests : IDisposable
 
     private static ScreenState State(string title, params UiElement[] elements) => new(title, elements, ReadOnlyMemory<byte>.Empty, []);
 
+    // A white window, with a black box in it.
+    private static byte[] PictureWith(ScreenRect? box)
+    {
+        using var bitmap = new SKBitmap(Window.Bounds.Width, Window.Bounds.Height);
+        bitmap.Erase(SKColors.White);
+        if (box is not null)
+        {
+            using var canvas = new SKCanvas(bitmap);
+            using var black = new SKPaint { Color = SKColors.Black };
+            canvas.DrawRect(box.X, box.Y, box.Width, box.Height, black);
+        }
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
     private static byte[] Picture(int grey)
     {
         using var bitmap = new SKBitmap(400, 300);
@@ -1936,6 +2145,34 @@ public sealed class StepPartsTests : IDisposable
     }
 
     private static DrawnBoxWindow OnPicture() => new(Window.Bounds);
+
+    // The model's answers in turn, and what it was asked.
+    private List<TestTask> AskedInTurn(params AgentAction[] answers)
+    {
+        var asked = new List<TestTask>();
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            asked.Add(call.ArgAt<TestTask>(0));
+            return answers[Math.Min(asked.Count, answers.Length) - 1];
+        });
+        return asked;
+    }
+
+    // The model points at an element after it compared these places; the first one is its choice.
+    private static AgentAction Points(int id, bool sure, params PlaceOption[] places) =>
+        new(AgentActionType.Click, ActionTarget.Element(id), null, "Found it") { Compared = new ComparedPlaces(places, 0, sure) };
+
+    // The shop with a filter; what is typed shows only in this field, as this text.
+    private void TypingShows(int id, string text)
+    {
+        UiElement[] elements = [Window, SearchBox, SearchButton, Filter];
+        Shows("Shop", elements);
+        _adapter.TypeAsync(ActionTarget.Element(id), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            Shows("Shop", [.. elements.Select(e => e.Id == id ? e with { Value = text } : e)]);
+            return Task.CompletedTask;
+        });
+    }
 
     private async Task WasRead(int times) => await _adapter.Received(times).GetScreenStateAsync(Arg.Any<CancellationToken>());
 

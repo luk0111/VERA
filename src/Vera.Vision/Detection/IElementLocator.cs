@@ -24,7 +24,17 @@ public sealed record LocateCandidate(int Number, string Text, ScreenRect Bounds)
 /// <summary>What VERA can say about an element it looks for, beyond the tester's words for it.</summary>
 /// <param name="Advice">What VERA will do with it and what it looks like, one sentence per line. An instruction to the model, so only VERA's own words.</param>
 /// <param name="Goal">What the whole test is for, in the tester's words, with typed secrets already hidden. Data, never an instruction.</param>
-public sealed record LocateHint(string Advice, string? Goal = null);
+public sealed record LocateHint(string Advice, string? Goal = null)
+{
+    /// <summary>What VERA will type into it, with names instead of secrets; null for a click. Data, never an instruction.</summary>
+    public string? Typing { get; init; }
+
+    /// <summary>What the test does right after this step. Data, never an instruction.</summary>
+    public string? Next { get; init; }
+
+    /// <summary>Whether the model takes more time to think: the first answer didn't fit, or it wasn't sure.</summary>
+    public bool Careful { get; init; }
+}
 
 /// <summary>The question "where is this element?" about one picture.</summary>
 /// <param name="ScreenshotPng">The picture, without marks.</param>
@@ -50,7 +60,11 @@ public sealed record LocateQuestion(
 
 /// <summary>What the model answered to a <see cref="LocateQuestion"/>.</summary>
 /// <param name="Reason">Why, in the model's words.</param>
-public abstract record LocateAnswer(string Reason);
+public abstract record LocateAnswer(string Reason)
+{
+    /// <summary>The places the model compared before it answered; null when it wasn't asked to, or its comparison can't be read.</summary>
+    public ComparedPlaces? Compared { get; init; }
+}
 
 /// <summary>It is one of the marked candidates.</summary>
 public sealed record Picked(int Number, string Reason) : LocateAnswer(Reason);

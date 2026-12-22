@@ -37,15 +37,22 @@ internal static partial class ElementFinder
 
     internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
 
-    /// <summary>The element and the model's reason; the element is null when the model found none.</summary>
+    /// <summary>What the model answered.</summary>
+    /// <param name="Element">Null when the model found none.</param>
+    /// <param name="Reason">The model's reason.</param>
+    /// <param name="Compared">The places it compared first; null without a hint, or when it didn't say.</param>
+    internal sealed record Answer(UiElement? Element, string Reason, ComparedPlaces? Compared = null);
+
+    /// <summary>Asks which element of the list it is.</summary>
+    /// <param name="hint">What more VERA can say about the element; the model then compares the places it could be.</param>
     /// <exception cref="ModelGaveUpException">The model said the task can't be done here, e.g. the page never loaded, or pointed at a spot instead of an element.</exception>
     /// <exception cref="UnreadableAnswerException">The model answered twice without a valid action.</exception>
-    public static async Task<(UiElement? Element, string Reason)> FindAsync(
+    public static async Task<Answer> FindAsync(
         ILlmClient llm, ScreenState screen, AppTarget target, string what, CancellationToken ct, Care care = Care.Act, LocateHint? hint = null)
     {
         if (screen.Elements.Count <= 1)
         {
-            return (null, NoElementsReason);
+            return new Answer(null, NoElementsReason);
         }
 
         // "Has been clicked", not "is found": the model answers "done" once the expected result is on screen, and a visible element is already found.
@@ -53,7 +60,13 @@ internal static partial class ElementFinder
         var warning = care switch { Care.MustMatch => MustMatch, Care.MustBeGone => MustBeGone, _ => "" };
         // On lines of their own, after what the model is asked to do. The goal is not an instruction, so it goes beside them as data.
         var more = hint is null ? "" : $"\n{hint.Advice}";
-        var task = new TestTask($"Click {element}{more}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target, hint?.Goal);
+        var task = new TestTask($"Click {element}{more}", $"{char.ToUpperInvariant(element[0])}{element[1..]} has been clicked{warning}", target, hint?.Goal)
+        {
+            Typing = hint?.Typing,
+            Next = hint?.Next,
+            Compare = hint is not null,
+            Careful = hint?.Careful == true,
+        };
         var action = await llm.DecideNextActionAsync(task, screen, [], ct).ConfigureAwait(false);
 
         // A field that already has the focus (e.g. Wikipedia's search field) looks clicked, so the model may answer "done" instead of pointing at it.
@@ -83,7 +96,7 @@ internal static partial class ElementFinder
             && action.Target is ElementTarget { Id: var id }
             ? screen.Elements.FirstOrDefault(e => e.Id > 0 && e.Id == id)
             : null;
-        return (found, action.Reason);
+        return new Answer(found, action.Reason, action.Compared);
     }
 
     /// <summary>
@@ -93,14 +106,14 @@ internal static partial class ElementFinder
     /// <param name="wantsField">The step types into it: a field, not the label next to it.</param>
     /// <param name="hint">What more VERA can say about the element; null says nothing.</param>
     /// <exception cref="ModelGaveUpException">The model couldn't tell, which is different from "not there".</exception>
-    public static async Task<(UiElement? Element, string Reason)> LocateAsync(
+    public static async Task<Answer> LocateAsync(
         ILocatingAdapter adapter, string what, Care care, bool wantsField, CancellationToken ct, LocateHint? hint = null)
     {
         ArgumentNullException.ThrowIfNull(adapter);
         var located = await (hint is null
             ? adapter.LocateAsync(what, ToLocate(care), wantsField, ct)
             : adapter.LocateAsync(what, ToLocate(care), wantsField, hint, ct)).ConfigureAwait(false);
-        return located.GaveUp ? throw new ModelGaveUpException(located.Reason) : (located.Element, located.Reason);
+        return located.GaveUp ? throw new ModelGaveUpException(located.Reason) : new Answer(located.Element, located.Reason, located.Compared);
     }
 
     private static LocateCare ToLocate(Care care) => care switch
@@ -210,7 +223,7 @@ internal static partial class ElementFinder
             return (null, screen);
         }
 
-        var (element, _) = await LocateAsync(locating, what, care, wantsField, ct, hint).ConfigureAwait(false);
+        var (element, _, _) = await LocateAsync(locating, what, care, wantsField, ct, hint).ConfigureAwait(false);
         if (locating.Latest is not { } latest)
         {
             return (null, screen);

@@ -262,7 +262,7 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
 
         var (state, window) = LatestReading();
         // Told something else, the model may answer otherwise: a second look isn't answered from the first one.
-        var key = $"{care}|{wantsField}|{what}|{hint?.Advice}";
+        var key = $"{care}|{wantsField}|{what}|{hint?.Advice}|{hint?.Typing}|{hint?.Next}|{hint?.Careful}";
         var reading = _reading;
 
         // Only an answer about this very reading counts: another adapter may have read a newer picture of the window since.
@@ -320,25 +320,25 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
                 element = matches.FirstOrDefault(e => e.Id == picked.Number);
                 if (element is null)
                 {
-                    return new LocateResult(null, "The model picked a number that wasn't marked.", true);
+                    return new LocateResult(null, "The model picked a number that wasn't marked.", true) { Compared = answer.Compared };
                 }
 
                 break;
 
             case Boxed boxed:
                 element = Append(state, reading, key, boxed.Element.Role, boxed.Element.Name, boxed.Element.Bounds with { X = boxed.Element.Bounds.X + window.X, Y = boxed.Element.Bounds.Y + window.Y });
-                return new LocateResult(element, answer.Reason, false);
+                return new LocateResult(element, answer.Reason, false) { Compared = answer.Compared };
 
             case GaveUp gaveUp:
-                return new LocateResult(null, gaveUp.Reason, true);
+                return new LocateResult(null, gaveUp.Reason, true) { Compared = answer.Compared };
 
             default:
                 _cache.AddNotThere(_window, reading, key, answer.Reason, state.ScreenshotPng);
-                return new LocateResult(null, answer.Reason, false);
+                return new LocateResult(null, answer.Reason, false) { Compared = answer.Compared };
         }
 
         _cache.AddLocated(_window, reading, key, element);
-        return new LocateResult(element, answer.Reason, false);
+        return new LocateResult(element, answer.Reason, false) { Compared = answer.Compared };
     }
 
     /// <inheritdoc/>

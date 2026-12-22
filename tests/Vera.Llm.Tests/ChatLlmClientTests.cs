@@ -86,6 +86,45 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task What_is_typed_and_the_next_step_go_in_the_data_block()
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        await new ChatLlmClient(chat).DecideNextActionAsync(Task with { Typing = "www.wikipedia.org", Next = "press enter" }, Screen("OK"), [], Ct);
+
+        chat.Calls[0].Messages[^1].Text.ShouldContain("""{"window":"App","typing":"www.wikipedia.org","next":"press enter","elements":[""");
+    }
+
+    [Fact]
+    public async Task Asked_to_compare_the_model_writes_the_places_first()
+    {
+        var chat = new RecordingChatClient("""
+            {"places": [{"id": "A", "what": "the OK button", "would": "close the window"}, {"id": "B", "what": "the Apply button", "would": "keep it open"}], "choice": "A", "sure": true,
+             "action": "click", "target": 1, "text": null, "reason": "It is the OK button"}
+            """);
+
+        var action = await new ChatLlmClient(chat).DecideNextActionAsync(Task with { Compare = true }, Screen("OK"), [], Ct);
+
+        action.Target.ShouldBe(ActionTarget.Element(1));
+        action.Compared.ShouldNotBeNull().Other.ShouldBe(new PlaceOption("the Apply button", "keep it open"));
+        var system = chat.Calls[0].Messages[0].Text;
+        system.ShouldContain("""{"places": [...], "choice": "<letter>", "sure": true or false, "action": """);
+        system.ShouldNotBe(ChatLlmClient.SystemPrompt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_careful_answer_thinks_more(bool careful)
+    {
+        var chat = new RecordingChatClient(ClickOne);
+
+        await new ChatLlmClient(chat).DecideNextActionAsync(Task with { Careful = careful }, Screen("OK"), [], Ct);
+
+        (chat.Calls[0].Options!.Reasoning?.Effort).ShouldBe(careful ? ReasoningEffort.Medium : null);
+    }
+
+    [Fact]
     public async Task A_hosted_model_gets_no_email_address_from_the_goal()
     {
         var chat = new RecordingChatClient(ClickOne);

@@ -100,6 +100,112 @@ public sealed class ModelElementLocatorTests
     }
 
     [Fact]
+    public async Task What_the_step_is_for_goes_as_data()
+    {
+        var chat = new RecordingChatClient(BigBox);
+        var hint = new LocateHint("VERA will type text into it.") { Typing = "www.wikipedia.org", Next = "press enter" };
+
+        await Locator(chat).LocateAsync(Question("the search bar") with { Hint = hint }, Ct);
+
+        var messages = chat.Calls.ShouldHaveSingleItem().Messages;
+        string.Concat(messages[^1].Contents.OfType<TextContent>().Select(t => t.Text))
+            .ShouldBe("""<app>{"window":"App","find":"the search bar","typing":"www.wikipedia.org","next":"press enter"}</app>""");
+        messages[0].Text.ShouldNotContain("wikipedia");
+    }
+
+    // Told what the step is for, the model compares first: what it writes first is what it thinks of before it answers.
+    [Fact]
+    public async Task With_a_hint_the_places_come_before_the_answer()
+    {
+        var chat = new RecordingChatClient("""
+            {"places": [{"id": "A", "what": "the Save button of the picture", "would": "save the picture"}, {"id": "B", "what": "the Save button of the form", "would": "save the phone number"}],
+             "choice": "B", "sure": true, "pick": 2, "reason": "It saves the form"}
+            """);
+        LocateCandidate[] saves = [new(1, "Save", new ScreenRect(200, 200, 200, 60)), new(2, "Save", new ScreenRect(200, 600, 200, 60))];
+
+        var answer = await Locator(chat).LocateAsync(Question("the Save button", candidates: saves) with { Hint = new LocateHint("VERA will click it.", "The new phone number is saved") }, Ct);
+
+        answer.ShouldBeOfType<Picked>().Number.ShouldBe(2);
+        answer.Compared.ShouldNotBeNull().Other.ShouldBe(new PlaceOption("the Save button of the picture", "save the picture"));
+        var system = chat.Calls.ShouldHaveSingleItem().Messages[0].Text;
+        foreach (var form in system.Split('\n').Where(l => l.StartsWith("- {", StringComparison.Ordinal)))
+        {
+            form.ShouldStartWith("- {\"places\": [...], \"choice\": \"<letter>\", \"sure\": true or false, \"");
+        }
+
+        ModelElementLocator.Prompt(BoxFormat.YxGemini, LocateCare.Act, wantsField: false, closeUp: false).ShouldNotContain("places");
+    }
+
+    [Theory]
+    [InlineData(LocateCare.MustMatch)]
+    [InlineData(LocateCare.MustBeGone)]
+    public async Task A_check_compares_nothing(LocateCare care)
+    {
+        var chat = new RecordingChatClient(BigBox);
+
+        await Locator(chat).LocateAsync(Question("the Name field", care: care) with { Hint = new LocateHint("VERA will click it.") }, Ct);
+
+        chat.Calls.ShouldHaveSingleItem().Messages[0].Text.ShouldNotContain("places");
+    }
+
+    [Fact]
+    public async Task The_comparison_stays_when_the_answer_is_asked_again()
+    {
+        var chat = new RecordingChatClient(
+            """{"places": [{"id": "A", "what": "the email field", "would": "take the address"}], "choice": "A", "sure": true, "pick": 1, "reason": "r"}""",
+            """{"pick": 1, "reason": "It is inside the field"}""");
+        var label = new LocateCandidate(1, "Email", new ScreenRect(200, 200, 200, 60));
+
+        var answer = await Locator(chat).LocateAsync(Question("the email field", candidates: [label], wantsField: true) with { Hint = new LocateHint("VERA will type text into it.") }, Ct);
+
+        answer.ShouldBeOfType<Boxed>().Compared.ShouldNotBeNull().Places.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task The_comparison_stays_after_a_close_up()
+    {
+        var first = """{"places": [{"id": "A", "what": "the close button", "would": "close the tab"}], "choice": "A", "sure": false, """ + SmallBox[1..];
+        var chat = new RecordingChatClient(first, SmallBox);
+
+        var answer = await Locator(chat).LocateAsync(Question("the close button") with { Hint = new LocateHint("VERA will click it.") }, Ct);
+
+        answer.ShouldBeOfType<Boxed>().Compared.ShouldNotBeNull().Sure.ShouldBeFalse();
+        chat.Calls[1].Messages[0].Text.ShouldNotContain("places");
+    }
+
+    [Theory]
+    [InlineData(false, ReasoningEffort.None)]
+    [InlineData(true, ReasoningEffort.Medium)]
+    public async Task A_careful_look_thinks_more(bool careful, ReasoningEffort effort)
+    {
+        var chat = new RecordingChatClient(BigBox);
+
+        await Locator(chat).LocateAsync(Question("the Name field") with { Hint = new LocateHint("VERA will click it.") { Careful = careful } }, Ct);
+
+        chat.Calls.ShouldHaveSingleItem().Options!.Reasoning!.Effort.ShouldBe(effort);
+    }
+
+    // The boxes OCR draws are as tight as the text: on it, the number would hide the first letters.
+    [Fact]
+    public async Task The_number_of_a_candidate_doesnt_cover_its_text()
+    {
+        var chat = new RecordingChatClient("""{"pick": 1, "reason": "r"}""");
+
+        await Locator(chat).LocateAsync(Question("the Save button", candidates: [new(1, "Save", new ScreenRect(200, 200, 60, 20))]), Ct);
+
+        using var sent = SKBitmap.Decode(chat.Calls[0].Messages[^1].Contents.OfType<DataContent>().Single().Data.ToArray());
+        for (var x = 203; x < 257; x++)
+        {
+            for (var y = 203; y < 217; y++)
+            {
+                sent.GetPixel(x, y).ShouldBe(SKColors.White);
+            }
+        }
+
+        sent.GetPixel(202, 190).ShouldNotBe(SKColors.White);
+    }
+
+    [Fact]
     public async Task Without_a_hint_the_request_is_as_before()
     {
         var chat = new RecordingChatClient(BigBox);

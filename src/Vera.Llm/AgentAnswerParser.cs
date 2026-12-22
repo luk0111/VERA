@@ -74,7 +74,7 @@ internal static class AgentAnswerParser
                 target ??= ActionTarget.Element(0);
             }
 
-            return new AgentAction(type, target, String(root, "text"), String(root, "reason") ?? "", to, deltaY, deltaX);
+            return new AgentAction(type, target, String(root, "text"), String(root, "reason") ?? "", to, deltaY, deltaX) { Compared = ComparedPlacesReader.Read(root) };
         }
         catch (JsonException)
         {

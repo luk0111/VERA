@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 using Vera.Core;
 using Vera.Input;
@@ -33,7 +34,7 @@ namespace Vera.Application;
 /// <param name="busy">Told by the model's client while it waits for a busy model.</param>
 /// <param name="knowledge">What VERA knows about kinds of apps and objects, to find the main place to write without the model and to check what the model picks (<see cref="ElementCheck"/>);
 /// null always asks the model and takes its first answer.</param>
-public sealed class StepRunner(
+public sealed partial class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
     ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree,
@@ -160,7 +161,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, site, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], i + 1 < steps.Count ? steps[i + 1] : null, folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, site, ct);
                     result = await run.ExecuteAsync(lastReading, typed).ConfigureAwait(false);
                     (lastReading, typed, elsewhere) = (run.After, run.Typed, run.Elsewhere);
 
@@ -240,10 +241,11 @@ public sealed class StepRunner(
 
     // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
     // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
+    // Nor is a field that showed something else after typing: it may be the wrong one, and the next run would go straight to it.
     private static void Learn(Memories memories, IReadOnlyList<StepResult> results)
     {
         var learned = new HashSet<AppMemory>();
-        foreach (var found in results.SelectMany(r => r.Found ?? []))
+        foreach (var found in results.Where(r => r.Parts?.Any(p => p.Text == StepEffect.OtherText) != true).SelectMany(r => r.Found ?? []))
         {
             if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
             {
@@ -337,8 +339,8 @@ public sealed class StepRunner(
     private sealed record TypedAddress(TestSite Site, string Text, ScreenState Before, bool ByKeys, bool OnPage);
 
     // One step: read, find with the model, act or check, save the screenshot.
-    private sealed class Run(
-        StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
+    private sealed partial class Run(
+        StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, StepCommand? next, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
         IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, bool parts, TestSite? site, CancellationToken ct)
     {
@@ -364,6 +366,12 @@ public sealed class StepRunner(
 
         // What the model picked and VERA refused in this step. The boxes stay in the adapter's readings of the same picture, and the model can go back to them.
         private readonly List<UiElement> _refused = [];
+
+        // The places the model compared in its latest answer; null when it wasn't asked, or VERA found the element without it.
+        private ComparedPlaces? _compared;
+
+        // The model was asked again because its first answer was in doubt. That happens once in a step.
+        private bool _lookedTwice;
 
         // Every element the step had in hand, with the step's words for it: a part's text may have to use those instead of its name.
         private readonly List<(UiElement Element, string Description)> _calledAs = [];
@@ -462,6 +470,11 @@ public sealed class StepRunner(
                 if (going is null)
                 {
                     await LookAfterAsync().ConfigureAwait(false);
+                    if (DidNothing() is { } nowhere && await TypeElsewhereAsync(nowhere).ConfigureAwait(false) is { } second)
+                    {
+                        (message, whyNot) = second;
+                        screenshot = await SaveAsync().ConfigureAwait(false) ?? screenshot;
+                    }
                 }
                 else if (MeansToOpen(going))
                 {
@@ -527,6 +540,48 @@ public sealed class StepRunner(
 
             return ($"{message}. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.",
                 await ArriveAsync(typed with { Before = now, ByKeys = true, OnPage = false }).ConfigureAwait(false));
+        }
+
+        // The step's typing, when it did nothing at all in a field the model chose over another place. A field from a second look is never doubted again,
+        // and a secret is typed only once.
+        private TypeStep? DidNothing() =>
+            step is TypeStep type && !GoesByKeys(type) && !string.IsNullOrWhiteSpace(type.Text) && SecretPlaceholder.FindNames(type.Text).Count == 0
+            && recorded is null && !_lookedTwice && _compared?.Other is not null
+            && StateOf(StepPartKind.Check) == PartState.NotSure && _element is { } field && _before is { } before && After is { } after
+            && StepEffect.TypedNothing(field, before, after)
+                ? type : null;
+
+        // Types into the other place, once. Only typing that did nothing is tried again: a click may have done something nobody sees.
+        // Returns the step's message, and why it isn't done; null when there is no better place, and the step stays as it was.
+        private async Task<(string Message, string? WhyNot)?> TypeElsewhereAsync(TypeStep type)
+        {
+            var (first, was, now) = (_element!, _screen, After!);
+            _screen = now;
+            if (await OtherAsync(type.Target, first, "typing there did nothing").ConfigureAwait(false) is not { } field)
+            {
+                _screen = was;
+                return null;
+            }
+
+            Found(field, type.Target);
+            runner.Trail.Forget(ProcessId, field);
+            _before = now;
+            Tell(StepPhase.Acting);
+            var message = $"typed into {ElementFinder.Describe(field)} (element {field.Id}). Typing into {ElementFinder.Describe(first)} did nothing, so VERA used this place.";
+            try
+            {
+                await adapter.TypeAsync(ActionTarget.Element(field.Id), type.Text, ct).ConfigureAwait(false);
+                await runner.PauseAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (CouldntAct(e) && !ct.IsCancellationRequested)
+            {
+                EndParts(StepOutcome.NotDone, e.Message);
+                return (message, e.Message);
+            }
+
+            EndParts(StepOutcome.Done, message);
+            await LookAfterAsync().ConfigureAwait(false);
+            return (message, null);
         }
 
         // An address in a field on the page may be what the tester searches for, so this never stops the test.
@@ -726,7 +781,7 @@ public sealed class StepRunner(
                 return false;
             }
 
-            var part = new StepPart(kind, state, PageAddresses.CutToSites(runner.Trail.Mask(text)));
+            var part = new StepPart(kind, state, Shown(text)) { Note = kind == StepPartKind.Find && state == PartState.Done ? OtherPlace() : null };
             if (part == old)
             {
                 return false;
@@ -737,6 +792,31 @@ public sealed class StepRunner(
                 : p)];
             Report();
             return true;
+        }
+
+        private string Shown(string text) => PageAddresses.CutToSites(runner.Trail.Mask(text));
+
+        // The model writes "would search", "it would search" or "search".
+        [GeneratedRegex(@"^((it|this|that)\s+)?(would|will)\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+        private static partial Regex Would();
+
+        // The place the model compared and didn't choose, e.g. "Not the search box in the page: that would search Google".
+        private string? OtherPlace()
+        {
+            if (_compared?.Other is not { } other)
+            {
+                return null;
+            }
+
+            var would = Would().Replace(other.Would.Trim().TrimEnd('.'), "");
+            return Shown(would.Length == 0 ? $"Not {Lower(other.What)}" : $"Not {Lower(other.What)}: that would {Lower(would)}");
+
+            // Not the first letter of "URL bar".
+            static string Lower(string words)
+            {
+                words = words.Trim().TrimEnd('.');
+                return words is [var first, var second, ..] && !char.IsUpper(second) ? $"{char.ToLowerInvariant(first)}{words[1..]}" : words;
+            }
         }
 
         private bool MeansAddressBar(string description) => IsBrowser && UiKnowledge.MeansAddressBar(description);
@@ -1625,9 +1705,11 @@ public sealed class StepRunner(
             UiElement? element;
             string reason;
             var fromMemory = false;
+            _compared = null;
 
             // A second look is a real question: what VERA found without the model is what didn't fit.
             var looksAgain = doubt is not null;
+            _lookedTwice |= looksAgain;
 
             if (WithoutAsking(screen, description, looksAgain) is { } known)
             {
@@ -1636,7 +1718,7 @@ public sealed class StepRunner(
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
-                (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
+                (element, reason, _compared) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
                 if (locating.Latest is { } latest)
@@ -1659,7 +1741,7 @@ public sealed class StepRunner(
             }
             else
             {
-                (element, reason) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description, doubt)).ConfigureAwait(false);
+                (element, reason, _compared) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description, doubt)).ConfigureAwait(false);
             }
 
             _found.RemoveAll(f => f.Description == description);
@@ -1740,8 +1822,22 @@ public sealed class StepRunner(
             }
 
             var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), doubt);
-            return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal));
+            return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal))
+            {
+                Typing = step is TypeStep type ? ToTell(type.Text) : null,
+                Next = next is null ? null : runner.Trail.Mask((next is TypeStep then ? then with { Text = ToTell(then.Text) } : next).ToString()!),
+
+                // The first answer didn't fit, so this one is worth the wait.
+                Careful = doubt is not null,
+            };
         }
+
+        // A typed text for the model, without what the tester chose to hide from a model elsewhere: no picture sent to it shows that either.
+        // What has a fixed shape, as an email address, is hidden in everything that is sent there.
+        private string ToTell(string text) =>
+            runner.HideWords is not null && runner.Privacy?.Kinds is { } kinds && (kinds.HasFlag(CoverKinds.Typed) || (kinds.HasFlag(CoverKinds.Numbers) && text.Any(char.IsDigit)))
+                ? PersonalData.Hidden
+                : runner.Trail.Mask(text);
 
         private AppKind App(UiKnowledge knowledge, ScreenState screen) => appName is null ? AppKind.Unknown : knowledge.AppOf(appName, screen.WindowTitle);
 
@@ -1843,13 +1939,18 @@ public sealed class StepRunner(
         private async Task<UiElement> FittingAsync(string description)
         {
             var first = await UsableAsync(description).ConfigureAwait(false);
-            if (runner.Knowledge is not { } knowledge)
+            if (runner.Knowledge is null)
             {
                 return first;
             }
 
             // An element from an earlier run was checked then, or worked: only typing still looks whether it takes text.
-            var fit = Check(first);
+            var fit = Check(first, description);
+            if (fit.Doubt is null && recorded is null && _compared is { Sure: false, Other: not null })
+            {
+                return await SureAsync(fit.Element).ConfigureAwait(false);
+            }
+
             if (fit.Doubt is not { } doubt || recorded is not null || _found.LastOrDefault(f => f.Description == description)?.FromMemory == true)
             {
                 Settle(description, fit.Element);
@@ -1885,7 +1986,7 @@ public sealed class StepRunner(
             // Still doubted, it is used only when the model, told why, points at the very same place. After a first pick that couldn't be used at all,
             // the model was never told about this doubt. The name doesn't count: two buttons can have the same one.
             // _firstCalled: it pointed there itself; waiting for a disabled pick can find the first one again by its name.
-            var second = Check(Ready(again));
+            var second = Check(Ready(again), description);
             if (second.Doubt is { } still && (fit.Blocks || second.Blocks || _firstCalled is null || !ElementFinder.SamePlace(first, second.Element)))
             {
                 _refused.Add(second.Element);
@@ -1901,9 +2002,48 @@ public sealed class StepRunner(
             Settle(description, second.Element, reason);
             return second.Element;
 
-            Fit Check(UiElement element) => ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge);
+            // The model said itself that another place fits as well: it thinks once more. Whatever it says then counts, as long as it fits.
+            async Task<UiElement> SureAsync(UiElement chosen)
+            {
+                Settle(description, chosen);
+                return await OtherAsync(description, chosen, "another place seems to fit as well").ConfigureAwait(false) ?? chosen;
+            }
 
             StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.");
+        }
+
+        private Fit Check(UiElement element, string description) => runner.Knowledge is { } knowledge
+            ? ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge)
+            : new Fit(element);
+
+        // Asks once more where the element is, for a step that has one already. Null when there is no better answer: then everything is as it was before the question.
+        private async Task<UiElement?> OtherAsync(string description, UiElement chosen, string doubt)
+        {
+            var (screen, compared, told, lookup) = (_screen!, _compared, _parts, _found.FindLast(f => f.Description == description)!);
+            Tell(StepPhase.Finding);
+            UiElement? again;
+            try
+            {
+                (again, _) = await AskAsync(screen, description, ElementFinder.Care.Act, doubt).ConfigureAwait(false);
+            }
+            catch (Exception e) when ((e is ModelGaveUpException || CouldntAct(e)) && !ct.IsCancellationRequested)
+            {
+                again = null;
+            }
+
+            if (again is { IsEnabled: true } && !TextLines.Is(again) && Check(again, description) is { Doubt: null, Element: var other }
+                && !ElementFinder.SamePlace(chosen, other))
+            {
+                Settle(description, other);
+                return other;
+            }
+
+            // The reading from before still has the element, with its kind corrected.
+            (_screen, _compared, _parts, _element) = (screen, compared, told, chosen);
+            Report();
+            _found.RemoveAll(f => f.Description == description);
+            _found.Add(lookup);
+            return null;
         }
 
         // In run.json instead of the model's reason for a pick VERA refused, which says that it found it.

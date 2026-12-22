@@ -11,6 +11,9 @@ internal static class StepEffect
     /// <summary>The only answer that says the step did nothing.</summary>
     public const string NothingChanged = "Nothing changed on the screen";
 
+    /// <summary>What was typed can be read in the field, and it isn't the text.</summary>
+    public const string OtherText = "The field shows something else";
+
     // How far outside a box its tick or frame may be drawn.
     private const int Edge = 3;
 
@@ -26,6 +29,19 @@ internal static class StepEffect
         return step is TypeStep type ? OfTyping(type, element, before, after, isBrowser)
             : OtherPage(before, after, isBrowser, typed: false)
                 ?? (LooksOther(before, after) || WasTicked(element, before, after) ? Done("The screen changed") : NotSure(NothingChanged));
+    }
+
+    /// <summary>
+    /// Whether typing did nothing at all: not even the field looks other than before, by a single pixel. A field that shows the text its own way took it.
+    /// </summary>
+    /// <param name="field">What was typed into, as it was found before.</param>
+    public static bool TypedNothing(UiElement field, ScreenState before, ScreenState after)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        return before.WindowTitle == after.WindowTitle && !LooksOther(before, after)
+            && (before.ScreenshotPng.IsEmpty || after.ScreenshotPng.IsEmpty || InWindow(field, before) is not { } area
+                || ScreenSimilarity.SameArea(before.ScreenshotPng, after.ScreenshotPng, area, before.Elements[0].Bounds.Width));
     }
 
     /// <summary>
@@ -150,7 +166,7 @@ internal static class StepEffect
 
         // Without the field itself, the page may be another one: then its old place says nothing.
         return (same is null || text is null ? OtherPage(before, after, isBrowser, typed: true) : null)
-            ?? NotSure(text is null ? "VERA can't read this field" : "The field shows something else");
+            ?? NotSure(text is null ? "VERA can't read this field" : OtherText);
     }
 
     // A box the model drew isn't in a new reading: it is where it was, while the window keeps its size.

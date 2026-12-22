@@ -91,7 +91,7 @@ public sealed class FindElementService(
     {
         try
         {
-            var (element, reason) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
+            var (element, reason, _) = await ElementFinder.FindAsync(llm, screen, target, what, ct).ConfigureAwait(false);
             return (screen, element, reason);
         }
         catch (ModelGaveUpException e)
@@ -117,7 +117,7 @@ public sealed class FindElementService(
         string reason;
         try
         {
-            (element, reason) = await ElementFinder.LocateAsync(locating, what, ElementFinder.Care.Act, WantsField(what), ct).ConfigureAwait(false);
+            (element, reason, _) = await ElementFinder.LocateAsync(locating, what, ElementFinder.Care.Act, WantsField(what), ct).ConfigureAwait(false);
         }
         catch (ModelGaveUpException e)
         {

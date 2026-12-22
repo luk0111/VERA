@@ -36,10 +36,13 @@ internal static class LocateAnswerParser
         {
             using var json = JsonDocument.Parse(answer[start..(end + 1)]);
             var root = json.RootElement;
-            return root.ValueKind == JsonValueKind.Object ? Read(root, format, imageWidth, imageHeight, numbers, defaultRole) : null;
+            return root.ValueKind == JsonValueKind.Object && Read(root, format, imageWidth, imageHeight, numbers, defaultRole) is { } read
+                ? read with { Compared = ComparedPlacesReader.Read(root) }
+                : null;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
+            // Half an emoji written as \ud800 is an InvalidOperationException.
             return null;
         }
     }
