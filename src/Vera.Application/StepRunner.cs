@@ -316,6 +316,9 @@ public sealed class StepRunner(
     private const int MoreLooks = 2;
     private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(0.5);
 
+    // Once a site is there, a page that is still loading gets this many more looks.
+    private const int LooksToSettle = 3;
+
     private TimeSpan LooksApart => ReadEvery < LookEvery ? ReadEvery : LookEvery;
 
     /// <summary>An address that was typed into a browser's address bar.</summary>
@@ -490,11 +493,14 @@ public sealed class StepRunner(
         }
 
         // Reads the window after enter until the site that was typed is there, or the step's wait is over. A page that is still loading shows the old site,
-        // so only then is it still there. Returns why the step isn't done, the only time a look after an action decides that; null when the test goes on.
+        // so only then is it still there. When the site was open before, its page may never look different, so that is waited for no longer than usual.
+        // Returns why the step isn't done, the only time a look after an action decides that; null when the test goes on.
         private async Task<string?> ArriveAsync(TypedAddress typed)
         {
-            var over = _clock.Elapsed + runner._wait;
+            var start = _clock.Elapsed;
             var from = PlaceNow.Of(typed.Before, IsBrowser);
+            var wasThere = typed.Site.Match(from) == SiteMatch.Yes;
+            var waitForMove = runner._wait < DefaultWait ? runner._wait : DefaultWait;
             string? lastEnd = null;
             while (true)
             {
@@ -514,15 +520,45 @@ public sealed class StepRunner(
                 // Another site may only be passed through: it counts once it was there twice in a row, and so does an error or a warning.
                 // The site from before never ends the wait: what changed on it may be an ad, while the new one is still loading.
                 var end = !old && (place.IsErrorPage || place.Host != from.Host) ? place.Host : null;
-                if (arrived.State == PartState.Done || (end is not null && end == lastEnd) || _clock.Elapsed >= over)
+                if (arrived.State == PartState.Done || (end is not null && end == lastEnd)
+                    || _clock.Elapsed - start >= (wasThere && !moved ? waitForMove : runner._wait))
                 {
+                    if (arrived.State == PartState.Done)
+                    {
+                        await SettleAsync(seen).ConfigureAwait(false);
+                    }
+
                     SetPart(arrived.Kind, arrived.State, arrived.Text);
                     return arrived.State != PartState.Failed ? null
-                        : runner.Trail.Mask($"VERA couldn't get to {typed.Site.Host}. {(place.IsErrorPage ? "The browser shows an error." : $"It is still on {place.Host ?? ownPage}.")}");
+                        : runner.Trail.Mask($"VERA couldn't get to {typed.Site.Host}.{WhereItIs(place, ownPage)}");
                 }
 
                 lastEnd = end;
                 await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
+            }
+        }
+
+        // One misread letter makes another site of a line read off a picture, so then the message doesn't name it.
+        private static string WhereItIs(PlaceNow place, string? ownPage) =>
+            place.IsErrorPage ? " The browser shows an error."
+            : place.FromPicture ? ""
+            : $" It is still on {place.Host ?? ownPage}.";
+
+        // The address of a slow page is there before the page is, and the next step starts from the last reading: looks until something is on the page and
+        // two readings are alike. The site is open whatever they show.
+        private async Task SettleAsync(ScreenState seen)
+        {
+            var isSettled = runner._wait == TimeSpan.Zero;
+            for (var looks = 0; looks < LooksToSettle && !isSettled; looks++)
+            {
+                await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
+                if (await SeeAfterAsync().ConfigureAwait(false) is not { } now)
+                {
+                    return;
+                }
+
+                isSettled = !PlaceNow.IsPageEmpty(now) && StepEffect.ShowsSamePage(seen, now);
+                seen = now;
             }
         }
 

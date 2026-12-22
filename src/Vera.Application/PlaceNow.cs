@@ -142,13 +142,23 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
         return [.. screen.Elements.Where(e => e.Id >= 1 && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds)))];
     }
 
-    // What the page says its address is. A frame is a page too, inside the one that counts and smaller than it.
-    private static string? PageAddress(ScreenState screen) => Pages(screen).MaxBy(p => (long)p.Bounds.Width * p.Bounds.Height)?.Value?.Trim();
+    /// <summary>Whether nothing of the page is listed yet, only the page itself: its address can be there before the rest.</summary>
+    internal static bool IsPageEmpty(ScreenState screen)
+    {
+        var onPage = OnPage(screen);
+        return !screen.Elements.Any(e => e.Id >= 1 && !IsPage(e) && onPage(e));
+    }
+
+    /// <summary>What the page says its address is; null when it doesn't.</summary>
+    // A frame is a page too, inside the one that counts and smaller than it.
+    internal static string? PageAddress(ScreenState screen) => Pages(screen).MaxBy(p => (long)p.Bounds.Width * p.Bounds.Height)?.Value?.Trim();
 
     // The computer a file is on, an extension's number or the name of a browser's own page is no site.
     private static string? SiteOf(string? address) => address is not null && NoSite().IsMatch(address) ? null : PageAddresses.HostOf(address);
 
-    private static List<UiElement> Pages(ScreenState screen) => [.. screen.Elements.Where(e => e.Id >= 1 && e.Role is "Document" or "WebArea")];
+    private static List<UiElement> Pages(ScreenState screen) => [.. screen.Elements.Where(e => e.Id >= 1 && IsPage(e))];
+
+    private static bool IsPage(UiElement element) => element.Role is "Document" or "WebArea";
 
     // An address such as about:blank or a file's: the site of a frame or of the address bar isn't this page's.
     private static bool NamesNoSite(string? address) =>

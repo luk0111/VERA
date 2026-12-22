@@ -109,7 +109,9 @@ public sealed class StepEffectTests
     [InlineData(null, null, PartState.NotSure, "VERA can't read which site is open")]
     [InlineData("google.com", "google.com", PartState.NotSure, "Opened google.com instead of wikipedia.org")]
     [InlineData("google.com", "google.com", PartState.Failed, "Still on google.com, not on wikipedia.org", false)]
-    [InlineData("en.wikipedia.org", "en.wikipedia.org", PartState.Done, "Opened en.wikipedia.org", false)]
+    [InlineData("en.wikipedia.org", "en.wikipedia.org", PartState.Done, "Opened en.wikipedia.org")]
+    [InlineData("en.wikipedia.org", "en.wikipedia.org", PartState.NotSure, "Still on en.wikipedia.org", false)]
+    [InlineData("wikipedia.org", "wikipedia.org", PartState.NotSure, "The page didn't change", false)]
     public void Going_to_a_site_ends_somewhere(string? before, string? after, PartState state, string text, bool moved = true) =>
         StepEffect.OfGoing(new TestSite("wikipedia.org"), new PlaceNow(before, "Page", true), new PlaceNow(after, "Page", true), moved)
             .ShouldBe(new StepPart(StepPartKind.Check, state, text));

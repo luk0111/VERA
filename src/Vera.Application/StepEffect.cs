@@ -28,7 +28,10 @@ internal static class StepEffect
                 ?? (LooksOther(before, after) || WasTicked(element, before, after) ? Done("The screen changed") : NotSure(NothingChanged));
     }
 
-    /// <summary>The Check part of going to a site: enter, after its address was typed. Failed when the browser stayed where it was, or shows an error page.</summary>
+    /// <summary>
+    /// The Check part of going to a site: enter, after its address was typed. Failed when the browser stayed where it was, or shows an error page. When the site was
+    /// open before, staying there is only not sure: the same page may have been loaded again.
+    /// </summary>
     /// <param name="to">The site that was typed.</param>
     /// <param name="before">Where the browser was before the address was typed.</param>
     /// <param name="after">Where it is now, from <see cref="PlaceAfterGoing"/>.</param>
@@ -41,10 +44,17 @@ internal static class StepEffect
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
 
+        // The page from before is on the site too, so its address says nothing until something moved.
+        var wasThere = to.Match(before) == SiteMatch.Yes;
+        if (wasThere && !moved && after.Host == before.Host)
+        {
+            return NotSure(after.Host is { } same && same != to.Host ? $"Still on {same}" : "The page didn't change");
+        }
+
         // A title that named the site while another one was open, as a search for it does, says nothing until it changes.
         // Nor does it when the page isn't listed yet: then it can be the address that is loading.
         var isThere = to.Match(after) == SiteMatch.Yes
-            && (after.Host is not null || (!before.FromPage && (after.Title != before.Title || to.Match(before) == SiteMatch.Yes)));
+            && (after.Host is not null || (!before.FromPage && (after.Title != before.Title || wasThere)));
         return isThere ? Done($"Opened {after.Host ?? to.Host}")
             : after.IsErrorPage ? (to.IsErrorTitle(after.Title) || (before.IsErrorPage && !moved) ? Failed("The page couldn't be opened") : NotSure("The browser shows a warning"))
             : after.Host is null && stillOn is not null && !moved ? Failed($"Still on {stillOn}, not on {to.Host}")
@@ -54,8 +64,8 @@ internal static class StepEffect
     }
 
     /// <summary>
-    /// Whether anything shows that the browser went somewhere after enter: another title, something else on the page, or an address bar that
-    /// no longer shows the site that was typed.
+    /// Whether anything shows that the browser went somewhere after enter: another title or address of the page, something else on it, or an address bar
+    /// that no longer shows the site that was typed.
     /// </summary>
     /// <param name="before">The last reading before the address was typed.</param>
     /// <param name="typed">The last reading before enter: a list of suggestions may be open in it.</param>
@@ -81,15 +91,15 @@ internal static class StepEffect
         return now.FromPage || now.Host is null ? now
             : before.FromPage ? now with { Host = null }
             : moved ? now
-            : now with { Host = before.Host };
+            : now with { Host = before.Host, FromPicture = before.FromPicture };
     }
 
-    /// <summary>Whether two readings show the same page: its title and what is on it, without the browser's own bar.</summary>
+    /// <summary>Whether two readings show the same page: its title, its own address and what is on it, without the browser's own bar.</summary>
     // Lines read off a picture are never at quite the same place twice, so they are compared as SamePage does.
     public static bool ShowsSamePage(ScreenState then, ScreenState now)
     {
         var (was, seen) = (PageOnly(then), PageOnly(now));
-        return then.WindowTitle == now.WindowTitle && SamePage.Of(was, seen) is not null
+        return then.WindowTitle == now.WindowTitle && PlaceNow.PageAddress(then) == PlaceNow.PageAddress(now) && SamePage.Of(was, seen) is not null
             && ElementFinder.Seen(WithoutLines(was)) == ElementFinder.Seen(WithoutLines(seen));
     }
 
