@@ -1984,6 +1984,24 @@ public sealed class StepRunnerTests : IDisposable
         Saved(result).ShouldBeNull();
     }
 
+    // Found again by its name, the big one refused first is not the small one the model pointed at.
+    [Fact]
+    public async Task A_disabled_second_pick_that_goes_away_doesnt_bring_back_the_refused_one()
+    {
+        var big = new UiElement(2, "Button", "Start", BigButton.Bounds, true, "start", Source: ElementSource.Vision);
+        var small = new UiElement(3, "Button", "Start", new ScreenRect(400, 350, 60, 20), false, "start", Source: ElementSource.Vision);
+        var both = Screen("Shop", Window, big, small);
+        ScreensShow(both, both, Screen("Shop", Window, big));
+        ModelAnswersInTurn(big.Id, small.Id);
+
+        var result = await NewKnowingRunner(_adapter, TimeSpan.FromSeconds(1))
+            .RunAsync(1234, "Shop", Steps("click the start area"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive, result.Steps[0].Message);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        await ModelWasAsked(2);
+    }
+
     // Named word for word it needs no model, but it doesn't fit: the second look is a real question.
     [Fact]
     public async Task A_big_button_with_the_name_is_asked_about()
@@ -2081,6 +2099,21 @@ public sealed class StepRunnerTests : IDisposable
 
         // A replay would click what is recorded.
         Saved(result).ShouldBeNull();
+    }
+
+    // A third box, refused only after the question, is a control drawn on the page like the ones before it.
+    [Fact]
+    public async Task What_was_typed_is_covered_when_another_box_is_refused_after_the_question()
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating(Drawn(9, "Document", "Page", Window.Bounds));
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, Drawn(3, "Button", "Delete account", new ScreenRect(120, 300, 60, 20)));
+
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("click the start area"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
     }
 
     [Theory]

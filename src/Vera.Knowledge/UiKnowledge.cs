@@ -104,8 +104,9 @@ public sealed partial class UiKnowledge
     /// <param name="appMeansIt">Whether "the app", "the application" and "the window" mean it too, as when typing; in a check they mean the whole window.</param>
     public bool MeansMainPlace(string description, bool appMeansIt = true)
     {
-        var words = description.Trim(Quotes);
-        words = Article().Replace(words, "").Trim(Quotes);
+        // Trim() first and last: line breaks and tabs too, outside the quotes and inside them.
+        var words = description.Trim().Trim(Quotes).Trim();
+        words = Article().Replace(words, "").Trim(Quotes).Trim();
         return MainPlaceWords.Contains(words, StringComparer.OrdinalIgnoreCase)
             || (appMeansIt && AppWords.Contains(words, StringComparer.OrdinalIgnoreCase))
             || Objects.Any(o => o.Id == "writing-area" && o.TesterWords.Contains(words, StringComparer.OrdinalIgnoreCase));

@@ -695,6 +695,9 @@ public sealed class StepRunner(
             var mayBeRefused = _element is not null && MayBeRefused(element, _element);
             if (mayBeRefused)
             {
+                // Refused too: drawn on the saved picture's elements, it could make the page look like a web page (SaveAsync).
+                _refused.Add(_element!);
+
                 // Not in run.json either: a replay would act on it.
                 Settle(description, null, DidntFit);
             }
@@ -1187,8 +1190,9 @@ public sealed class StepRunner(
 
             // Still doubted, it is used only when the model, told why, points at the very same place. After a first pick that couldn't be used at all,
             // the model was never told about this doubt. The name doesn't count: two buttons can have the same one.
+            // _firstCalled: it pointed there itself; waiting for a disabled pick can find the first one again by its name.
             var second = Check(Ready(again));
-            if (second.Doubt is { } still && (fit.Blocks || second.Blocks || !ElementFinder.SamePlace(first, second.Element)))
+            if (second.Doubt is { } still && (fit.Blocks || second.Blocks || _firstCalled is null || !ElementFinder.SamePlace(first, second.Element)))
             {
                 _refused.Add(second.Element);
                 throw fit.Blocks && second.Blocks ? CantTakeText(second.Element) : NotSure(still);

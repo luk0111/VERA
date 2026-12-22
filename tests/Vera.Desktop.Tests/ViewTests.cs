@@ -212,6 +212,63 @@ public sealed class ViewTests : IDisposable
         Save(window, $"7-result-understood-{width}-end-{(dark ? "dark" : "light")}");
     });
 
+    // The next condition moves under the pointer when one is left out.
+    [Fact]
+    public Task A_double_click_leaves_out_one_condition() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var sheet = Understood with { PassesWhen = [.. Understood.PassesWhen, new PassCondition("The rectangle is big", [])] };
+        var steps = new StepsViewModel(app, _vera.Session, Name, Plan with { Sheet = sheet });
+        var window = Open(app);
+        app.Show(steps);
+
+        Press(window, "Leave out");
+        var button = Find<Button>(window, b => Says(b, "Leave out"));
+        AutomationProperties.GetName(button).ShouldBe("Leave out: The rectangle is big");
+        Press(window, "Leave out");
+
+        steps.Understood!.Conditions.Select(c => c.Text).ShouldBe(["A rectangle is shown in the document", "The rectangle is big"]);
+        await Task.CompletedTask;
+        window.Close();
+    });
+
+    // Only the page with what VERA understood above the steps stays where it is when the list shows a step.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task The_page_follows_the_list_only_without_a_sheet(bool understood) => Ui.RunAsync(() =>
+    {
+        var app = _vera.NewApp();
+        var window = Open(app);
+        (window.Width, window.Height) = (420, 480);
+        app.Show(new ResultViewModel(app, Ran(Understood) with { Sheet = understood ? Understood : null }, _vera.Session));
+        Dispatcher.UIThread.RunJobs();
+        var list = Find<ListBox>(window, _ => true);
+        var page = list.FindAncestorOfType<ScrollViewer>()!;
+        page.ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        var end = page.Offset.Y;
+        end.ShouldBeGreaterThan(0);
+
+        // A request the list's own scrolling didn't take, as when the list shows the step it picked.
+        var item = list.ContainerFromIndex(0)!;
+        list.GetVisualDescendants().OfType<ScrollViewer>().First().RaiseEvent(
+            new RequestBringIntoViewEventArgs { RoutedEvent = Control.RequestBringIntoViewEvent, TargetObject = item, TargetRect = new Rect(item.Bounds.Size) });
+        Dispatcher.UIThread.RunJobs();
+
+        if (understood)
+        {
+            page.Offset.Y.ShouldBe(end);
+        }
+        else
+        {
+            page.Offset.Y.ShouldBeLessThan(end);
+        }
+
+        window.Close();
+        return Task.CompletedTask;
+    });
+
     // The model's words: as text, whatever they say, and never wider than the window.
     [Theory]
     [InlineData(1040, 720)]

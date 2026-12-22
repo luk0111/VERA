@@ -59,6 +59,9 @@ public class AppKindTests
     [InlineData("the document list", false)]
     [InlineData("the Save button", false)]
     [InlineData("there", false)]
+    [InlineData("\tthe page\r\n", true)]
+    [InlineData("\n\"the page\"\t", true)]
+    [InlineData("\"\tthe page\n\"", true)]
     [InlineData("", false)]
     public void Words_for_the_main_place(string description, bool means) =>
         UiKnowledge.Default.MeansMainPlace(description).ShouldBe(means);

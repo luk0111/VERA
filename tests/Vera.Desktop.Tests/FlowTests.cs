@@ -419,6 +419,51 @@ public sealed class FlowTests : IDisposable
         plan.ProposedByVera.ShouldBeTrue();
     }
 
+    // Run again and Change the steps take the sheet from the result or from the file, not from the model.
+    [Fact]
+    public async Task A_condition_left_out_stays_out()
+    {
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Sheet = plan.Sheet });
+        var steps = await StepsAsync(Sheet with { PassesWhen = [.. Sheet.PassesWhen, new PassCondition("It is red", [])] });
+
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        await RunAsync(steps);
+        await ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync();
+        await Until(() => _vera.Session.Plans.Count == 2 && _app.Page is ResultViewModel);
+        await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+        await RunAsync(_app.Page.ShouldBeOfType<StepsViewModel>());
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+        await RunAsync(_app.Page.ShouldBeOfType<StepsViewModel>());
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].OpenCommand.RunAsync();
+        await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+        var last = _app.Page.ShouldBeOfType<StepsViewModel>();
+        last.Understood!.Conditions.Select(c => c.Text).ShouldBe(["A rectangle is shown"]);
+        await RunAsync(last);
+
+        _vera.Session.Plans.Count.ShouldBe(5);
+        _vera.Session.Plans.ShouldAllBe(p => p.Sheet!.PassesWhen.Count == 1 && p.Sheet.PassesWhen[0].Text == "A rectangle is shown");
+    }
+
+    [Theory]
+    [InlineData(false, "Run the test. Left out: It is red; It is big.")]
+    [InlineData(true, "I changed the steps. Left out: It is red; It is big. Run these:\n1. click File\n2. expect the rectangle")]
+    public async Task What_was_left_out_is_said_and_saved(bool changed, string line)
+    {
+        var steps = await StepsAsync(Sheet with { PassesWhen = [.. Sheet.PassesWhen, new PassCondition("It is red.", []), new PassCondition("It is big", [])] });
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        if (changed)
+        {
+            steps.Steps[0].Text = "click File";
+        }
+
+        await RunAsync(steps);
+
+        _vera.Past.List()[0].Talk.ShouldNotBeNull().Where(l => !l.ByVera).Last().Text.ShouldBe(line);
+    }
+
     // More steps come later, and they may check it.
     [Fact]
     public async Task When_VERA_looks_again_an_unchecked_condition_is_no_warning()

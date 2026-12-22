@@ -26,14 +26,17 @@ public partial class ResultView : UserControl
         Arrange();
     }
 
-    // The list shows the step picked for the tester. That scrolls the list, but not the page: it opens at the top, and follows only the tester's own moves.
+    // The list shows the step picked for the tester. That scrolls the list, but with what VERA understood above it not the page:
+    // it opens at the top, and follows only the tester's own moves.
     private void StayAtTheTop(object? sender, RequestBringIntoViewEventArgs e) =>
-        e.Handled |= e.TargetObject != StepList && !StepList.IsKeyboardFocusWithin;
+        e.Handled |= HasSheet && e.TargetObject != StepList && !StepList.IsKeyboardFocusWithin;
+
+    private bool HasSheet => DataContext is ResultViewModel { Understood: not null };
 
     private void Arrange()
     {
         var wide = Bounds.Width is 0 or >= Wide;
-        var scrolls = !wide || DataContext is ResultViewModel { Understood: not null };
+        var scrolls = !wide || HasSheet;
         Went.VerticalScrollBarVisibility = scrolls ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
         Doing.MaxHeight = wide && scrolls ? Math.Max(ShortList, Went.Bounds.Height) : double.PositiveInfinity;
         Doing.ColumnDefinitions = ColumnDefinitions.Parse(wide ? "2*,20,3*" : "*");

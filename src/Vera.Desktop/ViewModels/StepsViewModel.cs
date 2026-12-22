@@ -70,6 +70,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 {
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
+    private readonly List<string> _leftOut = [];
     private ITestSession _session;
     private TaskSheet? _sheet;
     private UnderstoodViewModel? _understood;
@@ -180,7 +181,9 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
         var same = steps.SequenceEqual(_plan.Steps);
         var now = steps.OfType<StepCommand>().ToList();
-        _app.Talk.Tester(same ? "Run the test." : $"I changed the steps. Run these:\n{Conversation.Numbered(now)}");
+        // Said, so the saved test tells which conditions it was run without.
+        var without = _leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", _leftOut.Select(c => c.TrimEnd('.')))}.";
+        _app.Talk.Tester(same ? $"Run the test.{without}" : $"I changed the steps.{without} Run these:\n{Conversation.Numbered(now)}");
         _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet));
     }
 
@@ -204,8 +207,14 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     private void Understand(TaskSheet? sheet)
     {
         _sheet = sheet;
-        Understood = sheet is null ? null : new UnderstoodViewModel(sheet, leaveOut: condition => Understand(sheet.Without(condition)));
+        Understood = sheet is null ? null : new UnderstoodViewModel(sheet, leaveOut: condition => LeaveOut(sheet, condition));
         Look();
+    }
+
+    private void LeaveOut(TaskSheet sheet, string condition)
+    {
+        _leftOut.Add(condition);
+        Understand(sheet.Without(condition));
     }
 
     private void Look()
