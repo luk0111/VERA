@@ -20,7 +20,7 @@ public enum StepOutcome
 /// <param name="Step">The step as written; secret placeholders stay placeholders.</param>
 /// <param name="Message">What happened, e.g. <c>typed into field "Search" (element 4)</c>.</param>
 /// <param name="ScreenshotPath">The screen the step acted on, with its element boxed; null when the window couldn't be read.</param>
-/// <param name="Duration">How long the step took, from reading the window to the end of its pause.</param>
+/// <param name="Duration">How long the step took, from reading the window to the end of its pause, and of the look at its effect when the run was asked for parts.</param>
 /// <param name="Found">What the AI picked for each thing the step looked for, in order; empty when it looked for nothing.</param>
 /// <param name="Parts">How each part of the step went; null when the run wasn't asked for them.</param>
 public sealed record StepResult(

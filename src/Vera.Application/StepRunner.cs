@@ -77,7 +77,9 @@ public sealed class StepRunner(
     /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
     /// <param name="goal">What the test is for, in the tester's words or the task sheet's. The model reads it when it is asked for an element to click or type into,
     /// with the secrets typed so far hidden; null tells it nothing.</param>
-    /// <param name="parts">Tell the parts of each step (<see cref="StepPart"/>) with its activity and its result.</param>
+    /// <param name="parts">Tell the parts of each step (<see cref="StepPart"/>) with its activity and its result. After each action the window is read again
+    /// to see whether it had an effect; the next step starts from that reading.</param>
+    /// <param name="stepsBefore">How many steps of the same test ran before these, so a message names a step by the number the tester sees.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -99,7 +101,8 @@ public sealed class StepRunner(
         FrontWindow? askIn = null,
         bool leaveAppInFrontIfDone = false,
         string? goal = null,
-        bool parts = false)
+        bool parts = false,
+        int stepsBefore = 0)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -127,6 +130,8 @@ public sealed class StepRunner(
         // Unless told otherwise, the tester just started the run, so VERA's window is in front.
         var asksIn = askIn ?? front?.Current();
         Run? opener = null;
+        ScreenState? lastReading = null;
+        int? changedNothing = null;
 
         var adapter = newAdapter(target);
         await using (adapter.ConfigureAwait(false))
@@ -150,7 +155,8 @@ public sealed class StepRunner(
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
                     var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, ct);
-                    result = await run.ExecuteAsync().ConfigureAwait(false);
+                    result = await run.ExecuteAsync(lastReading).ConfigureAwait(false);
+                    lastReading = run.After;
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
                     ct.ThrowIfCancellationRequested();
@@ -176,6 +182,17 @@ public sealed class StepRunner(
                 {
                     stoppedBy = e;
                     break;
+                }
+
+                if (result.Outcome != StepOutcome.Done && changedNothing is { } earlier)
+                {
+                    // The model's own words may end without a full stop.
+                    var stop = result.Message.Length > 0 && char.IsLetterOrDigit(result.Message[^1]) ? "." : "";
+                    result = result with { Message = $"{result.Message}{stop} Step {earlier} didn't seem to change anything." };
+                }
+                else if (result.Parts?.Any(p => p is { Kind: StepPartKind.Check, State: PartState.NotSure, Text: StepEffect.NothingChanged }) == true)
+                {
+                    changedNothing = stepsBefore + result.Number;
                 }
 
                 results.Add(result);
@@ -285,6 +302,10 @@ public sealed class StepRunner(
     // Ten readings over the wait: every 0.5 s for 5 s.
     private TimeSpan ReadEvery => _wait / 10;
 
+    // After an action that doesn't seem to have an effect, a slow page gets this many more readings, this far apart at most.
+    private const int MoreLooks = 2;
+    private static readonly TimeSpan LookEvery = TimeSpan.FromSeconds(0.5);
+
     // One step: read, find with the model, act or check, save the screenshot.
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
@@ -300,6 +321,10 @@ public sealed class StepRunner(
         private readonly List<ElementLookup> _found = [];
         private ScreenState? _screen;
         private UiElement? _element;
+
+        // The latest reading as it came, without the text, boxes and kinds the step adds to _screen; and the one the step first acted on.
+        private ScreenState? _asRead;
+        private ScreenState? _before;
 
         // What _element was looked for as, so a later step (after a menu closed) can ask the model for it again.
         private string? _lookedFor;
@@ -323,11 +348,14 @@ public sealed class StepRunner(
         private StepPhase _phase;
 
         // Null when nobody asked for them. Every change makes a new list, so one that was told stays as it was.
-        // An action has no Check yet: nothing looks at its effect.
         private IReadOnlyList<StepPart>? _parts = !parts ? null
-            : [.. StepPart.KindsOf(step).Where(k => k != StepPartKind.Check || OnlyLooks(step)).Select(k => new StepPart(k, PartState.Waiting, ""))];
+            : [.. StepPart.KindsOf(step).Select(k => new StepPart(k, PartState.Waiting, ""))];
 
-        public async Task<StepResult> ExecuteAsync()
+        /// <summary>The last reading, taken after the action, for the step right after this one; null when there is none.</summary>
+        public ScreenState? After { get; private set; }
+
+        /// <param name="lastReading">What the step before read last, after its action; null reads the window.</param>
+        public async Task<StepResult> ExecuteAsync(ScreenState? lastReading)
         {
             StepOutcome outcome;
             string message;
@@ -338,7 +366,7 @@ public sealed class StepRunner(
             {
                 _clock.Start();
                 Tell(StepPhase.Reading);
-                _screen = await ReadAsync().ConfigureAwait(false);
+                _screen = await (lastReading is null ? ReadAsync() : WithTextAsync(lastReading)).ConfigureAwait(false);
                 if (_parts is not null)
                 {
                     SetPart(StepPartKind.Page, PartState.Done, Place(_screen));
@@ -378,12 +406,60 @@ public sealed class StepRunner(
                 await runner.PauseAsync(ct, since: _clock.Elapsed - acted).ConfigureAwait(false);
             }
 
+            if (outcome == StepOutcome.Done && StateOf(StepPartKind.Check) == PartState.Waiting)
+            {
+                await LookAfterAsync().ConfigureAwait(false);
+            }
+
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
+        }
+
+        // Reads the window after the action and says whether it had an effect. That never changes how the step went: it is done.
+        private async Task LookAfterAsync()
+        {
+            _phase = StepPhase.Reading;
+            SetPart(StepPartKind.Check, PartState.Running, "Looking at what changed…");
+            for (var looks = 0; ; looks++)
+            {
+                StepPart effect;
+                try
+                {
+                    After = await ReadWindowAsync().ConfigureAwait(false);
+
+                    // On the picture a field has no value of its own: what is in it is read there.
+                    var seen = step is TypeStep && _element?.Source == ElementSource.Vision
+                        ? await ScreenTextReading.AddAsync(runner.TextReader, After, ct, listLines: false).ConfigureAwait(false)
+                        : After;
+                    effect = StepEffect.Of(step, _element, _before!, seen, IsBrowser);
+                }
+#pragma warning disable CA1031 // Whatever is wrong with the window now, the next step reads it again and says so.
+                catch (Exception) when (!ct.IsCancellationRequested)
+#pragma warning restore CA1031
+                {
+                    After = null;
+                    SetPart(StepPartKind.Check, PartState.NotSure, "VERA can't see the window now");
+                    return;
+                }
+
+                // Without any wait, a step reads once.
+                if (effect.State != PartState.NotSure || looks == MoreLooks || runner._wait == TimeSpan.Zero)
+                {
+                    SetPart(effect.Kind, effect.State, effect.Text);
+                    return;
+                }
+
+                await Task.Delay(runner.ReadEvery < LookEvery ? runner.ReadEvery : LookEvery, ct).ConfigureAwait(false);
+            }
         }
 
         private void Tell(StepPhase phase)
         {
             _phase = phase;
+            if (phase == StepPhase.Acting)
+            {
+                _before ??= _asRead;
+            }
+
             var told = phase switch
             {
                 StepPhase.Reading when StateOf(StepPartKind.Page) == PartState.Waiting => SetPart(StepPartKind.Page, PartState.Running, "Reading the window…"),
@@ -430,11 +506,12 @@ public sealed class StepRunner(
             return true;
         }
 
+        private bool IsBrowser => appName is not null && runner.Knowledge?.IsBrowser(appName) == true;
+
         // The site in a browser, the window's title in another app.
         private string Place(ScreenState screen)
         {
-            var isBrowser = appName is not null && runner.Knowledge?.IsBrowser(appName) == true;
-            var shown = PlaceNow.Of(screen, isBrowser).Shown;
+            var shown = PlaceNow.Of(screen, IsBrowser).Shown;
             return string.IsNullOrWhiteSpace(shown) ? "a window without a title" : shown;
         }
 
@@ -992,6 +1069,11 @@ public sealed class StepRunner(
                     {
                         Found(_element, until.Target);
                         SetPart(StepPartKind.Do, PartState.Done, scrolls == 0 ? "no need to scroll" : StepPart.Did(until));
+                        if (scrolls == 0)
+                        {
+                            SetPart(StepPartKind.Check, PartState.Done, "Already in view");
+                        }
+
                         var times = scrolls == 0 ? "without scrolling" : $"after scrolling {direction} {Times(scrolls)}";
                         return (StepOutcome.Done, $"found {ElementFinder.Describe(_element)} {times} (element {_element.Id})");
                     }
@@ -1559,10 +1641,14 @@ public sealed class StepRunner(
         // Text is read only for checks, which may be about plain text: clicking, typing and keys don't need it, and reading takes about 0.2 s.
         private bool ReadsText => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ScrollUntilStep;
 
-        // The text is read after the secrets are painted over, so they can't be read back.
-        private async Task<ScreenState> ReadAsync()
+        private async Task<ScreenState> ReadAsync() => await WithTextAsync(await ReadWindowAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+        private async Task<ScreenState> ReadWindowAsync() => runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+
+        // The reading the step goes on with. The text is read after the secrets are painted over, so they can't be read back.
+        private async Task<ScreenState> WithTextAsync(ScreenState screen)
         {
-            var screen = runner.Trail.Hide(ProcessId, await adapter.GetScreenStateAsync(ct).ConfigureAwait(false));
+            _asRead = screen;
             return ReadsText ? await ScreenTextReading.AddAsync(runner.TextReader, screen, ct, listLines: Locating is null).ConfigureAwait(false) : screen;
         }
 

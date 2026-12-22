@@ -193,7 +193,7 @@ public sealed class TestSession(
                     batch.Steps, askBeforeRisky ? what => screen.AskAsync($"VERA is about to {what}. Go ahead?", ct) : null,
                     new Told<StepResult>(s => screen.Finished(s with { Number = _before + s.Number })),
                     new Told<StepActivity>(a => screen.Activity(a with { Number = _before + a.Number })),
-                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, ct).ConfigureAwait(false);
+                    Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, ct).ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is the test's result, not a crash.
             catch (Exception e)
@@ -261,10 +261,10 @@ public sealed class TestSession(
 
     private async Task<StepRunResult> RunStepsAsync(
         IReadOnlyList<StepCommand> steps, Func<string, Task<bool>>? approve, IProgress<StepResult> finished, IProgress<StepActivity> activity, bool proposed, FrontWindow? vera, bool more,
-        string? goal, CancellationToken ct)
+        string? goal, int stepsBefore, CancellationToken ct)
     {
         var result = await runner.RunAsync(
-            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true).ConfigureAwait(false);
+            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true, stepsBefore: stepsBefore).ConfigureAwait(false);
         chat.AddRun(steps, result);
         return result;
     }

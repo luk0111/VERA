@@ -71,7 +71,7 @@ internal sealed class SamePage
     }
 
     // A blinking text cursor can be read as "|", alone or at the end of what is typed.
-    private static bool IsCursor(string text) => text.Trim() == "|";
+    internal static bool IsCursor(string text) => text.Trim() == "|";
 
     private static string Words(string text) => new string([.. text.Where(c => !char.IsDigit(c) && c != '|')]).Trim();
 

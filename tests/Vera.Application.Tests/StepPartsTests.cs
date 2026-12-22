@@ -1,3 +1,5 @@
+using SkiaSharp;
+
 using Vera.Core;
 using Vera.Input;
 using Vera.Knowledge;
@@ -14,6 +16,9 @@ public sealed class StepPartsTests : IDisposable
     private static readonly UiElement SearchButton = new(2, "Button", "Search", new ScreenRect(320, 110, 60, 20), true, "go");
     private static readonly UiElement Results = new(3, "Hyperlink", "Results", new ScreenRect(110, 150, 200, 20), true, "r");
     private static readonly UiElement Delete = new(4, "Button", "Delete account", new ScreenRect(110, 200, 120, 20), true, "del");
+
+    // Long enough for VERA to look again, too short to slow the tests down.
+    private static readonly TimeSpan Quick = TimeSpan.FromMilliseconds(100);
 
     private readonly string _output = Path.Combine(Path.GetTempPath(), "vera-parts-tests", Guid.NewGuid().ToString("N"));
     private IAppAdapter _adapter = Substitute.For<IAppAdapter>();
@@ -60,7 +65,8 @@ public sealed class StepPartsTests : IDisposable
         (await PartsAsync("click the search button")).ShouldBe([
             new(StepPartKind.Page, PartState.Done, "Shop"),
             new(StepPartKind.Find, PartState.Done, "button \"Search\""),
-            new(StepPartKind.Do, PartState.Done, "clicked")]);
+            new(StepPartKind.Do, PartState.Done, "clicked"),
+            new(StepPartKind.Check, PartState.NotSure, "Nothing changed on the screen")]);
     }
 
     [Theory]
@@ -77,8 +83,8 @@ public sealed class StepPartsTests : IDisposable
     {
         var parts = await PartsAsync(line);
 
-        parts[^1].ShouldBe(new StepPart(StepPartKind.Do, PartState.Done, did));
-        parts.ShouldAllBe(p => p.State == PartState.Done);
+        parts.Single(p => p.Kind == StepPartKind.Do).ShouldBe(new StepPart(StepPartKind.Do, PartState.Done, did));
+        parts.Where(p => p.Kind != StepPartKind.Check).ShouldAllBe(p => p.State == PartState.Done);
     }
 
     [Fact]
@@ -97,7 +103,8 @@ public sealed class StepPartsTests : IDisposable
         step.Parts.ShouldBe([
             new(StepPartKind.Page, PartState.Done, "Shop"),
             new(StepPartKind.Find, PartState.Failed, "I can't find \"the cart\" on this screen."),
-            new(StepPartKind.Do, PartState.Waiting, "")]);
+            new(StepPartKind.Do, PartState.Waiting, ""),
+            new(StepPartKind.Check, PartState.Waiting, "")]);
     }
 
     [Fact]
@@ -105,7 +112,7 @@ public sealed class StepPartsTests : IDisposable
     {
         var step = await StepAsync("scroll down until the cart");
 
-        step.Parts!.Select(p => p.State).ShouldBe([PartState.Done, PartState.Failed, PartState.Waiting]);
+        step.Parts!.Select(p => p.State).ShouldBe([PartState.Done, PartState.Failed, PartState.Waiting, PartState.Waiting]);
         step.Message.ShouldEndWith("The model's last answer: There is no such element.");
         step.Parts![1].Text.ShouldBe("I can't find \"the cart\", and the window doesn't scroll down.");
         _activities.ShouldContain(a => a.Parts![2].State == PartState.Running && a.Parts[2].Text == "Scrolling…");
@@ -119,7 +126,8 @@ public sealed class StepPartsTests : IDisposable
         (await PartsAsync("click the search button")).ShouldBe([
             new(StepPartKind.Page, PartState.Failed, "The app is closed."),
             new(StepPartKind.Find, PartState.Waiting, ""),
-            new(StepPartKind.Do, PartState.Waiting, "")]);
+            new(StepPartKind.Do, PartState.Waiting, ""),
+            new(StepPartKind.Check, PartState.Waiting, "")]);
     }
 
     [Fact]
@@ -127,7 +135,7 @@ public sealed class StepPartsTests : IDisposable
     {
         var parts = await PartsAsync("click the delete button", approveRisky: _ => Task.FromResult(false));
 
-        parts.Select(p => p.State).ShouldBe([PartState.Done, PartState.Done, PartState.Failed]);
+        parts.Select(p => p.State).ShouldBe([PartState.Done, PartState.Done, PartState.Failed, PartState.Waiting]);
         parts[2].Text.ShouldBe("Stopped: clicking button \"Delete account\" wasn't approved.");
     }
 
@@ -380,11 +388,12 @@ public sealed class StepPartsTests : IDisposable
     {
         await PartsAsync("click the search button");
 
-        _activities[0].Parts!.Select(p => p.State).ShouldBe([PartState.Running, PartState.Waiting, PartState.Waiting]);
+        _activities[0].Parts!.Select(p => p.State).ShouldBe([PartState.Running, PartState.Waiting, PartState.Waiting, PartState.Waiting]);
         _activities.ShouldContain(a => a.Phase == StepPhase.Finding
             && a.Parts![0].State == PartState.Done && a.Parts[1].State == PartState.Running && a.Parts[2].State == PartState.Waiting);
         _activities.ShouldContain(a => a.Phase == StepPhase.Acting && a.Parts![1].State == PartState.Done && a.Parts[2] == new StepPart(StepPartKind.Do, PartState.Running, "Clicking…"));
-        _activities[^1].Parts![2].State.ShouldBe(PartState.Done);
+        _activities.ShouldContain(a => a.Parts![2].State == PartState.Done && a.Parts[3] == new StepPart(StepPartKind.Check, PartState.Running, "Looking at what changed…"));
+        _activities[^1].Parts![3].State.ShouldBe(PartState.NotSure);
     }
 
     [Fact]
@@ -443,6 +452,272 @@ public sealed class StepPartsTests : IDisposable
         await _adapter.Received(3).GetScreenStateAsync(Arg.Any<CancellationToken>());
     }
 
+    // A tab that is already open: the click is right, and nothing has to change.
+    [Fact]
+    public async Task A_click_that_changes_nothing_is_done_but_not_sure()
+    {
+        var result = await RunAsync(["click the search button"], wait: Quick);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "Nothing changed on the screen"));
+        await WasRead(4);
+    }
+
+    [Theory]
+    [InlineData(2, 2)]
+    [InlineData(3, 3)]
+    [InlineData(4, 4)]
+    [InlineData(5, 4)]
+    public async Task A_slow_page_gets_two_more_looks(int changesAt, int readings)
+    {
+        ShowsInTurn(i => i < changesAt ? State("Shop", Window, SearchButton) : State("Shop", Window, SearchButton, Results));
+
+        var result = await RunAsync(["click the search button"], wait: Quick);
+
+        CheckOf(result.Steps[0]).Text.ShouldBe(changesAt <= 4 ? "The screen changed" : "Nothing changed on the screen");
+        await WasRead(readings);
+    }
+
+    [Fact]
+    public async Task The_next_step_starts_from_the_last_reading()
+    {
+        ShowsInTurn(i => State($"Shop {i}", Window, SearchButton));
+
+        var result = await RunAsync(["click the search button", "click the search button", "click the search button"], wait: Quick);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps.Select(s => s.Parts![0].Text).ShouldBe(["Shop 1", "Shop 2", "Shop 3"]);
+        result.Steps.ShouldAllBe(s => CheckOf(s) == new StepPart(StepPartKind.Check, PartState.Done, "The page changed"));
+        await WasRead(4);
+    }
+
+    [Fact]
+    public async Task A_step_waits_for_what_the_last_reading_doesnt_show_yet()
+    {
+        ShowsInTurn(i => i switch { 1 => State("Shop", Window, SearchButton), 2 => State("Loading", Window, SearchButton), _ => State("Shop", Window, Results) });
+
+        var result = await RunAsync(["click the search button", "expect the results"], wait: TimeSpan.FromSeconds(1));
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        await WasRead(3);
+    }
+
+    // "Is gone" needs two readings that agree: a page that is still opening shows nothing yet.
+    [Fact]
+    public async Task What_is_gone_from_the_last_reading_is_looked_for_once_more()
+    {
+        ShowsInTurn(i => i == 2 ? State("Loading", Window, SearchButton) : State("Shop", Window, SearchButton, Results));
+
+        var result = await RunAsync(["click the search button", "expect no \"Results\""], wait: Quick);
+
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.CheckFailed);
+    }
+
+    [Fact]
+    public async Task The_last_reading_hides_a_secret_that_was_just_typed()
+    {
+        _secrets.GetAsync("login", Arg.Any<CancellationToken>()).Returns("hunter22");
+        ShowsInTurn(i => State(i == 1 ? "Shop" : "Hello hunter22", Window, SearchBox with { Value = i == 1 ? "" : "hunter22" }, SearchButton));
+        List<ScreenState> asked = [];
+        await _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Do<ScreenState>(asked.Add), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+
+        var result = await RunAsync(["type \"{{secret:login}}\" into the search box", "click the search button"]);
+
+        CheckOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Typed, not shown here"));
+        result.Steps[1].Parts![0].Text.ShouldBe("Hello ***");
+        asked[^1].WindowTitle.ShouldBe("Hello ***");
+        asked[^1].Elements[1].Value.ShouldBe("***");
+        Told().ShouldNotContain("hunter22");
+    }
+
+    [Fact]
+    public async Task The_next_step_reads_the_text_of_the_last_reading()
+    {
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Saved", new ScreenRect(10, 200, 60, 16), 0.9)]);
+        ShowsInTurn(i => State($"Shop {i}", Window, SearchButton) with { ScreenshotPng = Picture(0) });
+
+        var result = await RunAsync(["click the search button", "expect \"Saved\""], textReader: reader);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        await WasRead(2);
+        await reader.Received(1).ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task After_a_question_the_window_is_read_again()
+    {
+        ShowsInTurn(i => State($"Shop {i}", Window, SearchButton, Delete));
+
+        await RunAsync(["click the search button", "click the delete button"], approveRisky: _ => Task.FromResult(true));
+
+        // One before, one after the first click, two after the question, one after the second click.
+        await WasRead(5);
+    }
+
+    [Fact]
+    public async Task The_picture_saved_is_the_one_from_before_the_action()
+    {
+        ShowsInTurn(i => State($"Shop {i}", Window, SearchButton) with { ScreenshotPng = Picture(i * 60) });
+
+        var step = await StepAsync("press enter");
+
+        CheckOf(step).State.ShouldBe(PartState.Done);
+        (await File.ReadAllBytesAsync(step.ScreenshotPath!, Ct)).ShouldBe(Picture(60));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_window_that_closes_after_a_step_leaves_it_done(bool isLast)
+    {
+        ShowsInTurn(i => i == 1 ? State("Shop", Window, SearchButton) : throw new InvalidOperationException("The app is closed."));
+
+        var result = await RunAsync(isLast ? ["click the search button"] : ["click the search button", "press enter"], wait: Quick);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "VERA can't see the window now"));
+        result.Verdict.ShouldBe(isLast ? Verdict.Passed : Verdict.Inconclusive);
+        if (!isLast)
+        {
+            result.Steps[1].Message.ShouldBe("The app is closed.");
+        }
+    }
+
+    // As when the model that lists the elements can't be reached: the step was done, and only the next one needs the window.
+    [Fact]
+    public async Task Any_other_error_after_a_step_leaves_it_done_too()
+    {
+        ShowsInTurn(i => i == 1 ? State("Shop", Window, SearchButton) : throw new HttpRequestException("No connection."));
+
+        var result = await RunAsync(["click the search button", "press enter"], wait: Quick);
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        result.StoppedBy.ShouldBeOfType<HttpRequestException>();
+    }
+
+    [Fact]
+    public async Task The_tester_can_stop_while_VERA_looks_at_what_changed()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        ShowsInTurn(i =>
+        {
+            if (i == 2)
+            {
+                stop.Cancel();
+                stop.Token.ThrowIfCancellationRequested();
+            }
+
+            return State("Shop", Window, SearchButton);
+        });
+
+        var result = await RunAsync(["click the search button"], wait: Quick, ct: stop.Token);
+
+        result.StoppedByTester.ShouldBeTrue();
+        result.Steps.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(0, "I can't find \"the cart\" on this screen. There is no such element. Step 2 didn't seem to change anything.")]
+    [InlineData(4, "I can't find \"the cart\" on this screen. There is no such element. Step 6 didn't seem to change anything.")]
+    public async Task A_failed_step_names_the_step_that_changed_nothing(int stepsBefore, string message)
+    {
+        var result = await RunAsync(["click the search button", "press enter", "type \"cats\" into the search box", "click the cart"], stepsBefore: stepsBefore);
+
+        CheckOf(result.Steps[2]).Text.ShouldBe("The field shows something else");
+        result.Steps[^1].Message.ShouldBe(message);
+        result.Steps.Take(3).ShouldAllBe(s => !s.Message.Contains("didn't seem", StringComparison.Ordinal));
+        Told().ShouldNotContain("didn't seem");
+    }
+
+    [Fact]
+    public async Task A_failed_check_names_the_step_that_changed_nothing()
+    {
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Fail, null, null, "Not there"));
+
+        var result = await RunAsync(["press enter", "expect the cart"]);
+
+        result.Verdict.ShouldBe(Verdict.Failed);
+        result.Steps[1].Message.ShouldBe("I can't find \"the cart\" on this screen. Not there. Step 1 didn't seem to change anything.");
+    }
+
+    [Theory]
+    [InlineData("type \"cats\" into the search box")]
+    [InlineData("scroll down until the results")]
+    [InlineData("hover over the results")]
+    public async Task Only_a_step_that_changed_nothing_is_named(string line)
+    {
+        var result = await RunAsync([line, "click the cart"]);
+
+        result.Steps[1].Message.ShouldBe("I can't find \"the cart\" on this screen. There is no such element.");
+    }
+
+    [Fact]
+    public async Task What_needs_no_scrolling_is_already_in_view()
+    {
+        CheckOf(await StepAsync("scroll down until the results")).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Already in view"));
+
+        await WasRead(1);
+    }
+
+    [Fact]
+    public async Task Scrolling_to_something_changes_the_screen()
+    {
+        ShowsInTurn(i => i == 1 ? State("Shop", Window, SearchButton) : State("Shop", Window, Results));
+
+        var step = await StepAsync("scroll down until the results");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "The screen changed"));
+    }
+
+    [Fact]
+    public async Task A_replay_checks_the_effect_without_the_model()
+    {
+        ShowsInTurn(i => State($"Shop {i}", Window, SearchBox with { Value = i == 1 ? "" : "cats" }, SearchButton));
+        string[] lines = ["type \"cats\" into the search box", "click the search button"];
+        var first = await RunAsync(lines);
+        _llm.ClearReceivedCalls();
+
+        var replay = await RunAsync(lines, replay: ReplaySource.Load(first.Folder));
+
+        replay.Verdict.ShouldBe(Verdict.Passed);
+        replay.Steps.Select(s => CheckOf(s).Text).ShouldBe(["The text is in the field", "The page changed"]);
+        await _llm.DidNotReceive().DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    // The field is a box the model drew: a new reading has no such element, only the text in its place.
+    [Theory]
+    [InlineData("dogs", PartState.Done, "The text is in the field")]
+    [InlineData("birds", PartState.NotSure, "The field shows something else")]
+    public async Task On_a_picture_the_typed_text_is_read_in_the_field(string shown, PartState state, string text)
+    {
+        var box = new ScreenRect(10, 100, 200, 30);
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the search box", DrawnBoxWindow.Box("Edit", "Search", box with { X = 110, Y = 200 }));
+        _adapter = window.Adapter;
+        var reader = Substitute.For<ITextReader>();
+        reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText(shown, box with { Width = 40 }, 0.9)]);
+
+        var step = (await RunAsync(["type \"dogs\" into the search box"], textReader: reader)).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, state, text));
+        Told().ShouldNotContain(shown);
+    }
+
+    [Fact]
+    public async Task On_a_picture_a_box_the_model_drew_is_no_change()
+    {
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the search button", DrawnBoxWindow.Box("Button", "Search", new ScreenRect(110, 200, 60, 20)));
+        _adapter = window.Adapter;
+
+        CheckOf(await StepAsync("click the search button")).Text.ShouldBe("Nothing changed on the screen");
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -460,9 +735,9 @@ public sealed class StepPartsTests : IDisposable
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private Task<StepRunResult> RunAsync(
         string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true,
-        ITextReader? textReader = null) =>
+        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null) =>
         new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, knowledge: UiKnowledge.Default)
-            .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), Ct, appName: app, parts: parts);
+            .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), ct ?? Ct, appName: app, replay: replay, parts: parts, stepsBefore: stepsBefore);
 
     // Every part's text that was ever reported.
     private string Told() => string.Join('\n', _activities.SelectMany(a => a.Parts ?? []).Select(p => p.Text));
@@ -475,7 +750,29 @@ public sealed class StepPartsTests : IDisposable
         DrawnBoxWindow.Box(role, name, new ScreenRect(110, 80 + (30 * id), 200, 20)) with { Id = id, Value = name };
 
     private void Shows(string title, params UiElement[] elements) =>
-        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState(title, elements, ReadOnlyMemory<byte>.Empty, []));
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(State(title, elements));
+
+    // What each reading shows, counted from 1.
+    private void ShowsInTurn(Func<int, ScreenState> reading)
+    {
+        var readings = 0;
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => reading(++readings));
+    }
+
+    private static ScreenState State(string title, params UiElement[] elements) => new(title, elements, ReadOnlyMemory<byte>.Empty, []);
+
+    private static byte[] Picture(int grey)
+    {
+        using var bitmap = new SKBitmap(400, 300);
+        bitmap.Erase(new SKColor((byte)grey, (byte)grey, (byte)grey));
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
+    private static StepPart CheckOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Check);
+
+    private async Task WasRead(int times) => await _adapter.Received(times).GetScreenStateAsync(Arg.Any<CancellationToken>());
 
     // The runner's advice comes on the lines after the description.
     private void ModelPoints(string description, int id) =>

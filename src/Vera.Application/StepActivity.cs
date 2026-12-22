@@ -3,7 +3,7 @@ namespace Vera.Application;
 /// <summary>What VERA is doing in a step right now (#59).</summary>
 public enum StepPhase
 {
-    /// <summary>Reading the window before the step.</summary>
+    /// <summary>Reading the window: before the step, or after its action to see what changed.</summary>
     Reading,
 
     /// <summary>Asking the model to find the step's element.</summary>

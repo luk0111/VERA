@@ -82,7 +82,10 @@ public sealed class TestSessionTests : IDisposable
         var result = await Session(new FakeChatClient()).RunAsync(Plan("press enter", "expect title contains \"cats\""), _screen, true, Ct);
 
         _screen.Activities.ShouldAllBe(a => a.Parts != null);
-        _screen.Finished[0].Parts.ShouldBe([new(StepPartKind.Page, PartState.Done, "Shop - cats"), new(StepPartKind.Do, PartState.Done, "pressed enter")]);
+        _screen.Finished[0].Parts.ShouldBe([
+            new(StepPartKind.Page, PartState.Done, "Shop - cats"),
+            new(StepPartKind.Do, PartState.Done, "pressed enter"),
+            new(StepPartKind.Check, PartState.NotSure, "Nothing changed on the screen")]);
         result.Steps[1].Result!.Parts!.Select(p => p.Kind).ShouldBe([StepPartKind.Page, StepPartKind.Check]);
     }
 
@@ -110,6 +113,20 @@ public sealed class TestSessionTests : IDisposable
         _screen.Finished.Select(s => s.Number).ShouldBe([1, 2, 3]);
         _screen.More.ShouldBe(["press enter", "expect title contains \"cats\""]);
         _screen.Looked.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_step_that_changed_nothing_is_named_by_its_number_in_the_whole_test()
+    {
+        var window = new UiElement(0, "Window", "Shop - dogs", new ScreenRect(0, 0, 400, 300), true, "window");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - dogs", [window], Png(), []));
+        var session = Session(new FakeChatClient(LooksAgain) { LaterReplies = [[TwoSteps]] });
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Failed);
+        result.Problem.ShouldBe("The title is \"Shop - dogs\", which doesn't contain \"cats\". Step 2 didn't seem to change anything.");
     }
 
     [Fact]
