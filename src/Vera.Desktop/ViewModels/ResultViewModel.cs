@@ -9,6 +9,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
 {
     private readonly AppViewModel _app;
     private readonly PastTest _test;
+    private readonly ITestSession? _ranIn;
     private ITestSession? _session;
     private StepLine? _selected;
     private string? _notice;
@@ -18,7 +19,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     /// <param name="notice">Something the tester should know besides the result.</param>
     public ResultViewModel(AppViewModel app, PastTest test, ITestSession? session, string? notice = null)
     {
-        (_app, _test, _session, _notice) = (app, test, session, notice);
+        (_app, _test, _session, _ranIn, _notice) = (app, test, session, session, notice);
         Ending = EndingOf.Test(test);
         Steps = [.. test.Steps.Select((step, i) => new StepLine(i + 1, step.Text)
         {
@@ -106,9 +107,9 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     /// <summary>Right away after a test; a past one shows its steps first, since the app may be somewhere else by now.</summary>
     public Command RunAgainCommand => field ??= new Command(async () =>
     {
+        _session = _session is null ? null : await _app.StillOpenAsync(_session);
         if (_session is not null && Plan() is { } plan)
         {
-            _session = await _app.StillOpenAsync(_session);
             _app.Talk.Tester("Run the test again.");
             _app.RunTest(_session, Name, plan);
         }
@@ -138,6 +139,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         return this;
     }
 
-    // Every step VERA ended up with, also those it wrote on the way.
-    private TestPlan? Plan() => _test.Commands() is { } steps ? new TestPlan(steps, LookAgain: false, _test.ProposedByVera, _test.Sheet) : null;
+    // Every step VERA ended up with, also those it wrote on the way. When there are more to write, only the session that wrote these knows how the test goes on.
+    private TestPlan? Plan() => _test.Commands() is { } steps && (!_test.Unfinished || _session == _ranIn)
+        ? new TestPlan(steps, LookAgain: _test.Unfinished, _test.ProposedByVera, _test.Sheet) : null;
 }

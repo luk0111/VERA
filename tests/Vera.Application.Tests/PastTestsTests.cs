@@ -63,6 +63,18 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void A_test_that_stopped_before_its_last_steps_is_saved_as_unfinished()
+    {
+        var past = new PastTests(_folder);
+        past.Save(Test("New", "Word", 10) with { Unfinished = true });
+        File.WriteAllText(
+            Path.Combine(_folder, "old.json"),
+            """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert"}],"ProposedByVera":true}""");
+
+        past.List().Select(t => (t.Name, t.Unfinished)).ShouldBe([("New", true), ("Old", false)]);
+    }
+
+    [Fact]
     public void A_sheet_is_saved_with_the_test()
     {
         var past = new PastTests(_folder);

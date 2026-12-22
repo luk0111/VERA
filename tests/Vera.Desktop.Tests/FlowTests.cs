@@ -439,6 +439,92 @@ public sealed class FlowTests : IDisposable
         plan.ProposedByVera.ShouldBeTrue();
     }
 
+    // The session that wrote the first steps writes the rest.
+    [Fact]
+    public async Task An_unfinished_test_goes_on_when_it_runs_again()
+    {
+        var steps = await UnfinishedAsync();
+
+        await RunAsync(steps);
+        await ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync();
+        await Until(() => _vera.Session.Plans.Count == 2 && _app.Page is ResultViewModel);
+        await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+        _app.Page.ShouldBeOfType<StepsViewModel>().LooksAgain.ShouldBeTrue();
+
+        _vera.Session.Plans.ShouldAllBe(p => p.LookAgain);
+    }
+
+    // Later nobody knows how it went on: the few steps it has would pass without testing anything.
+    [Theory]
+    [InlineData("the list")]
+    [InlineData("its result")]
+    [InlineData("its result, to change the steps")]
+    public async Task A_saved_unfinished_test_is_written_again(string from)
+    {
+        await RunAsync(await UnfinishedAsync());
+        await _app.PastCommand.RunAsync();
+        var row = ((PastTestsViewModel)_app.Page!).Past[0];
+        if (from == "the list")
+        {
+            await row.AgainCommand.RunAsync();
+        }
+        else
+        {
+            await row.OpenCommand.RunAsync();
+            var result = (ResultViewModel)_app.Page!;
+            await (from == "its result" ? result.RunAgainCommand : result.ChangeStepsCommand).RunAsync();
+        }
+
+        await WrittenAgainAsync();
+        _app.Talk.Lines[0].Text.ShouldBe("Insert a rectangle");
+    }
+
+    // Another session never saw the task.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_unfinished_test_is_written_again_when_its_session_is_gone(bool closed)
+    {
+        await RunAsync(await UnfinishedAsync());
+        var result = (ResultViewModel)_app.Page!;
+        if (closed)
+        {
+            _vera.Running[0] = FakeVera.Word with { ProcessId = 99 };
+        }
+        else
+        {
+            await _app.SettingsCommand.RunAsync();
+            ((SettingsViewModel)_app.Page!).Look.ComputerVision = true;
+            _vera.NewSessions = true;
+            await _app.TestCommand.RunAsync();
+            _app.Page.ShouldBe(result);
+        }
+
+        await result.RunAgainCommand.RunAsync();
+
+        await WrittenAgainAsync();
+    }
+
+    private async Task WrittenAgainAsync()
+    {
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Text.ShouldBe("Insert a rectangle");
+        write.Answer.ShouldBe("This test stopped before all its steps were written, so VERA has to write them again.");
+        write.ShowsAnswer.ShouldBeTrue();
+        _vera.Session.Plans.Count.ShouldBe(1);
+
+        await write.MakeStepsCommand.RunAsync();
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("Insert a rectangle");
+    }
+
+    // The first steps end with "look again", and the test stops in them.
+    private Task<StepsViewModel> UnfinishedAsync()
+    {
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(new TestResult(
+            Verdict.Inconclusive, false, [.. plan.Steps.Select(s => new TestStep(s, null))], "VERA couldn't get there.") { Unfinished = plan.LookAgain });
+        return StepsAsync(Sheet, more: true);
+    }
+
     // Run again and Change the steps take the sheet from the result or from the file, not from the model.
     [Fact]
     public async Task A_condition_left_out_stays_out()

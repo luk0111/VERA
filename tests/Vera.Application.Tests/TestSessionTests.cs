@@ -141,6 +141,7 @@ public sealed class TestSessionTests : IDisposable
         var result = await session.RunAsync(new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true), _screen, true, Ct);
 
         result.StoppedByTester.ShouldBeTrue();
+        result.Unfinished.ShouldBeTrue();
         _screen.Questions.ShouldHaveSingleItem().ShouldContain("press enter");
     }
 
@@ -897,7 +898,58 @@ public sealed class TestSessionTests : IDisposable
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
         result.Problem.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
+        result.Unfinished.ShouldBeTrue();
         client.Calls.Count.ShouldBe(1);
+    }
+
+    // The steps of the first run are only the address: the model still has to write the test.
+    [Fact]
+    public async Task Run_again_after_the_site_didnt_open_writes_the_rest()
+    {
+        OpensOnEnter("https://google.com/", "https://google.com/");
+        var client = new FakeChatClient(AboutWikipedia) { LaterReplies = [[TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default, "chrome");
+        var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct));
+        var first = await session.RunAsync(plan, _screen, false, Ct);
+        OpensOnEnter("https://google.com/", "https://en.wikipedia.org/", "Wikipedia - cats");
+
+        var again = await session.RunAsync(new TestPlan([.. first.Steps.Select(s => s.Step)], first.Unfinished, ProposedByVera: true, first.Sheet), _screen, false, Ct);
+
+        again.Steps.Select(s => s.Step.ToString()).ShouldBe([.. ToWikipedia, "press enter", "expect title contains \"cats\""]);
+        again.Unfinished.ShouldBeFalse();
+        client.Calls[1][^1].Text.ShouldContain("none of them ran");
+        client.Calls[1][^1].Text.ShouldContain("Still to check: [\"The cats are shown.\"]");
+    }
+
+    [Theory]
+    [InlineData("Next.\n<steps>\nexpect title contains \"dogs\"\nlook again\n</steps>", true)]
+    [InlineData("I don't know how to go on.", true)]
+    [InlineData(WrongTitle, false)]
+    [InlineData(TwoSteps, false)]
+    public async Task A_test_is_unfinished_while_there_are_steps_to_write(string next, bool unfinished)
+    {
+        var session = Session(new FakeChatClient(LooksAgain) { LaterReplies = [[next]] });
+
+        (await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct)).Unfinished.ShouldBe(unfinished);
+    }
+
+    [Fact]
+    public async Task A_test_whose_only_steps_stop_isnt_unfinished() =>
+        (await Session(new FakeChatClient()).RunAsync(Plan("expect title contains \"dogs\"", "press enter"), _screen, true, Ct)).Unfinished.ShouldBeFalse();
+
+    // Its last steps are written and part of the test, also when they couldn't start.
+    [Fact]
+    public async Task Last_steps_that_cant_start_leave_nothing_to_write()
+    {
+        var session = Session(new FakeChatClient(LooksAgain) { LaterReplies = [[TwoSteps]] });
+        var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct));
+        _screen.WhenMore = () => _adapter.StartAsync(Arg.Any<AppTarget>(), Arg.Any<CancellationToken>()).Returns(_ => throw new InvalidOperationException("The app is closed."));
+
+        var result = await session.RunAsync(plan, _screen, false, Ct);
+
+        result.Problem.ShouldBe("The app is closed.");
+        result.Steps.Count.ShouldBe(3);
+        result.Unfinished.ShouldBeFalse();
     }
 
     // A secret that was typed is hidden in a saved sheet, also in its site.
@@ -1016,7 +1068,13 @@ public sealed class TestSessionTests : IDisposable
 
         public void LookingAgain() => Looked++;
 
-        public void MoreSteps(IReadOnlyList<StepCommand> steps) => More.AddRange(steps.Select(s => s.ToString()!));
+        public Action? WhenMore { get; set; }
+
+        public void MoreSteps(IReadOnlyList<StepCommand> steps)
+        {
+            More.AddRange(steps.Select(s => s.ToString()!));
+            WhenMore?.Invoke();
+        }
 
         public Task<bool> AskAsync(string question, CancellationToken ct)
         {

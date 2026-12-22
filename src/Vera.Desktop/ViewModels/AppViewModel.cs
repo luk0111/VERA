@@ -327,11 +327,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void Show(ObservableObject page) => Page = page;
 
-    /// <summary>Goes on with a past test, and with what was said then.</summary>
-    internal void GoOn(PastTest test, StepsViewModel steps)
+    /// <summary>Goes on with a past test on this page, and with what was said then.</summary>
+    internal void GoOn(Conversation talk, ObservableObject page)
     {
-        Talk = new Conversation(test.Talk);
-        Page = steps;
+        Talk = talk;
+        Page = page;
     }
 
     internal void RefreshMenu()

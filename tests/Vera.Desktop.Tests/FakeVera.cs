@@ -110,6 +110,9 @@ internal sealed class FakeVera : IVera, IDisposable
     /// <summary>Holds <see cref="OpenAsync"/> back, for an app that takes a while to open.</summary>
     public Func<Task>? Opening { get; set; }
 
+    /// <summary>Opens the same app with another model, as after a change in Settings.</summary>
+    public bool NewSessions { get; set; }
+
     public async Task<ITestSession> OpenAsync(RunningAppInfo app)
     {
         Opened++;
@@ -119,7 +122,7 @@ internal sealed class FakeVera : IVera, IDisposable
             await opening();
         }
 
-        return app == Session.App ? Session : Reopened = new FakeSession(app);
+        return app == Session.App && !NewSessions ? Session : Reopened = new FakeSession(app);
     }
 
     public Task<IDisposable?> WatchEscAsync(Action pressed)

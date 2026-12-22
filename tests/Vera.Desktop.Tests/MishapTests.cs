@@ -69,6 +69,19 @@ public sealed class MishapTests : IDisposable
         result.Steps.Count.ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_run_that_breaks_before_the_next_steps_is_unfinished(bool looksAgain)
+    {
+        _vera.Session.Run = (_, _, _) => throw new InvalidOperationException("The screen went away.");
+
+        _app.RunTest(_vera.Session, "insert", Plan() with { LookAgain = looksAgain });
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        _vera.Past.List().ShouldHaveSingleItem().Unfinished.ShouldBe(looksAgain);
+    }
+
     [Fact]
     public async Task Run_again_finds_an_app_that_was_closed_and_opened_again()
     {

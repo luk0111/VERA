@@ -107,10 +107,14 @@ public sealed class PastTestsViewModel : ObservableObject
     // The steps are shown first: the app has to be where the test starts, and only the tester knows that.
     private async Task Again(PastTest test) => Notice = await RunAgainAsync(_app, test);
 
-    /// <summary>Opens a past test's steps, ready to run; or says why that can't be done.</summary>
+    /// <summary>
+    /// Opens a past test's steps, ready to run; or says why that can't be done. A test that stopped before its last steps were written starts again from
+    /// what the tester asked: the steps it has could pass without testing anything.
+    /// </summary>
     internal static async Task<string?> RunAgainAsync(AppViewModel app, PastTest test)
     {
-        if (test.Commands() is not { } steps)
+        var steps = test.Commands();
+        if (steps is null && !test.Unfinished)
         {
             return "VERA can't read the steps of that test any more. Write the test again.";
         }
@@ -121,7 +125,17 @@ public sealed class PastTestsViewModel : ObservableObject
             return $"{name} isn't open. Open {name} first, then choose Run again.";
         }
 
-        app.GoOn(test, new StepsViewModel(app, await app.Vera.OpenAsync(running), test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
+        var session = await app.Vera.OpenAsync(running);
+        var talk = new Conversation(test.Talk);
+        if (steps is null || test.Unfinished)
+        {
+            var write = new WriteTestViewModel(app, session, test.Name, "This test stopped before all its steps were written, so VERA has to write them again.", talk);
+            await write.LoadAsync();
+            app.GoOn(talk, write);
+            return null;
+        }
+
+        app.GoOn(talk, new StepsViewModel(app, session, test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
         return null;
     }
 }

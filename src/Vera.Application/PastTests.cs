@@ -20,9 +20,10 @@ public sealed record TalkLine(bool ByVera, string Text, DateTimeOffset When);
 /// <param name="Problem">Why it ended early, when no step says it.</param>
 /// <param name="Talk">What the tester and VERA said; null for a test from before this was kept.</param>
 /// <param name="Sheet">What VERA understood of the task; null when the model didn't say, or for a test from before this was kept.</param>
+/// <param name="Unfinished"><see cref="TestResult.Unfinished"/>; false for a test from before this was kept.</param>
 public sealed record PastTest(
     string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null,
-    IReadOnlyList<TalkLine>? Talk = null, [property: JsonConverter(typeof(SheetInFile))] TaskSheet? Sheet = null)
+    IReadOnlyList<TalkLine>? Talk = null, [property: JsonConverter(typeof(SheetInFile))] TaskSheet? Sheet = null, bool Unfinished = false)
 {
     /// <summary>Where it is saved; null when it isn't.</summary>
     [JsonIgnore]

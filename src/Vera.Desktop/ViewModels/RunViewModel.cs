@@ -167,13 +167,14 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
                 Verdict.Inconclusive, IsStopping, [.. _plan.Steps.Select(s => new TestStep(s, null))], IsStopping ? null : ModelErrors.Describe(e, _app.Vera.Model))
             {
                 Sheet = _plan.Sheet,
+                Unfinished = _plan.LookAgain,
             };
         }
 
         var test = new PastTest(
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath)))],
-            _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet);
+            _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished);
         var ended = new ResultViewModel(_app, test, _session);
         _app.Talk.Vera($"{ended.Headline}. {ended.Details}");
         test = test with { Talk = _app.Talk.Lines };

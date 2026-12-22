@@ -25,6 +25,9 @@ public sealed record TestResult(Verdict Verdict, bool StoppedByTester, IReadOnly
 {
     /// <summary>The plan's sheet with what later parts of the test added to it, the secrets typed hidden; null when the model never wrote one.</summary>
     public TaskSheet? Sheet { get; init; }
+
+    /// <summary>The test ended before its last steps were written: VERA was still going to look at the app and write more. Run alone, the steps there are may check nothing.</summary>
+    public bool Unfinished { get; init; }
 }
 
 /// <summary>What a screen hears while a test runs. Called from the runner's thread. Steps are numbered from 1 through the whole test.</summary>
@@ -180,7 +183,7 @@ public sealed class TestSession(
             (verdict, problem) = (Verdict.Inconclusive, $"VERA didn't check: {string.Join("; ", open.Select(c => c.TrimEnd('.')))}.");
         }
 
-        return new TestResult(verdict, stopped, steps, problem) { Sheet = sheet };
+        return new TestResult(verdict, stopped, steps, problem) { Sheet = sheet, Unfinished = run.Batches is [.., { More: true }] };
     }
 
     // A test with a condition nothing checked never passes.
@@ -213,7 +216,7 @@ public sealed class TestSession(
     {
         private int _before;
 
-        public List<(IReadOnlyList<StepCommand> Steps, StepRunResult? Result)> Batches { get; } = [];
+        public List<(IReadOnlyList<StepCommand> Steps, StepRunResult? Result, bool More)> Batches { get; } = [];
 
         public Exception? Error { get; private set; }
 
@@ -237,7 +240,7 @@ public sealed class TestSession(
                 Error = e;
             }
 
-            Batches.Add((batch.Steps, result));
+            Batches.Add((batch.Steps, result, batch.More));
             _before += batch.Steps.Count;
             return result;
         }
