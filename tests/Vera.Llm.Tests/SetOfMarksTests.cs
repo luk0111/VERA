@@ -30,7 +30,8 @@ public sealed class SetOfMarksTests
 
         using var image = Decode(SetOfMarks.Draw(SKBitmap.Decode(WhitePng(800, 600)), [Window, line], PixelMap.Identity, beside: true));
 
-        image.GetPixel(x, y).ShouldNotBe(SKColors.White);
+        // The digit is white too, and each system's font has it somewhere else.
+        Enumerable.Range(x - 5, 11).ShouldContain(near => image.GetPixel(near, y) != SKColors.White);
         for (var inside = left - 100 + 3; inside < left - 3; inside++)
         {
             image.GetPixel(inside, top - 100 + 10).ShouldBe(SKColors.White);
