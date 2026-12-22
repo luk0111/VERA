@@ -24,8 +24,10 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
         }
 
         var pages = screen.Elements.Where(e => e.Id >= 1 && e.Role is "Document" or "WebArea").ToList();
-        var page = pages.Select(e => PageAddresses.HostOf(e.Value)).FirstOrDefault(h => h is not null);
-        if (page is not null)
+        // A frame is a page too, inside the one that counts and smaller than it.
+        var address = pages.MaxBy(p => (long)p.Bounds.Width * p.Bounds.Height)?.Value;
+        var page = PageAddresses.HostOf(address);
+        if (page is not null || NamesNoSite(address))
         {
             return new(page, screen.WindowTitle, FromPage: true);
         }
@@ -37,6 +39,10 @@ public sealed record PlaceNow(string? Host, string Title, bool FromPage)
             .FirstOrDefault(h => h is not null);
         return new(bar ?? ReadAtTop(screen.Elements, window), screen.WindowTitle, FromPage: false);
     }
+
+    // An address such as about:blank or a file's: the site of a frame or of the address bar isn't this page's.
+    private static bool NamesNoSite(string? address) =>
+        PageAddresses.Matches(address) || address?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true;
 
     // In a picture the address bar is a line of text like any other: two sites up there, as in a tab and a bookmark, leave it unknown.
     private static string? ReadAtTop(IReadOnlyList<UiElement> elements, ScreenRect window)

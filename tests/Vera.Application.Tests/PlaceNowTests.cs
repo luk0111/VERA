@@ -16,6 +16,34 @@ public class PlaceNowTests
         place.Shown.ShouldBe("en.wikipedia.org");
     }
 
+    [Theory]
+    [InlineData("about:blank")]
+    [InlineData("file:///C:/a.html")]
+    [InlineData("data:text/html,<p>a b</p>")]
+    public void A_frame_doesnt_give_the_site_of_a_page_without_one(string address) =>
+        Browser(
+            Element(1, "Edit", 40, "emag.ro"),
+            Element(2, "Document", 100, address, height: 700),
+            Element(3, "Document", 200, "https://ads.example.com/a", height: 100))
+            .ShouldBe(new PlaceNow(null, "Cat", FromPage: true));
+
+    // A frame can be listed before its page: it is still the one inside.
+    [Fact]
+    public void The_outer_page_counts_not_a_frame_in_it() =>
+        Browser(
+            Element(1, "Document", 100, "https://ads.example.com/a", height: 100),
+            Element(2, "Document", 100, "https://en.wikipedia.org/wiki/Cat", height: 700))
+            .Host.ShouldBe("en.wikipedia.org");
+
+    // macOS: the page has no address of its own, so a frame's address isn't taken for it.
+    [Fact]
+    public void A_frame_in_a_page_without_an_address_doesnt_count() =>
+        Browser(
+            Element(1, "Edit", 40, "ro.wikipedia.org"),
+            Element(2, "WebArea", 100, null, height: 700),
+            Element(3, "WebArea", 200, "https://ads.example.com/a", height: 100))
+            .ShouldBe(new PlaceNow("ro.wikipedia.org", "Cat", FromPage: false));
+
     // macOS: the page has no address of its own.
     [Fact]
     public void The_address_bar_counts_when_the_page_has_none() =>

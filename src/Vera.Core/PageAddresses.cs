@@ -9,7 +9,8 @@ public static partial class PageAddresses
 
     /// <summary>
     /// The site an address is on, in lower case and without <c>www.</c>; null when the text isn't an address or names no site.
-    /// An address bar leaves out <c>https://</c>, so an address without it counts too, when its name has a dot and ends in letters.
+    /// An address bar leaves out <c>https://</c>, so an address without it counts too: a name with a dot that ends in letters, <c>localhost</c>,
+    /// or an IP address with a port or a path, as on its own it may be a version number.
     /// </summary>
     public static string? HostOf(string? text)
     {
@@ -44,7 +45,9 @@ public static partial class PageAddresses
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Inside();
 
-    [GeneratedRegex(@"^(?<host>(?:[\p{L}\p{N}-]+\.)+\p{L}{2,})(?::\d{1,5})?(?:[/?#]\S*)?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(
+        @"^(?<host>(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}|(?i:localhost)|\d{1,3}(?:\.\d{1,3}){3}(?=[:/?#]))(?::\d{1,5})?(?:[/?#]\S*)?$",
+        RegexOptions.CultureInvariant)]
     private static partial Regex Bare();
 
     [GeneratedRegex(@"^(?:[a-z][a-z0-9+.-]*://|about:)\S*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
