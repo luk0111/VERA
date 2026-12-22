@@ -40,6 +40,17 @@ public class TestSiteTests
     [InlineData("shop.ro/a\nb")]
     public void Only_a_plain_address_is_a_site(string? address) => TestSite.Read(address).ShouldBeNull();
 
+    // A search engine puts what was searched for in the title, before its own name.
+    [Theory]
+    [InlineData("https://www.wikipedia.org - Google Search - Brave", SiteMatch.Unknown)]
+    [InlineData("wikipedia.org - C\u0103utare Google - Google Chrome", SiteMatch.Unknown)]
+    [InlineData("www.wikipedia.org at DuckDuckGo", SiteMatch.Unknown)]
+    [InlineData("wikipedia.org - Google Chrome", SiteMatch.Yes)]
+    [InlineData("wikipedia.org - Wikipedia, the free encyclopedia", SiteMatch.Yes)]
+    [InlineData("Wikipedia, the free encyclopedia - Google Chrome", SiteMatch.Yes)]
+    public void A_title_that_starts_with_the_address_can_be_a_search_for_it(string title, SiteMatch match) =>
+        new TestSite("wikipedia.org").Match(new PlaceNow(null, title, FromPage: false)).ShouldBe(match);
+
     [Fact]
     public void A_site_is_at_most_253_characters()
     {

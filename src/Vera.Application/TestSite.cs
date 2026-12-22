@@ -63,7 +63,7 @@ public sealed partial record TestSite(string Host)
             return Includes(host) || EndsWithName(place.Title) ? SiteMatch.Yes : SiteMatch.No;
         }
 
-        return !IsIpAddress(Host) && IsNamedIn(place.Title) ? SiteMatch.Yes : SiteMatch.Unknown;
+        return !IsIpAddress(Host) && IsNamedIn(place.Title) && !IsSearchedForIn(place.Title) ? SiteMatch.Yes : SiteMatch.Unknown;
     }
 
     /// <summary>Whether typing this text into the address bar goes to this site.</summary>
@@ -100,6 +100,11 @@ public sealed partial record TestSite(string Host)
             : $@"(?<![\p{{L}}\p{{N}}]){word}(?![\p{{L}}\p{{N}}])";
         return Regex.IsMatch(title.Trim(), pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
+
+    // "https://www.wikipedia.org - Google Search": the address that was searched for, then words that don't name the site.
+    private bool IsSearchedForIn(string windowTitle) =>
+        UiKnowledge.Default.WithoutBrowser(windowTitle).Trim().Split((char[]?)null, 2) is [var first, var rest]
+        && PageAddresses.HostOf(first) is { } host && Includes(host) && !IsNamedIn(rest);
 
     private static bool IsIpAddress(string host) => Uri.CheckHostName(host) is UriHostNameType.IPv4 or UriHostNameType.IPv6;
 

@@ -1577,6 +1577,70 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Failed, "Still on google.com, not on wikipedia.org"));
     }
 
+    // An address of the test's own site that went into a field on a page: enter only searches for it there.
+    private static readonly string[] SearchesForWikipedia = ["type \"www.wikipedia.org\" into the page's search box", "press enter"];
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_address_that_was_only_searched_for_goes_into_the_address_bar(bool picture)
+    {
+        var keyboard = new List<string>();
+        ScreenState On(string bar, string title, string onPage) => picture ? Unsaid(bar, title, picture: true, onPage) : Site(bar, title: title);
+        SearchesFirst(keyboard, On("google.com", "Google", "Images"), On("google.com", "wikipedia - Google Search", "Results"), On("wikipedia.org", "Wikipedia", "The free encyclopedia"));
+
+        var result = await RunAsync([.. SearchesForWikipedia, "expect title contains \"Wikipedia\""], "Google Chrome", wait: Quick, site: Wikipedia);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
+        keyboard.ShouldBe(["enter", "ctrl+l", "www.wikipedia.org", "enter"]);
+        result.Steps[1].Message.ShouldBe("pressed enter. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.");
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
+    }
+
+    [Fact]
+    public async Task A_site_that_doesnt_open_on_the_second_try_either_stops_the_test()
+    {
+        var keyboard = new List<string>();
+        SearchesFirst(keyboard, Site("google.com"), Site("google.com", title: "wikipedia - Google Search"), Site("google.com", title: "wikipedia - Google Search"));
+
+        var result = await RunAsync([.. SearchesForWikipedia, "press tab"], "Google Chrome", wait: Quick, site: Wikipedia);
+
+        result.Steps.Count.ShouldBe(2);
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[1].Message.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
+        keyboard.ShouldBe(["enter", "ctrl+l", "www.wikipedia.org", "enter"]);
+    }
+
+    [Fact]
+    public async Task An_address_that_opened_from_the_page_isnt_typed_again()
+    {
+        var keyboard = new List<string>();
+        SearchesFirst(keyboard, Site("google.com"), Site("wikipedia.org"), Site("wikipedia.org"));
+
+        var result = await RunAsync(SearchesForWikipedia, "Google Chrome", wait: Quick, site: Wikipedia);
+
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
+        result.Steps[1].Message.ShouldBe("pressed enter");
+        keyboard.ShouldBe(["enter"]);
+    }
+
+    // The tester may want just that: the search is what they test.
+    [Theory]
+    [InlineData(null, "google.com", "Searched for wikipedia.org, didn't open it", PartState.NotSure)]
+    [InlineData("google.com", "google.com", "Searched for wikipedia.org, didn't open it", PartState.NotSure)]
+    [InlineData("wikipedia.org", "wikipedia.org", "The page changed", PartState.Done)]
+    public async Task An_address_that_isnt_where_the_test_goes_is_only_searched_for(string? site, string on, string check, PartState state)
+    {
+        var keyboard = new List<string>();
+        SearchesFirst(keyboard, Site(on), Site(on, title: "wikipedia - Search"), Site("wikipedia.org"));
+
+        var result = await RunAsync(SearchesForWikipedia, "Google Chrome", wait: Quick, site: site is null ? null : new TestSite(site));
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, state, check));
+        keyboard.ShouldBe(["enter"]);
+    }
+
     // The site the test is about, when the page is on another one.
 
     private static readonly TestSite Wikipedia = new("wikipedia.org");
@@ -1775,6 +1839,22 @@ public sealed class StepPartsTests : IDisposable
         _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
         _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasEntered = true));
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => wasEntered ? after[Math.Min(readings++, after.Length - 1)] : wasTyped ? typed : from);
+    }
+
+    // The window at first, after the first enter, and after the second one; and what was pressed or typed without a field.
+    private void SearchesFirst(List<string> keyboard, ScreenState from, ScreenState searched, ScreenState opened)
+    {
+        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            keyboard.AddRange([call.ArgAt<string>(0), call.ArgAt<string>(1)]);
+            return Task.CompletedTask;
+        });
+        _adapter.PressKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            keyboard.Add(call.ArgAt<string>(0));
+            return Task.CompletedTask;
+        });
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => keyboard.Count(k => k == "enter") switch { 0 => from, 1 => searched, _ => opened });
     }
 
     // A browser that says the page's own address, as on Windows. Without one the page isn't listed yet, and the bar shows what was typed.

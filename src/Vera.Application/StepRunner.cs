@@ -329,9 +329,12 @@ public sealed class StepRunner(
 
     private TimeSpan LooksApart => ReadEvery < LookEvery ? ReadEvery : LookEvery;
 
-    /// <summary>An address that was typed into a browser's address bar.</summary>
+    /// <summary>An address that was typed in a browser.</summary>
+    /// <param name="Text">What was typed, without any secret.</param>
     /// <param name="Before">The last reading before it was typed: afterwards the bar shows the new address over the old page.</param>
-    private sealed record TypedAddress(TestSite Site, ScreenState Before);
+    /// <param name="ByKeys">It went where <see cref="AddressBarKeys"/> go, so into the address bar, and not into a field that was found.</param>
+    /// <param name="OnPage">It went into a field on the page, where it is only searched for.</param>
+    private sealed record TypedAddress(TestSite Site, string Text, ScreenState Before, bool ByKeys, bool OnPage);
 
     // One step: read, find with the model, act or check, save the screenshot.
     private sealed class Run(
@@ -441,8 +444,7 @@ public sealed class StepRunner(
                     : "";
                 (outcome, message) = (StepOutcome.NotDone, e.Message + hint);
             }
-            catch (Exception e) when (e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException or UnreadableAnswerException
-                or InputRejectedException or ScreenUnavailableException)
+            catch (Exception e) when (CouldntAct(e))
             {
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
             }
@@ -456,11 +458,25 @@ public sealed class StepRunner(
 
             if (outcome == StepOutcome.Done && StateOf(StepPartKind.Check) == PartState.Waiting)
             {
+                string? whyNot = null;
                 if (going is null)
                 {
                     await LookAfterAsync().ConfigureAwait(false);
                 }
-                else if (await ArriveAsync(going).ConfigureAwait(false) is { } whyNot)
+                else if (MeansToOpen(going))
+                {
+                    (message, whyNot) = await OpenAsync(going, message).ConfigureAwait(false);
+                }
+                else if (going.OnPage)
+                {
+                    await LookAfterSearchAsync(going).ConfigureAwait(false);
+                }
+                else
+                {
+                    whyNot = await ArriveAsync(going).ConfigureAwait(false);
+                }
+
+                if (whyNot is not null)
                 {
                     (outcome, message) = (StepOutcome.NotDone, whyNot);
                 }
@@ -475,6 +491,59 @@ public sealed class StepRunner(
             }
 
             return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
+        }
+
+        private static bool CouldntAct(Exception e) => e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException
+            or UnreadableAnswerException or InputRejectedException or ScreenUnavailableException;
+
+        // The test's own site, typed into a field that was found, while the browser is somewhere else: the step is there to open the site, not to search for it.
+        private bool MeansToOpen(TypedAddress typed) => !typed.ByKeys && site is not null && site.IsAddressedBy(typed.Text)
+            && site.Match(PlaceNow.Of(typed.Before, IsBrowser)) != SiteMatch.Yes;
+
+        // After enter in a field that was found: when that didn't open the site, the address goes into the address bar, once.
+        // Returns the step's message, and why it isn't done; null when it is.
+        private async Task<(string Message, string? WhyNot)> OpenAsync(TypedAddress typed, string message)
+        {
+            await ArriveAsync(typed, firstTry: true).ConfigureAwait(false);
+            if (StateOf(StepPartKind.Check) == PartState.Done || After is not { } now)
+            {
+                return (message, null);
+            }
+
+            SetPart(StepPartKind.Check, PartState.Running, "Typing it into the address bar…");
+            try
+            {
+                await adapter.TypeAfterKeysAsync(AddressBarKeys, typed.Text, ct).ConfigureAwait(false);
+                await runner.PauseAsync(ct).ConfigureAwait(false);
+                _before = await SeeAfterAsync().ConfigureAwait(false) ?? now;
+                await adapter.PressKeyAsync("enter", ct).ConfigureAwait(false);
+                await runner.PauseAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (CouldntAct(e) && !ct.IsCancellationRequested)
+            {
+                SetPart(StepPartKind.Check, PartState.Failed, "VERA couldn't type it into the address bar");
+                return (message, e.Message);
+            }
+
+            return ($"{message}. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.",
+                await ArriveAsync(typed with { Before = now, ByKeys = true, OnPage = false }).ConfigureAwait(false));
+        }
+
+        // An address in a field on the page may be what the tester searches for, so this never stops the test.
+        private async Task LookAfterSearchAsync(TypedAddress typed)
+        {
+            await LookAfterAsync().ConfigureAwait(false);
+            if (StateOf(StepPartKind.Check) != PartState.Done || After is not { } now)
+            {
+                return;
+            }
+
+            // One misread letter on a picture makes another site of the right one, but not the one from before.
+            var place = PlaceNow.Of(now, IsBrowser);
+            if (typed.Site.Match(place) == SiteMatch.No && (!place.FromPicture || place.Host == PlaceNow.Of(typed.Before, IsBrowser).Host))
+            {
+                SetPart(StepPartKind.Check, PartState.NotSure, $"Searched for {typed.Site.Host}, didn't open it");
+            }
         }
 
         // Reads the window after the action and says whether it had an effect. That never changes how the step went: it is done.
@@ -503,13 +572,15 @@ public sealed class StepRunner(
         // Reads the window after enter until the site that was typed is there, or the step's wait is over. A page that is still loading shows the old site,
         // so only then is it still there. When the site was open before, its page may never look different, so that is waited for no longer than usual.
         // Returns why the step isn't done, the only time a look after an action decides that; null when the test goes on.
-        private async Task<string?> ArriveAsync(TypedAddress typed)
+        // firstTry: another try comes if the site isn't there, so it only looks until the browser went anywhere, and says nothing about another place.
+        private async Task<string?> ArriveAsync(TypedAddress typed, bool firstTry = false)
         {
             var start = _clock.Elapsed;
             var from = PlaceNow.Of(typed.Before, IsBrowser);
             var wasThere = typed.Site.Match(from) == SiteMatch.Yes;
             var waitForMove = runner._wait < DefaultWait ? runner._wait : DefaultWait;
             string? lastEnd = null;
+            var movedBefore = false;
             while (true)
             {
                 if (await SeeAfterAsync().ConfigureAwait(false) is not { } seen)
@@ -529,8 +600,14 @@ public sealed class StepRunner(
                 // The site from before never ends the wait: what changed on it may be an ad, while the new one is still loading.
                 var end = !old && (place.IsErrorPage || place.Host != from.Host) ? place.Host : null;
                 if (arrived.State == PartState.Done || (end is not null && end == lastEnd)
-                    || _clock.Elapsed - start >= (wasThere && !moved ? waitForMove : runner._wait))
+                    || (firstTry && moved && movedBefore)
+                    || _clock.Elapsed - start >= (firstTry || (wasThere && !moved) ? waitForMove : runner._wait))
                 {
+                    if (firstTry && arrived.State != PartState.Done)
+                    {
+                        return null;
+                    }
+
                     if (arrived.State == PartState.Done)
                     {
                         await SettleAsync(seen).ConfigureAwait(false);
@@ -541,7 +618,7 @@ public sealed class StepRunner(
                         : runner.Trail.Mask($"VERA couldn't get to {typed.Site.Host}.{WhereItIs(place, ownPage)}");
                 }
 
-                lastEnd = end;
+                (lastEnd, movedBefore) = (end, moved);
                 await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
             }
         }
@@ -594,12 +671,19 @@ public sealed class StepRunner(
             }
         }
 
-        // The site this step typed the address of, when it went into a browser's own bar: the same text in a field on a page is only a search.
-        private TypedAddress? AddressTyped() =>
-            _parts is not null && IsBrowser && step is TypeStep type && TestSite.TypedBy(type) is { } site
-            && _before is { } before && (GoesByKeys(type) || (_element is { } field && !PlaceNow.OnPage(before)(field)))
-                ? new TypedAddress(site, before)
+        // The site this step typed the address of, and where it went. Without the parts nobody looks whether a site opened.
+        private TypedAddress? AddressTyped()
+        {
+            if (_parts is null || !IsBrowser || step is not TypeStep type || TestSite.TypedBy(type) is not { } typed || _before is not { } before)
+            {
+                return null;
+            }
+
+            var byKeys = GoesByKeys(type);
+            return byKeys || _element is not null
+                ? new TypedAddress(typed, type.Text, before, byKeys, OnPage: !byKeys && PlaceNow.OnPage(before)(_element!))
                 : null;
+        }
 
         private void Tell(StepPhase phase)
         {
