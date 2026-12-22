@@ -4,6 +4,7 @@ using Vera.Core;
 using Vera.Input;
 using Vera.Knowledge;
 using Vera.Llm;
+using Vera.Replay;
 using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
@@ -1184,6 +1185,98 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(result.Steps[^1]).Text.ShouldBe("Nothing changed on the screen");
     }
 
+    // The address bar is found without the model when only one field can be it.
+
+    // The page has a search box of its own.
+    [Theory]
+    [InlineData("type \"cats\" into the address bar")]
+    [InlineData("type \"cats\" into the URL bar")]
+    [InlineData("click the address and search bar")]
+    [InlineData("expect the address bar contains \"google\"")]
+    public async Task The_address_bar_is_found_without_the_model(string line)
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        var step = await StepAsync(line, "Google Chrome");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        FindOf(step).ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, "field \"Address\""));
+        step.Found!.ShouldHaveSingleItem().Element!.Id.ShouldBe(1);
+        await ModelWasAskedAsync(0);
+    }
+
+    [Theory]
+    [InlineData("google.com", 0)]
+    [InlineData("", 1)]
+    public async Task Of_two_fields_at_the_top_the_one_with_an_address_is_the_address_bar(string address, int questions)
+    {
+        var search = new UiElement(4, "Edit", "Search the web", new ScreenRect(360, 110, 100, 20), true, "search", "cats");
+        Shows("Page", [.. Unsaid(address, "Page").Elements, search]);
+
+        var step = await StepAsync("type \"cats\" into the address bar", "Google Chrome");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "cats", Arg.Any<CancellationToken>());
+        await ModelWasAskedAsync(questions);
+    }
+
+    [Theory]
+    [InlineData("Notepad", "the address bar", 1)]
+    [InlineData("Google Chrome", "the page's search box", 2)]
+    public async Task In_another_app_or_for_another_field_the_model_is_asked(string app, string field, int id)
+    {
+        Shows("Page", Site("google.com").Elements);
+
+        (await StepAsync($"type \"cats\" into {field}", app)).Outcome.ShouldBe(StepOutcome.Done);
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(id), "cats", Arg.Any<CancellationToken>());
+        await ModelWasAskedAsync(1);
+    }
+
+    // What the system calls the bar, but never what is in it.
+    [Theory]
+    [InlineData("Address and search bar", false, "field \"Address and search bar\"")]
+    [InlineData("", false, "field \"address bar\"")]
+    [InlineData("google.com/search?q=ana", false, "field \"address bar\"")]
+    [InlineData("google.com", true, "field \"address bar\"")]
+    [InlineData("ana's shoes", true, "field \"address bar\"")]
+    public async Task What_the_address_bar_holds_is_in_no_part(string name, bool picture, string text)
+    {
+        Shows("Page", Window, Bar("google.com") with { Name = name, Source = picture ? ElementSource.Vision : ElementSource.UiTree });
+
+        FindOf(await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Text.ShouldBe(text);
+
+        await ModelWasAskedAsync(0);
+    }
+
+    // Read with OCR no field is listed, only the box the model draws for this step.
+    [Fact]
+    public async Task On_a_picture_without_fields_the_model_shows_the_address_bar()
+    {
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the address bar", DrawnBoxWindow.Box("Edit", "google.com", new ScreenRect(150, 110, 200, 20)));
+        _adapter = window.Adapter;
+
+        (await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+
+        await window.Adapter.ReceivedWithAnyArgs(1).LocateAsync(default!, default, default, default, Ct);
+    }
+
+    [Fact]
+    public async Task What_is_remembered_comes_before_the_only_field_at_the_top()
+    {
+        var folder = Path.Combine(_output, "memory");
+        var memory = AppMemory.Open(folder, "Google Chrome", "Shop").ShouldNotBeNull();
+        memory.Remember("the address bar", new ElementRecord("Edit", "Find", "find", 0, 150, 200, 200, 20));
+        memory.Save();
+        Shows("Shop", Site("google.com").Elements);
+
+        await RunAsync(["type \"cats\" into the address bar"], "Google Chrome", memory: folder);
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "cats", Arg.Any<CancellationToken>());
+        await ModelWasAskedAsync(0);
+    }
+
     // The site the test is about, when the page is on another one.
 
     private static readonly TestSite Wikipedia = new("wikipedia.org");
@@ -1339,8 +1432,8 @@ public sealed class StepPartsTests : IDisposable
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private Task<StepRunResult> RunAsync(
         string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true,
-        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null, TestSite? site = null) =>
-        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, knowledge: UiKnowledge.Default)
+        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null, TestSite? site = null, string? memory = null) =>
+        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, memoryDirectory: memory, knowledge: UiKnowledge.Default)
             .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), ct ?? Ct, appName: app, replay: replay, parts: parts, stepsBefore: stepsBefore, site: site);
 
     // Every part's text that was ever reported.
@@ -1430,7 +1523,12 @@ public sealed class StepPartsTests : IDisposable
 
     private static StepPart PageOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Page);
 
+    private static StepPart FindOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Find);
+
     private static StepPart CheckOf(StepResult step) => step.Parts!.Single(p => p.Kind == StepPartKind.Check);
+
+    private async Task ModelWasAskedAsync(int times) =>
+        await _llm.Received(times).DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
 
     private async Task WasRead(int times) => await _adapter.Received(times).GetScreenStateAsync(Arg.Any<CancellationToken>());
 

@@ -138,11 +138,35 @@ public class PlaceNowTests
         place.Shown.ShouldBe("Untitled - Notepad");
     }
 
-    private static PlaceNow Browser(params UiElement[] elements)
+    [Fact]
+    public void The_only_field_above_the_page_is_the_address_bar() =>
+        AddressBar(Element(1, "Edit", 40, ""), Element(2, "Document", 100, "https://emag.ro/", height: 700), Element(3, "Edit", 120, "emag.ro")).ShouldBe(1);
+
+    [Theory]
+    [InlineData("", "emag.ro", 2)]
+    [InlineData("cats", "https://emag.ro/a", 2)]
+    [InlineData("about:blank", "cats", 1)]
+    [InlineData("localhost:5000/a", "", 1)]
+    [InlineData("", "cats", null)]
+    [InlineData("emag.ro", "shop.ro", null)]
+    public void Of_more_fields_only_one_with_an_address_is_the_address_bar(string first, string second, int? bar) =>
+        AddressBar(Element(1, "Edit", 20, first), Element(2, "Edit", 60, second)).ShouldBe(bar);
+
+    [Fact]
+    public void Without_a_field_at_the_top_there_is_no_address_bar()
     {
-        var window = new UiElement(0, "Window", "Cat", new ScreenRect(0, 0, 1200, 800), true, "window");
-        return PlaceNow.Of(new ScreenState("Cat", [window, .. elements], default, []), isBrowser: true);
+        AddressBar(Element(1, "Edit", 500, "emag.ro")).ShouldBeNull();
+        AddressBar(Element(1, "Button", 40, "emag.ro")).ShouldBeNull();
+        AddressBar(Line(VisionRoles.ReadText, 40, "emag.ro")).ShouldBeNull();
+        PlaceNow.AddressBar(new ScreenState("Cat", [], default, [])).ShouldBeNull();
     }
+
+    private static int? AddressBar(params UiElement[] elements) => PlaceNow.AddressBar(Screen(elements))?.Id;
+
+    private static PlaceNow Browser(params UiElement[] elements) => PlaceNow.Of(Screen(elements), isBrowser: true);
+
+    private static ScreenState Screen(UiElement[] elements) =>
+        new("Cat", [new UiElement(0, "Window", "Cat", new ScreenRect(0, 0, 1200, 800), true, "window"), .. elements], default, []);
 
     private static UiElement Element(int id, string role, int y, string? value, int height = 20) =>
         new(id, role, "", new ScreenRect(100, y, 600, height), true, $"{role}:{id}", value);

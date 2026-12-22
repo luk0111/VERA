@@ -611,6 +611,8 @@ public sealed class StepRunner(
             return true;
         }
 
+        private bool MeansAddressBar(string description) => IsBrowser && UiKnowledge.MeansAddressBar(description);
+
         private bool IsBrowser => appName is not null && runner.Knowledge?.IsBrowser(appName) == true;
 
         // The site in a browser, the window's title in another app.
@@ -637,10 +639,15 @@ public sealed class StepRunner(
         }
 
         // On the picture, a field and a line of text are named by the text seen there, which may be what a field holds: the step's words name them instead.
-        private static string Called(UiElement element, string description) =>
-            element.Source == ElementSource.Vision && (!IsDrawnBox(element) || FindElementService.AcceptsText(element))
+        // An address bar the system gives no name, or only its content, is called just that.
+        private string Called(UiElement element, string description) =>
+            MeansAddressBar(description) && element.Role == "Edit" && !HasOwnName(element) ? "field \"address bar\""
+            : element.Source == ElementSource.Vision && (!IsDrawnBox(element) || FindElementService.AcceptsText(element))
                 ? StepCommand.Quote(description)
                 : ElementFinder.Describe(element);
+
+        private static bool HasOwnName(UiElement field) => field.Source == ElementSource.UiTree && !string.IsNullOrWhiteSpace(field.Name)
+            && field.Name != field.Value && PageAddresses.HostOf(field.Name) is null;
 
         // The same in a message, which names elements as Describe does.
         private string CalledIn(string message)
@@ -1493,7 +1500,8 @@ public sealed class StepRunner(
             return (element, reason);
         }
 
-        // What VERA knows about an element without the model: the one the first run used, in a replay; the one remembered for the app; the main place to write.
+        // What VERA knows about an element without the model: the one the first run used, in a replay; the one remembered for the app; a browser's address bar;
+        // the main place to write.
         // Null when the model has to be asked.
         private (UiElement? Element, string Reason, bool FromMemory)? WithoutAsking(ScreenState screen, string description, bool looksAgain = false)
         {
@@ -1528,6 +1536,12 @@ public sealed class StepRunner(
                 // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
                 // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
                 return (again, "Found from memory.", true);
+            }
+
+            // Read with OCR, the only field in a reading is a box the model drew for something else.
+            if (!looksAgain && Locating is null && MeansAddressBar(description) && PlaceNow.AddressBar(screen) is { } bar)
+            {
+                return (bar, "The only field that can be the browser's address bar.", false);
             }
 
             return !looksAgain && MainPlace(screen, description) is var (main, why) ? (main, why, false) : null;

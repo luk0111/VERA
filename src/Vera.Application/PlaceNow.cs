@@ -71,14 +71,7 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 
     private static (string? Host, bool FromPicture) ReadBar(ScreenState screen)
     {
-        if (screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
-        {
-            return (null, false);
-        }
-
-        // A Mac's reading doesn't list the page itself, so the height also keeps the page's own fields and lines out.
-        var pages = Pages(screen);
-        var atTop = screen.Elements.Where(e => e.Id >= 1 && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds))).ToList();
+        var atTop = AboveThePage(screen);
         foreach (var field in atTop.Where(e => e.Role == "Edit"))
         {
             if (SiteOf(field.Value) is { } host)
@@ -89,6 +82,17 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 
         var read = ReadLines(atTop);
         return (read, read is not null);
+    }
+
+    /// <summary>
+    /// The address bar itself, when only one field can be it: the only one above the page, or the only one there with an address in it. Null when it isn't clear.
+    /// </summary>
+    internal static UiElement? AddressBar(ScreenState screen)
+    {
+        var fields = AboveThePage(screen).Where(e => e.Role == "Edit").ToList();
+        return fields is [var only] ? only
+            : fields.Where(f => PageAddresses.Matches(f.Value?.Trim()) || PageAddresses.HostOf(f.Value) is not null).ToList() is [var bar] ? bar
+            : null;
     }
 
     /// <summary>
@@ -104,6 +108,18 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 
         var pages = Pages(screen);
         return pages.Count > 0 ? e => pages.Any(p => Holds(p.Bounds, e.Bounds)) : e => !IsAtTop(e.Bounds, window);
+    }
+
+    // Where a browser has its own bar. A Mac's reading doesn't list the page itself, so the height also keeps the page's own fields and lines out.
+    private static List<UiElement> AboveThePage(ScreenState screen)
+    {
+        if (screen.Elements is not [{ Id: 0, Bounds: var window }, ..])
+        {
+            return [];
+        }
+
+        var pages = Pages(screen);
+        return [.. screen.Elements.Where(e => e.Id >= 1 && IsAtTop(e.Bounds, window) && !pages.Any(p => Holds(p.Bounds, e.Bounds)))];
     }
 
     // What the page says its address is. A frame is a page too, inside the one that counts and smaller than it.

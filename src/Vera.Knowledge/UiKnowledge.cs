@@ -16,6 +16,13 @@ public sealed partial class UiKnowledge
     // The app itself: written into, it means its main place; checked, it may mean the whole window.
     private static readonly string[] AppWords = ["app", "application", "window"];
 
+    // Not "address field": a form on the page can have one.
+    private static readonly string[] AddressBarWords =
+    [
+        "address bar", "address and search bar", "search and address bar", "url bar", "location bar", "browser address bar", "browser's address bar",
+        "search bar at the top",
+    ];
+
     // What a browser puts between the parts of a window's title.
     private static readonly string[] TitleSeparators = [" - ", " – ", " — ", " | "];
 
@@ -156,6 +163,10 @@ public sealed partial class UiKnowledge
             ? MeansMainPlace(description, appMeansIt: types)
             : string.Equals(Named(description), Named(MainWritingArea), StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>Whether a step's words for an element mean a browser's address bar, and not the address on a page or a search field there.</summary>
+    /// <param name="description">The step's words for the element.</param>
+    public static bool MeansAddressBar(string description) => AddressBarWords.Contains(Named(description), StringComparer.OrdinalIgnoreCase);
 
     private AppKind ProgramKind(string program) => _byProgram.GetValueOrDefault(
         program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program, AppKind.Unknown);

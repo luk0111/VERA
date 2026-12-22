@@ -109,6 +109,22 @@ public class AppKindTests
     public void In_a_check_the_apps_own_name_means_the_whole_window(string description, bool means) =>
         UiKnowledge.Default.MeansMainPlace(description, appMeansIt: false).ShouldBe(means);
 
+    [Theory]
+    [InlineData("the address bar", true)]
+    [InlineData("Address Bar", true)]
+    [InlineData("\"address and search bar\"", true)]
+    [InlineData("the URL bar", true)]
+    [InlineData("the browser's address bar", true)]
+    [InlineData("the search bar at the top", true)]
+    [InlineData("the search bar", false)]
+    [InlineData("the search box", false)]
+    [InlineData("the address field", false)]
+    [InlineData("the address", false)]
+    [InlineData("the address bar's menu", false)]
+    [InlineData("", false)]
+    public void Words_for_the_address_bar(string description, bool means) =>
+        UiKnowledge.MeansAddressBar(description).ShouldBe(means);
+
     // An editor's page is where its text is written; a chat's page is its messages.
     [Theory]
     [InlineData("notepad", "the page", false, true)]
