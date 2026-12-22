@@ -18,6 +18,39 @@ The fourth command is the set CI runs: it skips tests marked `[Trait("Category",
 
 Close any running VERA before building. Otherwise the build fails with "The file is locked by: Vera.Cli".
 
+## Object and app kinds
+
+The files are in `src/Vera.Knowledge`, one per kind: `Objects/*.json` (button, text field, writing area…) and `Apps/*.json` (chat, email, text editor…). They are built into the library, so rebuild after a change.
+
+An object kind:
+
+| Property | Meaning |
+|---|---|
+| `id` | The kind's name, the same as the file's |
+| `roles` | The roles VERA lists such an object with, the usual one first |
+| `modelWords` | Other words a model may answer with instead of a role |
+| `testerWords` | What a step may call it |
+| `can` | What can be done with it; without `type`, VERA doesn't type into it |
+| `looksLike` | One line that tells the model what it looks like |
+| `minShare`, `maxShare` | The smallest and largest part of the window it can cover (0.25 is a quarter); checked only for boxes drawn on the picture |
+
+An app kind:
+
+| Property | Meaning |
+|---|---|
+| `id` | The kind's name, the same as the file's |
+| `name` | What the model is told it is ("This is a chat app") |
+| `programs` | Program names, without `.exe`; case doesn't matter |
+| `sites` | Names a site puts in a browser's title, e.g. `gmail` |
+| `isBrowser` | Its window's title also counts, for `sites` |
+| `writes` | The main place to write: `part` (`middle`, `bottom` or `any`) and `description`, which the model is told. With `any` the model is always asked |
+
+To add an app, put its program name in `programs`, or its site's name in `sites`, of the file of its kind. For a new kind, add a file with at least `id` and `name`, and add it to the list in `Vera.Knowledge.Tests` (`AppKindTests`).
+
+A wrong file fails `Vera.Knowledge.Tests`: a misspelled property, a needed value that is missing, an empty word, a role or model word two object files share, or a program or site two app files share.
+
+A test doesn't pass while a condition of what VERA understood was checked by no step, even when every step is done. It is then inconclusive, unless the tester adds a check or leaves the condition out.
+
 ## VERA as an app
 
 `tools/make-app.sh` (on a Mac) makes `dist/VERA.app`; `tools/make-app.sh windows` makes the folder `dist/windows/VERA` with `VERA.exe`. .NET is inside. Opened that way, VERA keeps runs and past tests in its own folder (`WorkFolder`), not in the repo. On a Mac the permissions go to VERA itself, and they have to be given again after each new build, because the app is signed only for this computer. System Settings can show VERA as on while the entry still belongs to the old build, and switching it off and on doesn't help. Close VERA, run `tccutil reset Accessibility vera.desktop` (also `ScreenCapture` and `ListenEvent` if needed), then allow it again.
