@@ -407,7 +407,9 @@ public sealed class StepProposalTests
     [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "Which file?")]
     [InlineData("<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n<steps>\n</steps>", "Which file?")]
     [InlineData("```json\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n```", "Which file?")]
-    [InlineData("I need to know one thing.\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "I need to know one thing.")]
+    [InlineData("I need to know one thing.\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "I need to know one thing.\nWhich file?")]
+    [InlineData("I need to know one thing.\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>\n<steps>\n</steps>", "I need to know one thing.\nWhich file?")]
+    [InlineData("Tell me: which FILE?\n<task>{ \"goal\": \"g\", \"question\": \"Which file?\" }</task>", "Tell me: which FILE?")]
     public void A_question_without_steps_is_the_answer(string reply, string text)
     {
         var proposal = StepProposal.Read(reply, Keys);

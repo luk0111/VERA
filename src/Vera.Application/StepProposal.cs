@@ -134,11 +134,16 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         };
     }
 
-    // A reply without steps may be a question: then it is what the tester has to read, if the model wrote nothing else.
+    // A reply without steps may be a question. The tester has to see it, or they would answer something they never read.
     private static StepProposal WithoutSteps(string reply, string text)
     {
         var sheet = TaskSheet.Read(reply, []);
-        return new StepProposal(text.Length == 0 ? sheet?.Question ?? "" : text, []) { Sheet = sheet };
+        if (sheet?.Question is { } question && !text.Contains(question, StringComparison.OrdinalIgnoreCase))
+        {
+            text = text.Length == 0 ? question : $"{text}\n{question}";
+        }
+
+        return new StepProposal(text, []) { Sheet = sheet };
     }
 
     /// <summary>The numbers, from 1, of the steps the tester should look at before they run (<see cref="DeservesALook"/>).</summary>

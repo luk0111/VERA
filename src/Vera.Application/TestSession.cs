@@ -96,7 +96,7 @@ public sealed class TestSession(
             message = $"{message}\n{WhereToType(knowledge)}\n{TaskSheet.Request}";
         }
 
-        var proposal = await _steps.AskAsync(message, ct).ConfigureAwait(false) ?? new StepProposal("", [], "the reply was empty.");
+        var proposal = await _steps.AskAsync(message, ct, asksForSheet: knowledge is not null).ConfigureAwait(false) ?? new StepProposal("", [], "the reply was empty.");
 
         // After a reply VERA can't use, or an empty one, the question still waits for its answer.
         if (proposal.Problem is null && proposal is not { Steps.Count: 0, Text: "" })
@@ -201,7 +201,8 @@ public sealed class TestSession(
 
         public async Task<StepProposal?> AskNextAsync(CancellationToken ct)
         {
-            var next = await TryAsync(() => session._steps.AskNextAsync(ct, StillToCheck())).ConfigureAwait(false);
+            var open = StillToCheck();
+            var next = await TryAsync(() => session._steps.AskNextAsync(ct, open, asksForSheet: open is not null)).ConfigureAwait(false);
             if (next?.Sheet is { } later)
             {
                 Sheet = Sheet?.With(later) ?? later;

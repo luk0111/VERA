@@ -1039,7 +1039,8 @@ public sealed class StepRunner(
         }
 
         // What the model is told besides the description, for a step that clicks or types. A check gets nothing: told what to expect, the model could see
-        // what isn't there. The goal is the tester's own text, so a secret typed so far is hidden in it as in everything the model reads.
+        // what isn't there. The goal comes from the model's sheet, which can repeat what the tester or the app wrote, so a secret typed so far is hidden in it
+        // as in everything the model reads.
         private LocateHint? Hint(ScreenState screen, string description, string? doubt = null)
         {
             if (runner.Knowledge is not { } knowledge || step is not (ClickStep or DoubleClickStep or TypeStep))

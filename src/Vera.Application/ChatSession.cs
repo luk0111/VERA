@@ -171,8 +171,10 @@ public sealed partial class ChatSession
 
     /// <summary>Sent once when the steps in a reply can't be used, so the model doesn't write the same ones again.</summary>
     /// <param name="problem">From <see cref="StepProposal.Problem"/>: VERA's reason and at most one line the model wrote itself.</param>
-    internal static string StepsRefusedNote(string problem) =>
-        $"VERA can't use those steps: {problem} Write the whole reply again with that corrected: one short sentence, then the steps. If it can't be done with the step forms you know, say so without steps.";
+    /// <param name="sheet">The message asked for a <see cref="TaskSheet"/>, so the new reply has to have one too.</param>
+    internal static string StepsRefusedNote(string problem, bool sheet = false) =>
+        $"VERA can't use those steps: {problem} Write the whole reply again with that corrected: one short sentence, then the steps. If it can't be done with the step forms you know, say so without steps."
+        + (sheet ? " Write the <task> block again too, before the sentence, with the numbers of the new steps." : "");
 
     /// <summary>Added to the conversation when the app's window was read again. It holds no text from the app.</summary>
     internal const string WindowChangedNote =

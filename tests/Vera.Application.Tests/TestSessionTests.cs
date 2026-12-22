@@ -368,6 +368,89 @@ public sealed class TestSessionTests : IDisposable
         client.Calls[^1][^1].Text.ShouldBe(ChatSession.NextBatchRequest);
     }
 
+    // Told to write "one short sentence, then the steps", a model leaves the sheet out.
+    private const string SheetAgain = " Write the <task> block again too, before the sentence, with the numbers of the new steps.";
+    private const string Unusable = "Sure.\n<steps>\nrun it\n</steps>";
+
+    [Fact]
+    public async Task Steps_written_again_for_the_first_message_are_asked_for_with_the_sheet()
+    {
+        var client = new FakeChatClient(Unusable) { LaterReplies = [[TwoSteps]] };
+
+        await Session(client, UiKnowledge.Default).WriteStepsAsync("Search", Ct);
+
+        client.Calls[1][^1].Text.ShouldBe(RefusedNote() + SheetAgain);
+    }
+
+    [Fact]
+    public async Task Without_knowledge_steps_written_again_are_asked_for_as_before()
+    {
+        var client = new FakeChatClient(Unusable) { LaterReplies = [[TwoSteps]] };
+
+        // The tester's own words may name the tag; no sheet was asked for.
+        await Session(client).WriteStepsAsync("Type <task> into the search field", Ct);
+
+        client.Calls[1][^1].Text.ShouldBe(RefusedNote());
+    }
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("1", false)]
+    public async Task Steps_written_again_for_a_later_part_ask_for_the_sheet_only_when_the_part_did(string checkedBy, bool asked)
+    {
+        var first = Sheet("g", ("<task> is shown", checkedBy)) + "First.\n<steps>\nexpect title contains \"Shop\"\nlook again\n</steps>";
+        var client = new FakeChatClient(first) { LaterReplies = [[Unusable], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        client.Calls[^1][^1].Text.ShouldBe(RefusedNote() + (asked ? SheetAgain : ""));
+    }
+
+    [Fact]
+    public async Task The_goal_reaches_the_model_in_a_later_part_too()
+    {
+        var client = new FakeChatClient(Sheet("Cats are found") + LooksAgain) { LaterReplies = [["Now.\n<steps>\nclick the magnifier\n</steps>"]] };
+        var asked = new List<TestTask>();
+        _llm.DecideNextActionAsync(Arg.Do<TestTask>(asked.Add), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
+        var window = new UiElement(0, "Window", "Shop - cats", new ScreenRect(0, 0, 400, 300), true, "window");
+        var button = new UiElement(1, "Button", "Magnifier", new ScreenRect(10, 10, 40, 20), true, "magnifier");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - cats", [window, button], Png(), []));
+        var session = Session(client, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        asked.ShouldHaveSingleItem().Goal.ShouldBe("Cats are found");
+    }
+
+    [Fact]
+    public async Task An_empty_reply_keeps_the_question_open()
+    {
+        var client = new FakeChatClient(OnlyAQuestion) { LaterReplies = [[""], [TwoSteps]] };
+        var session = Session(client, UiKnowledge.Default);
+        await session.WriteStepsAsync("Search", Ct);
+
+        (await session.WriteStepsAsync("Cats", Ct)).Steps.ShouldBeEmpty();
+        await session.WriteStepsAsync("Cats", Ct);
+
+        client.Calls[^1][^1].Text.ShouldStartWith($"{Answer}Cats\n");
+    }
+
+    [Fact]
+    public async Task A_browser_that_shows_a_known_chat_is_told_where_to_write()
+    {
+        var client = new FakeChatClient(TwoSteps);
+        var window = new UiElement(0, "Window", "WhatsApp - Google Chrome", new ScreenRect(0, 0, 400, 300), true, "window");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("WhatsApp - Google Chrome", [window], Png(), []));
+
+        await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Write hello", Ct);
+
+        client.Calls[0][^1].Text.ShouldContain("\nThis is a chat app. When the tester doesn't say where to type, write: type \"…\" into the main writing area\n");
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -375,6 +458,11 @@ public sealed class TestSessionTests : IDisposable
             Directory.Delete(_output, recursive: true);
         }
     }
+
+    // What VERA says about steps it can't use when it didn't ask for a sheet.
+    private static string RefusedNote() =>
+        $"VERA can't use those steps: {StepProposal.Read(Unusable, []).Problem} Write the whole reply again with that corrected: one short sentence, then the steps. "
+        + "If it can't be done with the step forms you know, say so without steps.";
 
     private static string Sheet(string goal, params (string Text, string CheckedBy)[] conditions)
     {

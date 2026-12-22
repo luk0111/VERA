@@ -14,7 +14,10 @@ public sealed class StepRequest(
     Func<string, CancellationToken, Task<string?>>? send = null, Func<string, Task>? onReply = null, Action<string>? onProblem = null)
 {
     /// <summary>Null when the reply was stopped or failed.</summary>
-    public async Task<StepProposal?> AskAsync(string message, CancellationToken ct)
+    /// <param name="message">What the model is sent.</param>
+    /// <param name="ct">The tester's stop.</param>
+    /// <param name="asksForSheet">The message asks for a <see cref="TaskSheet"/>, so steps written again are asked for with it.</param>
+    public async Task<StepProposal?> AskAsync(string message, CancellationToken ct, bool asksForSheet = false)
     {
         if (await SendAsync(message, ct) is not { } reply)
         {
@@ -40,15 +43,16 @@ public sealed class StepRequest(
 
         // Once: without hearing why, the model writes the same steps again.
         onProblem?.Invoke(problem);
-        reply = await SendAsync(ChatSession.StepsRefusedNote(problem), ct);
+        reply = await SendAsync(ChatSession.StepsRefusedNote(problem, asksForSheet), ct);
         return reply is null ? null : StepProposal.Read(reply, apiKeyNames, rules);
     }
 
     /// <summary>Asks for the next steps after a batch that ended with <see cref="StepProposal.LookAgain"/>.</summary>
     /// <param name="ct">The tester's stop.</param>
     /// <param name="alsoSay">What else the model is told, on a line of its own; null adds nothing.</param>
-    public Task<StepProposal?> AskNextAsync(CancellationToken ct, string? alsoSay = null) =>
-        AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", ct);
+    /// <param name="asksForSheet"><paramref name="alsoSay"/> asks for a <see cref="TaskSheet"/> (<see cref="AskAsync"/>).</param>
+    public Task<StepProposal?> AskNextAsync(CancellationToken ct, string? alsoSay = null, bool asksForSheet = false) =>
+        AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", ct, asksForSheet);
 
     private async Task<string?> SendAsync(string message, CancellationToken ct)
     {
