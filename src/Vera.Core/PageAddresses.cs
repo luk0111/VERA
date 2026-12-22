@@ -31,6 +31,19 @@ public static partial class PageAddresses
         return host.Length == 0 ? null : host;
     }
 
+    /// <summary>The text with every full address in it cut to its site: the rest of an address can hold what somebody typed, or a key to their account.</summary>
+    public static string CutToSites(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return Inside().Replace(text, m => m.Groups["host"].Value is { Length: > 0 } host ? host : "an address");
+    }
+
+    // With a scheme anything is an address; without one, only a site, an IP address or localhost with something after it.
+    [GeneratedRegex(
+        @"(?<![\p{L}\p{N}@./-])(?:[a-z][a-z0-9+.-]*://(?:[^\s/?#@""]*@)?(?<host>[^\s/?#""]*)(?:[/?#][^\s""]*)?|(?<host>(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|(?:[\p{L}\p{N}-]+\.)+\p{L}{2,})(?::\d{1,5})?)(?:/[^\s""]*|[?#][^\s""]+))",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Inside();
+
     [GeneratedRegex(@"^(?<host>(?:[\p{L}\p{N}-]+\.)+\p{L}{2,})(?::\d{1,5})?(?:[/?#]\S*)?$", RegexOptions.CultureInvariant)]
     private static partial Regex Bare();
 

@@ -264,7 +264,7 @@ public sealed class TestSession(
         string? goal, CancellationToken ct)
     {
         var result = await runner.RunAsync(
-            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal).ConfigureAwait(false);
+            app.ProcessId, app.WindowTitle, steps, approve, finished, activity, ct, window: app.Window, proposedByVera: proposed, appName: app.Name, askIn: vera, leaveAppInFrontIfDone: more, goal: goal, parts: true).ConfigureAwait(false);
         chat.AddRun(steps, result);
         return result;
     }

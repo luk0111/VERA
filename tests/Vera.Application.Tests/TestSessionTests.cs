@@ -77,6 +77,16 @@ public sealed class TestSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_test_reports_the_parts_of_its_steps()
+    {
+        var result = await Session(new FakeChatClient()).RunAsync(Plan("press enter", "expect title contains \"cats\""), _screen, true, Ct);
+
+        _screen.Activities.ShouldAllBe(a => a.Parts != null);
+        _screen.Finished[0].Parts.ShouldBe([new(StepPartKind.Page, PartState.Done, "Shop - cats"), new(StepPartKind.Do, PartState.Done, "pressed enter")]);
+        result.Steps[1].Result!.Parts!.Select(p => p.Kind).ShouldBe([StepPartKind.Page, StepPartKind.Check]);
+    }
+
+    [Fact]
     public async Task A_check_that_doesnt_hold_is_a_found_problem_and_the_rest_isnt_run()
     {
         var result = await Session(new FakeChatClient()).RunAsync(Plan("expect title contains \"dogs\"", "press enter"), _screen, true, Ct);

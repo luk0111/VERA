@@ -22,8 +22,10 @@ public enum StepOutcome
 /// <param name="ScreenshotPath">The screen the step acted on, with its element boxed; null when the window couldn't be read.</param>
 /// <param name="Duration">How long the step took, from reading the window to the end of its pause.</param>
 /// <param name="Found">What the AI picked for each thing the step looked for, in order; empty when it looked for nothing.</param>
+/// <param name="Parts">How each part of the step went; null when the run wasn't asked for them.</param>
 public sealed record StepResult(
-    int Number, StepCommand Step, StepOutcome Outcome, string Message, string? ScreenshotPath, TimeSpan Duration, IReadOnlyList<ElementLookup>? Found = null);
+    int Number, StepCommand Step, StepOutcome Outcome, string Message, string? ScreenshotPath, TimeSpan Duration, IReadOnlyList<ElementLookup>? Found = null,
+    IReadOnlyList<StepPart>? Parts = null);
 
 /// <summary>What the AI picked for one thing a step looked for.</summary>
 /// <param name="Description">What the step looked for, e.g. <c>the search button</c>.</param>

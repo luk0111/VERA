@@ -77,6 +77,7 @@ public sealed class StepRunner(
     /// so a menu the steps opened stays open. A run that didn't go through still brings <paramref name="askIn"/> back.</param>
     /// <param name="goal">What the test is for, in the tester's words or the task sheet's. The model reads it when it is asked for an element to click or type into,
     /// with the secrets typed so far hidden; null tells it nothing.</param>
+    /// <param name="parts">Tell the parts of each step (<see cref="StepPart"/>) with its activity and its result.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
     /// <remarks>
     /// An error that isn't about one step, e.g. the model can't be reached, ends the run: the result keeps the steps finished so far,
@@ -97,7 +98,8 @@ public sealed class StepRunner(
         ReplaySource? replay = null,
         FrontWindow? askIn = null,
         bool leaveAppInFrontIfDone = false,
-        string? goal = null)
+        string? goal = null,
+        bool parts = false)
     {
         ArgumentNullException.ThrowIfNull(steps);
         var started = DateTimeOffset.Now;
@@ -147,7 +149,7 @@ public sealed class StepRunner(
                 {
                     ct.ThrowIfCancellationRequested();
                     var recorded = replay is null ? null : replay.Record.Steps.FirstOrDefault(s => s.Number == i + 1)?.Found ?? [];
-                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, ct);
+                    var run = new Run(this, adapter, target, i + 1, steps[i], folder, approveRisky, proposedByVera, asksIn, opener, activity, recorded, memory, appName, goal, parts, ct);
                     result = await run.ExecuteAsync().ConfigureAwait(false);
 
                     // A step may turn what the stop interrupted into its own failure; it's still the tester's stop.
@@ -287,7 +289,7 @@ public sealed class StepRunner(
     private sealed class Run(
         StepRunner runner, IAppAdapter adapter, AppTarget target, int number, StepCommand step, string folder,
         Func<string, Task<bool>>? approveRisky, bool proposedByVera, FrontWindow? asksIn, Run? opener, IProgress<StepActivity>? activity,
-        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, CancellationToken ct)
+        IReadOnlyList<FoundRecord>? recorded, Memories? memory, string? appName, string? goal, bool parts, CancellationToken ct)
     {
         private StepCommand Step => step;
 
@@ -314,6 +316,14 @@ public sealed class StepRunner(
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
 
+        // What the step is doing now, told with every change of a part.
+        private StepPhase _phase;
+
+        // Null when nobody asked for them. Every change makes a new list, so one that was told stays as it was.
+        // An action has no Check yet: nothing looks at its effect.
+        private IReadOnlyList<StepPart>? _parts = !parts ? null
+            : [.. StepPart.KindsOf(step).Where(k => k != StepPartKind.Check || OnlyLooks(step)).Select(k => new StepPart(k, PartState.Waiting, ""))];
+
         public async Task<StepResult> ExecuteAsync()
         {
             StepOutcome outcome;
@@ -323,6 +333,11 @@ public sealed class StepRunner(
                 _clock.Start();
                 Tell(StepPhase.Reading);
                 _screen = await ReadAsync().ConfigureAwait(false);
+                if (_parts is not null)
+                {
+                    SetPart(StepPartKind.Page, PartState.Done, Place(_screen));
+                }
+
                 (outcome, message) = await DoStepAsync().ConfigureAwait(false);
             }
             catch (StepNotDoneException e)
@@ -346,16 +361,132 @@ public sealed class StepRunner(
                 (outcome, message) = (StepOutcome.NotDone, e.Message);
             }
 
+            EndParts(outcome, message);
             var screenshot = await SaveAsync().ConfigureAwait(false);
             if (_acted is { } acted)
             {
                 await runner.PauseAsync(ct, since: _clock.Elapsed - acted).ConfigureAwait(false);
             }
 
-            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found]);
+            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
         }
 
-        private void Tell(StepPhase phase) => activity?.Report(new StepActivity(number, step, phase));
+        private void Tell(StepPhase phase)
+        {
+            _phase = phase;
+            var told = phase switch
+            {
+                StepPhase.Reading when StateOf(StepPartKind.Page) == PartState.Waiting => SetPart(StepPartKind.Page, PartState.Running, "Reading the window…"),
+                StepPhase.Finding => SetPart(StepPartKind.Find, PartState.Running, Looking),
+                StepPhase.Waiting when StateOf(StepPartKind.Find) is PartState.Waiting or PartState.Running => SetPart(StepPartKind.Find, PartState.Running, Looking),
+                StepPhase.Waiting when OnlyLooks(step) => SetPart(StepPartKind.Check, PartState.Running, "Checking…"),
+                StepPhase.Acting => SetPart(StepPartKind.Do, PartState.Running, StepPart.Doing(step)),
+                _ => false,
+            };
+            if (!told)
+            {
+                Report();
+            }
+        }
+
+        private void Report() => activity?.Report(new StepActivity(number, step, _phase, _parts));
+
+        private const string Looking = "Looking for it…";
+        private const string TheText = "the text";
+
+        private static bool OnlyLooks(StepCommand step) => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep;
+
+        private PartState? StateOf(StepPartKind kind) => _parts?.FirstOrDefault(p => p.Kind == kind)?.State;
+
+        // Every change of a part goes through here, so its text never shows a typed secret or a full address. False when nothing changed, or the step has no such part.
+        // The parts after one that runs or failed wait: scrolling to an element looks for it again after each scroll.
+        private bool SetPart(StepPartKind kind, PartState state, string text)
+        {
+            if (_parts?.FirstOrDefault(p => p.Kind == kind) is not { } old)
+            {
+                return false;
+            }
+
+            var part = new StepPart(kind, state, PageAddresses.CutToSites(runner.Trail.Mask(text)));
+            if (part == old)
+            {
+                return false;
+            }
+
+            _parts = [.. _parts.Select(p => p.Kind == kind ? part
+                : p.Kind > kind && state is PartState.Running or PartState.Failed ? new StepPart(p.Kind, PartState.Waiting, "")
+                : p)];
+            Report();
+            return true;
+        }
+
+        // The site in a browser, the window's title in another app.
+        private string Place(ScreenState screen)
+        {
+            var isBrowser = appName is not null && runner.Knowledge?.IsBrowser(appName) == true;
+            var shown = PlaceNow.Of(screen, isBrowser).Shown;
+            return string.IsNullOrWhiteSpace(shown) ? "a window without a title" : shown;
+        }
+
+        // How the step's search ended. For "is gone", finding nothing is what the step hopes for.
+        private void Found(UiElement? element, string description)
+        {
+            if (element is null)
+            {
+                SetPart(StepPartKind.Find, step is ExpectGoneStep ? PartState.Done : PartState.NotSure, "not found");
+            }
+            else
+            {
+                SetPart(StepPartKind.Find, PartState.Done, Called(element, description));
+            }
+        }
+
+        // A line of text read off the picture is named by what it says. For a step about a field that may be what the field holds,
+        // and elsewhere it may be a password: then the step's words name it instead.
+        private string Called(UiElement element, string description) =>
+            element.Source == ElementSource.Vision && !IsDrawnBox(element) && (step is TypeStep or ExpectContainsStep || MayShowPassword(element))
+                ? StepCommand.Quote(description)
+                : ElementFinder.Describe(element);
+
+        // The same in a message, which names elements as Describe does.
+        private string CalledIn(string message)
+        {
+            foreach (var found in _found)
+            {
+                foreach (var element in new[] { found.Element, _element }.Concat(_refused).OfType<UiElement>())
+                {
+                    message = message.Replace(ElementFinder.Describe(element), Called(element, found.Description), StringComparison.Ordinal);
+                }
+            }
+
+            return message;
+        }
+
+        // What the step's end means for its parts.
+        private void EndParts(StepOutcome outcome, string message)
+        {
+            switch (outcome)
+            {
+                case StepOutcome.Done when OnlyLooks(step):
+                    SetPart(StepPartKind.Check, PartState.Done, StepPart.Did(step));
+                    break;
+
+                case StepOutcome.Done when StateOf(StepPartKind.Do) != PartState.Done:
+                    SetPart(StepPartKind.Do, PartState.Done, StepPart.Did(step));
+                    break;
+
+                case StepOutcome.CheckFailed:
+                    // The message says what the element holds.
+                    var withoutText = step is ExpectContainsStep && StateOf(StepPartKind.Find) == PartState.Done;
+                    SetPart(StepPartKind.Check, PartState.Failed, withoutText ? "The text isn't there" : CalledIn(message));
+                    break;
+
+                // Between two parts, e.g. when the tester says no to a click, the next one is what didn't happen.
+                case StepOutcome.NotDone when (_parts?.FirstOrDefault(p => p.State == PartState.Running) ?? _parts?.FirstOrDefault(p => p.State == PartState.Waiting)) is { } stopped:
+                    SetPart(stopped.Kind, PartState.Failed, CalledIn(message));
+                    break;
+            }
+        }
 
         private async Task<(StepOutcome, string)> DoStepAsync()
         {
@@ -363,6 +494,7 @@ public sealed class StepRunner(
             {
                 case ClickStep click:
                     var button = await FittingAsync(click.Target).ConfigureAwait(false);
+                    Found(button, click.Target);
                     NeverDo(button);
                     var approvedButton = button;
                     if (approveRisky is not null && RiskyAs(button) is { } riskyButton)
@@ -372,6 +504,7 @@ public sealed class StepRunner(
                     }
 
                     button = Narrowed(button, click.Target, approvedButton);
+                    Found(Reported(approvedButton, button), click.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(button.Id), ClickKind.Left, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -384,6 +517,7 @@ public sealed class StepRunner(
                         throw CantTakeText(field);
                     }
 
+                    Found(field, type.Target);
                     var names = SecretPlaceholder.FindNames(type.Text);
                     if (names.FirstOrDefault(n => runner.ApiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))) is { } apiKey)
                     {
@@ -421,6 +555,7 @@ public sealed class StepRunner(
                 case ScrollStep scroll:
                     var wholeWindow = ElementFinder.MeansWindow(scroll.Target) && _screen!.Elements.Count > 0;
                     var area = wholeWindow ? _screen!.Elements[0] : await FoundAsync(scroll.Target).ConfigureAwait(false);
+                    Found(area, scroll.Target);
                     var (down, right) = scroll.Direction switch
                     {
                         ScrollDirection.Up => (-scroll.Notches, 0),
@@ -449,6 +584,8 @@ public sealed class StepRunner(
                         throw new StepNotDoneException($"\"{drag.Source}\" and \"{drag.Destination}\" are both {ElementFinder.Describe(drop)}. Describe two different elements.");
                     }
 
+                    FoundBoth(dragged, drop);
+
                     // The drop target decides what happens, e.g. a "Trash" or "Delete" area.
                     NeverDo(drop);
                     var (approvedDragged, approvedDrop) = (dragged, drop);
@@ -460,15 +597,20 @@ public sealed class StepRunner(
                     }
 
                     (dragged, drop) = (Narrowed(dragged, drag.Source, approvedDragged), Narrowed(drop, drag.Destination, approvedDrop));
+                    FoundBoth(Reported(approvedDragged, dragged), Reported(approvedDrop, drop));
                     Tell(StepPhase.Acting);
                     await adapter.DragAsync(ActionTarget.Element(dragged.Id), ActionTarget.Element(drop.Id), ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
                     return (StepOutcome.Done,
                         $"dragged {ElementFinder.Describe(Reported(approvedDragged, dragged))} (element {dragged.Id}) to {ElementFinder.Describe(Reported(approvedDrop, drop))} (element {drop.Id})");
 
+                    void FoundBoth(UiElement source, UiElement destination) =>
+                        SetPart(StepPartKind.Find, PartState.Done, $"{Called(source, drag.Source)} and {Called(destination, drag.Destination)}");
+
                 // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
                 case RightClickStep rightClick:
                     var clicked = Narrowed(await FoundAsync(rightClick.Target).ConfigureAwait(false), rightClick.Target);
+                    Found(clicked, rightClick.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -477,6 +619,7 @@ public sealed class StepRunner(
                 // A double click acts like a click, so it's checked the same way.
                 case DoubleClickStep twice:
                     var target = await FittingAsync(twice.Target).ConfigureAwait(false);
+                    Found(target, twice.Target);
                     NeverDo(target);
                     var approvedTarget = target;
                     if (approveRisky is not null && RiskyAs(target) is { } riskyTarget)
@@ -486,6 +629,7 @@ public sealed class StepRunner(
                     }
 
                     target = Narrowed(target, twice.Target, approvedTarget);
+                    Found(Reported(approvedTarget, target), twice.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(target.Id), ClickKind.DoubleClick, ct).ConfigureAwait(false);
                     _acted = _clock.Elapsed;
@@ -493,6 +637,7 @@ public sealed class StepRunner(
 
                 case HoverStep hover:
                     var hovered = Narrowed(await FoundAsync(hover.Target).ConfigureAwait(false), hover.Target);
+                    Found(hovered, hover.Target);
                     Tell(StepPhase.Acting);
                     await adapter.HoverAsync(ActionTarget.Element(hovered.Id), ct).ConfigureAwait(false);
                     return (StepOutcome.Done, $"hovered over {ElementFinder.Describe(hovered)} (element {hovered.Id})");
@@ -509,6 +654,7 @@ public sealed class StepRunner(
                     }
 
                     var (seen, notSeen) = await WaitForAsync(shown.Target, _ => true, care: ElementFinder.Care.MustMatch).ConfigureAwait(false);
+                    Found(seen, shown.Target);
                     return seen is null
                         ? (StepOutcome.CheckFailed, notSeen)
                         : (StepOutcome.Done, $"{ElementFinder.Describe(seen)} is shown");
@@ -528,6 +674,7 @@ public sealed class StepRunner(
                     var (holder, missing) = await (Locating is null
                         ? WaitForAsync(contains.Target, Decided)
                         : WaitForTextAsync(contains.Target, contains.Text, Decided)).ConfigureAwait(false);
+                    Found(holder, contains.Target);
                     if (holder is null)
                     {
                         return (StepOutcome.CheckFailed, missing);
@@ -730,11 +877,13 @@ public sealed class StepRunner(
             {
                 if (ExactText.IsOn(_screen!, text))
                 {
+                    SetPart(StepPartKind.Find, PartState.Done, TheText);
                     return (StepOutcome.Done, $"{StepCommand.Quote(text)} is shown");
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
+            Found(null, text);
             return (StepOutcome.CheckFailed, $"I can't find {StepCommand.Quote(text)} on this screen.");
         }
 
@@ -751,11 +900,13 @@ public sealed class StepRunner(
 
                 if (!ExactText.IsOn(_screen, text))
                 {
+                    Found(null, text);
                     return (StepOutcome.Done, $"VERA sees no {StepCommand.Quote(text)} on this screen");
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
+            SetPart(StepPartKind.Find, PartState.Done, TheText);
             return (StepOutcome.CheckFailed, $"{StepCommand.Quote(text)} is still shown.");
         }
 
@@ -779,12 +930,14 @@ public sealed class StepRunner(
                     (_element, _) = await AskAsync(_screen, description, ElementFinder.Care.MustBeGone).ConfigureAwait(false);
                     if (_element is null)
                     {
+                        Found(null, description);
                         return (StepOutcome.Done, $"VERA sees no {description} on this screen");
                     }
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
+            Found(_element, description);
             return (StepOutcome.CheckFailed, $"{ElementFinder.Describe(_element!)} is still shown.");
         }
 
@@ -815,6 +968,8 @@ public sealed class StepRunner(
                     (_element, reason) = await AskAsync(before, until.Target, ElementFinder.Care.MustMatch).ConfigureAwait(false);
                     if (_element is not null)
                     {
+                        Found(_element, until.Target);
+                        SetPart(StepPartKind.Do, PartState.Done, scrolls == 0 ? "no need to scroll" : StepPart.Did(until));
                         var times = scrolls == 0 ? "without scrolling" : $"after scrolling {direction} {Times(scrolls)}";
                         return (StepOutcome.Done, $"found {ElementFinder.Describe(_element)} {times} (element {_element.Id})");
                     }
@@ -911,6 +1066,12 @@ public sealed class StepRunner(
                 if (element is not null && ready(element))
                 {
                     break;
+                }
+
+                // Its text isn't there yet: from here on the step waits for that, not for the element.
+                if (element is not null && step is ExpectContainsStep)
+                {
+                    Found(element, description);
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));

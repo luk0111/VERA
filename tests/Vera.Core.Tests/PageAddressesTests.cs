@@ -21,4 +21,15 @@ public class PageAddressesTests
     [InlineData("", null)]
     [InlineData(null, null)]
     public void The_host_of_an_address(string? text, string? host) => PageAddresses.HostOf(text).ShouldBe(host);
+
+    [Theory]
+    [InlineData("https://shop.ro/reset?token=1 - Google Chrome", "shop.ro - Google Chrome")]
+    [InlineData("link \"https://ana:pw@shop.ro:8080/a\" and shop.ro?q=1", "link \"shop.ro:8080\" and shop.ro")]
+    [InlineData("localhost:5000/a?b=c", "localhost:5000")]
+    [InlineData("192.168.0.1/admin", "192.168.0.1")]
+    [InlineData("file:///C:/Users/ana/a.html", "an address")]
+    [InlineData("Delete notes.txt? and/or 12:30/13:30", "Delete notes.txt? and/or 12:30/13:30")]
+    [InlineData("en.wikipedia.org", "en.wikipedia.org")]
+    [InlineData("", "")]
+    public void Full_addresses_are_cut_to_their_site(string text, string cut) => PageAddresses.CutToSites(text).ShouldBe(cut);
 }
