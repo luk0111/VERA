@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -39,6 +40,17 @@ public sealed class ViewTests : IDisposable
         new string('W', 200), string.Join(' ', Enumerable.Repeat("<b>[link](http://x)</b>", 9)),
         [.. Enumerable.Range(0, 30).Select(i => new PassCondition($"{i}{new string(i % 2 == 0 ? 'W' : 'i', 190)}", [])), new PassCondition("A rectangle is shown", ["expect the rectangle"])],
         [.. Enumerable.Range(0, 10).Select(i => $"{i} {new string('m', 190)}")]);
+
+    private static readonly StepPart[] Clicked =
+    [
+        new(StepPartKind.Page, PartState.Done, "Document1 - Word"), new(StepPartKind.Find, PartState.Done, "tab \"Insert\""),
+        new(StepPartKind.Do, PartState.Done, "clicked"), new(StepPartKind.Check, PartState.Done, "The screen changed"),
+    ];
+
+    private static readonly StepPart[] Clicking =
+    [
+        Clicked[0], new(StepPartKind.Find, PartState.Done, "button \"Shapes\""), new(StepPartKind.Do, PartState.Running, "Clicking…"), new(StepPartKind.Check, PartState.Waiting, ""),
+    ];
 
     private readonly FakeVera _vera = new();
 
@@ -311,19 +323,94 @@ public sealed class ViewTests : IDisposable
     [InlineData(false, true, 390, 760)]
     [InlineData(true, true, 390, 760)]
     [InlineData(false, true, 920, 700)]
-    public Task Run(bool dark, bool details, int width, int height) => ShowAsync($"5-run-{(details ? "open" : "hidden")}-{width}", dark, app =>
+    [InlineData(true, true, 920, 700)]
+    public Task Run(bool dark, bool details, int width, int height) => ShowRunAsync($"5-run-{(details ? "open" : "hidden")}-{width}", dark, details, screen =>
     {
-        _vera.Settings = new UserSettings(ShowDetails: details);
-        var picture = Picture();
-        _vera.Session.Run = (_, screen, _) =>
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0], Picture()) with { Message = "clicked tab \"Insert\"", Parts = Clicked });
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
+    }, width, height, (window, _) =>
+    {
+        if (details)
         {
-            screen.Finished(FakeSession.Done(1, Plan.Steps[0], picture) with { Message = "clicked tab \"Insert\"" });
-            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding));
-            return new TaskCompletionSource<TestResult>().Task;
-        };
-        app.RunTest(_vera.Session, Name, Plan);
-        return FlowTests.Until(() => (app.Page as RunViewModel)?.Steps[1].State == StepState.Running);
-    }, width, height);
+            Texts(window).ShouldContain("Clicking…");
+            Texts(window).ShouldContain("Did it work?");
+            Texts(window).ShouldNotContain("The screen changed");
+            window.GetVisualDescendants().OfType<PathIcon>().Count(i => i.IsEffectivelyVisible && i.Classes.Contains("mark")).ShouldBe(4);
+        }
+    });
+
+    [Fact]
+    public Task A_step_opens_with_a_click_and_with_the_keyboard() => ShowRunAsync("5-run-opened", dark: true, details: true, screen =>
+    {
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked });
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
+    }, 390, 760, (window, run) =>
+    {
+        // Steps 1 and 2; what happens in step 3 isn't known yet.
+        var rows = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("row")).ToList();
+        rows.Count.ShouldBe(2);
+        var row = rows[0];
+        row.Cursor!.ToString().ShouldBe("Hand");
+        ToolTip.GetTip(row).ShouldBe("Show what VERA did");
+        Find<ContentControl>(window, c => c is not Button && c.Classes.Contains("row")).Cursor.ShouldBeNull();
+
+        Click(window, row);
+        run.Steps[0].IsOpen.ShouldBeTrue();
+        ControlAutomationPeer.CreatePeerForElement(row).GetName().ShouldBe("1. click the Insert tab, open");
+        var spoken = window.GetVisualDescendants().OfType<Grid>().Where(g => g.IsEffectivelyVisible && g.DataContext is StepPartLine)
+            .Select(ControlAutomationPeer.CreatePeerForElement).ToList();
+        spoken.ShouldAllBe(p => p.IsControlElement() && p.GetAutomationControlType() == AutomationControlType.Text && p.GetChildren().All(c => !c.IsControlElement()));
+        spoken.Select(p => p.GetName()).ShouldContain("Check, done: The screen changed");
+        Click(window, row);
+        run.Steps[0].IsOpen.ShouldBeFalse();
+
+        row.Focus(NavigationMethod.Tab);
+        foreach (var (key, open) in new[] { (PhysicalKey.Enter, true), (PhysicalKey.Enter, false), (PhysicalKey.Space, true) })
+        {
+            window.KeyPressQwerty(key, RawInputModifiers.None);
+            window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            run.Steps[0].IsOpen.ShouldBe(open);
+            row.IsFocused.ShouldBeTrue();
+        }
+
+        // Reports of the running step don't take the keyboard away.
+        ((ITestScreen)run).Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Reading, Clicked));
+        Dispatcher.UIThread.RunJobs();
+        row.IsFocused.ShouldBeTrue();
+    });
+
+    [Fact]
+    public Task Long_part_texts_wrap() => ShowRunAsync("5-run-long", dark: false, details: true, screen =>
+    {
+        var text = new string('W', 200);
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with
+        {
+            Outcome = StepOutcome.NotDone, Message = text, Parts = [.. Clicked.Select(p => p with { Text = text })],
+        });
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, [.. Clicking.Select(p => p with { Text = text })]));
+    }, 390, 760, (window, _) =>
+    {
+        NothingIsTooWide(window);
+        Texts(window).Count(t => t == new string('W', 200)).ShouldBe(8);
+    });
+
+    [Fact]
+    public Task Only_the_part_that_runs_fades() => ShowRunAsync("5-run-fades", dark: true, details: true, screen =>
+        screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Acting, Clicking)), 390, 760, async (window, run) =>
+    {
+        PathIcon Icon(string size) => window.GetVisualDescendants().OfType<PathIcon>().First(i => i.Classes.Contains(size) && i.Classes.Contains("running"));
+        var part = Icon("small");
+        await FlowTests.Until(() => part.Opacity < 0.9);
+        Icon("whole").Opacity.ShouldBe(1);
+
+        ((ITestScreen)run).Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked });
+        await run.Steps[0].ToggleCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+
+        part.Classes.ShouldNotContain("running");
+        part.Opacity.ShouldBe(1);
+    });
 
     [Theory]
     [MemberData(nameof(Themes))]
@@ -360,6 +447,69 @@ public sealed class ViewTests : IDisposable
         };
         app.Show(new ResultViewModel(app, test, _vera.Session));
         return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(false, StepOutcome.NotDone, 920)]
+    [InlineData(true, StepOutcome.NotDone, 920)]
+    [InlineData(false, StepOutcome.NotDone, 390)]
+    [InlineData(true, StepOutcome.NotDone, 390)]
+    [InlineData(false, StepOutcome.CheckFailed, 920)]
+    [InlineData(true, StepOutcome.CheckFailed, 920)]
+    [InlineData(false, StepOutcome.Done, 390)]
+    [InlineData(true, StepOutcome.Done, 920)]
+    public Task A_result_with_parts(bool dark, StepOutcome outcome, int width) => ShowAsync($"7-result-parts-{outcome.ToString().ToLowerInvariant()}-{width}", dark, app =>
+    {
+        const string Still = "Still on google.com, not on wikipedia.org";
+        var picture = Picture();
+        static PastPart Part(StepPartKind kind, PartState state, string text) => new(kind.ToString(), state.ToString(), text);
+        var last = outcome switch
+        {
+            StepOutcome.NotDone => new PastStep("press enter", "NotDone", "VERA couldn't get to wikipedia.org. It is still on google.com.", picture, [
+                Part(StepPartKind.Page, PartState.Done, "google.com"), Part(StepPartKind.Do, PartState.Done, "pressed enter"), Part(StepPartKind.Check, PartState.Failed, Still),
+            ]),
+            _ => new PastStep("expect the article about cats", outcome.ToString(), outcome == StepOutcome.Done ? "text \"Cat\" is shown" : "The article isn't on the screen.", picture, [
+                Part(StepPartKind.Page, PartState.Done, "en.wikipedia.org"),
+                Part(StepPartKind.Find, outcome == StepOutcome.Done ? PartState.Done : PartState.NotSure, outcome == StepOutcome.Done ? "text \"Cat\"" : "not found"),
+                Part(StepPartKind.Check, outcome == StepOutcome.Done ? PartState.Done : PartState.Failed, outcome == StepOutcome.Done ? "It is shown" : "The article isn't on the screen."),
+            ]),
+        };
+        app.Show(new ResultViewModel(app, new PastTest("search for cats on Wikipedia", "Chrome", DateTimeOffset.Now, outcome == StepOutcome.Done ? "Passed" : outcome == StepOutcome.CheckFailed ? "Failed" : "Inconclusive", [
+            new PastStep("type \"wikipedia.org\" into the address bar", "Done", "typed into field \"address bar\"", picture, [
+                Part(StepPartKind.Page, PartState.Done, "google.com"), Part(StepPartKind.Find, PartState.Done, "field \"address bar\""),
+                Part(StepPartKind.Do, PartState.Done, "typed"), Part(StepPartKind.Check, PartState.NotSure, "VERA can't read this field"),
+            ]),
+            last,
+            new PastStep("click the first picture", null, null, null),
+        ], true, Problem: last.Message), _vera.Session));
+        return Task.CompletedTask;
+    }, width, 700, window =>
+    {
+        NothingIsCutOff(window);
+        var list = Find<ListBox>(window, _ => true);
+        var result = (ResultViewModel)((AppViewModel)window.DataContext!).Page!;
+        result.Selected!.Number.ShouldBe(2);
+        IsInView(Find<Grid>(window, g => g.DataContext == result.Steps[1].Parts[^1]), window).ShouldBeTrue();
+        var check = Find<Grid>(window, g => g.DataContext == result.Steps[1].Parts[^1]);
+        (check.TranslatePoint(new Point(0, check.Bounds.Height), list)!.Value.Y).ShouldBeLessThanOrEqualTo(list.Bounds.Height);
+
+
+        // With a click, then with the keyboard.
+        list.ScrollIntoView(0);
+        Dispatcher.UIThread.RunJobs();
+        Click(window, Find<Button>(window, b => b.DataContext == result.Steps[0]));
+        result.Selected.Number.ShouldBe(1);
+        result.Steps.Select(s => s.IsOpen).ShouldBe([true, outcome != StepOutcome.Done, false]);
+        Save(window, $"7-result-parts-{outcome.ToString().ToLowerInvariant()}-{width}-first-{(dark ? "dark" : "light")}");
+        foreach (var (key, step, open) in new[] { (PhysicalKey.Enter, 1, false), (PhysicalKey.Space, 1, true), (PhysicalKey.ArrowDown, 2, true), (PhysicalKey.Enter, 2, false) })
+        {
+            window.KeyPressQwerty(key, RawInputModifiers.None);
+            window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            result.Selected.Number.ShouldBe(step);
+            result.Selected.IsOpen.ShouldBe(open);
+            list.IsKeyboardFocusWithin.ShouldBeTrue();
+        }
     });
 
     [Theory]
@@ -762,6 +912,55 @@ public sealed class ViewTests : IDisposable
         mistakes.Lines.ShouldBeEmpty();
     });
 
+    // While a test runs, the floating window shows it: here at any size, over the window's own background.
+    private Task ShowRunAsync(
+        string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Func<FloatingWindow, RunViewModel, Task> check) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var mistakes = new Mistakes();
+        var before = Logger.Sink;
+        Logger.Sink = mistakes;
+        try
+        {
+            _vera.Settings = new UserSettings(ShowDetails: details);
+            var told = false;
+            _vera.Session.Run = (_, screen, _) =>
+            {
+                tell(screen);
+                told = true;
+                return new TaskCompletionSource<TestResult>().Task;
+            };
+            var app = _vera.NewApp();
+            app.PickApp();
+            var guard = new FloatingScreen(null!);
+            var window = new MainWindow(app, _ => null, guard);
+            window.Show();
+            app.RunTest(_vera.Session, Name, Plan);
+            await FlowTests.Until(() => told);
+            var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+            floating.Background = dark ? Brushes.Black : Brushes.White;
+            (floating.Width, floating.Height) = (width, height);
+            Dispatcher.UIThread.RunJobs();
+
+            Save(floating, $"{name}-{(dark ? "dark" : "light")}");
+            await check(floating, (RunViewModel)app.Page!);
+            window.Close();
+        }
+        finally
+        {
+            Logger.Sink = before;
+        }
+
+        mistakes.Lines.ShouldBeEmpty();
+    });
+
+    private Task ShowRunAsync(string name, bool dark, bool details, Action<ITestScreen> tell, int width, int height, Action<FloatingWindow, RunViewModel> check) =>
+        ShowRunAsync(name, dark, details, tell, width, height, (window, run) =>
+        {
+            check(window, run);
+            return Task.CompletedTask;
+        });
+
     // Alt+F4 on Windows: VERA would go on clicking with no window to stop it.
     [Fact]
     public Task Closing_the_floating_window_stops_the_test() => Ui.RunAsync(async () =>
@@ -816,13 +1015,19 @@ public sealed class ViewTests : IDisposable
         return window;
     }
 
-    private static T Find<T>(MainWindow window, Func<T, bool> which)
+    private static T Find<T>(Window window, Func<T, bool> which)
         where T : Control => window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible).First(which);
 
     private static void Press(MainWindow window, string text)
     {
         Dispatcher.UIThread.RunJobs();
-        var button = Find<Button>(window, b => b.Content as string == text || b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text));
+        Click(window, Find<Button>(window, b => b.Content as string == text || b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text)));
+    }
+
+    private static void Click(Window window, Button button)
+    {
+        // Here a tip is a window that takes the keyboard from this one, which it never does on a real screen.
+        ToolTip.SetServiceEnabled(button, false);
         button.BringIntoView();
         Dispatcher.UIThread.RunJobs();
         var middle = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;

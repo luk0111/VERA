@@ -21,17 +21,12 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     {
         (_app, _test, _session, _ranIn, _notice) = (app, test, session, session, notice);
         Ending = EndingOf.Test(test);
-        Steps = [.. test.Steps.Select((step, i) => new StepLine(i + 1, step.Text)
-        {
-            State = Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? StepLine.Of(outcome) : StepState.Waiting,
-            Message = step.Message ?? (step.Outcome is null ? "Not run" : null),
-            Picture = step.Screenshot,
-        })];
+        Steps = [.. test.Steps.Select((step, i) => Line(i + 1, step))];
 
         Understood = test.Sheet is { } sheet ? new UnderstoodViewModel(sheet, test.Steps) : null;
 
         // The step everyone asks about first: the one that went wrong, else the last one that ran.
-        _selected = Steps.FirstOrDefault(s => s.State is StepState.Problem or StepState.Unfinished) ?? Steps.LastOrDefault(s => s.State != StepState.Waiting);
+        Selected = Steps.FirstOrDefault(s => s.State is StepState.Problem or StepState.Unfinished) ?? Steps.LastOrDefault(s => s.State != StepState.Waiting);
     }
 
     /// <summary>Opened from the past tests.</summary>
@@ -63,8 +58,11 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         get => _selected;
         set
         {
+            var before = _selected;
             if (Set(ref _selected, value))
             {
+                before?.IsChosen = false;
+                value?.IsChosen = true;
                 Raise(nameof(Picture));
                 Raise(nameof(HasNoPicture));
             }
@@ -138,6 +136,23 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         _session = _session is null ? null : await _app.Vera.OpenAsync(_session.App);
         return this;
     }
+
+    private StepLine Line(int number, PastStep step)
+    {
+        var line = new StepLine(number, step.Text, choose: s => Selected = s)
+        {
+            State = Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? StepLine.Of(outcome) : StepState.Waiting,
+            Message = step.Message ?? (step.Outcome is null ? "Not run" : null),
+            Picture = step.Screenshot,
+        };
+        line.Show(step.Parts?.Select(Known).OfType<StepPart>().ToList());
+        return line;
+    }
+
+    // Null for a part only another version of VERA knows.
+    private static StepPart? Known(PastPart part) =>
+        Enum.TryParse<StepPartKind>(part.Kind, out var kind) && Enum.IsDefined(kind) && Enum.TryParse<PartState>(part.State, out var state) && Enum.IsDefined(state)
+            ? new StepPart(kind, state, part.Text) : null;
 
     // Every step VERA ended up with, also those it wrote on the way. When there are more to write, only the session that wrote these knows how the test goes on.
     private TestPlan? Plan() => _test.Commands() is { } steps && (!_test.Unfinished || _session == _ranIn)

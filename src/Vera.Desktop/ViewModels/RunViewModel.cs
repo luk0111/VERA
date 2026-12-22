@@ -16,11 +16,17 @@ public enum StepState
     Unfinished,
 }
 
-/// <summary>One step of a test that runs or ran.</summary>
-public sealed class StepLine(int number, string text) : ObservableObject
+/// <summary>One step of a test that runs or ran. With parts it can be opened, to see what VERA did in it.</summary>
+/// <param name="choose">In a list where one step is picked: picks this one, which opens it. Null in a list without a picked step.</param>
+public sealed class StepLine(int number, string text, Action<StepLine>? choose = null) : ObservableObject
 {
     private StepState _state;
     private string? _message;
+    private IReadOnlyList<StepPartLine> _parts = [];
+    private bool _isChosen;
+
+    // Null until the tester opens or closes it: then only the tester does.
+    private bool? _byTester;
 
     public int Number { get; } = number;
 
@@ -29,17 +35,113 @@ public sealed class StepLine(int number, string text) : ObservableObject
     public StepState State
     {
         get => _state;
-        set => Set(ref _state, value);
+        set
+        {
+            if (Set(ref _state, value))
+            {
+                RaiseLook();
+            }
+        }
     }
 
     public string? Message
     {
         get => _message;
-        set => Set(ref _message, value);
+        set
+        {
+            if (Set(ref _message, value))
+            {
+                Raise(nameof(ShowsMessage));
+            }
+        }
     }
 
     /// <summary>What VERA saw at this step, with a box around what it used.</summary>
     public string? Picture { get; set; }
+
+    /// <summary>What happens inside the step; empty before it starts, and for a test from before VERA kept this.</summary>
+    public IReadOnlyList<StepPartLine> Parts
+    {
+        get => _parts;
+        private set
+        {
+            if (Set(ref _parts, value))
+            {
+                Raise(nameof(HasParts));
+            }
+        }
+    }
+
+    public bool HasParts => Parts.Count > 0;
+
+    /// <summary>Its parts are shown: it runs, went wrong or is the picked one, unless the tester opened or closed it.</summary>
+    public bool IsOpen => HasParts && (_byTester ?? (IsChosen || State is StepState.Running or StepState.Problem or StepState.Unfinished));
+
+    /// <summary>One small mark per part, in place of the parts themselves.</summary>
+    public bool ShowsMarks => HasParts && !IsOpen;
+
+    /// <summary>Not when a part says the same, and not under a closed step that went well: its marks say that.</summary>
+    public bool ShowsMessage => Message is not null
+        && (!HasParts || ((IsOpen || State != StepState.Done) && !Parts.Any(p => string.Equals(p.Text, Message, StringComparison.OrdinalIgnoreCase))));
+
+    /// <summary>For a screen reader: the step, and whether its parts are shown.</summary>
+    public string ToggleName => $"{Number}. {Text}, {(IsOpen ? "open" : "closed")}";
+
+    public string ToggleTip => IsOpen ? "Hide what VERA did" : "Show what VERA did";
+
+    /// <summary>Opens or closes the step. One that isn't picked yet is picked, which opens it.</summary>
+    public Command ToggleCommand => field ??= new Command(() =>
+    {
+        if (choose is not null && !IsChosen)
+        {
+            choose(this);
+            return;
+        }
+
+        // A picked step that is opened again is open because it is picked, and closes with another pick.
+        _byTester = choose is not null && !IsOpen ? null : !IsOpen;
+        RaiseLook();
+    });
+
+    /// <summary>The picked step is open, also when the tester had closed it before.</summary>
+    internal bool IsChosen
+    {
+        get => _isChosen;
+        set
+        {
+            if (_isChosen != value)
+            {
+                _isChosen = value;
+                _byTester = value ? null : _byTester;
+                RaiseLook();
+            }
+        }
+    }
+
+    /// <summary>Says how far the parts are now, after <see cref="State"/>. Lines that are there already stay, so an open step doesn't flicker.</summary>
+    internal void Show(IReadOnlyList<StepPart>? parts)
+    {
+        if (parts is null)
+        {
+            return;
+        }
+
+        var now = State is StepState.Waiting or StepState.Running ? parts : [.. parts.Select(Ended)];
+        if (Parts.Select(p => p.Kind).SequenceEqual(now.Select(p => p.Kind)))
+        {
+            foreach (var (line, part) in Parts.Zip(now))
+            {
+                line.Become(part.State, part.Text);
+            }
+
+            Raise(nameof(ShowsMessage));
+        }
+        else
+        {
+            Parts = [.. now.Select(p => new StepPartLine(p.Kind, p.State, p.Text))];
+            RaiseLook();
+        }
+    }
 
     internal static StepState Of(StepOutcome outcome) => outcome switch
     {
@@ -47,6 +149,23 @@ public sealed class StepLine(int number, string text) : ObservableObject
         StepOutcome.CheckFailed => StepState.Problem,
         _ => StepState.Unfinished,
     };
+
+    // In a step that ended nothing waits or runs any more.
+    private static StepPart Ended(StepPart part) => part.State switch
+    {
+        PartState.Waiting => part with { Text = StepPartLine.NotRun },
+        PartState.Running => part with { State = PartState.NotSure },
+        _ => part,
+    };
+
+    private void RaiseLook()
+    {
+        Raise(nameof(IsOpen));
+        Raise(nameof(ShowsMarks));
+        Raise(nameof(ShowsMessage));
+        Raise(nameof(ToggleName));
+        Raise(nameof(ToggleTip));
+    }
 }
 
 /// <summary>The test while it runs. What VERA is doing can be shown or hidden; the test doesn't care.</summary>
@@ -202,6 +321,11 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             Raise(nameof(Now));
         }
 
+        if (_current?.Number == activity.Number)
+        {
+            _current.Show(activity.Parts);
+        }
+
         Raise(nameof(Activity));
     });
 
@@ -214,6 +338,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
         var step = Steps[result.Number - 1];
         (step.State, step.Message, step.Picture) = (StepLine.Of(result.Outcome), result.Message, FullPath(result.ScreenshotPath));
+        step.Show(result.Parts);
         Picture = step.Picture ?? Picture;
         Raise(nameof(Progress));
     });

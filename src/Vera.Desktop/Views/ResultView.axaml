@@ -8,6 +8,29 @@
   <UserControl.Resources>
     <converters:PathToBitmapConverter x:Key="Picture" />
   </UserControl.Resources>
+  <UserControl.Styles>
+    <!-- The step covers its whole row, also the line on the left, so an open one that went wrong has its own color. -->
+    <Style Selector="ListBox.nav > ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="Border.step">
+      <Setter Property="Margin" Value="-3,0,0,0" />
+    </Style>
+    <Style Selector="ContentControl.row, Button.row">
+      <Setter Property="Padding" Value="12,9,12,12" />
+    </Style>
+    <!-- The list has the keyboard: the arrows pick a step, Enter and Space open and close it. -->
+    <Style Selector="Button.row">
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="TextBlock.said">
+      <Setter Property="Margin" Value="36,-12,12,12" />
+    </Style>
+    <Style Selector="Border.parts">
+      <Setter Property="Margin" Value="36,-6,12,12" />
+    </Style>
+  </UserControl.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Margin="28,22">
     <StackPanel Spacing="12">
       <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">

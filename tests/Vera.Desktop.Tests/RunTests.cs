@@ -162,6 +162,148 @@ public sealed class RunTests : IDisposable
     }
 
     [Fact]
+    public async Task The_running_step_is_open_and_the_last_one_closes()
+    {
+        var run = await StartAsync(screen =>
+        {
+            screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking));
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Clicking));
+        });
+
+        run.Steps.Select(s => s.IsOpen).ShouldBe([false, true, false]);
+        run.Steps.Select(s => s.ShowsMarks).ShouldBe([true, false, false]);
+        run.Steps[2].HasParts.ShouldBeFalse();
+        run.Steps[1].Parts.Select(p => p.Text).ShouldBe(["Document1", "Looking for it…", "Not done yet", "Did it work?"]);
+        run.Steps[1].Parts.Select(p => p.Spoken).ShouldBe(
+            ["Page, done: Document1", "Find, running: Looking for it…", "Do, waiting: Not done yet", "Check, waiting: Did it work?"]);
+        run.Steps[0].Parts.Select(p => p.Spoken).ShouldBe(
+            ["Page, done: Document1", "Find, done: tab \"Insert\"", "Do, done: Clicked", "Check, not sure: Nothing changed on the screen"]);
+    }
+
+    [Fact]
+    public async Task A_step_the_tester_opened_stays_open()
+    {
+        var run = await StartAsync(screen =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding, Clicking));
+        });
+        ITestScreen screen = run;
+
+        run.Steps[0].ToggleName.ShouldBe("1. click Insert, closed");
+        await run.Steps[0].ToggleCommand.RunAsync();
+        run.Steps[0].ToggleName.ShouldBe("1. click Insert, open");
+        screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with { Parts = Clicked });
+        screen.Activity(new StepActivity(3, Plan.Steps[2], StepPhase.Finding, Clicking));
+        await run.Steps[2].ToggleCommand.RunAsync();
+        screen.Activity(new StepActivity(3, Plan.Steps[2], StepPhase.Acting, Clicked));
+
+        run.Steps.Select(s => s.IsOpen).ShouldBe([true, false, false]);
+    }
+
+    [Theory]
+    [InlineData(StepOutcome.CheckFailed)]
+    [InlineData(StepOutcome.NotDone)]
+    public async Task A_step_that_went_wrong_stays_open(StepOutcome outcome)
+    {
+        var run = await StartAsync(screen =>
+        {
+            screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking));
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with
+            {
+                Outcome = outcome,
+                Parts = [Clicking[0], new StepPart(StepPartKind.Find, PartState.Failed, "nothing fits"), .. Clicking[2..]],
+            });
+        });
+
+        run.Steps[0].IsOpen.ShouldBeTrue();
+        run.Steps[0].Parts.Select(p => p.Spoken).ShouldBe(["Page, done: Document1", "Find, failed: Nothing fits", "Do: Not run", "Check: Not run"]);
+    }
+
+    [Fact]
+    public async Task A_message_isnt_said_twice()
+    {
+        var run = await StartAsync(screen =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Message = "clicked tab \"Insert\"", Parts = Clicked });
+            screen.Finished(FakeSession.Done(2, Plan.Steps[1]) with
+            {
+                Outcome = StepOutcome.NotDone, Message = "nothing fits.", Parts = [Clicking[0], new StepPart(StepPartKind.Find, PartState.Failed, "nothing fits.")],
+            });
+            screen.Finished(FakeSession.Done(3, Plan.Steps[2]) with
+            {
+                Outcome = StepOutcome.CheckFailed, Message = "The rectangle isn't there. The page shows a circle.", Parts = [new StepPart(StepPartKind.Check, PartState.Failed, "The rectangle isn't there")],
+            });
+        });
+
+        run.Steps.Select(s => s.ShowsMessage).ShouldBe([false, false, true]);
+        await run.Steps[0].ToggleCommand.RunAsync();
+        run.Steps[0].ShowsMessage.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task A_report_changes_only_the_part_that_changed()
+    {
+        var run = await StartAsync(screen => screen.Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, Clicking)));
+        var step = run.Steps[0];
+        var lines = step.Parts;
+        List<string?> changed = [];
+        step.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        foreach (var line in lines)
+        {
+            line.PropertyChanged += (_, e) => changed.Add($"{line.Label}.{e.PropertyName}");
+        }
+
+        ((ITestScreen)run).Activity(new StepActivity(1, Plan.Steps[0], StepPhase.Finding, [Clicking[0], Clicked[1], .. Clicking[2..]]));
+
+        step.Parts.ShouldBeSameAs(lines);
+        changed.Where(c => c != nameof(StepLine.ShowsMessage)).ShouldBe(["Find.State", "Find.Text", "Find.Spoken"]);
+    }
+
+    [Fact]
+    public void In_a_result_the_picked_step_is_open()
+    {
+        var result = Past(
+            new PastStep("click Insert", "Done", "clicked", null, Saved(Clicked)),
+            new PastStep("click Delete", "Done", "clicked", null, Saved(Clicked)),
+            new PastStep("expect the rectangle", "CheckFailed", "It isn't there", null, [new PastPart("Check", "Failed", "It isn't there")]));
+        result.Steps.Select(s => s.IsOpen).ShouldBe([false, false, true]);
+
+        result.Selected = result.Steps[0];
+        result.Steps.Select(s => s.IsOpen).ShouldBe([true, false, true]);
+
+        // As with a click on it.
+        result.Steps[1].ToggleCommand.Execute();
+        result.Selected.ShouldBe(result.Steps[1]);
+        result.Steps.Select(s => s.IsOpen).ShouldBe([false, true, true]);
+
+        result.Steps[1].ToggleCommand.Execute();
+        result.Steps[1].IsOpen.ShouldBeFalse();
+        result.Steps[1].ToggleCommand.Execute();
+        result.Steps[2].ToggleCommand.Execute();
+        result.Steps[2].ToggleCommand.Execute();
+        result.Steps[0].ToggleCommand.Execute();
+
+        // The one that went wrong was closed by the tester.
+        result.Steps.Select(s => s.IsOpen).ShouldBe([true, false, false]);
+    }
+
+    [Fact]
+    public void What_an_older_or_newer_version_saved_still_shows()
+    {
+        var result = Past(
+            new PastStep("click Insert", "Done", "clicked", null),
+            new PastStep("click Delete", "Done", "clicked", null, [
+                new PastPart("Page", "Done", "Document1"), new PastPart("Guess", "Done", "?"), new PastPart("Do", "Skipped", "?"), new PastPart("7", "Done", "?"), new PastPart("Check", "Running", "Checking…"),
+            ]));
+
+        var old = result.Steps[0];
+        (old.HasParts, old.IsOpen, old.ShowsMarks, old.ShowsMessage).ShouldBe((false, false, false, true));
+        result.Steps[1].Parts.Select(p => p.Spoken).ShouldBe(["Page, done: Document1", "Check, not sure: Checking…"]);
+    }
+
+    [Fact]
     public async Task A_past_test_shows_its_steps_before_it_runs_again()
     {
         await ResultAsync(Verdict.Passed, null, StepOutcome.Done);
@@ -197,6 +339,23 @@ public sealed class RunTests : IDisposable
         await FlowTests.Until(() => _app.Page is ResultViewModel);
         _app.HasMenu.ShouldBeTrue();
     }
+
+    private static readonly StepPart[] Clicking =
+    [
+        new(StepPartKind.Page, PartState.Done, "Document1"), new(StepPartKind.Find, PartState.Running, "Looking for it…"),
+        new(StepPartKind.Do, PartState.Waiting, ""), new(StepPartKind.Check, PartState.Waiting, ""),
+    ];
+
+    private static readonly StepPart[] Clicked =
+    [
+        new(StepPartKind.Page, PartState.Done, "Document1"), new(StepPartKind.Find, PartState.Done, "tab \"Insert\""),
+        new(StepPartKind.Do, PartState.Done, "clicked"), new(StepPartKind.Check, PartState.NotSure, "Nothing changed on the screen"),
+    ];
+
+    private static List<PastPart> Saved(IEnumerable<StepPart> parts) => [.. parts.Select(p => new PastPart(p.Kind.ToString(), p.State.ToString(), p.Text))];
+
+    private ResultViewModel Past(params PastStep[] steps) =>
+        new(_app, new PastTest("Insert a rectangle", "Word", DateTimeOffset.Now, "Failed", steps, ProposedByVera: true), session: null);
 
     // A test that stays open after `tell`.
     private async Task<RunViewModel> StartAsync(Action<ITestScreen>? tell = null)

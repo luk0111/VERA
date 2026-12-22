@@ -37,10 +37,16 @@ public sealed class Command : ICommand
         }
 
         _running = true;
-        Refresh();
         try
         {
-            await _run();
+            var work = _run();
+            if (!work.IsCompleted)
+            {
+                // Only for work that takes a while: a button that is off, even for a moment, loses the keyboard.
+                Refresh();
+            }
+
+            await work;
         }
         finally
         {

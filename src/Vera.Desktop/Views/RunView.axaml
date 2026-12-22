@@ -8,6 +8,11 @@
   <UserControl.Resources>
     <converters:PathToBitmapConverter x:Key="Picture" />
   </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="Border.step.opens:not(.open):pointerover">
+      <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    </Style>
+  </UserControl.Styles>
   <ScrollViewer>
     <StackPanel Margin="20,18" Spacing="12" MaxWidth="900">
       <TextBlock Classes="title" Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
@@ -24,9 +29,10 @@
       <TextBlock Classes="quiet" Text="Esc stops the test too." IsVisible="{Binding CanPressEsc}" />
 
       <Grid Name="Doing" RowSpacing="10" IsVisible="{Binding ShowsDetails}">
-        <ItemsControl Name="StepList" ItemsSource="{Binding Steps}">
+        <!-- It reaches a little out on both sides, so the icons stay in line with the text above while a step is marked. -->
+        <ItemsControl Name="StepList" Margin="-10,0" ItemsSource="{Binding Steps}">
           <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:StepLine"><views:StepLines Margin="0,0,0,10" /></DataTemplate>
+            <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <StackPanel Name="Sees" Spacing="6">

@@ -217,13 +217,96 @@
     <Setter Property="Data" Value="{StaticResource IconProblem}" />
     <Setter Property="Foreground" Value="{DynamicResource ProblemBrush}" />
   </Style>
-  <Style Selector="PathIcon.state.unfinished">
+  <!-- A part that failed: a check the app didn't meet looks as its step does, anything else is only not done. -->
+  <Style Selector="PathIcon.state.unfinished, PathIcon.state.failed">
     <Setter Property="Data" Value="{StaticResource IconUnfinished}" />
     <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+  </Style>
+  <Style Selector="Border.step.problem PathIcon.state.failed">
+    <Setter Property="Data" Value="{StaticResource IconProblem}" />
+    <Setter Property="Foreground" Value="{DynamicResource ProblemBrush}" />
   </Style>
   <Style Selector="PathIcon.state.stopped">
     <Setter Property="Data" Value="{StaticResource IconStopped}" />
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+
+  <Style Selector="PathIcon.state.small">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+  </Style>
+  <Style Selector="PathIcon.state.mark">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="Height" Value="10" />
+    <Setter Property="Margin" Value="0,5,0,0" />
+  </Style>
+
+  <!-- A step of a test (StepLines) -->
+  <Style Selector="Border.step">
+    <Setter Property="Margin" Value="0,0,0,2" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.step.open.running">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+  </Style>
+  <Style Selector="Border.step.open.unfinished">
+    <Setter Property="Background" Value="{DynamicResource WarningBackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+  </Style>
+  <Style Selector="Border.step.open.problem">
+    <Setter Property="Background" Value="{DynamicResource ProblemBackBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource ProblemBrush}" />
+  </Style>
+  <Style Selector="ContentControl.row, Button.row">
+    <Setter Property="Padding" Value="7,6,10,6" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="Button.row">
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.row:pressed">
+    <Setter Property="RenderTransform" Value="{x:Null}" />
+  </Style>
+  <Style Selector="Button.row /template/ ContentPresenter#PART_ContentPresenter, Button.row:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.row:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{Binding $parent[Border].(TextElement.Foreground)}" />
+  </Style>
+  <Style Selector="TextBlock.said">
+    <Setter Property="Margin" Value="31,-6,10,8" />
+  </Style>
+  <Style Selector="Border.parts">
+    <Setter Property="Margin" Value="31,0,10,10" />
+    <Setter Property="Padding" Value="14,2,0,2" />
+    <Setter Property="BorderThickness" Value="1,0,0,0" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+  </Style>
+  <Style Selector="TextBlock.part">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="LineHeight" Value="18" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.part.name, Grid.waiting TextBlock.part">
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+
+  <!-- What comes later stands back. Not much: in the floating window the app can be behind it. -->
+  <Style Selector="Border.step.open.running Grid.waiting">
+    <Setter Property="Opacity" Value="0.7" />
+  </Style>
+
+  <!-- Only the part VERA is on fades; the step's own icon does while the parts are hidden. -->
+  <Style Selector="Border.step.open PathIcon.small.running, Border.step.opens:not(.open) PathIcon.whole.running">
+    <Style.Animations>
+      <Animation Duration="0:0:0.8" IterationCount="INFINITE" PlaybackDirection="Alternate" PlaybackBehavior="OnlyIfVisible">
+        <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+        <KeyFrame Cue="100%"><Setter Property="Opacity" Value="0.4" /></KeyFrame>
+      </Animation>
+    </Style.Animations>
   </Style>
 
   <!-- The same in words, for what the test had to show -->

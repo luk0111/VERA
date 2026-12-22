@@ -1,5 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 using Vera.Desktop.ViewModels;
 
@@ -13,14 +16,19 @@ public partial class ResultView : UserControl
 {
     private const double Wide = 640;
 
-    // A long list scrolls on its own, so the picture under it stays near.
-    private const double ShortList = 190;
+    // A long list scrolls on its own, so the picture under it stays near. An open step still fits.
+    private const double ShortList = 230;
 
     public ResultView()
     {
         InitializeComponent();
         SizeChanged += (_, _) => Arrange();
         StepList.AddHandler(RequestBringIntoViewEvent, StayAtTheTop);
+        StepList.AddHandler(KeyDownEvent, OpenOrClose, RoutingStrategies.Tunnel);
+
+        // Once it is open: the list itself only shows the step as it was when it was picked.
+        StepList.SelectionChanged += (_, _) => ShowPicked();
+        StepList.Loaded += (_, _) => ShowPicked();
         DataContextChanged += (_, _) => Arrange();
         Went.SizeChanged += (_, _) => Arrange();
         Arrange();
@@ -30,6 +38,19 @@ public partial class ResultView : UserControl
     // it opens at the top, and follows only the tester's own moves.
     private void StayAtTheTop(object? sender, RequestBringIntoViewEventArgs e) =>
         e.Handled |= HasSheet && e.TargetObject != StepList && !StepList.IsKeyboardFocusWithin;
+
+    private void ShowPicked() => Dispatcher.UIThread.Post(
+        () => StepList.ContainerFromIndex(StepList.SelectedIndex)?.BringIntoView(), DispatcherPriority.Loaded);
+
+    // The arrows pick a step, as in any list.
+    private void OpenOrClose(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.Enter or Key.Space && e.KeyModifiers == KeyModifiers.None && StepList.SelectedItem is StepLine { HasParts: true } step)
+        {
+            step.ToggleCommand.Execute();
+            e.Handled = true;
+        }
+    }
 
     private bool HasSheet => DataContext is ResultViewModel { Understood: not null };
 
