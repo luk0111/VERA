@@ -252,7 +252,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             else
             {
                 _app.Talk.Vera($"{proposal.Text}\n{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
-                _app.Show(new StepsViewModel(_app, _session, what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true)));
+                _app.Show(new StepsViewModel(_app, _session, what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet)));
             }
         }
 #pragma warning disable CA1031 // The app can be closed and the model can fail in many ways: the tester reads why and tries again.

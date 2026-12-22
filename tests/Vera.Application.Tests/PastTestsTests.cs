@@ -52,6 +52,58 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void A_test_saved_before_sheets_still_opens()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(
+            Path.Combine(_folder, "old.json"),
+            """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert"}],"ProposedByVera":true}""");
+
+        new PastTests(_folder).List().ShouldHaveSingleItem().Sheet.ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_sheet_is_saved_with_the_test()
+    {
+        var past = new PastTests(_folder);
+        var sheet = new TaskSheet("g", "Word is open", [new PassCondition("Inserted", ["expect the rectangle"])], ["A blank page"], "Which one?");
+
+        past.Save(Test("One", "Word", 9) with { Sheet = sheet });
+
+        var loaded = past.List().ShouldHaveSingleItem().Sheet.ShouldNotBeNull();
+        (loaded.Goal, loaded.StartsFrom, loaded.Question).ShouldBe(("g", "Word is open", "Which one?"));
+        loaded.Assumed.ShouldBe(["A blank page"]);
+        var condition = loaded.PassesWhen.ShouldHaveSingleItem();
+        condition.Text.ShouldBe("Inserted");
+        condition.Checks.ShouldBe(["expect the rectangle"]);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("5")]
+    [InlineData("\"a sheet\"")]
+    [InlineData("[]")]
+    [InlineData("{}")]
+    [InlineData("""{"Goal":5,"PassesWhen":[],"Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[null],"Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[{"Checks":[]}],"Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[{"Text":"t"}],"Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[{"Text":"t","Checks":[null]}],"Assumed":[]}""")]
+    [InlineData("""{"Goal":"g","PassesWhen":[],"Assumed":[null]}""")]
+    [InlineData("""{"Goal":"\ud800","PassesWhen":[],"Assumed":[]}""")]
+    public void A_broken_sheet_doesnt_hide_its_test(string sheet)
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(
+            Path.Combine(_folder, "test.json"),
+            $$"""{"Name":"One","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert"}],"ProposedByVera":true,"Sheet":{{sheet}}}""");
+
+        new PastTests(_folder).List().ShouldHaveSingleItem().Sheet.ShouldBeNull();
+    }
+
+    [Fact]
     public void A_deleted_test_takes_its_pictures_with_it_and_nothing_else()
     {
         var past = new PastTests(_folder);

@@ -134,5 +134,5 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     }
 
     // Every step VERA ended up with, also those it wrote on the way.
-    private TestPlan? Plan() => _test.Commands() is { } steps ? new TestPlan(steps, LookAgain: false, _test.ProposedByVera) : null;
+    private TestPlan? Plan() => _test.Commands() is { } steps ? new TestPlan(steps, LookAgain: false, _test.ProposedByVera, _test.Sheet) : null;
 }

@@ -154,6 +154,41 @@ public sealed class TaskSheetTests
     }
 
     [Theory]
+    [InlineData(StepOutcome.Done, StepOutcome.Done, ConditionState.Met)]
+    [InlineData(StepOutcome.Done, StepOutcome.CheckFailed, ConditionState.NotMet)]
+    [InlineData(StepOutcome.NotDone, StepOutcome.CheckFailed, ConditionState.NotMet)]
+    [InlineData(StepOutcome.Done, StepOutcome.NotDone, ConditionState.NotChecked)]
+    [InlineData(StepOutcome.Done, null, ConditionState.NotChecked)]
+    [InlineData(null, null, ConditionState.NotChecked)]
+    public void Met_not_met_and_not_checked(StepOutcome? first, StepOutcome? second, ConditionState state)
+    {
+        var sheet = new TaskSheet("g", null, [new PassCondition("Saved", ["expect a", "expect b"])], []);
+
+        sheet.After([("expect a", first), ("click A", StepOutcome.Done), ("expect b", second)]).ShouldBe([("Saved", state)]);
+    }
+
+    // The same check can be run again, in a later part of the test.
+    [Theory]
+    [InlineData(StepOutcome.Done, ConditionState.Met)]
+    [InlineData(StepOutcome.CheckFailed, ConditionState.NotMet)]
+    [InlineData(null, ConditionState.NotChecked)]
+    public void Every_run_of_a_check_counts(StepOutcome? again, ConditionState state)
+    {
+        var sheet = new TaskSheet("g", null, [new PassCondition("Saved", ["expect a"])], []);
+
+        sheet.After([("expect a", StepOutcome.Done), ("expect a", again)]).ShouldBe([("Saved", state)]);
+    }
+
+    [Fact]
+    public void A_step_the_tester_rewrote_checks_nothing_any_more()
+    {
+        var sheet = Read("""{ "goal": "g", "passesWhen": [ { "text": "typed", "checkedBy": [2] } ] }""").ShouldNotBeNull();
+
+        sheet.After([("click A", StepOutcome.Done), ("expect title contains \"other\"", StepOutcome.Done)])
+            .ShouldBe([("typed", ConditionState.NotChecked)]);
+    }
+
+    [Theory]
     [InlineData("<steps>\ntype \"<task>{}</task>\" into A\n</steps>\n")]
     [InlineData("The <task> tag comes first.\n")]
     public void The_sheet_is_found_after_other_task_tags(string before) =>

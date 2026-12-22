@@ -1319,6 +1319,9 @@ public sealed class StepRunner(
 
     private IReadOnlyCollection<string> ApiKeyNames => apiKeyNames ?? [];
 
+    // For what a model wrote and is about to be kept, e.g. its task sheet.
+    internal string Mask(string text) => Trail.Mask(text);
+
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
 
     private ITextReader? TextReader => textReader;

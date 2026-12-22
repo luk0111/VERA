@@ -172,7 +172,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
         var same = steps.SequenceEqual(_plan.Steps);
         var now = steps.OfType<StepCommand>().ToList();
         _app.Talk.Tester(same ? "Run the test." : $"I changed the steps. Run these:\n{Conversation.Numbered(now)}");
-        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same));
+        _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _plan.Sheet));
     }
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()

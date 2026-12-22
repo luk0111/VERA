@@ -8,6 +8,16 @@ namespace Vera.Application;
 /// <param name="Checks">The text of the steps that check it, as <see cref="StepCommand"/> writes them, so deleting another step doesn't mix them up.</param>
 public sealed record PassCondition(string Text, IReadOnlyList<string> Checks);
 
+/// <summary>Whether a condition of the test held.</summary>
+public enum ConditionState
+{
+    Met,
+    NotMet,
+
+    /// <summary>No step checked it, or not every one of them finished.</summary>
+    NotChecked,
+}
+
 /// <summary>
 /// What the model understood from a task: the JSON between <c>&lt;task&gt;</c> and <c>&lt;/task&gt;</c> in its reply. A model wrote it, so it is read with care,
 /// and one that can't be read is left out: the steps work without it.
@@ -83,6 +93,21 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         return [.. PassesWhen.Where(c => !c.Checks.Any(steps.Contains)).Select(c => c.Text)];
     }
 
+    /// <summary>Which conditions were met by these steps, all of the test's in the order they ran.</summary>
+    /// <param name="steps">Each step's text and how it went; null when it wasn't reached. A check run twice counts both times.</param>
+    public IReadOnlyList<(string Text, ConditionState State)> After(IEnumerable<(string Text, StepOutcome? Outcome)> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        var ran = steps.ToList();
+        return [.. PassesWhen.Select(c => (c.Text, State([.. ran.Where(s => c.Checks.Contains(s.Text)).Select(s => s.Outcome)])))];
+    }
+
+    // By the step's text, never its number, so a step the tester deleted or rewrote checks nothing.
+    private static ConditionState State(IReadOnlyList<StepOutcome?> checks) =>
+        checks.Contains(StepOutcome.CheckFailed) ? ConditionState.NotMet
+        : checks.Count > 0 && checks.All(o => o == StepOutcome.Done) ? ConditionState.Met
+        : ConditionState.NotChecked;
+
     /// <summary>
     /// Adds the checks and assumptions of a later part of the test. Conditions with the same text, case ignored, are joined and new ones are added;
     /// an assumption that is already there isn't repeated, and only as many are kept as in one sheet.
@@ -110,6 +135,17 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
         }
 
         return from == 0 ? reply : string.Join('\n', parts.Append(reply[from..].Trim()).Where(p => p.Length > 0));
+    }
+
+    // Every text the model wrote, masked before the sheet is kept. Checks stay: they are the steps' own texts, saved as they are, and After compares them.
+    // This sheet itself when there was nothing to mask.
+    internal TaskSheet Masked(Func<string, string> mask)
+    {
+        var masked = new TaskSheet(
+            mask(Goal), StartsFrom is null ? null : mask(StartsFrom), [.. PassesWhen.Select(c => c with { Text = mask(c.Text) })], [.. Assumed.Select(mask)],
+            Question is null ? null : mask(Question));
+        return (masked.Goal, masked.StartsFrom, masked.Question) == (Goal, StartsFrom, Question)
+            && masked.PassesWhen.SequenceEqual(PassesWhen) && masked.Assumed.SequenceEqual(Assumed) ? this : masked;
     }
 
     // For a reply that asks and writes steps anyway: the steps are used, and the tester reads what the model wasn't sure of.

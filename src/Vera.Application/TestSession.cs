@@ -17,7 +17,7 @@ public sealed record TestStep(StepCommand Step, StepResult? Result);
 /// <param name="Problem">In the tester's words: what the check that failed saw, or why VERA couldn't go on. Null when the test passed or the tester stopped it.</param>
 public sealed record TestResult(Verdict Verdict, bool StoppedByTester, IReadOnlyList<TestStep> Steps, string? Problem)
 {
-    /// <summary>The plan's sheet with what later parts of the test added to it; null when the model never wrote one.</summary>
+    /// <summary>The plan's sheet with what later parts of the test added to it, the secrets typed hidden; null when the model never wrote one.</summary>
     public TaskSheet? Sheet { get; init; }
 }
 
@@ -132,8 +132,22 @@ public sealed class TestSession(
             : run.Error is { } error ? ModelErrors.Describe(error, model)
             : last?.StoppedBy is { } stoppedBy ? ModelErrors.Describe(stoppedBy, model)
             : result.Problem ?? last?.Steps.LastOrDefault(s => s.Outcome != StepOutcome.Done)?.Message;
-        return new TestResult(stopped ? Verdict.Inconclusive : result.Verdict, stopped, steps, problem) { Sheet = run.Sheet };
+        var verdict = stopped ? Verdict.Inconclusive : result.Verdict;
+
+        // Kept with the test like its steps, so a secret typed into the app is hidden in it too.
+        var sheet = run.Sheet?.Masked(runner.Mask);
+        if (verdict == Verdict.Passed && Unchecked(sheet, steps) is { Count: > 0 } open)
+        {
+            (verdict, problem) = (Verdict.Inconclusive, $"VERA didn't check: {string.Join("; ", open.Select(c => c.TrimEnd('.')))}.");
+        }
+
+        return new TestResult(verdict, stopped, steps, problem) { Sheet = sheet };
     }
+
+    // A test with a condition nothing checked never passes.
+    private static IReadOnlyList<string> Unchecked(TaskSheet? sheet, IReadOnlyList<TestStep> steps) =>
+        sheet is null ? []
+            : [.. sheet.After(steps.Select(s => (s.Step.ToString()!, s.Result?.Outcome))).Where(c => c.State == ConditionState.NotChecked).Select(c => c.Text)];
 
     // The kind's name comes from VERA's own files: the window's title only picks the file.
     private string WhereToType(UiKnowledge known)

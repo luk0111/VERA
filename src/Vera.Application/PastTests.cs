@@ -19,9 +19,10 @@ public sealed record TalkLine(bool ByVera, string Text, DateTimeOffset When);
 /// <param name="Verdict">A <see cref="Vera.Core.Verdict"/>.</param>
 /// <param name="Problem">Why it ended early, when no step says it.</param>
 /// <param name="Talk">What the tester and VERA said; null for a test from before this was kept.</param>
+/// <param name="Sheet">What VERA understood of the task; null when the model didn't say, or for a test from before this was kept.</param>
 public sealed record PastTest(
     string Name, string App, DateTimeOffset When, string Verdict, IReadOnlyList<PastStep> Steps, bool ProposedByVera, bool StoppedByTester = false, string? Problem = null,
-    IReadOnlyList<TalkLine>? Talk = null)
+    IReadOnlyList<TalkLine>? Talk = null, [property: JsonConverter(typeof(SheetInFile))] TaskSheet? Sheet = null)
 {
     /// <summary>Where it is saved; null when it isn't.</summary>
     [JsonIgnore]
@@ -40,6 +41,28 @@ public sealed record PastTest(
             return null;
         }
     }
+}
+
+// A sheet that can't be read is left out: the test still opens.
+internal sealed class SheetInFile : JsonConverter<TaskSheet>
+{
+    public override TaskSheet? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        using var document = JsonDocument.ParseValue(ref reader);
+        try
+        {
+            // A file from something else can leave any of them out.
+            return document.RootElement.Deserialize<TaskSheet>(options) is { Goal: not null, PassesWhen: not null, Assumed: not null } sheet
+                && sheet.PassesWhen.All(c => c is { Text: not null, Checks: not null } && c.Checks.All(t => t is not null))
+                && sheet.Assumed.All(a => a is not null) ? sheet : null;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    public override void Write(Utf8JsonWriter writer, TaskSheet value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, options);
 }
 
 /// <summary>Keeps the window's tests as files in one folder, one per run.</summary>

@@ -302,6 +302,36 @@ public sealed class FlowTests : IDisposable
         _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe("Insert a rectangle");
     }
 
+    [Fact]
+    public async Task Run_again_keeps_what_VERA_understood()
+    {
+        var sheet = new TaskSheet("A rectangle is inserted", null, [new PassCondition("A rectangle is shown", ["expect the rectangle"])], []);
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle")) { Sheet = sheet });
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Sheet = plan.Sheet });
+        var steps = await StepsAsync();
+
+        // Also when the tester changed the steps.
+        steps.Steps[0].Text = "click File";
+        await RunAsync(steps);
+        await ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync();
+        await Until(() => _vera.Session.Plans.Count == 2 && _app.Page is ResultViewModel);
+        await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+        await RunAsync(_app.Page.ShouldBeOfType<StepsViewModel>());
+
+        // From the file: the past tests, and a past test's result.
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+        await RunAsync(_app.Page.ShouldBeOfType<StepsViewModel>());
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].OpenCommand.RunAsync();
+        await ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync();
+        await RunAsync(_app.Page.ShouldBeOfType<StepsViewModel>());
+
+        _vera.Session.Plans.Count.ShouldBe(5);
+        _vera.Session.Plans.ShouldAllBe(p => p.Sheet != null && p.Sheet.Goal == sheet.Goal);
+        _vera.Past.List()[0].Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect the rectangle"]);
+    }
+
     private async Task<WriteTestViewModel> WriteAsync(string text = "")
     {
         await _app.WriteTestAsync(FakeVera.Word);

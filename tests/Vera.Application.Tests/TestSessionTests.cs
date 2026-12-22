@@ -26,6 +26,7 @@ public sealed class TestSessionTests : IDisposable
     private readonly IRunningAppSource _apps = Substitute.For<IRunningAppSource>();
     private readonly Screen _screen = new();
     private readonly ILlmClient _llm = Substitute.For<ILlmClient>();
+    private readonly ISecretStore _secrets = Substitute.For<ISecretStore>();
 
     public TestSessionTests()
     {
@@ -451,6 +452,88 @@ public sealed class TestSessionTests : IDisposable
         client.Calls[0][^1].Text.ShouldContain("\nThis is a chat app. When the tester doesn't say where to type, write: type \"…\" into the main writing area\n");
     }
 
+    [Fact]
+    public async Task A_condition_nothing_checked_keeps_the_test_from_passing()
+    {
+        var sheet = Sheeted(("The title says cats", "expect title contains \"cats\""), ("The list is full.", null), ("The tab moved", null));
+
+        var result = await Session(new FakeChatClient()).RunAsync(
+            Plan("press enter", "expect title contains \"cats\"") with { Sheet = sheet }, _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.StoppedByTester.ShouldBeFalse();
+        result.Problem.ShouldBe("VERA didn't check: The list is full; The tab moved.");
+        result.Steps.ShouldAllBe(s => s.Result!.Outcome == StepOutcome.Done);
+    }
+
+    [Fact]
+    public async Task A_test_that_checked_everything_passes()
+    {
+        var sheet = Sheeted(("The title says cats", "expect title contains \"cats\""));
+
+        var result = await Session(new FakeChatClient()).RunAsync(Plan("expect title contains \"cats\"") with { Sheet = sheet }, _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Problem.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_failed_check_stays_a_failed_test()
+    {
+        var sheet = Sheeted(("The list is full", null));
+
+        var result = await Session(new FakeChatClient()).RunAsync(Plan("expect title contains \"dogs\"") with { Sheet = sheet }, _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Failed);
+        result.Problem.ShouldBe(result.Steps[0].Result!.Message);
+    }
+
+    [Fact]
+    public async Task A_stopped_test_stays_stopped()
+    {
+        using var stop = new CancellationTokenSource();
+        _adapter.When(a => a.PressKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())).Do(_ => stop.Cancel());
+
+        var result = await Session(new FakeChatClient()).RunAsync(Plan("press enter") with { Sheet = Sheeted(("x", null)) }, _screen, false, stop.Token);
+
+        result.StoppedByTester.ShouldBeTrue();
+        result.Problem.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task A_check_from_an_earlier_part_counts()
+    {
+        var first = Sheet("g", ("The window is the shop's", "1")) + "First.\n<steps>\nexpect title contains \"Shop\"\nlook again\n</steps>";
+        var session = Session(new FakeChatClient(first) { LaterReplies = [[TwoSteps]] }, UiKnowledge.Default);
+        var proposal = await session.WriteStepsAsync("Search for cats", Ct);
+
+        var result = await session.RunAsync(Plan(proposal), _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+    }
+
+    [Fact]
+    public async Task A_typed_secret_is_hidden_in_the_sheet()
+    {
+        const string Secret = "s3cret-pin";
+        var window = new UiElement(0, "Window", "Shop - cats", new ScreenRect(0, 0, 400, 300), true, "window");
+        var box = new UiElement(1, "Edit", "Pin", new ScreenRect(10, 10, 80, 20), true, "pin", "");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - cats", [window, box], Png(), []));
+        _secrets.GetAsync("pin", Arg.Any<CancellationToken>()).Returns(Secret);
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
+        var sheet = new TaskSheet(
+            $"Sign in with {Secret}", $"{Secret} is set", [new PassCondition($"{Secret} is accepted", [])], [$"The pin is {Secret}"], $"Is it {Secret}?");
+
+        var result = await Session(new FakeChatClient()).RunAsync(Plan("type \"{{secret:pin}}\" into Pin") with { Sheet = sheet }, _screen, false, Ct);
+
+        result.Steps.ShouldHaveSingleItem().Result!.Outcome.ShouldBe(StepOutcome.Done);
+
+        var hidden = result.Sheet.ShouldNotBeNull();
+        string[] texts = [hidden.Goal, hidden.StartsFrom!, hidden.PassesWhen[0].Text, hidden.Assumed[0], hidden.Question!, result.Problem!];
+        texts.ShouldAllBe(t => !t.Contains(Secret) && t.Contains(SecretPlaceholder.MaskText));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -464,6 +547,10 @@ public sealed class TestSessionTests : IDisposable
         $"VERA can't use those steps: {StepProposal.Read(Unusable, []).Problem} Write the whole reply again with that corrected: one short sentence, then the steps. "
         + "If it can't be done with the step forms you know, say so without steps.";
 
+    // A sheet with conditions, each checked by one step or by none.
+    private static TaskSheet Sheeted(params (string Text, string? Check)[] conditions) =>
+        new("g", null, [.. conditions.Select(c => new PassCondition(c.Text, c.Check is null ? [] : [c.Check]))], []);
+
     private static string Sheet(string goal, params (string Text, string CheckedBy)[] conditions)
     {
         var list = string.Join(',', conditions.Select(c => $$"""{ "text": "{{c.Text}}", "checkedBy": [{{c.CheckedBy}}] }"""));
@@ -475,7 +562,7 @@ public sealed class TestSessionTests : IDisposable
     private TestSession Session(IChatClient client, UiKnowledge? knowledge = null, string program = "Shop")
     {
         var chat = new ChatSession(client, new LlmProfile { Provider = "Ollama", DisplayName = "Local", Model = "m" }, Substitute.For<IConnectionChecker>(), Substitute.For<IFileReader>());
-        var runner = new StepRunner(_ => _adapter, _llm, Substitute.For<ISecretStore>(), _output, TimeSpan.Zero, TimeSpan.Zero, knowledge: knowledge);
+        var runner = new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, knowledge: knowledge);
         return new TestSession(chat, new ChatAppContextReader(_ => _adapter, _apps), runner, new RunningAppInfo(1234, program, "Shop - cats"), Model, [], knowledge: knowledge);
     }
 

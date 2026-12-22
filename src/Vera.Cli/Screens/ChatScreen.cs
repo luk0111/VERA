@@ -611,7 +611,7 @@ internal static class ChatScreen
         else if (!StepProposal.IsActionJson(reply.ToString()))
         {
             // Some replies are only steps, without the sentence the model was asked for.
-            // A question in the task sheet is shown when the model wrote nothing else.
+            // A question in the task sheet is added after the other text (StepProposal.Read); this line stands in when there is neither.
             var text = StepProposal.Read(reply.ToString(), settings.ApiKeyNames, settings.Rules).Text;
             AnsiConsole.Write(ReplyPanel(text.Length == 0 ? "Should I test this?" : text));
         }
