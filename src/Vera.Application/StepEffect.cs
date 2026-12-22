@@ -44,11 +44,11 @@ internal static class StepEffect
         ArgumentNullException.ThrowIfNull(before);
         ArgumentNullException.ThrowIfNull(after);
 
-        // The page from before is on the site too, so its address says nothing until something moved.
+        // The page from before is on the site too, so its address and its title say nothing until something moved.
         var wasThere = to.Match(before) == SiteMatch.Yes;
-        if (wasThere && !moved && after.Host == before.Host)
+        if (wasThere && !moved)
         {
-            return NotSure(after.Host is { } same && same != to.Host ? $"Still on {same}" : "The page didn't change");
+            return NotSure(before.Host is { } same && same != to.Host ? $"Still on {same}" : "The page didn't change");
         }
 
         // A title that named the site while another one was open, as a search for it does, says nothing until it changes.
@@ -65,7 +65,8 @@ internal static class StepEffect
 
     /// <summary>
     /// Whether anything shows that the browser went somewhere after enter: another title or address of the page, something else on it, or an address bar
-    /// that no longer shows the site that was typed.
+    /// that no longer shows the site that was typed. When the site was open before, an address bar read off a picture isn't enough: one misread letter
+    /// makes another site of it.
     /// </summary>
     /// <param name="before">The last reading before the address was typed.</param>
     /// <param name="typed">The last reading before enter: a list of suggestions may be open in it.</param>
@@ -73,8 +74,14 @@ internal static class StepEffect
     public static bool HasMoved(TestSite to, ScreenState before, ScreenState typed, ScreenState after)
     {
         ArgumentNullException.ThrowIfNull(to);
-        return !(ShowsSamePage(before, after) || ShowsSamePage(typed, after))
-            || to.Match(new PlaceNow(PlaceNow.InBar(after), "", FromPage: false)) == SiteMatch.No;
+        if (!(ShowsSamePage(before, after) || ShowsSamePage(typed, after)))
+        {
+            return true;
+        }
+
+        var wasThere = to.Match(PlaceNow.Of(before, isBrowser: true)) == SiteMatch.Yes;
+        return !(wasThere && PlaceNow.Of(after, isBrowser: true).FromPicture)
+            && to.Match(new PlaceNow(PlaceNow.InBar(after), "", FromPage: false)) == SiteMatch.No;
     }
 
     /// <summary>

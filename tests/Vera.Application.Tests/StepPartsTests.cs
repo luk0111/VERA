@@ -1010,6 +1010,39 @@ public sealed class StepPartsTests : IDisposable
         }
     }
 
+    // The old title names the site too, and one misread letter in the address bar of a picture is another address.
+    [Theory]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    [InlineData(true, "wikipedla.org")]
+    public async Task An_address_bar_that_reads_differently_opens_nothing_by_itself(bool picture, string bar)
+    {
+        ScreenState Cat(string address) => Unsaid(address, "Cat - Wikipedia", picture);
+        Goes(from: Cat("en.wikipedia.org"), Cat("wikipedia.org"), Cat(bar));
+
+        var result = await RunAsync([.. ToWikipedia, "expect title contains \"Cat\""], "Google Chrome", wait: Quick);
+
+        result.Steps.Count.ShouldBe(3);
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.NotSure, "Still on en.wikipedia.org"));
+        Told().ShouldNotContain("Opened");
+    }
+
+    [Theory]
+    [InlineData(false, "", "Wikipedia", "Images", "wikipedia.org")]
+    [InlineData(true, "", "Wikipedia", "Images", "wikipedia.org")]
+    [InlineData(true, "wikipedla.org", "Wikipedia", "Images", "wikipedla.org")]
+    [InlineData(false, "", "Cat - Wikipedia", "The free encyclopedia", "wikipedia.org")]
+    [InlineData(true, "", "Cat - Wikipedia", "The free encyclopedia", "wikipedia.org")]
+    [InlineData(true, "wikipedla.org", "Cat - Wikipedia", "The free encyclopedia", "wikipedla.org")]
+    public async Task A_site_that_was_open_has_opened_when_the_title_or_the_page_changed(bool picture, string bar, string title, string onPage, string opened)
+    {
+        ScreenState Cat(string address) => Unsaid(address, "Cat - Wikipedia", picture);
+        Goes(from: Cat("en.wikipedia.org"), Cat("wikipedia.org"), Cat("wikipedia.org"), Unsaid(bar, title, picture, onPage));
+
+        CheckOf(await EnterAsync(Long)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, $"Opened {opened}"));
+    }
+
     [Theory]
     [InlineData("https://en.wikipedia.org/wiki/Dog", "Page")]
     [InlineData("https://en.wikipedia.org/wiki/Cat", "Dog")]
