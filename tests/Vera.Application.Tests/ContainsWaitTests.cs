@@ -9,6 +9,7 @@ namespace Vera.Application.Tests;
 public sealed class ContainsWaitTests : IDisposable
 {
     private const string Expect = "expect the Document contains \"hello 42\"";
+    private const string ExpectTotal = "expect the total contains \"42\"";
 
     private static readonly ScreenRect Place = new(100, 100, 400, 300);
 
@@ -70,7 +71,7 @@ public sealed class ContainsWaitTests : IDisposable
     }
 
     [Fact]
-    public async Task After_the_last_question_the_box_is_kept()
+    public async Task A_box_of_an_older_page_is_asked_about_when_the_text_appears()
     {
         var window = Shows(reading => [("File", Above), (reading < 5 ? new string('x', reading) : "hello 42", Inside)]);
 
@@ -99,11 +100,11 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBe(2);
     }
 
-    // The model answered before, so VERA knows where to look: the text isn't there.
+    // The box is of an older page, so what is in it now says nothing about the document.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_second_question_without_an_answer_keeps_the_box(bool tooSlow)
+    public async Task A_last_question_without_an_answer_is_not_a_problem_found(bool tooSlow)
     {
         var window = new ChangingWindow(
             reading => (Place, [("File", Above), (new string('x', reading), Inside)]),
@@ -112,8 +113,9 @@ public sealed class ContainsWaitTests : IDisposable
 
         var step = await RunAsync(window, Expect);
 
-        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
-        step.Message.ShouldStartWith("text area \"Document\" has \"xx");
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe($"VERA can't tell where \"the Document\" is on the page as it is now. {(tooSlow ? "The model took longer than 90 s." : "The AI gave up: Too blurry.")}");
+        step.Found.ShouldNotBeNull().ShouldHaveSingleItem().Element.ShouldBeNull();
         window.Questions.ShouldBe(2);
     }
 
@@ -148,9 +150,8 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBe(2);
     }
 
-    // The box may be over something else then, and there is no question left to find out.
     [Fact]
-    public async Task A_window_whose_size_keeps_changing_is_not_a_problem_found()
+    public async Task A_window_whose_size_keeps_changing_is_asked_about_at_the_end()
     {
         var window = new ChangingWindow(
             reading => (Place with { Width = 400 + (10 * reading) }, [("File", Above), ("bye", Inside)]),
@@ -158,8 +159,8 @@ public sealed class ContainsWaitTests : IDisposable
 
         var step = await RunAsync(window, Expect);
 
-        step.Outcome.ShouldBe(StepOutcome.NotDone);
-        step.Message.ShouldBe("The window's size changed, so VERA can't tell where \"the Document\" is any more.");
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldBe("text area \"Document\" has \"bye\", which doesn't contain \"hello 42\".");
         window.Questions.ShouldBe(2);
     }
 
@@ -219,6 +220,226 @@ public sealed class ContainsWaitTests : IDisposable
         window.Questions.ShouldBe(2);
     }
 
+    // A to E: the model is always right, or says it can't tell. It picks the line, or draws a box around it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_text_on_the_page_after_a_loading_one_passes(bool draws)
+    {
+        var window = Totals(draws, reading => reading switch
+        {
+            < 3 => [("Cart", Row(0)), ("Total: 9", Row(1))],
+            < 5 => [("Loading", Row(0))],
+            _ => [("Order", Row(0)), ("Thank you", Row(1)), ("Total: 42", Row(4))],
+        });
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.Done);
+        window.Questions.ShouldBe(2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_text_of_something_else_at_the_old_place_fails(bool draws)
+    {
+        var window = Totals(draws, reading => reading switch
+        {
+            1 => [("Cart", Row(0)), ("Total: 9", Row(2))],
+            < 4 => [("Cart", Row(0)), ("Shipping: 42", Row(1)), ("Total: 9", Row(2))],
+            _ => [("Cart", Row(0)), ("Voucher", Row(1)), ("Shipping: 42", Row(2)), ("Total: 9", Row(3))],
+        });
+
+        var step = await RunAsync(window, ExpectTotal);
+
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldContain("has \"Total: 9\", which doesn't contain \"42\".");
+        window.Questions.ShouldBe(3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_text_at_the_old_place_is_not_enough_when_the_model_cant_tell(bool draws)
+    {
+        var window = Totals(
+            draws,
+            reading => reading < 3 ? [("Cart", Row(0)), ("Total: 9", Row(1))] : [("Order", Row(0)), ("Total: 42", Row(1))],
+            question => question > 1);
+
+        var step = await RunAsync(window, ExpectTotal);
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA can't tell where \"the total\" is on the page as it is now. The AI gave up: Too blurry.");
+        window.Questions.ShouldBe(3);
+    }
+
+    // The same words, a row lower: the subtotal is now where the total was.
+    [Theory]
+    [InlineData(false, 9, StepOutcome.CheckFailed)]
+    [InlineData(true, 9, StepOutcome.CheckFailed)]
+    [InlineData(false, 42, StepOutcome.Done)]
+    [InlineData(true, 42, StepOutcome.Done)]
+    public async Task Lines_that_moved_a_row_are_asked_about(bool draws, int total, StepOutcome outcome)
+    {
+        var window = Totals(draws, reading => reading < 3
+            ? [("Subtotal: 9", Row(1)), ("Total: 9", Row(2))]
+            : [($"Subtotal: {(total == 9 ? 42 : 9)}", Row(2)), ($"Total: {total}", Row(3))]);
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(outcome);
+        window.Questions.ShouldBe(2);
+    }
+
+    // The clock gets wider at 10:00, and the cursor is read as a line of its own or at the end of one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_clock_and_a_cursor_ask_nothing(bool draws)
+    {
+        var window = Totals(draws, reading =>
+        [
+            ($"{(reading < 4 ? 9 : 10)}:{reading:00}", reading < 4 ? new ScreenRect(350, 10, 30, 16) : new ScreenRect(340, 10, 40, 16)),
+            (reading % 2 == 0 ? "Total: 9" : "Total: 9|", Row(1)),
+            .. reading % 3 == 0 ? new[] { ("|", Row(3) with { Width = 2 }) } : [],
+        ]);
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.CheckFailed);
+        window.Readings.ShouldBeGreaterThan(3);
+        window.Questions.ShouldBe(1);
+    }
+
+    // On both sides of any grid, and the row above gets no nearer than its own place: its text isn't the total's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_few_pixels_ask_nothing(bool draws)
+    {
+        var window = Totals(draws, reading =>
+        {
+            var off = (reading % 3) - 1;
+            return
+            [
+                ("Subtotal: 42", new ScreenRect(10 + (3 * off), 40 - (3 * off), 100 - (2 * off), 16 + off)),
+                ("Total: 9", new ScreenRect(10 - (3 * off), 60 + (3 * off), 80 + (2 * off), 16 - off)),
+            ];
+        });
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.CheckFailed);
+        window.Readings.ShouldBeGreaterThan(3);
+        window.Questions.ShouldBe(1);
+    }
+
+    // The box holds the lines it held when the model drew it, also when one moves a little over its edge or gets wider with its number.
+    [Fact]
+    public async Task A_line_next_to_the_box_that_moves_into_it_a_little_is_not_in_it()
+    {
+        var window = new ChangingWindow(
+            reading => (Place, [("Subtotal: 42", new ScreenRect(10, reading == 1 ? 40 : 43, 100, 16)), ("Total: 9", Row(3))]),
+            (_, _) => ChangingWindow.Found(OnScreen("Edit", "Total", new ScreenRect(0, 50, 200, 40))));
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.CheckFailed);
+        window.Questions.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_number_that_grows_out_of_its_box_is_still_in_it()
+    {
+        var window = new ChangingWindow(
+            reading => (Place, [("Total", Row(1)), (reading < 3 ? "9" : "1000042", new ScreenRect(200, 60, reading < 3 ? 10 : 70, 16))]),
+            (_, _) => ChangingWindow.Found(OnScreen("Edit", "Total", new ScreenRect(195, 55, 20, 26))));
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.Done);
+        window.Questions.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Whatever_changes_there_are_at_most_three_questions(bool findsIt)
+    {
+        var window = new ChangingWindow(
+            reading => (Place with { Width = 400 + reading }, [(new string('x', reading), Row(reading % 4)), ("Other: 42", Row(4 + (reading % 3)))]),
+            (question, screen) => question % 2 == 0 ? ChangingWindow.GaveUp
+                : findsIt ? ChangingWindow.Found(screen.Elements[1]) : ChangingWindow.NotThere);
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.CheckFailed);
+        window.Readings.ShouldBeGreaterThan(3);
+        window.Questions.ShouldBe(3);
+    }
+
+    // It was found, then it went away: the message gives the last answer's reason, not "Found it".
+    [Fact]
+    public async Task What_went_away_is_not_said_to_be_found()
+    {
+        var window = Totals(draws: false, reading => reading < 3 ? [("Cart", Row(0)), ("Total: 9", Row(1))] : [("Cart", Row(0)), ("Your cart is empty", Row(3))]);
+
+        var step = await RunAsync(window, ExpectTotal);
+
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldBe("I can't find \"the total\" on this screen. Not there.");
+        window.Questions.ShouldBe(2);
+    }
+
+    // The message can't say "I can't find it" with the reason of the time it was found.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_the_model_cant_tell_any_more_is_not_said_to_be_missing(bool draws)
+    {
+        var window = Totals(draws, reading => reading < 3 ? [("Cart", Row(0)), ("Total: 9", Row(1))] : [("Loading", Row(4))], question => question > 1);
+
+        var step = await RunAsync(window, ExpectTotal);
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA can't tell where \"the total\" is on the page as it is now. The AI gave up: Too blurry.");
+        window.Questions.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Text_that_is_there_from_the_start_asks_once_and_waits_for_nothing()
+    {
+        var window = Totals(draws: true, _ => [("Total: 42", Row(1))]);
+
+        (await RunAsync(window, ExpectTotal)).Outcome.ShouldBe(StepOutcome.Done);
+        window.Readings.ShouldBe(1);
+        window.Questions.ShouldBe(1);
+    }
+
+    // The first run found the total with the model. The replay waits for that line without it, also on a page with other lines, and fails without it.
+    [Theory]
+    [InlineData("Total: 42", StepOutcome.Done)]
+    [InlineData("Total: 9", StepOutcome.CheckFailed)]
+    public async Task A_replay_asks_nothing(string total, StepOutcome outcome)
+    {
+        var first = await RunnerFor(Totals(draws: false, _ => [("Cart", Row(0)), ("Total: 42", Row(1))]))
+            .RunAsync(1234, "Shop", [StepParser.Parse(ExpectTotal)!], null, null, null, Ct);
+        var window = Totals(draws: false, reading => reading < 3 ? [("Loading", Row(0))] : [("Cart 2", Row(0)), ("New", Row(1)), (total, Row(2))]);
+
+        var source = ReplaySource.Load(first.Folder);
+        var replay = await RunnerFor(window).RunAsync(1234, "Shop", source.Steps, null, null, null, Ct, replay: source);
+
+        replay.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(outcome);
+        window.Questions.ShouldBe(0);
+    }
+
+    // Remembered from a run that passed: used while that line is there, and the model is asked once it isn't.
+    [Fact]
+    public async Task A_remembered_line_asks_nothing_until_it_goes_away()
+    {
+        async Task<StepOutcome> CheckAsync(ChangingWindow window, string text) =>
+            (await RunnerFor(window, Path.Combine(_output, "memory")).RunAsync(
+                1234, "Shop - cats", [StepParser.Parse($"expect the total contains \"{text}\"")!], null, null, null, Ct, appName: "Shop")).Steps.ShouldHaveSingleItem().Outcome;
+
+        (await CheckAsync(Totals(draws: false, _ => [("Total: 42", Row(1))]), "42")).ShouldBe(StepOutcome.Done);
+        var stays = Totals(draws: false, _ => [("Total: 42", Row(3))]);
+        var changes = Totals(draws: false, reading => [($"Total: {(reading < 3 ? 42 : 50)}", Row(3))]);
+
+        (await CheckAsync(stays, "50")).ShouldBe(StepOutcome.CheckFailed);
+        (await CheckAsync(changes, "50")).ShouldBe(StepOutcome.Done);
+
+        stays.Questions.ShouldBe(0);
+        changes.Questions.ShouldBe(1);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -230,6 +451,20 @@ public sealed class ContainsWaitTests : IDisposable
     private static ChangingWindow Shows(Func<int, (string, ScreenRect)[]> lines) =>
         new(reading => (Place, lines(reading)), (_, screen) => ChangingWindow.Found(Document(screen.Elements[0].Bounds)));
 
+    // Rows of 20 pixels, the text 16 high.
+    private static ScreenRect Row(int row) => new(10, 40 + (20 * row), 80, 16);
+
+    // A page with a total, and a model that always knows which line it is, or gives up when asked.
+    private static ChangingWindow Totals(bool draws, Func<int, (string, ScreenRect)[]> lines, Func<int, bool>? givesUp = null) =>
+        new(reading => (Place, lines(reading)), (question, screen) =>
+            givesUp?.Invoke(question) == true ? ChangingWindow.GaveUp
+            : screen.Elements.FirstOrDefault(e => e.Name.StartsWith("Total", StringComparison.Ordinal)) is not { } line ? ChangingWindow.NotThere
+            : ChangingWindow.Found(draws
+                ? DrawnBoxWindow.Box("Edit", "Total", new ScreenRect(line.Bounds.X - 4, line.Bounds.Y - 2, line.Bounds.Width + 8, line.Bounds.Height + 4)) : line));
+
+    private static UiElement OnScreen(string role, string name, ScreenRect box) =>
+        DrawnBoxWindow.Box(role, name, box with { X = Place.X + box.X, Y = Place.Y + box.Y });
+
     // The box the model draws, on the screen.
     private static UiElement Document(ScreenRect window) =>
         DrawnBoxWindow.Box("Document", "Document", Box with { X = window.X + Box.X, Y = window.Y + Box.Y });
@@ -237,10 +472,11 @@ public sealed class ContainsWaitTests : IDisposable
     // Waits 0.5 s, reading every 50 ms.
     private async Task<StepResult> RunAsync(ChangingWindow window, string line)
     {
-        var runner = new StepRunner(
-            _ => window, Substitute.For<ILlmClient>(), Substitute.For<ISecretStore>(), _output, TimeSpan.Zero, TimeSpan.FromMilliseconds(500), mode: InteractionMode.Vision, textReader: window);
-        var result = await runner.RunAsync(1234, "Shop", [StepParser.Parse(line)!], null, null, null, Ct);
+        var result = await RunnerFor(window).RunAsync(1234, "Shop", [StepParser.Parse(line)!], null, null, null, Ct);
         result.StoppedBy.ShouldBeNull();
         return result.Steps.ShouldHaveSingleItem();
     }
+
+    private StepRunner RunnerFor(ChangingWindow window, string? memory = null) => new(
+        _ => window, Substitute.For<ILlmClient>(), Substitute.For<ISecretStore>(), _output, TimeSpan.Zero, TimeSpan.FromMilliseconds(500), mode: InteractionMode.Vision, textReader: window, memoryDirectory: memory);
 }

@@ -308,8 +308,8 @@ public sealed class StepRunner(
         // What the model picked and VERA refused in this step. The boxes stay in the adapter's readings of the same picture, and the model can go back to them.
         private readonly List<UiElement> _refused = [];
 
-        // How often the locator was asked in this step.
-        private int _questions;
+        // For a box the model drew on an earlier reading of the same page: what the lines say now, where they were then. Null: as the latest reading has them.
+        private IReadOnlyList<ScreenText>? _texts;
 
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
@@ -523,7 +523,7 @@ public sealed class StepRunner(
                     bool BlankOnPicture(UiElement e) => e.Source == ElementSource.Vision && string.IsNullOrWhiteSpace(contains.Text);
 
                     // Text that can't be read won't become readable by waiting.
-                    bool Decided(UiElement e) => BlankOnPicture(e) || TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text);
+                    bool Decided(UiElement e) => BlankOnPicture(e) || TextIn(e) is not { } read || Holds(e, read, contains.Text);
 
                     var (holder, missing) = await (Locating is null
                         ? WaitForAsync(contains.Target, Decided)
@@ -537,7 +537,7 @@ public sealed class StepRunner(
                     var holderName = MayShowPassword(holder) && !IsDrawnBox(holder)
                         ? StepCommand.Quote(contains.Target)
                         : ElementFinder.Describe(holder);
-                    return TextInside.Of(holder, _screen!) switch
+                    return TextIn(holder) switch
                     {
                         _ when BlankOnPicture(holder) => (StepOutcome.NotDone, "The text to look for is blank, so VERA can't check it on the picture."),
                         null => (StepOutcome.NotDone, $"VERA can't read the text of {holderName}."),
@@ -567,6 +567,8 @@ public sealed class StepRunner(
                     throw new NotSupportedException($"VERA can't run \"{step}\" yet.");
             }
         }
+
+        private string? TextIn(UiElement element) => TextInside.Of(element, _texts is null ? _screen! : _screen! with { Texts = _texts });
 
         // Text read off the picture may differ from what is typed in quotes and spaces; the system's own value is compared as it is.
         private static bool Holds(UiElement element, string inside, string what) => element.Source == ElementSource.Vision
@@ -927,87 +929,94 @@ public sealed class StepRunner(
 
         private static string NotFound(string description, string reason) => $"I can't find {StepCommand.Quote(description)} on this screen. {reason}".TrimEnd();
 
-        // How often the model may be asked where the element of a contains check is: once, and once more when the window changed meanwhile.
-        private const int MostQuestions = 2;
-
         // Waits for text in an element of a window read with OCR. A blinking cursor is enough for a new picture, and a new picture has no boxes and no answers from
-        // the one before. So while the window's size and lines stay the same, the element is kept where it is and nothing is asked. After the last question
-        // it is kept there too: the model said where it is, so the text not being there is a check that failed.
+        // the one before. So the model's answer is kept while the page stays the same (SamePage); on another page the old box may be over something else, and only
+        // a new answer counts. The model is asked at most three times: at the start, when the text appears on a page it wasn't asked about, and about the last reading.
         private async Task<(UiElement? Element, string NotFound)> WaitForTextAsync(string description, string text, Func<UiElement, bool> decided)
         {
-            UiElement? known = null, here;
-            ScreenRect? window = null;
-            string? asked = null;
-            var reason = "";
+            // About the latest reading; null when there is none. The element is null when it isn't there.
+            (UiElement? Element, string Reason)? answer;
+
+            // Why the model, asked about the latest reading, gave no answer.
+            string? noAnswer;
+
+            // The model's last answer: the element, and the page it is on.
+            UiElement? found = null;
+            ScreenState? page = null;
+            var questions = 0;
             _lookedFor = description;
             do
             {
-                here = null;
-                var seen = SizeAndLines(_screen!);
-                if (_questions < MostQuestions && ShouldAsk(seen))
+                (_texts, noAnswer) = (null, null);
+                answer = Kept();
+                if (answer is null && WithoutAsking(_screen!, description) is not null)
                 {
-                    asked = seen;
-                    Tell(StepPhase.Finding);
-                    try
-                    {
-                        (known, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
-                        here = known;
-                    }
-                    catch (Exception e) when (known is not null && e is ModelGaveUpException or UnreadableAnswerException or InvalidOperationException)
-                    {
-                        // No answer this time: the last one still says where it is.
-                    }
+                    answer = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
                 }
 
-                var isAnswer = here is not null;
-                here ??= known is null || window is null ? null : Kept(known, window);
-                if (here is not null)
+                if (answer is null && (questions == 0 || (questions == 1 && ExactText.IsOn(_screen!, text) && (page is null || SamePage.Of(page, _screen!) is null))))
                 {
-                    (known, window) = (here, WindowOf(_screen!));
-                    Settle(description, here);
+                    answer = await QuestionAsync().ConfigureAwait(false);
+                }
 
-                    // A kept box on a picture without any text yet: the page may still be opening.
-                    if (decided(here) && (isAnswer || TextInside.Of(here, _screen!) is not null))
-                    {
-                        break;
-                    }
+                if (answer?.Element is { } here && decided(here))
+                {
+                    break;
                 }
             }
             while (await ReadAgainAsync().ConfigureAwait(false));
 
-            _element = here;
-            return here is null && known is not null && !IsAsBigAs(window)
-                ? throw new StepNotDoneException($"The window's size changed, so VERA can't tell where {StepCommand.Quote(description)} is any more.")
-                : (here, NotFound(description, reason));
-
-            // Not found yet, the last question waits until the text is on the screen, or for the last reading: a page may still be opening.
-            // An answer from the first run, in a replay, costs no question.
-            bool ShouldAsk(string seen) => known is not null
-                ? seen != asked || (!IsDrawnBox(known) && window is not null && Kept(known, window) is null)
-                : _questions == 0 || (seen != asked && (ExactText.IsOn(_screen!, text) || _clock.Elapsed >= runner._wait));
-        }
-
-        // Without digits, as in ElementFinder.Seen: a clock or a percentage moves nothing.
-        private static string SizeAndLines(ScreenState screen) => string.Join('\n', screen.Elements
-            .Where(e => e.Role == VisionRoles.ReadText).Select(e => e.Name)
-            .Concat(screen.Texts.Select(t => t.Text))
-            .Select(line => new string([.. line.Where(c => !char.IsDigit(c))]))
-            .Prepend($"{WindowOf(screen)?.Width}x{WindowOf(screen)?.Height}"));
-
-        private bool IsAsBigAs(ScreenRect? window) => WindowOf(_screen!) is { } now && window is not null && (now.Width, now.Height) == (window.Width, window.Height);
-
-        // An element found in an earlier reading, on the latest one without the model, moved as far as the window moved since. Null in a window of another size.
-        // A line VERA read is whatever is read there now: its text may be what changed.
-        private UiElement? Kept(UiElement element, ScreenRect window)
-        {
-            if (!IsAsBigAs(window))
+            if (answer is null && noAnswer is null)
             {
-                return null;
+                answer = await QuestionAsync().ConfigureAwait(false);
             }
 
-            return IsDrawnBox(element)
-                ? ElementFinder.Same(_screen!.Elements, element) ?? PutBack(_screen, element, window).Element
-                : ElementFinder.LineAt(_screen!.Elements, Moved(element, window, WindowOf(_screen)!));
+            _element = answer?.Element;
+            Settle(description, _element, answer?.Reason ?? noAnswer);
+            return answer is var (element, reason)
+                ? (element, NotFound(description, reason))
+                : throw new StepNotDoneException($"VERA can't tell where {StepCommand.Quote(description)} is on the page as it is now. {noAnswer}");
+
+            (UiElement? Element, string Reason)? Kept()
+            {
+                if (found is null || page is null || SamePage.Of(page, _screen!) is not { } same)
+                {
+                    return null;
+                }
+
+                var kept = IsDrawnBox(found)
+                    ? ElementFinder.Same(_screen!.Elements, found) ?? PutBack(_screen, found, WindowOf(page)!).Element
+                    : same.Line(found);
+                if (kept is null)
+                {
+                    return null;
+                }
+
+                _texts = same.Texts;
+                return (kept, _found[^1].Reason);
+            }
+
+            // The first question's exceptions end the step. After a later one the wait goes on: the page may change again.
+            async Task<(UiElement? Element, string Reason)?> QuestionAsync()
+            {
+                questions++;
+                _texts = null;
+                Tell(StepPhase.Finding);
+                try
+                {
+                    var (element, reason) = await AskAsync(_screen!, description, ElementFinder.Care.Act).ConfigureAwait(false);
+                    (found, page) = (element, _screen);
+
+                    // Found, but not in the reading: that isn't "not there".
+                    noAnswer = element is null && reason == ElementFinder.LostReason ? reason : null;
+                    return noAnswer is null ? (element, reason) : null;
+                }
+                catch (Exception e) when (questions > 1 && e is ModelGaveUpException or UnreadableAnswerException or InvalidOperationException)
+                {
+                    noAnswer = e.Message;
+                    return null;
+                }
+            }
         }
 
         private static UiElement Moved(UiElement element, ScreenRect from, ScreenRect to) =>
@@ -1052,43 +1061,13 @@ public sealed class StepRunner(
             // A second look is a real question: what VERA found without the model is what didn't fit.
             var looksAgain = doubt is not null;
 
-            // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
-            // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
-            var used = recorded?.FirstOrDefault(f => f.Description == description)?.Element;
-            var usable = used is not null && (!IsCheck || !ReplaySource.IsDrawnBox(used) || ElementFinder.Same(screen.Elements, ReplaySource.Element(used)) is not null);
-            if (usable)
+            if (WithoutAsking(screen, description, looksAgain) is { } known)
             {
-                var known = ReplaySource.Element(used!);
-                element = ElementFinder.Same(screen.Elements, known);
-                var resized = false;
-                if (element is null)
-                {
-                    (element, resized) = PutBack(screen, used!);
-                }
-
-                reason = element is not null ? "The element the first run used."
-                    : resized ? $"The window's size changed since the first run, so {ElementFinder.Describe(known)} can't be found again without the AI."
-                    : $"The {ElementFinder.Describe(known)} the first run used isn't there.";
-            }
-            else if (recorded is not null && !IsCheck)
-            {
-                throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
-            }
-            else if (!looksAgain && memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
-                && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
-            {
-                // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
-                // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
-                (element, reason, fromMemory) = (again, "Found from memory.", true);
-            }
-            else if (!looksAgain && MainPlace(screen, description) is { } main)
-            {
-                (element, reason) = main;
+                (element, reason, fromMemory) = known;
             }
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
-                _questions++;
                 (element, reason) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
@@ -1118,6 +1097,46 @@ public sealed class StepRunner(
             _found.RemoveAll(f => f.Description == description);
             _found.Add(new ElementLookup(description, element, reason, fromMemory, screen.WindowTitle, WindowOf(screen)));
             return (element, reason);
+        }
+
+        // What VERA knows about an element without the model: the one the first run used, in a replay; the one remembered for the app; the main place to write.
+        // Null when the model has to be asked.
+        private (UiElement? Element, string Reason, bool FromMemory)? WithoutAsking(ScreenState screen, string description, bool looksAgain = false)
+        {
+            // A check looks at the screen: a drawn box put back without looking would pass "is shown" for an icon that went away, and fail "is gone".
+            // So for a check, a drawn box that isn't in the reading counts as nothing recorded, and the model is asked as for any check.
+            var used = recorded?.FirstOrDefault(f => f.Description == description)?.Element;
+            var usable = used is not null && (!IsCheck || !ReplaySource.IsDrawnBox(used) || ElementFinder.Same(screen.Elements, ReplaySource.Element(used)) is not null);
+            if (usable)
+            {
+                var known = ReplaySource.Element(used!);
+                var element = ElementFinder.Same(screen.Elements, known);
+                var resized = false;
+                if (element is null)
+                {
+                    (element, resized) = PutBack(screen, used!);
+                }
+
+                var reason = element is not null ? "The element the first run used."
+                    : resized ? $"The window's size changed since the first run, so {ElementFinder.Describe(known)} can't be found again without the AI."
+                    : $"The {ElementFinder.Describe(known)} the first run used isn't there.";
+                return (element, reason, false);
+            }
+
+            if (recorded is not null && !IsCheck)
+            {
+                throw new StepNotDoneException($"The first run found nothing for {StepCommand.Quote(description)}, so there is nothing to replay without the AI.");
+            }
+
+            if (!looksAgain && memory?.For(screen.WindowTitle)?.Find(description) is { } remembered
+                && ElementFinder.Same(screen.Elements, ReplaySource.Element(remembered)) is { } again)
+            {
+                // Remembered from a run that passed (#37), and on this screen. Gone from it, the AI is asked, as without memory.
+                // A box the model drew is never put back by its place alone: only a replay does that, as recorded.
+                return (again, "Found from memory.", true);
+            }
+
+            return !looksAgain && MainPlace(screen, description) is var (main, why) ? (main, why, false) : null;
         }
 
         // The app's main place to write, for a step that writes there or checks what is written, when VERA knows where it is in this kind of app; null asks the model.
