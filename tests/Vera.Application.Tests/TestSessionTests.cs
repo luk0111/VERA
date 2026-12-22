@@ -238,7 +238,7 @@ public sealed class TestSessionTests : IDisposable
 
         await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Write hello", Ct);
 
-        client.Calls[0][^1].Text.ShouldContain($"\n{Ask}\n");
+        client.Calls[0][^1].Text.ShouldContain($"\n{Ask} Never ask how to get to a site or where to type its address: it always goes into the address bar.\n");
     }
 
     [Fact]
@@ -884,13 +884,11 @@ public sealed class TestSessionTests : IDisposable
     }
 
     // Steps VERA can't use, twice: the model still said which site the test is about, and it writes the rest there.
-    [Theory]
-    [InlineData("go to wikipedia.org")]
-    [InlineData("press enter\nlook again\nclick the first article")]
-    public async Task A_site_is_opened_even_when_the_steps_cant_be_used(string steps)
+    [Fact]
+    public async Task A_site_is_opened_even_when_the_steps_cant_be_used()
     {
         Opens("https://google.com/");
-        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box", steps, StringComparison.Ordinal));
+        var client = new FakeChatClient(AboutWikipedia.Replace("click the search box", "go to wikipedia.org", StringComparison.Ordinal));
 
         var proposal = await Session(client, UiKnowledge.Default, "chrome").WriteStepsAsync("Search for cats", Ct);
 
@@ -900,6 +898,67 @@ public sealed class TestSessionTests : IDisposable
         proposal.More.ShouldBeTrue();
         proposal.Note.ShouldBe("Chrome shows google.com, so VERA opens wikipedia.org first.");
         proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
+    }
+
+    // What Gemini wrote after it asked where to type and was told "go directly to wikipedia", twice in a row: the whole test at once, with one mistake
+    // corrected the second time.
+    [Fact]
+    public async Task An_answer_that_becomes_the_whole_test_at_once_gives_steps()
+    {
+        Opens("chrome://newtab/", "New Tab - Google Chrome");
+        const string Asks = """<task>{ "goal": "Cats", "site": "wikipedia.org", "question": "Should I type into the address bar or the search field?" }</task>""";
+        const string Understood = """<task>{ "goal": "Cats", "site": "wikipedia.org", "passesWhen": [{ "text": "The article has pictures", "checkedBy": [9] }], "question": null }</task>""";
+        const string First = Understood + """
+
+            I'll search.
+            <steps>
+            click address and search bar
+            type wikipedia.org
+            press enter
+            look again
+            click Search Wikipedia
+            type pisici
+            press enter
+            click the first article link
+            expect to see image
+            </steps>
+            """;
+        const string Second = Understood + """
+
+            I'll search.
+            <steps>
+            click address and search bar
+            type "wikipedia.org" into address and search bar
+            press enter
+            look again
+            click search wikipedia
+            type "pisici" into search wikipedia
+            press enter
+            click the first search result
+            expect to see image
+            </steps>
+            """;
+        var session = Session(new FakeChatClient(Asks) { LaterReplies = [[First], [Second]] }, UiKnowledge.Default, "chrome");
+        await session.WriteStepsAsync("caută pisici pe Wikipedia, deschide primul articol și verifică că are poze", Ct);
+
+        var proposal = await session.WriteStepsAsync("go directly to wikipedia", Ct);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["click address and search bar", "type \"wikipedia.org\" into address and search bar", "press enter"]);
+        proposal.More.ShouldBeTrue();
+        proposal.Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Next_steps_that_cant_be_used_add_nothing_to_what_has_to_be_true()
+    {
+        var client = new FakeChatClient(LooksAgain) { LaterReplies = [[Sheet("g", ("Dogs are shown", "1")) + Unusable]] };
+        var session = Session(client);
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)) with { Sheet = Sheeted(("The cats are shown", null)) }, _screen, false, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Sheet.ShouldNotBeNull().PassesWhen.Select(c => c.Text).ShouldBe(["The cats are shown"]);
     }
 
     [Fact]

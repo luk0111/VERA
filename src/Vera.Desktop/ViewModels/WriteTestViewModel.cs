@@ -259,9 +259,9 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
                 return;
             }
 
-            if (proposal.Problem is not null)
+            if (proposal.Problem is { } problem)
             {
-                Error = "VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.";
+                Error = $"VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.\nWhat went wrong: {problem}";
                 _app.Talk.Vera(Error);
             }
             else if (proposal.Steps.Count == 0)

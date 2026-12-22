@@ -15,16 +15,16 @@ namespace Vera.Application;
 /// <param name="Text">The reply without the steps, as the tester sees it.</param>
 /// <param name="Steps">Empty when the reply proposes none, or when they can't be used.</param>
 /// <param name="Problem">Why the proposed steps can't be used; null when they can, or when there are none.</param>
-/// <param name="More">The list ends with <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105).</param>
+/// <param name="More">The list has <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105). What the reply has after that line isn't in <paramref name="Steps"/>.</param>
 public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null, bool More = false)
 {
     /// <summary>More than this is a plan the tester can't check at a glance.</summary>
     public const int MaxSteps = 20;
 
-    /// <summary>The last line of a list after which the model needs to see the app again.</summary>
+    /// <summary>The line of a list after which the model needs to see the app again.</summary>
     public const string LookAgain = "look again";
 
-    /// <summary>What the model understood from the task; null when the reply has no readable sheet, or its steps can't be used.</summary>
+    /// <summary>What the model understood from the task; null when the reply has no readable sheet. Without checks when its steps can't be used.</summary>
     public TaskSheet? Sheet { get; init; }
 
     /// <summary>Why VERA does something else first than the test says, in the tester's words; null when it doesn't.</summary>
@@ -40,7 +40,14 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(apiKeyNames);
-        rules ??= RiskRules.Default;
+        var proposal = ReadSteps(reply, apiKeyNames, rules ?? RiskRules.Default);
+
+        // What the test is about is still true when its steps are wrong.
+        return proposal.Problem is null ? proposal : proposal with { Sheet = TaskSheet.Read(reply, [])?.AssumingTheQuestion() };
+    }
+
+    private static StepProposal ReadSteps(string reply, IReadOnlyCollection<string> apiKeyNames, RiskRules rules)
+    {
         if (IsActionJson(reply))
         {
             return new StepProposal("", [], "the reply was JSON, not a sentence and steps.");
@@ -72,16 +79,12 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
                 continue;
             }
 
-            // Steps after it would be written without seeing the app, which is what look again is for.
-            if (more)
-            {
-                return new StepProposal(text, [], $"\"{LookAgain}\" must be the last line.");
-            }
-
             if (string.Equals(line.TrimEnd('.'), LookAgain, StringComparison.OrdinalIgnoreCase))
             {
+                // Models often write the whole test at once. What comes after was written without seeing the app: it is left out, and the model writes it
+                // again once VERA has looked.
                 more = true;
-                continue;
+                break;
             }
 
             if (HiddenValue().IsMatch(line))

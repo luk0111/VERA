@@ -23,6 +23,23 @@ public sealed class StepProposalTests
     }
 
     // #105: the model stops where it can't see further, and VERA reads the app again before the next steps.
+    // Gemini writes the whole test at once, also what it can't see yet. It writes those steps again once VERA has looked, so they aren't needed, or even right.
+    [Theory]
+    [InlineData("click B")]
+    [InlineData("dance wildly\nlook again\nclick B")]
+    public void Steps_after_look_again_are_left_out(string after)
+    {
+        var proposal = StepProposal.Read($"Sure.\n<steps>\nclick A\nlook again\n{after}\n</steps>", Keys);
+
+        proposal.Problem.ShouldBeNull();
+        proposal.Steps.Select(s => s.ToString()).ShouldBe(["click A"]);
+        proposal.More.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Look_again_before_every_step_leaves_none() =>
+        StepProposal.Read("<steps>\nlook again\nclick B\n</steps>", Keys).Problem.ShouldNotBeNull().ShouldContain("empty");
+
     [Theory]
     [InlineData("<steps>\nclick the File menu\nlook again\n</steps>")]
     [InlineData("<steps>\n1. click the File menu\n2. Look again.\n</steps>")]
@@ -73,7 +90,6 @@ public sealed class StepProposalTests
     [InlineData("<steps>\nclick A\u3164\n</steps>", "invisible")]
     [InlineData("<steps>\ntype \"{{secret:gemini}}\" into the search field\n</steps>", "API key")]
     [InlineData("<steps>\ntype \"{{secret:GEMINI}}\" into the search field\n</steps>", "API key")]
-    [InlineData("<steps>\nclick A\nlook again\nclick B\n</steps>", "last line")]
     [InlineData("<steps>\nlook again\n</steps>", "empty")]
     public void One_bad_line_means_no_steps_at_all(string reply, string why)
     {
@@ -257,13 +273,25 @@ public sealed class StepProposalTests
         proposal.Text.ShouldBe("");
     }
 
+    // What the test is about is still known, and nobody is asked: the steps were written anyway.
     [Fact]
-    public void Steps_that_cant_be_used_come_without_a_sheet()
+    public void Steps_that_cant_be_used_keep_the_sheet_without_checks()
     {
-        var proposal = StepProposal.Read("<task>{ \"goal\": \"g\" }</task>\n<steps>\nrun it\n</steps>", Keys);
+        const string Reply = """
+            <task>{ "goal": "g", "site": "wikipedia.org", "passesWhen": [{ "text": "Cats are shown", "checkedBy": [2] }], "question": "Which cats?" }</task>
+            <steps>
+            run it
+            expect the cats
+            </steps>
+            """;
+
+        var proposal = StepProposal.Read(Reply, Keys);
 
         proposal.Problem.ShouldNotBeNull();
-        proposal.Sheet.ShouldBeNull();
+        var sheet = proposal.Sheet.ShouldNotBeNull();
+        (sheet.Goal, sheet.Site, sheet.Question).ShouldBe(("g", "wikipedia.org", null));
+        sheet.PassesWhen.ShouldHaveSingleItem().Checks.ShouldBeEmpty();
+        sheet.Assumed.ShouldBe(["Not sure: Which cats?"]);
     }
 
     private const string Json = "{ \"goal\": \"g\", \"question\": null }";

@@ -111,7 +111,8 @@ public sealed class TestSession(
             message = $"{message}\n{WhereToType(knowledge)}\n{TaskSheet.Request}";
         }
 
-        var proposal = await _steps.AskAsync(message, ct, asksForSheet: knowledge is not null, needsSteps: true).ConfigureAwait(false) ?? new StepProposal("", [], "the reply was empty.");
+        var proposal = SiteFirst(
+            await _steps.AskAsync(message, ct, asksForSheet: knowledge is not null, needsSteps: true).ConfigureAwait(false) ?? new StepProposal("", [], "the reply was empty."));
 
         // After a reply VERA can't use, or an empty one, the question still waits for its answer.
         if (proposal.Problem is null && proposal is not { Steps.Count: 0, Text: "" })
@@ -119,16 +120,17 @@ public sealed class TestSession(
             _asked = knowledge is not null && proposal is { Steps.Count: 0, Sheet.Question: not null };
         }
 
-        return SiteFirst(proposal);
+        return proposal;
     }
 
     // Steps for a site that isn't open were written for a page the model never saw. When the browser clearly shows something else, VERA opens the site
     // instead of running them, and the next steps are written there. When the model's steps start by going there themselves, they stay, and the tester is only
     // told why. Only here, for the first steps: later a test may leave its site on purpose.
+    // Steps that can't be used are replaced the same way: the model writes others once it sees the site.
     // A site read off a picture isn't clear enough: the model sees the page too, and writes the address itself when it is another site.
     private StepProposal SiteFirst(StepProposal proposal)
     {
-        if (knowledge?.IsBrowser(app.Name) != true || proposal.Steps.Count == 0 || chat.App is not { } read
+        if (knowledge?.IsBrowser(app.Name) != true || (proposal.Steps.Count == 0 && proposal.Problem is null) || chat.App is not { } read
             || proposal.Sheet is not { } sheet || TestSite.Read(sheet.Site) is not { } site
             || PlaceNow.SurelyOtherThan(site, new ScreenState(read.WindowTitle, read.Elements, default, [])) is not { } other)
         {
@@ -136,7 +138,7 @@ public sealed class TestSession(
         }
 
         var note = $"{AppNames.Shown(app.Name)} shows {other}, so VERA opens {site.Host} first.";
-        if (TestSite.OpenedBy(proposal.Steps[0], proposal.Steps.ElementAtOrDefault(1)) is { } opened && site.IsAddressedBy(opened.Host))
+        if (TestSite.OpenedBy(proposal.Steps.ElementAtOrDefault(0), proposal.Steps.ElementAtOrDefault(1)) is { } opened && site.IsAddressedBy(opened.Host))
         {
             return proposal with { Note = note };
         }
@@ -150,6 +152,7 @@ public sealed class TestSession(
         return proposal with
         {
             Steps = [new TypeStep(site.Host, "the address bar"), new PressStep("enter")],
+            Problem = null,
             More = true,
             Sheet = sheet.WithoutChecks(),
             Note = note,
@@ -204,6 +207,7 @@ public sealed class TestSession(
         var kind = known.AppOf(app.Name, chat.App?.WindowTitle ?? app.WindowTitle);
         return kind.Writes is null
             ? "When the tester doesn't say where to type and several places are possible, ask."
+                + (known.IsBrowser(app.Name) ? " Never ask how to get to a site or where to type its address: it always goes into the address bar." : "")
             : $"This is {FindAdvice.WithArticle(kind.Name)}. When the tester doesn't say where to type, write: type \"…\" into {UiKnowledge.MainWritingArea}";
     }
 
@@ -275,7 +279,7 @@ public sealed class TestSession(
                 session._opensFirst = null;
             }
 
-            if (next?.Sheet is { } later)
+            if (next is { Problem: null, Sheet: { } later })
             {
                 Sheet = Sheet?.With(later) ?? later;
             }

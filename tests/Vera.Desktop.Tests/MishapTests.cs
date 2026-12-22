@@ -159,6 +159,21 @@ public sealed class MishapTests : IDisposable
     }
 
     [Fact]
+    public async Task Steps_VERA_cant_use_say_why()
+    {
+        await _app.StartAsync();
+        await _app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)_app.Page!;
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", [], "\"fly there\" isn't a step VERA knows."));
+        write.Text = "insert a rectangle";
+
+        await write.MakeStepsCommand.RunAsync();
+
+        write.Error.ShouldBe("VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.\nWhat went wrong: \"fly there\" isn't a step VERA knows.");
+        write.Talk[^1].Text.ShouldBe(write.Error);
+    }
+
+    [Fact]
     public async Task An_answer_VERA_couldnt_use_still_belongs_to_the_question()
     {
         var write = await AskedWhichFileAsync();
