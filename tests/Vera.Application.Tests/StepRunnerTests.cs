@@ -2033,6 +2033,52 @@ public sealed class StepRunnerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Expect_contains_reads_the_text_inside_a_box_from_the_picture()
+    {
+        var locating = DocumentWithText(("File", 10), ("hello", 60));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("text area \"Document\" contains \"hello\"");
+    }
+
+    [Fact]
+    public async Task Expect_contains_fails_when_the_text_is_outside_the_box()
+    {
+        var locating = DocumentWithText(("hello", 10), ("world", 60));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.CheckFailed);
+    }
+
+    [Fact]
+    public async Task A_window_with_a_password_never_shows_what_was_read()
+    {
+        var locating = DocumentWithText(("Password", 60), ("hunter2", 90));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldBe("text area \"Document\" doesn't contain \"hello\".");
+        step.Message.ShouldNotContain("hunter2");
+    }
+
+    // A text area the model drew under the top 40 pixels, with no value of its own, and the lines read at these heights of the picture.
+    private ILocatingAdapter DocumentWithText(params (string Text, int Y)[] lines)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns([.. lines.Select(l => new ScreenText(l.Text, new ScreenRect(10, l.Y, 80, 16), 0.9))]);
+        var locating = Locating();
+        LocatorFinds(locating, "the Document", new UiElement(2, "Document", "Document", new ScreenRect(100, 140, 400, 260), true, "Document:Document", null, ElementSource.Vision));
+        return locating;
+    }
+
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
     private ILocatingAdapter Locating(params UiElement[] lines)
     {

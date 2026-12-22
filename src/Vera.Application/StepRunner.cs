@@ -508,19 +508,21 @@ public sealed class StepRunner(
                     // Text that can't be read won't become readable by waiting.
                     var (holder, missing) = await WaitForAsync(
                         contains.Target,
-                        e => e.Value is null || e.Value.Contains(contains.Text, StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
+                        e => TextInside.Of(e, _screen!) is not { } read || Holds(e, read, contains.Text)).ConfigureAwait(false);
                     if (holder is null)
                     {
                         return (StepOutcome.CheckFailed, missing);
                     }
 
-                    return holder.Value switch
+                    return TextInside.Of(holder, _screen!) switch
                     {
                         null => (StepOutcome.NotDone, $"VERA can't read the text of {ElementFinder.Describe(holder)}."),
-                        var value when value.Contains(contains.Text, StringComparison.OrdinalIgnoreCase) =>
+                        var inside when Holds(holder, inside, contains.Text) =>
                             (StepOutcome.Done, $"{ElementFinder.Describe(holder)} contains {StepCommand.Quote(contains.Text)}"),
-                        var value => (StepOutcome.CheckFailed,
-                            $"{ElementFinder.Describe(holder)} has {StepCommand.Quote(value.TrimEnd('\r', '\n'))}, which doesn't contain {StepCommand.Quote(contains.Text)}."),
+                        _ when MayShowPassword(holder) => (StepOutcome.CheckFailed,
+                            $"{ElementFinder.Describe(holder)} doesn't contain {StepCommand.Quote(contains.Text)}."),
+                        var inside => (StepOutcome.CheckFailed,
+                            $"{ElementFinder.Describe(holder)} has {StepCommand.Quote(inside.TrimEnd('\r', '\n'))}, which doesn't contain {StepCommand.Quote(contains.Text)}."),
                     };
 
                 case ExpectTitleStep title:
@@ -541,6 +543,15 @@ public sealed class StepRunner(
                     throw new NotSupportedException($"VERA can't run \"{step}\" yet.");
             }
         }
+
+        // Text read off the picture may differ from what is typed in quotes and spaces; the system's own value is compared as it is.
+        private static bool Holds(UiElement element, string inside, string what) => element.Source == ElementSource.Vision
+            ? ExactText.Contains(inside, what)
+            : inside.Contains(what, StringComparison.OrdinalIgnoreCase);
+
+        // The message goes into run.json, so what was read off the picture stays out of it when it may be a password.
+        private bool MayShowPassword(UiElement element) => element.Source == ElementSource.Vision
+            && (ScreenTextReading.KeptBack(_screen!) || _screen!.Texts.Any(t => PasswordWords.Mentions(t.Text)));
 
         // OCR reads a menu bar as one line: the words the step names are acted on, not the line's middle. Done just before acting, on the latest reading.
         private UiElement Narrowed(UiElement element, string description) => Locating?.Narrow(element, description) ?? element;
