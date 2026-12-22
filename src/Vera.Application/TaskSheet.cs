@@ -53,7 +53,8 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
 
     /// <summary>Null when there is no sheet, or it can't be read.</summary>
     /// <param name="steps">The steps of the same reply: <c>checkedBy</c> counts them from 1.</param>
-    public static TaskSheet? Read(string reply, IReadOnlyList<StepCommand> steps)
+    /// <param name="whole">The steps are all the reply had, none left out, so a wrong number in <c>checkedBy</c> can be put right when there is only one check.</param>
+    public static TaskSheet? Read(string reply, IReadOnlyList<StepCommand> steps, bool whole = false)
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(steps);
@@ -80,6 +81,12 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
                 {
                     conditions.Add(new PassCondition(text, [.. ChecksOf(entry, steps)]));
                 }
+            }
+
+            // Models count their steps wrong. One condition that a step is said to check, and one check: it can only be that one.
+            if (whole && conditions is [{ Checks.Count: 0 } only] && steps.Where(StepProposal.IsCheck).ToList() is [var check] && NamesAStep(root, steps.Count))
+            {
+                conditions = [only with { Checks = [check.ToString()!] }];
             }
 
             return new TaskSheet(
@@ -227,6 +234,10 @@ public sealed partial record TaskSheet(string Goal, string? StartsFrom, IReadOnl
             }
         }
     }
+
+    // Whether a condition says that one of these steps checks it.
+    private static bool NamesAStep(JsonElement root, int steps) => Items(root, "passesWhen").SelectMany(c => Items(c, "checkedBy"))
+        .Any(i => i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var number) && number >= 1 && number <= steps);
 
     // Null when the property is missing or null.
     private static JsonElement? Property(JsonElement from, string name) =>

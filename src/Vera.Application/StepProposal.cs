@@ -61,7 +61,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         {
             return outside.Contains(Open, StringComparison.OrdinalIgnoreCase)
                 ? new StepProposal(text, [], "the list of steps was cut off.")
-                : WithoutSteps(reply, text);
+                : WithoutSteps(reply, text) is { Text: "", Sheet: null } && reply.Contains("<task>", StringComparison.OrdinalIgnoreCase)
+                    ? new StepProposal("", [], "the reply was cut off.")
+                    : WithoutSteps(reply, text);
         }
 
         if (blocks.Count > 1)
@@ -111,7 +113,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             0 when WithoutSteps(reply, text) is { Sheet.Question: not null } asking => asking,
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, numbered)?.AssumingTheQuestion() },
+            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, numbered, whole: !more)?.AssumingTheQuestion() },
         };
     }
 

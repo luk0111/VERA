@@ -56,6 +56,6 @@ internal static partial class StepWording
     [GeneratedRegex(@"^type\s+""(?:[^""\\]|\\.)*""$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OnlyText();
 
-    [GeneratedRegex(@"^expect[ \t]+(?:that[ \t]+)?(?<where>[^""]+?)[ \t]+contains[ \t]+(?<what>(?:an?|some|at least one)[ \t]+[^""]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^expect[ \t]+(?:that[ \t]+)?(?<where>[^""]+?)[ \t]+contains[ \t]+(?<what>(?:(?:an?|some|at least one)[ \t]+[^""]+|(?:pictures|images|photos)\b[^""]*))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ContainsAThing();
 }

@@ -66,6 +66,7 @@ public sealed class StepProposalTests
     [InlineData("click the search input, type \"pisici\", and press enter", "click the search input", "type \"pisici\" into the search input", "press enter")]
     [InlineData("click the search input and then type \"a, b and press enter\"", "click the search input", "type \"a, b and press enter\" into the search input")]
     [InlineData("expect that the page contains an image", "expect an image in the page")]
+    [InlineData("expect that the article contains images", "expect images in the article")]
     [InlineData("expect the article contains at least one picture", "expect at least one picture in the article")]
     public void Several_actions_or_loose_words_on_a_line_are_read(string line, params string[] read)
     {
@@ -101,6 +102,38 @@ public sealed class StepProposalTests
 
         StepProposal.Read(Reply, Keys).Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(["expect the cats"]);
     }
+
+    // Gemini often gives the number of another step. With one check for one condition it can only mean that one.
+    [Theory]
+    [InlineData("3", "expect to see pictures", true)]
+    [InlineData("", "expect to see pictures", false)]
+    [InlineData("9", "expect to see pictures", false)]
+    [InlineData("3", "expect to see pictures\nexpect the cats", false)]
+    [InlineData("3", "expect the results\nlook again\nexpect to see pictures", false)]
+    public void A_wrong_number_means_the_only_check(string number, string checks, bool linked)
+    {
+        var reply = $$"""<task>{ "goal": "g", "passesWhen": [{ "text": "It has pictures", "checkedBy": [{{number}}] }] }</task>""" + $"\n<steps>\nclick A\nclick B\npress enter\n{checks}\n</steps>";
+
+        StepProposal.Read(reply, Keys).Sheet.ShouldNotBeNull().PassesWhen.ShouldHaveSingleItem().Checks.ShouldBe(linked ? ["expect to see pictures"] : []);
+    }
+
+    [Fact]
+    public void With_two_conditions_a_wrong_number_means_nothing()
+    {
+        const string Reply = """
+            <task>{ "goal": "g", "passesWhen": [{ "text": "A opens", "checkedBy": [1] }, { "text": "It has pictures", "checkedBy": [2] }] }</task>
+            <steps>
+            click A
+            expect to see pictures
+            </steps>
+            """;
+
+        StepProposal.Read(Reply, Keys).Sheet.ShouldNotBeNull().PassesWhen.Select(c => c.Checks.Count).ShouldBe([0, 1]);
+    }
+
+    [Fact]
+    public void A_reply_that_breaks_off_in_the_sheet_is_a_problem() =>
+        StepProposal.Read("<task>\n{\"goal\": \"Search for cats on", Keys).Problem.ShouldBe("the reply was cut off.");
 
     [Theory]
     [InlineData("type \"{{secret:gemini}}\" into the search field and press enter")]
