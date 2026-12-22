@@ -882,6 +882,32 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(await EnterAsync(Long)).Text.ShouldBe("Opened wikipedia.org");
     }
 
+    // The same address typed again: its old error page says nothing about this try, however often it is read.
+    [Fact]
+    public async Task The_old_error_page_of_the_same_address_is_waited_out()
+    {
+        var old = Site("chromewebdata", "wikipedia.org", "wikipedia.org");
+        Goes(from: old, typed: old, old, old, Site("wikipedia.org"));
+
+        var step = await EnterAsync(Long);
+
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        CheckOf(step).Text.ShouldBe("Opened wikipedia.org");
+    }
+
+    [Fact]
+    public async Task An_old_error_page_that_stays_stops_the_test_when_the_wait_is_over()
+    {
+        var old = Site("chromewebdata", "wikipedia.org", "wikipedia.org");
+        Goes(from: old, typed: old, old);
+
+        var step = await EnterAsync(Quick);
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        CheckOf(step).Text.ShouldBe("The page couldn't be opened");
+        step.Duration.ShouldBeGreaterThanOrEqualTo(Quick);
+    }
+
     [Fact]
     public async Task A_site_that_was_open_already_is_opened()
     {

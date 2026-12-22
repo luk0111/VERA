@@ -81,8 +81,9 @@ internal static class StepEffect
             : now with { Host = before.Host };
     }
 
+    /// <summary>Whether two readings show the same page: its title and what is on it, without the browser's own bar.</summary>
     // Lines read off a picture are never at quite the same place twice, so they are compared as SamePage does.
-    private static bool ShowsSamePage(ScreenState then, ScreenState now)
+    public static bool ShowsSamePage(ScreenState then, ScreenState now)
     {
         var (was, seen) = (PageOnly(then), PageOnly(now));
         return then.WindowTitle == now.WindowTitle && SamePage.Of(was, seen) is not null

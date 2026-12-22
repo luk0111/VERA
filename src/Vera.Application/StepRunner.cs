@@ -482,7 +482,9 @@ public sealed class StepRunner(
 
                 // Another site may only be passed through: it counts once it was there twice in a row, and so does an error or a warning.
                 // The site from before never ends the wait: what changed on it may be an ad, while the new one is still loading.
-                var end = place.IsErrorPage || place.Host != from.Host ? place.Host : null;
+                // Nor does an error page that was there before and hasn't changed: it says nothing about this try.
+                var old = place.IsErrorPage && from.IsErrorPage && StepEffect.ShowsSamePage(typed.Before, seen);
+                var end = !old && (place.IsErrorPage || place.Host != from.Host) ? place.Host : null;
                 if (arrived.State == PartState.Done || (end is not null && end == lastEnd) || _clock.Elapsed >= over)
                 {
                     SetPart(arrived.Kind, arrived.State, arrived.Text);
