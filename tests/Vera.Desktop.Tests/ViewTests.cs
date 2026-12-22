@@ -1234,12 +1234,23 @@ public sealed class ViewTests : IDisposable
         lines.ShouldNotBeEmpty();
         foreach (var line in lines)
         {
-            // A picked step that went well has the color of its row in the list.
-            var step = line.GetVisualAncestors().OfType<Border>().First(b => b.Classes.Contains("step"));
-            var behind = step.Background ?? step.FindAncestorOfType<ListBoxItem>()!.GetVisualDescendants().OfType<ContentPresenter>().First().Background;
-            var band = ((ISolidColorBrush)behind!).Color;
-            Contrast(Over(((ISolidColorBrush)line.Background!).Color, line.Opacity, band), band).ShouldBeGreaterThanOrEqualTo(1.5);
+            var behind = Behind(line);
+            Contrast(Over(((ISolidColorBrush)line.Background!).Color, line.Opacity, behind), behind).ShouldBeGreaterThanOrEqualTo(1.5);
         }
+    }
+
+    // The color seen behind a control: what is around it can be see-through, as a step's row in the list is until it is picked, down to the window.
+    private static Color Behind(Visual control)
+    {
+        var around = control.GetVisualAncestors()
+            .Select(v => v switch { Border b => b.Background, Panel p => p.Background, ContentPresenter c => c.Background, Window w => w.Background, _ => null })
+            .OfType<IBrush>()
+
+            // The window's gradient goes between two colors that are almost the same.
+            .Select(b => b is IGradientBrush gradient ? gradient.GradientStops[0].Color : ((ISolidColorBrush)b).Color)
+            .Reverse().ToList();
+        around[0].A.ShouldBe((byte)255);
+        return around.Aggregate((behind, color) => Over(color, 1, behind));
     }
 
     // The line beside the parts starts where the step's own text does.
@@ -1268,7 +1279,8 @@ public sealed class ViewTests : IDisposable
     // What a see-through color looks like on another one.
     private static Color Over(Color color, double opacity, Color behind)
     {
-        byte Mix(byte above, byte below) => (byte)Math.Round((above * opacity) + (below * (1 - opacity)));
+        var share = opacity * color.A / 255;
+        byte Mix(byte above, byte below) => (byte)Math.Round((above * share) + (below * (1 - share)));
         return Color.FromRgb(Mix(color.R, behind.R), Mix(color.G, behind.G), Mix(color.B, behind.B));
     }
 

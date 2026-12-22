@@ -1,12 +1,26 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Media;
+using Avalonia.Styling;
 
 namespace Vera.Desktop.Tests;
 
 /// <summary>The real app's styles without a real window, drawn with Skia so tests can take pictures. Menus are windows of their own, as on a real screen.</summary>
 public sealed class TestApp : App
 {
+    // A row of a list fades to its new color; a test that measures the color, or takes a picture, would see it on the way there.
+    public override void Initialize()
+    {
+        base.Initialize();
+        Styles.Add(new Style(x => x.OfType<ListBox>().Class("nav").Child().OfType<ListBoxItem>().Template().OfType<ContentPresenter>().Name("PART_ContentPresenter"))
+        {
+            Setters = { new Setter(Animatable.TransitionsProperty, null) },
+        });
+    }
+
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<TestApp>()
         .UseSkia()
         .UseHarfBuzz()

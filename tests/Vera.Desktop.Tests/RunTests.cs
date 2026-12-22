@@ -189,9 +189,12 @@ public sealed class RunTests : IDisposable
         var result = await ResultAsync(Verdict.Passed, null, StepOutcome.Done, StepOutcome.Done, StepOutcome.Done);
 
         await result.RunAgainCommand.RunAsync();
-        await FlowTests.Until(() => _vera.Session.Plans.Count == 2);
+
+        // Until it is saved, its file is still in use.
+        await FlowTests.Until(() => _app.Page is ResultViewModel next && next != result);
 
         _vera.Session.Plans[1].Steps.ShouldBe(Plan.Steps);
+        _vera.Past.List().Count.ShouldBe(2);
     }
 
     [Fact]
