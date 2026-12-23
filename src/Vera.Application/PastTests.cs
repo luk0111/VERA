@@ -47,6 +47,18 @@ public sealed record PastTest(
     [JsonIgnore]
     public string? File { get; init; }
 
+    /// <summary>The name the tester gave it afterwards; null when none.</summary>
+    public string? Title { get; init; }
+
+    public bool Starred { get; init; }
+
+    /// <summary><see cref="SavedTest.Id"/> of the saved test it ran from; null when it wasn't saved.</summary>
+    public string? SavedId { get; init; }
+
+    /// <summary>What it is listed as.</summary>
+    [JsonIgnore]
+    public string Shown => string.IsNullOrWhiteSpace(Title) ? Name : Title;
+
     /// <summary>The steps to run again, without those another way took the place of; null when VERA doesn't know one of them.</summary>
     public IReadOnlyList<StepCommand>? Commands()
     {
@@ -93,9 +105,10 @@ public sealed class PastTests(string folder)
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
+    /// <summary>Keeps the run in a new file. Returns it with <see cref="PastTest.File"/>.</summary>
     /// <exception cref="IOException">The file couldn't be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The folder can't be written to.</exception>
-    public void Save(PastTest test)
+    public PastTest Save(PastTest test)
     {
         ArgumentNullException.ThrowIfNull(test);
         Directory.CreateDirectory(folder);
@@ -106,7 +119,29 @@ public sealed class PastTests(string folder)
             path = Path.Combine(folder, $"{name}-{i}.json");
         }
 
-        File.WriteAllText(path, JsonSerializer.Serialize(test, Options));
+        WholeFile.Write(path, JsonSerializer.Serialize(test, Options));
+        return test with { File = path };
+    }
+
+    /// <summary>Writes a changed test over its file.</summary>
+    /// <exception cref="ArgumentException">It has no <see cref="PastTest.File"/>.</exception>
+    /// <exception cref="FileNotFoundException">The file is gone: a deleted test must not come back.</exception>
+    /// <exception cref="IOException">The file couldn't be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file can't be written to.</exception>
+    public PastTest Update(PastTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        var file = test.File ?? throw new ArgumentException("The test was never saved.", nameof(test));
+
+        // Only ever a file in this store's folder.
+        var path = Path.Combine(folder, Path.GetFileName(file));
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException("The test was deleted.", path);
+        }
+
+        WholeFile.Write(path, JsonSerializer.Serialize(test, Options));
+        return test;
     }
 
     /// <summary>Deletes the test, and the pictures and the record of its run. It can't be undone.</summary>

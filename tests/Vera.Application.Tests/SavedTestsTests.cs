@@ -1,0 +1,192 @@
+namespace Vera.Application.Tests;
+
+public sealed class SavedTestsTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "vera-saved-tests", Guid.NewGuid().ToString("N"));
+
+    private string Folder => Path.Combine(_root, "saved");
+
+    [Fact]
+    public void What_is_saved_comes_back_as_it_was()
+    {
+        var saved = new SavedTests(Folder);
+        var test = new SavedTest("Shapes", "Word", At(9), "Insert a rectangle")
+        {
+            Asked = ["Insert a shape", "A rectangle"],
+            Steps = ["click Insert", "clik nothing", "expect the rectangle"],
+            LookAgain = true,
+            ProposedByVera = true,
+            Sheet = new TaskSheet("g", "Word is open", [new PassCondition("Inserted", ["expect the rectangle"])], ["A blank page"], "Which one?")
+            {
+                Site = "example.com",
+                Way = "By the menu",
+            },
+            Note = "A note",
+            LeftOut = ["dance"],
+            Talk = [new TalkLine(false, "Insert a rectangle", At(8)), new TalkLine(true, "1. click Insert", At(9))],
+            IsDraft = true,
+            DraftOf = "20261216-080000",
+        };
+
+        var id = saved.Save(test).Id.ShouldNotBeNull();
+
+        var loaded = saved.Find(id).ShouldNotBeNull();
+        loaded.Id.ShouldBe(id);
+        (loaded.Name, loaded.App, loaded.When, loaded.What).ShouldBe(("Shapes", "Word", At(9), "Insert a rectangle"));
+        loaded.Asked.ShouldBe(test.Asked);
+        loaded.Steps.ShouldBe(test.Steps);
+        (loaded.LookAgain, loaded.ProposedByVera, loaded.IsDraft).ShouldBe((true, true, true));
+        (loaded.Note, loaded.DraftOf).ShouldBe(("A note", "20261216-080000"));
+        loaded.LeftOut.ShouldBe(test.LeftOut);
+        loaded.Talk.ShouldBe(test.Talk);
+        var sheet = loaded.Sheet.ShouldNotBeNull();
+        (sheet.Goal, sheet.StartsFrom, sheet.Question, sheet.Site, sheet.Way).ShouldBe(("g", "Word is open", "Which one?", "example.com", "By the menu"));
+        sheet.Assumed.ShouldBe(["A blank page"]);
+        var condition = sheet.PassesWhen.ShouldHaveSingleItem();
+        condition.Text.ShouldBe("Inserted");
+        condition.Checks.ShouldBe(["expect the rectangle"]);
+        loaded.Commands().ShouldBeNull();
+    }
+
+    [Fact]
+    public void Saving_again_writes_over_the_same_file()
+    {
+        var saved = new SavedTests(Folder);
+        var first = saved.Save(Test("One", 9));
+
+        var second = saved.Save(first with { Name = "Two" });
+
+        second.Id.ShouldBe(first.Id);
+        saved.List().ShouldHaveSingleItem().Name.ShouldBe("Two");
+        Directory.GetFiles(Folder).ShouldHaveSingleItem().ShouldEndWith(first.Id + ".json");
+    }
+
+    [Fact]
+    public void Two_saved_in_the_same_second_are_two()
+    {
+        var saved = new SavedTests(Folder);
+
+        var first = saved.Save(Test("One", 9));
+        var second = saved.Save(Test("Two", 9));
+
+        second.Id.ShouldNotBe(first.Id);
+        saved.List().Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void Newest_first_and_a_broken_file_is_skipped()
+    {
+        var saved = new SavedTests(Folder);
+        saved.Save(Test("Eight", 8));
+        saved.Save(Test("Ten", 10));
+        saved.Save(Test("Nine", 9));
+        File.WriteAllText(Path.Combine(Folder, "broken.json"), "{");
+        File.WriteAllText(Path.Combine(Folder, "empty.json"), "null");
+        File.WriteAllText(Path.Combine(Folder, "other.json"), """{"Name":"x"}""");
+
+        saved.List().Select(t => t.Name).ShouldBe(["Ten", "Nine", "Eight"]);
+    }
+
+    [Theory]
+    [InlineData("\"Asked\":null")]
+    [InlineData("\"Asked\":[null]")]
+    [InlineData("\"Steps\":null")]
+    [InlineData("\"Steps\":[null]")]
+    [InlineData("\"LeftOut\":null")]
+    [InlineData("\"LeftOut\":[null]")]
+    [InlineData("\"Talk\":[null]")]
+    [InlineData("\"Talk\":[{\"ByVera\":true}]")]
+    [InlineData("\"What\":null")]
+    public void A_file_with_something_missing_is_skipped(string property)
+    {
+        Put(Path.Combine(Folder, "test.json"), $$"""{"Name":"One","App":"Word","What":"w",{{property}}}""");
+
+        new SavedTests(Folder).List().ShouldBeEmpty();
+        new SavedTests(Folder).Find("test").ShouldBeNull();
+    }
+
+    [Fact]
+    public void A_file_without_the_newer_properties_still_opens()
+    {
+        Put(Path.Combine(Folder, "old.json"), """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","What":"w"}""");
+
+        var test = new SavedTests(Folder).List().ShouldHaveSingleItem();
+
+        (test.Id, test.Sheet, test.Talk).ShouldBe(("old", null, null));
+        test.Asked.Concat(test.Steps).Concat(test.LeftOut).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("a/b")]
+    [InlineData("")]
+    [InlineData("C:x")]
+    public void An_id_is_only_a_name_in_the_folder(string id)
+    {
+        Directory.CreateDirectory(Folder);
+        var outside = Path.Combine(Folder, id + ".json");
+
+        // Windows reads C: as a drive, so such a file can't be put in the folder there.
+        var put = !(OperatingSystem.IsWindows() && id.Contains(':', StringComparison.Ordinal));
+        if (put)
+        {
+            Put(outside, """{"Name":"x","App":"Word","What":"w"}""");
+        }
+
+        var saved = new SavedTests(Folder);
+
+        saved.Find(id).ShouldBeNull();
+        saved.Delete(id);
+        File.Exists(outside).ShouldBe(put);
+    }
+
+    [Fact]
+    public void A_deleted_one_is_gone_and_deleting_it_twice_is_fine()
+    {
+        var saved = new SavedTests(Folder);
+        var id = saved.Save(Test("One", 9)).Id!;
+
+        saved.Delete(id);
+        saved.Delete(id);
+
+        saved.Find(id).ShouldBeNull();
+        saved.List().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Without_a_folder_there_is_nothing_to_find_or_delete()
+    {
+        var saved = new SavedTests(Folder);
+
+        saved.Delete("gone");
+
+        saved.Find("gone").ShouldBeNull();
+        saved.List().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Commands_reads_the_steps()
+    {
+        (Test("One", 9) with { Steps = ["click Insert", "expect the rectangle"] }).Commands()!.Select(c => c.ToString())
+            .ShouldBe(["click Insert", "expect the rectangle"]);
+        Test("One", 9).Commands().ShouldBeNull();
+    }
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private static DateTimeOffset At(int hour) => new(2026, 12, 16, hour, 0, 0, TimeSpan.Zero);
+
+    private static SavedTest Test(string name, int hour) => new(name, "Word", At(hour), "Insert a rectangle");
+
+    private static void Put(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text);
+    }
+}

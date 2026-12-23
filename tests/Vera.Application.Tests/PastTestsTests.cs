@@ -237,6 +237,76 @@ public sealed class PastTestsTests : IDisposable
         (Test("One", "Word", 9) with { Steps = [new PastStep("dance", null, null, null)] }).Commands().ShouldBeNull();
 
     [Fact]
+    public void Title_star_and_saved_test_are_kept()
+    {
+        var past = new PastTests(_folder);
+        past.Save(Test("One", "Word", 9) with { Title = "Shapes", Starred = true, SavedId = "20261216-080000" });
+
+        var loaded = past.List().ShouldHaveSingleItem();
+
+        (loaded.Title, loaded.Starred, loaded.SavedId, loaded.Shown).ShouldBe(("Shapes", true, "20261216-080000", "Shapes"));
+    }
+
+    [Fact]
+    public void A_test_from_before_has_no_title()
+    {
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(
+            Path.Combine(_folder, "old.json"),
+            """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert"}],"ProposedByVera":true}""");
+
+        var test = new PastTests(_folder).List().ShouldHaveSingleItem();
+
+        (test.Title, test.Starred, test.SavedId, test.Shown).ShouldBe((null, false, null, "Old"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void A_blank_title_shows_the_name(string? title) => (Test("One", "Word", 9) with { Title = title }).Shown.ShouldBe("One");
+
+    [Fact]
+    public void Save_returns_where_it_is()
+    {
+        var past = new PastTests(_folder);
+
+        var saved = past.Save(Test("One", "Word", 9));
+
+        saved.File.ShouldBe(past.List().ShouldHaveSingleItem().File);
+        saved.File.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void Update_changes_the_same_file()
+    {
+        var past = new PastTests(_folder);
+        var saved = past.Save(Test("One", "Word", 9));
+
+        var updated = past.Update(saved with { Title = "Two" });
+
+        updated.File.ShouldBe(saved.File);
+        past.List().ShouldHaveSingleItem().Title.ShouldBe("Two");
+        Directory.GetFiles(_folder).ShouldBe([saved.File!]);
+    }
+
+    [Fact]
+    public void Update_doesnt_bring_back_a_deleted_test()
+    {
+        var past = new PastTests(_folder);
+        var saved = past.Save(Test("One", "Word", 9));
+        past.Delete(saved);
+
+        Should.Throw<FileNotFoundException>(() => past.Update(saved with { Title = "Two" }));
+
+        Directory.GetFiles(_folder).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_test_that_was_never_saved_cant_be_updated() =>
+        Should.Throw<ArgumentException>(() => new PastTests(_folder).Update(Test("One", "Word", 9)));
+
+    [Fact]
     public void Without_a_folder_there_are_no_tests() => new PastTests(_folder).List().ShouldBeEmpty();
 
     public void Dispose()
