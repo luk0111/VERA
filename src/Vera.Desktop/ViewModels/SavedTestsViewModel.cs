@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 using Vera.Application;
 using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
@@ -66,7 +68,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
 
     // Also those that are deleted or that the search doesn't find.
     private IReadOnlyList<SavedRow> _all = [];
-    private IReadOnlyList<SavedRow> _rows = [];
+    private ObservableCollection<SavedRow> _rows = [];
     private string _search = "";
     private string? _notice;
 
@@ -78,12 +80,14 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
         Load();
     }
 
+    /// <summary>Undo brought this test back.</summary>
+    public event EventHandler<SavedRow>? CameBack;
+
+    /// <summary>The question for a new name is answered. Null when the test's row isn't on the page any more.</summary>
+    public event EventHandler<SavedRow?>? NameAsked;
+
     /// <summary>What the search finds.</summary>
-    public IReadOnlyList<SavedRow> Rows
-    {
-        get => _rows;
-        private set => Set(ref _rows, value);
-    }
+    public IReadOnlyList<SavedRow> Rows => _rows;
 
     /// <summary>There is no saved test, whatever the search says.</summary>
     public bool IsEmpty => !Kept.Any();
@@ -129,9 +133,17 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
         ShowRows();
     }
 
+    private IEnumerable<SavedRow> Found => Kept.Where(r => r.Matches(Search));
+
     private void ShowRows()
     {
-        Rows = [.. Kept.Where(r => r.Matches(Search))];
+        _rows = [.. Found];
+        TellRows();
+    }
+
+    private void TellRows()
+    {
+        Raise(nameof(Rows));
         Raise(nameof(IsEmpty));
         Raise(nameof(ShowsSearch));
         Raise(nameof(NothingFound));
@@ -150,14 +162,21 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
     {
         Notice = null;
         var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: test.Name);
-        if (await _app.AskAsync(question) != Reply.Yes)
+        if (await _app.AskAsync(question) == Reply.Yes)
         {
-            return;
+            Rename(test, question.Name.Trim());
         }
 
+        NameAsked?.Invoke(this, RowOf(test));
+    }
+
+    private SavedRow? RowOf(SavedTest test) => Rows.FirstOrDefault(r => r.Test.Id == test.Id);
+
+    private void Rename(SavedTest test, string name)
+    {
         try
         {
-            _app.Vera.Saved.Rename(test.Id!, question.Name.Trim());
+            _app.Vera.Saved.Rename(test.Id!, name);
             _app.AfterRename(test);
         }
         catch (FileNotFoundException)
@@ -169,7 +188,11 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
             Notice = $"VERA couldn't save the name: {e.Message}";
         }
 
-        Load();
+        // A file that can't be read right now would drop out of the list.
+        if (Notice is null || !_app.Vera.Saved.Exists(test.Id))
+        {
+            Load();
+        }
     }
 
     private void Delete(SavedRow row)
@@ -177,21 +200,34 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
         Notice = null;
         _deleted.Add(row.Test, row.Test.Id!, row.Name);
         _app.AfterDelete(row.Test);
-        ShowRows();
+        // The one row, not the list anew: the others stay where they are on the screen.
+        _rows.Remove(row);
+        TellRows();
     }
 
     private void Back(SavedTest test)
     {
         Notice = null;
         _app.Keeper.Remember(test.Id!);
-        ShowRows();
+        var row = _all.First(r => r.Test.Id == test.Id);
+        var at = Found.ToList().IndexOf(row);
+        if (at >= 0)
+        {
+            _rows.Insert(at, row);
+        }
+
+        TellRows();
+        if (at >= 0)
+        {
+            CameBack?.Invoke(this, row);
+        }
     }
 
     private void DeleteForGood(SavedTest test)
     {
-        // Another window went on with it since: that isn't what the tester deleted.
+        // Only what the tester saw: another window may have gone on with it or renamed it, and unread nobody knows.
         var saved = _app.Vera.Saved;
-        if (!saved.IsTakenElsewhere(test.Id!) && (saved.Find(test.Id) is not { } now || now.When == test.When))
+        if (!saved.IsTakenElsewhere(test.Id!) && saved.Find(test.Id) is { } now && now.When == test.When && now.Name == test.Name)
         {
             saved.Delete(test.Id!);
         }

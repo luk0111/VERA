@@ -12,7 +12,7 @@
             IsVisible="{Binding DeletedText, Converter={x:Static ObjectConverters.IsNotNull}}">
       <WrapPanel MaxWidth="860" ItemSpacing="14">
         <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding DeletedText}" />
-        <Button Name="UndoButton" Classes="link" Margin="-6,0" Command="{Binding UndoCommand}"><TextBlock Text="Undo" /></Button>
+        <Button Name="UndoButton" Classes="link" Margin="-6,0" Command="{Binding UndoCommand}" Click="Pressed"><TextBlock Text="Undo" /></Button>
       </WrapPanel>
     </Border>
     <ScrollViewer>
@@ -21,7 +21,13 @@
         <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}" />
         <TextBlock Classes="quiet" Text="No saved tests yet. Press Save while you write a test, or on its result." IsVisible="{Binding IsEmpty}" />
         <TextBlock Classes="quiet" Text="{Binding NothingFound}" IsVisible="{Binding NothingFound, Converter={x:Static ObjectConverters.IsNotNull}}" />
-        <ItemsControl Name="List" Classes="tests" ItemsSource="{Binding Rows}">
+        <ItemsControl Name="List" Classes="tests" ItemsSource="{Binding Rows}" KeyboardNavigation.TabNavigation="Local">
+          <!-- Rows are made as they come into view: hundreds at once hold up the window. Some beyond the edge, for Tab to go to. -->
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <VirtualizingStackPanel CacheLength="1" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:SavedRow">
               <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
@@ -32,8 +38,10 @@
                   </StackPanel>
                 </Button>
                 <StackPanel Classes="buttons" Orientation="Horizontal" Spacing="8">
-                  <Button Classes="plain" VerticalAlignment="Center" Content="Rename" Command="{Binding RenameCommand}" IsVisible="{Binding !IsDraft}" />
-                  <Button Classes="plain" VerticalAlignment="Center" Content="Delete" Command="{Binding DeleteCommand}" />
+                  <Button Name="Rename" Classes="plain" VerticalAlignment="Center" Content="Rename" Command="{Binding RenameCommand}" Click="Pressed"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Rename “{0}”'}" IsVisible="{Binding !IsDraft}" />
+                  <Button Classes="plain" VerticalAlignment="Center" Content="Delete" Command="{Binding DeleteCommand}" Click="AfterDelete"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Delete “{0}”'}" />
                 </StackPanel>
               </Grid>
             </DataTemplate>

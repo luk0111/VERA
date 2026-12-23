@@ -4,7 +4,7 @@
         xmlns:views="using:Vera.Desktop.Views"
         x:Class="Vera.Desktop.Views.MainWindow"
         x:DataType="vm:AppViewModel"
-        Title="VERA" Icon="/Assets/vera.ico" Width="1040" Height="720" MinWidth="340" MinHeight="220"
+        Title="VERA" Icon="/Assets/vera.ico" Width="1040" Height="720" MinWidth="340" MinHeight="260"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource CanvasBrush}"
         Foreground="{DynamicResource TextBrush}">

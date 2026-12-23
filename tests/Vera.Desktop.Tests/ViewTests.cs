@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
@@ -285,12 +287,204 @@ public sealed class ViewTests : IDisposable
         // From the end of a long list what happened can still be seen.
         box.Text = "";
         Dispatcher.UIThread.RunJobs();
-        Click(window, window.GetVisualDescendants().OfType<Button>().Last(b => b.IsEffectivelyVisible && b.Content as string == "Delete"));
+        var scroller = Find<SavedTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First();
+        for (var i = 0; i < 10; i++)
+        {
+            scroller.ScrollToEnd();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Click(window, Lowest(b => b.Content as string == "Delete"));
         IsInView(Find<TextBlock>(window, t => t.Text == "“Test 29” deleted."), window).ShouldBeTrue();
         _vera.Running.Clear();
-        Click(window, window.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("tile")));
+        Click(window, Lowest(b => b.Classes.Contains("tile")));
         IsInView(Find<TextBlock>(window, t => t.Text == "Word isn't open. Open Word first, then try again."), window).ShouldBeTrue();
         Save(window, $"2-saved-search-{width}-end-{(dark ? "dark" : "light")}");
+
+        Button Lowest(Func<Button, bool> which) =>
+            window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && which(b)).MaxBy(b => Top(b))!;
+    });
+
+    // Made all at once they hold up the window's thread, on every letter of a search.
+    [Theory]
+    [InlineData(1040)]
+    [InlineData(420)]
+    public Task Many_saved_tests_are_made_as_they_come_into_view(int width) => ShowAsync($"2-saved-many-{width}", dark: true, async app =>
+    {
+        KeepMany();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, width, 640, window =>
+    {
+        Rows().ShouldBeInRange(1, 60);
+        var scroller = Find<SavedTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First();
+        for (var i = 0; i < 6; i++)
+        {
+            scroller.Offset = scroller.Offset.WithY(scroller.Offset.Y + 600);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        var at = scroller.Offset.Y;
+        at.ShouldBeGreaterThan(3000);
+        var shown = InView();
+        Click(window, window.GetVisualDescendants().OfType<Button>().Where(b => b.Content as string == "Delete" && IsInView(b, window)).ElementAt(1));
+        scroller.Offset.Y.ShouldBe(at, 1);
+        InView().ShouldNotBe(shown);
+        Press(window, "Undo");
+        scroller.Offset.Y.ShouldBe(at, 1);
+        InView().ShouldBe(shown);
+        Rows().ShouldBeInRange(1, 60);
+        Save(window, $"2-saved-many-{width}-scrolled");
+
+        // To the very end.
+        for (var i = 0; i < 20; i++)
+        {
+            scroller.ScrollToEnd();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        InView()[^1].ShouldBe("Test 300");
+        Save(window, $"2-saved-many-{width}-end");
+
+        int Rows() => window.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("tile"));
+
+        List<string> InView() => [.. window.GetVisualDescendants().OfType<TextBlock>()
+            .Where(t => t.IsEffectivelyVisible && t.Classes.Contains("name") && IsInView(t, window))
+            .OrderBy(t => Top(t)).Select(TextOf)];
+    });
+
+    // Rows are made as they come, so Tab has to find the next one in the list's order, not in that of their making.
+    [Fact]
+    public Task Tab_goes_down_a_long_list_of_saved_tests_in_order() => ShowAsync("2-saved-tab", dark: true, async app =>
+    {
+        KeepMany();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, 1040, 640, window =>
+    {
+        Find<Button>(window, b => b.Classes.Contains("tile")).Focus(NavigationMethod.Tab);
+        for (var i = 1; i <= 60; i++)
+        {
+            Number(Focused(window)).ShouldBe(i);
+            // The tile, Rename and Delete.
+            Type(window, PhysicalKey.Tab);
+            Type(window, PhysicalKey.Tab);
+            Type(window, PhysicalKey.Tab);
+        }
+
+        for (var i = 60; i > 0; i--)
+        {
+            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
+            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
+            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
+            Number(Focused(window)).ShouldBe(i);
+        }
+    });
+
+    // The row a button was on is gone or made anew, so the keyboard would be nowhere.
+    [Fact]
+    public Task The_keyboard_stays_on_the_saved_tests() => ShowAsync("2-saved-keys", dark: true, async app =>
+    {
+        KeepMany();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, 420, 640, window =>
+    {
+        var page = (SavedTestsViewModel)((AppViewModel)window.DataContext!).Page!;
+        var app = (AppViewModel)window.DataContext!;
+
+        On("Delete", 2);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("UndoButton");
+
+        // Far from where the row was, it is scrolled to.
+        var scroller = Find<SavedTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First();
+        scroller.ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        Type(window, PhysicalKey.Enter);
+        var back = Focused(window);
+        back.Classes.ShouldContain("tile");
+        back.DataContext.ShouldBeOfType<SavedRow>().Name.ShouldBe("Test 3");
+        IsInView(back, window).ShouldBeTrue();
+
+        On("Rename", 1);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Name = "Box";
+        Type(window, PhysicalKey.Enter);
+        app.HasQuestion.ShouldBeFalse();
+        Renaming("Box");
+
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull();
+        Type(window, PhysicalKey.Escape);
+        app.HasQuestion.ShouldBeFalse();
+        Renaming("Box");
+
+        // The new name isn't found, so its row is gone.
+        page.Search = "test";
+        Dispatcher.UIThread.RunJobs();
+        On("Rename", 0);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Name = "Circle";
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("SearchBox");
+
+        // A click shows no ring, and puts the keyboard nowhere.
+        Press(window, "Delete");
+        window.FocusManager!.GetFocusedElement().ShouldNotBe(Find<Button>(window, b => b.Name == "UndoButton"));
+        Press(window, "Undo");
+        (window.FocusManager!.GetFocusedElement() as Button)?.Classes.ShouldNotContain("tile");
+
+        void On(string button, int row)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content as string == button)
+                .OrderBy(b => Top(b)).ElementAt(row).Focus(NavigationMethod.Tab);
+        }
+
+        void Renaming(string name)
+        {
+            var button = Focused(window);
+            (button as Button)?.Content.ShouldBe("Rename");
+            button.DataContext.ShouldBeOfType<SavedRow>().Name.ShouldBe(name);
+        }
+    });
+
+    // All that a screen reader says of a button.
+    [Fact]
+    public Task The_buttons_of_a_saved_test_say_which_one() => ShowAsync("2-saved-read", dark: true, async app =>
+    {
+        _vera.Saved.Save(new SavedTest("Rectangle", "Word", DateTimeOffset.Now, "Insert a rectangle"));
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        ControlAutomationPeer.CreatePeerForElement(Find<Button>(window, b => b.Content as string == "Rename")).GetName().ShouldBe("Rename “Rectangle”");
+        ControlAutomationPeer.CreatePeerForElement(Find<Button>(window, b => b.Content as string == "Delete")).GetName().ShouldBe("Delete “Rectangle”");
+    });
+
+    // As low and narrow as the window can be made.
+    [Fact]
+    public Task The_whole_menu_fits_in_the_smallest_window() => ShowAsync("2-menu-smallest", dark: true, async app =>
+    {
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        (window.Width, window.Height) = (window.MinWidth, window.MinHeight);
+        Dispatcher.UIThread.RunJobs();
+        window.ClientSize.Height.ShouldBe(window.MinHeight);
+        var items = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("menu"))
+            .OrderBy(b => Top(b)).ToList();
+        items.Count.ShouldBe(4);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var bottom = Top(items[i]) + items[i].Bounds.Height;
+            items[i].Bounds.Height.ShouldBeGreaterThan(30);
+            bottom.ShouldBeLessThanOrEqualTo(i + 1 < items.Count ? Top(items[i + 1]) : window.ClientSize.Height);
+        }
+
+        Save(window, "2-menu-smallest-window");
     });
 
     [Theory]
@@ -2503,9 +2697,33 @@ public sealed class ViewTests : IDisposable
         _vera.Past.Save(new PastTest(Name, "Word", now, nameof(Verdict.Passed), [new PastStep("click the Insert tab", "Done", null, null)], true) { SavedId = ran.Id });
     }
 
+    // Which of the many the control is on.
+    private static int Number(Control control) =>
+        int.Parse(control.DataContext.ShouldBeOfType<SavedRow>().Name.Split(' ')[1], CultureInfo.InvariantCulture);
+
+    // Newest first, so "Test 1" is at the top.
+    private void KeepMany()
+    {
+        for (var i = 1; i <= 300; i++)
+        {
+            // Rows of different heights.
+            var name = i % 7 == 4 ? $"Test {i} {LongName}" : $"Test {i}";
+            _vera.Saved.Save(new SavedTest(name, "Word", DateTimeOffset.Now.AddMinutes(-i), "Insert a table"));
+        }
+    }
+
+    private static Control Focused(Window window) => (Control)window.FocusManager!.GetFocusedElement()!;
+
+    private static void Type(Window window, PhysicalKey key, RawInputModifiers held = RawInputModifiers.None)
+    {
+        window.KeyPressQwerty(key, held);
+        window.KeyReleaseQwerty(key, held);
+        Dispatcher.UIThread.RunJobs();
+    }
+
     // The names on the page with the saved tests.
     private static List<string> Shows(Window window) =>
-        [.. window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Classes.Contains("name")).Select(TextOf)];
+        [.. window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Classes.Contains("name")).OrderBy(t => Top(t)).Select(TextOf)];
 
     private void Past(Verdict verdict, int hoursAgo, bool stopped = false) => _vera.Past.Save(new PastTest(
         $"{Name} ({hoursAgo})", "Word", DateTimeOffset.Now.AddHours(-hoursAgo), verdict.ToString(), [new PastStep("click Insert", "Done", "done", null)], true, stopped));

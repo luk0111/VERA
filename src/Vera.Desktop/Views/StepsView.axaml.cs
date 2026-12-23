@@ -149,18 +149,11 @@ public partial class StepsView : UserControl
         }
     }
 
-    // Its row is gone, so the keyboard would be nowhere. A click with the mouse shows no ring, and puts it nowhere.
     private void AfterDelete(object? sender, RoutedEventArgs e)
     {
-        if ((sender as Control)?.Classes.Contains(":focus-visible") == true)
+        if (Keyboard.Pressed(sender))
         {
-            Dispatcher.UIThread.Post(
-                () =>
-                {
-                    UpdateLayout();
-                    UndoButton.Focus(NavigationMethod.Tab);
-                },
-                DispatcherPriority.Background);
+            Keyboard.GoesTo(this, () => UndoButton);
         }
     }
 

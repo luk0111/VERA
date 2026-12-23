@@ -370,27 +370,38 @@ public sealed class SavedPageTests : IDisposable
         (deleted.Text, deleted.Has("a"), deleted.Has("in use")).ShouldBe((null, false, false));
     }
 
-    // It isn't what the tester deleted any more.
+    // It isn't what the tester deleted any more, or nobody can tell.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task One_that_another_window_went_on_with_stays(bool isDraft)
+    [InlineData("saved over")]
+    [InlineData("opened as a draft")]
+    [InlineData("renamed")]
+    [InlineData("can't be read")]
+    public async Task One_that_another_window_went_on_with_stays(string how)
     {
-        var test = isDraft ? Draft(Text) : Keep("Rectangle", Yesterday);
+        var test = how == "opened as a draft" ? Draft(Text) : Keep("Rectangle", Yesterday);
         await (await OpenAsync()).Rows[0].DeleteCommand.RunAsync();
         using var other = new SavedTests(SavedFolder);
-        if (isDraft)
+        switch (how)
         {
-            other.Take(test.Id!).ShouldBeTrue();
-        }
-        else
-        {
-            other.Save(test with { What = "Insert a circle", When = DateTimeOffset.Now });
+            case "saved over":
+                other.Save(test with { What = "Insert a circle", When = DateTimeOffset.Now });
+                break;
+            case "opened as a draft":
+                other.Take(test.Id!).ShouldBeTrue();
+                break;
+            case "renamed":
+                other.Rename(test.Id!, "Box");
+                break;
         }
 
-        await _app.SettingsCommand.RunAsync();
+        using (how == "can't be read" ? new FileStream(Path.Combine(SavedFolder, test.Id + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null)
+        {
+            await _app.SettingsCommand.RunAsync();
+        }
 
-        _vera.Saved.List().ShouldHaveSingleItem().What.ShouldBe(isDraft ? Text : "Insert a circle");
+        var now = _vera.Saved.List().ShouldHaveSingleItem();
+        (now.Name, now.What).ShouldBe(
+            (how switch { "renamed" => "Box", "opened as a draft" => "", _ => "Rectangle" }, how == "saved over" ? "Insert a circle" : Text));
     }
 
     [Fact]
@@ -537,6 +548,9 @@ public sealed class SavedPageTests : IDisposable
         using (new FileStream(Path.Combine(SavedFolder, test.Id + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             await RenameAsync(page.Rows[0], "Box");
+
+            // The list isn't read again while the file can't be: the row would go.
+            (page.Rows.ShouldHaveSingleItem().Name, page.IsEmpty).ShouldBe(("Rectangle", false));
         }
 
         page.Notice.ShouldBe("VERA couldn't save the name: The saved test can't be read right now. Try again in a moment.");
