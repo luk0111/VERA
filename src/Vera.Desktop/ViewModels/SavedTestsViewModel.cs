@@ -68,7 +68,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     // Also those that are deleted or that the search doesn't find.
     private IReadOnlyList<SavedRow> _all = [];
     private string _search = "";
-    private bool _isSearchAsked;
+    private bool _showsSearch;
     private string? _notice;
 
     public SavedTestsViewModel(AppViewModel app)
@@ -106,7 +106,8 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         }
     }
 
-    public bool ShowsSearch => _isSearchAsked || Search.Length > 0 || Kept.Count() > Few;
+    /// <summary>The search is shown; once it is, until the page is left.</summary>
+    public bool ShowsSearch => _showsSearch;
 
     /// <summary>Says that the search finds nothing; null when it does.</summary>
     public string? NothingFound => Rows.Count == 0 && !IsEmpty ? $"No saved test has “{Words.Short(Search.Trim())}”." : null;
@@ -138,7 +139,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
 
     void ISearchPage.ShowSearch()
     {
-        _isSearchAsked = true;
+        _showsSearch = true;
         Raise(nameof(ShowsSearch));
     }
 
@@ -154,6 +155,8 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
 
     private void TellRows()
     {
+        // Never taken back: the box must not go while the tester uses it.
+        _showsSearch |= Search.Length > 0 || Kept.Count() > Few;
         Raise(nameof(Rows));
         Raise(nameof(HasMore));
         Raise(nameof(IsEmpty));
@@ -221,7 +224,14 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Notice = null;
         // Its file may have gone, and the list been read again.
         var row = _all.FirstOrDefault(r => r.Test.Id == test.Id);
-        if (row is not null)
+        if (!_app.Vera.Saved.Exists(test.Id))
+        {
+            // Another window deleted it: then nothing comes back.
+            _all = [.. _all.Where(r => r != row)];
+            row = null;
+            Notice = SavedOpener.Gone;
+        }
+        else if (row is not null)
         {
             _app.Keeper.Remember(test.Id!);
         }

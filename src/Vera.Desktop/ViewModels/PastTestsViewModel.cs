@@ -8,7 +8,7 @@ namespace Vera.Desktop.ViewModels;
 
 /// <summary>A test that ran before.</summary>
 public sealed class PastRow(
-    PastTest test, Action<PastTest> open, Func<PastTest, Task> again, Action<PastRow> star, Func<PastRow, Task> rename, Action<PastRow> delete) : ObservableObject
+    PastTest test, Action<PastTest> open, Func<PastRow, Task> again, Action<PastRow> star, Func<PastRow, Task> rename, Action<PastRow> delete) : ObservableObject
 {
     public PastTest Test { get; private set; } = test;
 
@@ -32,7 +32,7 @@ public sealed class PastRow(
 
     public Command OpenCommand => field ??= new Command(() => open(Test));
 
-    public Command AgainCommand => field ??= new Command(() => again(Test));
+    public Command AgainCommand => field ??= new Command(() => again(this));
 
     public Command StarCommand => field ??= new Command(() => star(this));
 
@@ -75,7 +75,7 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
     private string _appName = AllApps;
     private string _result = AllResults;
     private bool _onlyStarred;
-    private bool _isSearchAsked;
+    private bool _showsSearch;
     private string? _notice;
 
     public PastTestsViewModel(AppViewModel app)
@@ -95,6 +95,12 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
 
     /// <summary>The question for a new name is answered. Null when the test's row isn't on the page any more.</summary>
     public event EventHandler<PastRow?>? NameAsked;
+
+    /// <summary>"Delete all" is answered: true when the tests are deleted.</summary>
+    public event EventHandler<bool>? DeleteAllAsked;
+
+    /// <summary>"Run again" left the tester on the page. Null when the test's row isn't on the page any more.</summary>
+    public event EventHandler<PastRow?>? Stayed;
 
     /// <summary>The first of those that fit the search and the filters.</summary>
     public IReadOnlyList<PastRow> Past => _shown.Rows;
@@ -132,8 +138,8 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         set => Filter(ref _onlyStarred, value);
     }
 
-    /// <summary>The search and the filters are shown.</summary>
-    public bool ShowsSearch => _isSearchAsked || Search.Length > 0 || IsFiltered || Kept.Count() > Few;
+    /// <summary>The search and the filters are shown; once they are, until the page is left.</summary>
+    public bool ShowsSearch => _showsSearch;
 
     /// <summary>How many of them fit; null when nothing is left out on purpose.</summary>
     public string? CountText => IsFiltered && !IsEmpty ? $"{Found.Count()} of {Kept.Count()} {(Kept.Count() == 1 ? "test" : "tests")}" : null;
@@ -161,11 +167,8 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
 
     public Command ShowAllCommand => field ??= new Command(() =>
     {
-        (_search, _appName, _result, _onlyStarred) = ("", AllApps, AllResults, false);
-        Raise(nameof(Search));
-        Raise(nameof(App));
-        Raise(nameof(Result));
-        Raise(nameof(OnlyStarred));
+        Unfilter();
+        TellFilters();
         _shown.FromTheTop();
         TellRows();
     });
@@ -182,7 +185,7 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
 
     void ISearchPage.ShowSearch()
     {
-        _isSearchAsked = true;
+        _showsSearch = true;
         Raise(nameof(ShowsSearch));
     }
 
@@ -201,9 +204,19 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         }
     }
 
+    private void Unfilter() => (_search, _appName, _result, _onlyStarred) = ("", AllApps, AllResults, false);
+
+    private void TellFilters()
+    {
+        Raise(nameof(Search));
+        Raise(nameof(App));
+        Raise(nameof(Result));
+        Raise(nameof(OnlyStarred));
+    }
+
     private void Load()
     {
-        _all = [.. _app.Vera.Past.List().Select(t => new PastRow(t, Open, Again, Star, RenameAsync, Delete))];
+        _all = [.. _app.Vera.Past.List().Select(t => new PastRow(t, Open, AgainAsync, Star, RenameAsync, Delete))];
 
         // The chosen one stays, also without a test. The list is only replaced when it differs: a box loses its choice with its list.
         string[] apps = [AllApps, .. _all.Select(r => r.AppName).Append(App).Where(a => a != AllApps).Distinct().Order(StringComparer.CurrentCultureIgnoreCase)];
@@ -219,6 +232,8 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
 
     private void TellRows()
     {
+        // Never taken back: the box must not go while the tester uses it.
+        _showsSearch |= Search.Length > 0 || IsFiltered || Kept.Count() > Few;
         Raise(nameof(Past));
         Raise(nameof(HasMore));
         Raise(nameof(IsEmpty));
@@ -241,7 +256,7 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: row.Name);
         if (await _app.AskAsync(question) == Reply.Yes && question.Name.Trim() is var name && name != row.Name)
         {
-            Change(row, t => t with { Title = name }, "name");
+            Change(row, t => t with { Title = name, Named = true }, "name");
         }
 
         NameAsked?.Invoke(this, Past.FirstOrDefault(r => r.Test.File == row.Test.File));
@@ -304,10 +319,11 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         var row = _all.FirstOrDefault(r => r.Test.File == test.File);
 
         // Another window can have deleted it: then nothing comes back.
-        if (row is not null && !File.Exists(test.File))
+        if (!File.Exists(test.File))
         {
             _all = [.. _all.Where(r => r != row)];
             row = null;
+            Notice = SavedOpener.Gone;
         }
 
         var isShown = row is not null && _shown.Back(row);
@@ -335,6 +351,7 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         var question = count == 1 ? "Delete your past test?" : $"Delete all {count} past tests?";
         if (!await _app.AskAsync($"{question} The result, the conversation and the pictures are gone for good.", "Delete", "Keep"))
         {
+            DeleteAllAsked?.Invoke(this, false);
             return;
         }
 
@@ -351,13 +368,25 @@ public sealed class PastTestsViewModel : ObservableObject, ILeavablePage, ISearc
         }
 
         _deleted.Finish();
+        Unfilter();
         Load();
+
+        // After the list of apps: a box loses its choice with its list.
+        TellFilters();
+        DeleteAllAsked?.Invoke(this, true);
     }
 
     private void Open(PastTest test) => _app.Show(new ResultViewModel(_app, test, session: null));
 
     // The steps are shown first: the app has to be where the test starts, and only the tester knows that.
-    private async Task Again(PastTest test) => Notice = await RunAgainAsync(_app, test);
+    private async Task AgainAsync(PastRow row)
+    {
+        Notice = await RunAgainAsync(_app, row.Test);
+        if (_app.Page == this)
+        {
+            Stayed?.Invoke(this, Past.FirstOrDefault(r => r == row));
+        }
+    }
 
     /// <summary>
     /// Opens a past test's steps, ready to run; or says why that can't be done. A test that stopped before its last steps were written starts again from

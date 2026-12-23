@@ -279,7 +279,10 @@ public sealed class ViewTests : IDisposable
     public Task The_keyboard_stays_on_the_past_tests() => ShowAsync("2-past-keys", dark: true, async app =>
     {
         KeepManyPast();
-        app.PickApp();
+
+        // A test that isn't saved, so Run again asks first.
+        await app.WriteTestAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = "Insert a circle";
         await app.PastCommand.RunAsync();
     }, 420, 640, window =>
     {
@@ -323,6 +326,33 @@ public sealed class ViewTests : IDisposable
         window.FocusManager!.GetFocusedElement().ShouldNotBe(Find<Button>(window, b => b.Name == "UndoButton"));
         Press(window, "Undo");
         (window.FocusManager!.GetFocusedElement() as Button)?.Classes.ShouldNotContain("tile");
+
+        On("Run again", 1);
+        var again = Focused(window);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Stay.ShouldBe("Stay here");
+        Type(window, PhysicalKey.Escape); // "Stay here".
+        Focused(window).ShouldBeSameAs(again);
+
+        On("Delete all", 0);
+        Type(window, PhysicalKey.Enter);
+        Type(window, PhysicalKey.Enter); // "Keep".
+        Focused(window).Name.ShouldBe("DeleteAll");
+
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        Dispatcher.UIThread.RunJobs();
+        Focused(window).Name.ShouldBe("SearchBox");
+
+        // With few tests there is no search.
+        _vera.Past.Save(new PastTest("One", "Word", DateTimeOffset.Now, nameof(Verdict.Passed), [], true));
+        app.SettingsCommand.Execute();
+        app.PastCommand.Execute();
+        On("Delete all", 0);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        Dispatcher.UIThread.RunJobs();
+        Focused(window).Name.ShouldBe("PasttestsItem");
 
         void On(string button, int row)
         {
@@ -670,19 +700,24 @@ public sealed class ViewTests : IDisposable
         var app = (AppViewModel)window.DataContext!;
         var page = (SavedTestsViewModel)app.Page!;
 
+        RenameGone();
+        Focused(window).Classes.ShouldContain("tile");
+
+        RenameGone();
+        Focused(window).Name.ShouldBe("SavedtestsItem");
+
+        // The row that Undo brings back isn't found: to the search.
+        _vera.Saved.Save(new SavedTest("Line", "Word", DateTimeOffset.Now, "Insert a line"));
+        app.SettingsCommand.Execute();
+        app.SavedCommand.Execute();
+        Dispatcher.UIThread.RunJobs();
+        page = (SavedTestsViewModel)app.Page!;
         page.Rows[0].DeleteCommand.Execute();
         page.Search = "nothing";
         Dispatcher.UIThread.RunJobs();
         Find<Button>(window, b => b.Name == "UndoButton").Focus(NavigationMethod.Tab);
         Type(window, PhysicalKey.Enter);
         Focused(window).Name.ShouldBe("SearchBox");
-
-        page.Search = "";
-        RenameGone();
-        Focused(window).Classes.ShouldContain("tile");
-
-        RenameGone();
-        Focused(window).Name.ShouldBe("SavedtestsItem");
 
         void RenameGone()
         {
@@ -3053,7 +3088,7 @@ public sealed class ViewTests : IDisposable
         for (var i = 1; i <= 120; i++)
         {
             var name = i % 7 == 4 ? $"Test {i} {LongName}" : $"Test {i}";
-            _vera.Past.Save(new PastTest(name, "Word", DateTimeOffset.Now.AddMinutes(-i), nameof(Verdict.Passed), [], true));
+            _vera.Past.Save(new PastTest(name, "Word", DateTimeOffset.Now.AddMinutes(-i), nameof(Verdict.Passed), [new PastStep("click Insert", "Done", null, null)], true));
         }
     }
 

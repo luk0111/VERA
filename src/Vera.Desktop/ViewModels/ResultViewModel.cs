@@ -160,6 +160,9 @@ public sealed class ResultViewModel : SavablePage, ITestPage
 
     public override SavedTest Snapshot() => TestKeeper.Of(_test) with { Note = _note };
 
+    // Read again: the tester can have named the run since this page opened.
+    private protected override string? OwnName => (_app.Vera.Past.Find(_test.File) ?? _test) is { Named: true } run ? run.Title : null;
+
     private TestKeeper OwnKeeper()
     {
         var keeper = new TestKeeper(_app.Vera.Saved);
@@ -175,13 +178,13 @@ public sealed class ResultViewModel : SavablePage, ITestPage
         if (past.Find(_test.File) is not { } now)
         {
             // Not in the past tests, or deleted or held right now: the test is saved all the same.
-            _test = _test with { SavedId = test.Id, Title = test.Name };
+            _test = _test with { SavedId = test.Id, Title = _test.Named ? _test.Title : test.Name };
             return;
         }
 
-        // A title that isn't the saved test's name is one the tester gave this run.
-        var title = now.Title is { } own && own != _app.Vera.Saved.Find(now.SavedId)?.Name ? own : test.Name;
-        _test = _test with { SavedId = test.Id, Title = title, Starred = now.Starred };
+        // A name the tester gave this run stays; else it is listed as the saved test is.
+        var title = now.Named ? now.Title : test.Name;
+        _test = _test with { SavedId = test.Id, Title = title, Named = now.Named, Starred = now.Starred };
         try
         {
             past.Update(now with { SavedId = test.Id, Title = title });

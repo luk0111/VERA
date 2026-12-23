@@ -157,6 +157,28 @@ public sealed class PastPageTests : IDisposable
     }
 
     [Fact]
+    public async Task The_search_and_the_filters_stay_once_they_are_shown()
+    {
+        for (var i = 1; i <= 6; i++)
+        {
+            Ran($"Test {i}", when: Yesterday.AddMinutes(-i), starred: i == 1);
+        }
+
+        var page = await OpenAsync();
+        page.OnlyStarred = true;
+        await page.Past[0].DeleteCommand.RunAsync();
+        page.OnlyStarred = false;
+        (page.ShowsSearch, page.Past.Count).ShouldBe((true, 5));
+        page.Search = "test 2";
+        page.Search = "";
+        page.ShowsSearch.ShouldBeTrue();
+
+        // Until the page is left.
+        await _app.SettingsCommand.RunAsync();
+        (await OpenAsync()).ShowsSearch.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task A_row_shows_the_name_given_and_the_task_in_its_tip()
     {
         Ran("Insert a rectangle", title: "Box");
@@ -230,6 +252,7 @@ public sealed class PastPageTests : IDisposable
         await RenameAsync(page.Past[0], "  Box  ");
 
         (page.Past[0].IsStarred, page.Past[0].Name, page.Notice, _app.HasQuestion).ShouldBe((true, "Box", null, false));
+        _vera.Past.List()[0].Named.ShouldBeTrue();
         await _app.SettingsCommand.RunAsync();
         page = await OpenAsync();
         (page.Past[0].IsStarred, page.Past[0].Name, page.Past[0].Test.Name).ShouldBe((true, "Box", "Insert a rectangle"));
@@ -468,7 +491,7 @@ public sealed class PastPageTests : IDisposable
 
         await page.UndoCommand.RunAsync();
 
-        (page.DeletedText, page.Past.Count, page.IsEmpty).ShouldBe((null, 0, true));
+        (page.DeletedText, page.Past.Count, page.IsEmpty, page.Notice).ShouldBe((null, 0, true, Gone));
     }
 
     [Fact]
@@ -528,6 +551,26 @@ public sealed class PastPageTests : IDisposable
         _vera.Past.List().ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task Delete_all_clears_the_filters()
+    {
+        Ran("Rectangle", app: "opera.exe", verdict: "Failed", starred: true);
+        var page = await OpenAsync();
+        (page.Search, page.App, page.Result, page.OnlyStarred) = ("rect", "Opera", "Found a problem", true);
+        var told = new List<string?>();
+        page.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+
+        var deleting = page.DeleteAllCommand.RunAsync();
+        await _app.Question!.YesCommand.RunAsync();
+        await deleting;
+
+        (page.Search, page.App, page.Result, page.OnlyStarred, page.CountText, page.NothingFits).ShouldBe(("", "All apps", "All results", false, null, false));
+        page.Apps.ShouldBe(["All apps"]);
+
+        // The box takes the choice again after its new list.
+        told.LastIndexOf(nameof(page.App)).ShouldBeGreaterThan(told.LastIndexOf(nameof(page.Apps)));
+    }
+
     // Also the name of a past test that was renamed before its result was opened.
     [Theory]
     [InlineData("before it was opened")]
@@ -536,7 +579,7 @@ public sealed class PastPageTests : IDisposable
     {
         var saved = _vera.Saved.Save(new SavedTest("Rectangle", "Word", Yesterday.AddDays(-1), "Insert a rectangle") { Steps = ["click Insert"] });
         var test = Ran("Insert a rectangle", title: "Rectangle", savedId: saved.Id);
-        var changed = test with { Title = "Box", Starred = true };
+        var changed = test with { Title = "Box", Named = true, Starred = true };
         if (when == "before it was opened")
         {
             _vera.Past.Update(changed);
@@ -568,6 +611,59 @@ public sealed class PastPageTests : IDisposable
 
         var now = _vera.Past.List().ShouldHaveSingleItem();
         (now.Starred, now.Title, now.SavedId).ShouldBe((true, "Insert a rectangle", _vera.Saved.List().ShouldHaveSingleItem().Id));
+    }
+
+    [Fact]
+    public async Task Save_on_a_result_of_a_deleted_saved_test_lists_the_run_by_the_new_name()
+    {
+        Ran("Insert a rectangle", title: "Rectangle", savedId: "deleted");
+
+        var result = await SaveAsync(asked: "Insert a rectangle", answer: "Circle");
+
+        result.SavedNote.ShouldBe("Saved as “Circle”. You find it under Saved tests.");
+        _vera.Past.List()[0].Shown.ShouldBe("Circle");
+    }
+
+    [Fact]
+    public async Task Save_on_a_result_of_a_saved_test_renamed_since_lists_the_run_by_the_new_name()
+    {
+        var saved = _vera.Saved.Save(new SavedTest("Rectangle", "Word", Yesterday.AddDays(-1), "Insert a rectangle") { Steps = ["click Insert"], ProposedByVera = true });
+        Ran("Insert a rectangle", title: "Rectangle", savedId: saved.Id);
+        _vera.Saved.Rename(saved.Id!, "Circle");
+        await (await OpenAsync()).Past[0].OpenCommand.RunAsync();
+        var result = _app.Page.ShouldBeOfType<ResultViewModel>();
+
+        await result.SaveCommand.RunAsync();
+
+        result.SavedNote.ShouldBe("Saved.");
+        _vera.Past.List()[0].Shown.ShouldBe("Circle");
+    }
+
+    [Fact]
+    public async Task Save_on_a_result_of_a_run_the_tester_named_starts_with_that_name_and_keeps_it()
+    {
+        Ran("Insert a rectangle");
+        await RenameAsync((await OpenAsync()).Past[0], "Box");
+
+        var result = await SaveAsync(asked: "Box", answer: "Circle");
+
+        result.SavedNote.ShouldBe("Saved as “Circle”. You find it under Saved tests.");
+        var now = _vera.Past.List()[0];
+        (now.Shown, now.Named).ShouldBe(("Box", true));
+    }
+
+    // Opens the first past test and saves it, answering the question for a name.
+    private async Task<ResultViewModel> SaveAsync(string asked, string answer)
+    {
+        await (await OpenAsync()).Past[0].OpenCommand.RunAsync();
+        var result = _app.Page.ShouldBeOfType<ResultViewModel>();
+        var saving = result.SaveCommand.RunAsync();
+        var question = _app.Question.ShouldNotBeNull();
+        question.Name.ShouldBe(asked);
+        question.Name = answer;
+        question.Close(Reply.Yes);
+        await saving;
+        return result;
     }
 
     private PastTest Ran(

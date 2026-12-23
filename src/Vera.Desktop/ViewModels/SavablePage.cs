@@ -35,6 +35,9 @@ public abstract class SavablePage(AppViewModel app) : ObservableObject, ISavable
     /// <summary>When the run started that this page shows; null on a page where the test is made.</summary>
     private protected virtual DateTimeOffset? Ran => null;
 
+    /// <summary>What the tester called the run that this page shows; a question for a name starts with it.</summary>
+    private protected virtual string? OwnName => null;
+
     private protected virtual void Saved(SavedTest test)
     {
     }
@@ -53,7 +56,7 @@ public abstract class SavablePage(AppViewModel app) : ObservableObject, ISavable
         var keeper = Keeper;
         keeper.Refresh();
         var before = keeper.SavedId;
-        var (saved, problem) = await app.SaveTestAsync(snapshot, keeper, Ran);
+        var (saved, problem) = await app.SaveTestAsync(snapshot, keeper, Ran, ownName: OwnName);
         SaveProblem = problem;
         if (saved is not null)
         {

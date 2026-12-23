@@ -462,7 +462,8 @@ public sealed class SavedPageTests : IDisposable
 
         await page.Rows[0].DeleteCommand.RunAsync();
         page.Search = "";
-        (page.ShowsSearch, page.Rows.Count, page.NothingFound).ShouldBe((false, 5, null));
+        // Nor when it is emptied.
+        (page.ShowsSearch, page.Rows.Count, page.NothingFound).ShouldBe((true, 5, null));
     }
 
     [Fact]
@@ -659,7 +660,20 @@ public sealed class SavedPageTests : IDisposable
 
         await page.UndoCommand.RunAsync();
 
-        (page.DeletedText, page.Rows.Count, page.IsEmpty).ShouldBe((null, 0, true));
+        (page.DeletedText, page.Rows.Count, page.IsEmpty, page.Notice).ShouldBe((null, 0, true, Gone));
+    }
+
+    [Fact]
+    public async Task Undo_of_a_test_another_window_deleted_says_so()
+    {
+        var one = Keep("One", Yesterday);
+        var page = await OpenAsync();
+        await page.Rows[0].DeleteCommand.RunAsync();
+        _vera.Saved.Delete(one.Id!);
+
+        await page.UndoCommand.RunAsync();
+
+        (page.Notice, page.Rows.Count, page.IsEmpty).ShouldBe((Gone, 0, true));
     }
 
     private void KeepNumbered(int count)

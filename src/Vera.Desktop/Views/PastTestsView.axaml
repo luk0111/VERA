@@ -14,7 +14,7 @@
       <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
         <Grid ColumnDefinitions="*,Auto">
           <TextBlock Classes="question" Text="Your past tests" />
-          <Button Grid.Column="1" Classes="plain" Padding="12,6" VerticalAlignment="Center" Content="Delete all" Command="{Binding DeleteAllCommand}" IsVisible="{Binding !IsEmpty}" />
+          <Button Name="DeleteAll" Grid.Column="1" Classes="plain" Padding="12,6" VerticalAlignment="Center" Content="Delete all" Command="{Binding DeleteAllCommand}" Click="Pressed" IsVisible="{Binding !IsEmpty}" />
         </Grid>
         <TextBlock Classes="quiet" Text="No tests yet. Every test you run is kept here." IsVisible="{Binding IsEmpty}" />
         <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}"
@@ -54,7 +54,7 @@
                       <PathIcon Width="16" Height="16" Data="{StaticResource IconStar}" Foreground="{StaticResource OrangeBrush}" IsVisible="{Binding IsStarred}" />
                     </Panel>
                   </Button>
-                  <Button Classes="plain" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}"
+                  <Button Name="Again" Classes="plain" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}" Click="Pressed"
                           AutomationProperties.Name="{Binding Name, StringFormat='Run “{0}” again'}" />
                   <Button Name="Rename" Classes="plain" VerticalAlignment="Center" Content="Rename" Command="{Binding RenameCommand}" Click="Pressed"
                           AutomationProperties.Name="{Binding Name, StringFormat='Rename “{0}”'}" />

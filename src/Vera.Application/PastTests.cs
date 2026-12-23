@@ -49,6 +49,9 @@ public sealed record PastTest(
     /// <summary>The name the tester gave it afterwards; null when none.</summary>
     public string? Title { get; init; }
 
+    /// <summary>The tester chose <see cref="Title"/> for this run; otherwise it follows the saved test's name. False for a test from before this was kept.</summary>
+    public bool Named { get; init; }
+
     public bool Starred { get; init; }
 
     /// <summary><see cref="SavedTest.Id"/> of the saved test it ran from; null when it wasn't saved.</summary>

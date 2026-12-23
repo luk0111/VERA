@@ -24,6 +24,18 @@ public partial class PastTestsView : UserControl
             page.CameBack += (_, row) => _list.GoTo(row);
             page.StarSet += (_, row) => _list.GoTo(row, b => b.Name == "Star");
             page.NameAsked += (_, row) => _list.GoTo(row, b => b.Name == "Rename");
+            page.Stayed += (_, row) => _list.GoTo(row, b => b.Name == "Again");
+            page.DeleteAllAsked += (_, deleted) =>
+            {
+                if (deleted)
+                {
+                    _list.GoTo(row: null);
+                }
+                else
+                {
+                    _list.GoTo(DeleteAll);
+                }
+            };
         }
     }
 

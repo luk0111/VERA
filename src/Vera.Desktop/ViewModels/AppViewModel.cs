@@ -634,8 +634,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <param name="keeper">Of a test that isn't the one being made; null for that one.</param>
     /// <param name="run">When the run started that the snapshot is of: a saved test changed after that is never written over. Null when it isn't of a run.</param>
     /// <param name="name">What the tester called it already; null to take the saved test's name or ask.</param>
+    /// <param name="ownName">What a question for a name starts with, when the tester named the run.</param>
     /// <returns>The saved test, or why not; both null when the tester chose not to.</returns>
-    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null, string? name = null)
+    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null, string? name = null, string? ownName = null)
     {
         keeper ??= Keeper;
         try
@@ -658,7 +659,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
             // Saved before the next question comes, which can be about this test.
             return await InLineAsync<(SavedTest?, string?)>(async () =>
             {
-                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: keeper.StartName ?? NameFor(snapshot));
+                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: ownName ?? keeper.StartName ?? NameFor(snapshot));
                 return await ShowAsync(question) == Reply.Yes ? (keeper.Save(snapshot, question.Name.Trim(), asNew: newer is not null), null) : default;
             });
         }

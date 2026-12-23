@@ -63,6 +63,15 @@ internal sealed class TestList
         }
     }
 
+    /// <summary>To a button of the page itself.</summary>
+    public void GoTo(Button button)
+    {
+        if (_keys)
+        {
+            Keyboard.GoesTo(_page, () => button);
+        }
+    }
+
     private static bool IsTile(Button button) => button.Classes.Contains("tile");
 
     private Button? FirstRowOrMenu() => _rows() is [var first, ..]
