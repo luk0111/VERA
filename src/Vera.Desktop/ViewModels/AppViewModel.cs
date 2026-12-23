@@ -57,6 +57,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <summary>Of the test that is being made, runs or just ran.</summary>
     internal Conversation Talk { get; private set; } = new();
 
+    /// <summary>What of the test that is being made is saved.</summary>
+    internal TestKeeper Keeper { get; } = new(vera.Saved);
+
     public ObservableObject? Page
     {
         get => _page;
@@ -268,6 +271,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await write.LoadAsync();
         // Only now: an app that fails to open leaves the test before it as it was.
         Talk = talk;
+        Keeper.Begin();
         Page = write;
     }
 
@@ -330,11 +334,48 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void Show(ObservableObject page) => Page = page;
 
-    /// <summary>Goes on with a past test on this page, and with what was said then.</summary>
-    internal void GoOn(Conversation talk, ObservableObject page)
+    /// <summary>Goes on with a test that ran on this page, and with what was said then. It is in the past tests, so nothing is unsaved until something changes.</summary>
+    internal void GoOn(PastTest test, Conversation talk, SavablePage page)
     {
         Talk = talk;
+        Keeper.Begin(Vera.Saved.Find(test.SavedId));
+        Keeper.Clean(page.Snapshot());
         Page = page;
+    }
+
+    /// <summary>Saves over the saved test it is, else asks for a name first.</summary>
+    /// <param name="keeper">Of a test that isn't the one being made; null for that one.</param>
+    /// <returns>The saved test, or why not; both null when the tester chose not to.</returns>
+    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null)
+    {
+        keeper ??= Keeper;
+        var name = keeper.SavedName;
+        if (name is null)
+        {
+            var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: NameFor(snapshot));
+            if (await AskAsync(question) != Reply.Yes)
+            {
+                return default;
+            }
+
+            name = question.Name.Trim();
+        }
+
+        try
+        {
+            return (keeper.Save(snapshot, name), null);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return (null, $"VERA couldn't save the test: {e.Message}");
+        }
+    }
+
+    /// <summary>What a test is called until the tester names it: the first line of what was asked, at most 80 characters.</summary>
+    internal static string NameFor(SavedTest snapshot)
+    {
+        var task = snapshot.Asked is [var first, ..] ? first : snapshot.What;
+        return Words.Short(task.Trim().ReplaceLineEndings("\n").Split('\n')[0].TrimEnd());
     }
 
     internal void RefreshMenu()

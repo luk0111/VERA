@@ -33,6 +33,8 @@ public interface IVera
 
     PastTests Past { get; }
 
+    SavedTests Saved { get; }
+
     /// <summary>False where there is no password store (Linux): the key comes from the environment variable <see cref="KeyVariable"/>.</summary>
     bool CanSaveKey { get; }
 

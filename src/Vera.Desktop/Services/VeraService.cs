@@ -52,6 +52,8 @@ public sealed class VeraService : IVera
 
     public PastTests Past { get; } = new(PastTests.DefaultFolder);
 
+    public SavedTests Saved { get; } = new(SavedTests.DefaultFolder);
+
     public bool CanSaveKey => _keys is not EnvironmentSecretStore;
 
     public string KeyVariable => EnvironmentSecretStore.VariableName(Model.NeedsApiKey ? Model.ApiKeyName : "gemini");

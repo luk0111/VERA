@@ -17,7 +17,7 @@ internal sealed class FakeVera : IVera, IDisposable
 
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "vera-desktop-tests", Guid.NewGuid().ToString("N"));
 
-    public FakeVera() => Past = new PastTests(Path.Combine(_folder, "tests"));
+    public FakeVera() => (Past, Saved) = (new PastTests(Path.Combine(_folder, "tests")), new SavedTests(Path.Combine(_folder, "saved")));
 
     public IReadOnlyList<ConfiguredModel> Models { get; } = [Gemini, Local];
 
@@ -36,6 +36,8 @@ internal sealed class FakeVera : IVera, IDisposable
     public void Restart() => Restarted = true;
 
     public PastTests Past { get; }
+
+    public SavedTests Saved { get; }
 
     public bool CanSaveKey { get; set; } = true;
 

@@ -46,11 +46,17 @@
         <TextBlock Classes="quiet" Text="{Binding Working}" />
       </StackPanel>
 
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
-        <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding CanWrite}" />
-        <Button Classes="plain" Content="Stop" Command="{Binding BackCommand}" IsVisible="{Binding IsWorking}" />
-        <Button Grid.Column="2" Classes="main" Content="Make the steps" Command="{Binding MakeStepsCommand}" />
-      </Grid>
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <!-- The main button at the right, or under the others when there is no room. -->
+      <WrapPanel ItemsAlignment="Justify" ItemSpacing="10" LineSpacing="10" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding CanWrite}" />
+          <Button Classes="plain" Content="Stop" Command="{Binding BackCommand}" IsVisible="{Binding IsWorking}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" />
+        </StackPanel>
+        <Button Classes="main" Content="Make the steps" Command="{Binding MakeStepsCommand}" />
+      </WrapPanel>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

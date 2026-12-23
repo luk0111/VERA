@@ -357,14 +357,18 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(
                 s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour, Replaced = s.Replaced })],
-            _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished);
+            _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished)
+        {
+            SavedId = _app.Keeper.SavedId,
+            Title = _app.Keeper.SavedName,
+        };
         var ended = new ResultViewModel(_app, test, _session);
         _app.Talk.Vera($"{ended.Headline}. {ended.Details}{(ended.WorthALook is { } look ? $" {look}" : "")}");
         test = test with { Talk = _app.Talk.Lines };
         string? notSaved = null;
         try
         {
-            _app.Vera.Past.Save(test);
+            test = _app.Vera.Past.Save(test);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -31,7 +31,7 @@ public sealed class CoverChoice(CoverKinds kind, string name, bool isTicked, boo
 }
 
 /// <summary>"What should VERA check?": the tester writes it, VERA makes the steps.</summary>
-public sealed class WriteTestViewModel : ObservableObject, ITestPage
+public sealed class WriteTestViewModel : SavablePage, ITestPage
 {
     private static readonly CoverKinds[] Kinds =
         [CoverKinds.PrivateText, CoverKinds.Faces, CoverKinds.Documents, CoverKinds.Codes, CoverKinds.Numbers, CoverKinds.Typed, CoverKinds.Photos];
@@ -55,6 +55,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
 
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
     public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null)
+        : base(app)
     {
         (_app, _session, _text, _answer) = (app, session, text, answer);
         AppName = Words.AppName(session.App.Name);
@@ -74,7 +75,14 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         get => _text;
         set
         {
-            if (Set(ref _text, value ?? "") && !string.IsNullOrWhiteSpace(_text))
+            if (!Set(ref _text, value ?? ""))
+            {
+                return;
+            }
+
+            ClearSaved();
+            SaveCommand.Refresh();
+            if (!string.IsNullOrWhiteSpace(_text))
             {
                 Error = null;
             }
@@ -126,6 +134,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             {
                 Raise(nameof(CanWrite));
                 Raise(nameof(Working));
+                SaveCommand.Refresh();
                 _app.RefreshMenu();
             }
         }
@@ -166,6 +175,11 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
             _app.PickApp();
         }
     });
+
+    private protected override bool CanSave => CanWrite && Snapshot() is not null;
+
+    public override SavedTest? Snapshot() => string.IsNullOrWhiteSpace(Text) && _asked.Count == 0
+        ? null : new SavedTest("", App.Name, default, Text) { Asked = _asked, Talk = Talk };
 
     /// <summary>Says again what VERA waits for; the window calls it every second.</summary>
     public void Tick() => Raise(nameof(Working));
@@ -241,6 +255,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
         }
 
         Error = null;
+        ClearSaved();
         IsChoosingCover = false;
         var what = Text.Trim();
         _session = await _app.StillOpenAsync(_session);

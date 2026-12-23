@@ -1030,6 +1030,85 @@ public sealed class ViewTests : IDisposable
     });
 
     [Theory]
+    [InlineData("3-write", false, 1040, 720)]
+    [InlineData("3-write", true, 420, 640)]
+    [InlineData("4-steps", true, 1040, 720)]
+    [InlineData("4-steps", false, 420, 640)]
+    [InlineData("7-result", false, 1040, 720)]
+    [InlineData("7-result", true, 420, 640)]
+    public Task A_page_whose_test_was_saved(string page, bool dark, int width, int height) => ShowAsync($"{page}-saved-{width}", dark, async app =>
+    {
+        var saving = (await SavableAsync(app, page)).SaveCommand.RunAsync();
+        app.Question!.Close(Reply.Yes);
+        await saving;
+    }, width, height, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var save = Find<Button>(window, b => b.Content as string == "Save");
+        var note = Find<TextBlock>(window, t => t.Text == $"Saved as “{Name}”. You find it under Saved tests.");
+        save.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        IsInView(save, window).ShouldBeTrue();
+        IsInView(note, window).ShouldBeTrue();
+        Top(note).ShouldBeLessThan(Top(save));
+
+        string[] texts = page switch
+        {
+            "3-write" => ["Back", "Save", "Make the steps"],
+            "4-steps" => ["Back", "Save", "Run the test"],
+            _ => ["Run again", "Change the steps", "Save", "See the conversation", "Test something else"],
+        };
+        var buttons = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && texts.Contains(b.Content as string)).ToList();
+        buttons.Select(b => b.Content).ShouldBe(texts);
+
+        // As wide as the page at most, and apart from each other: beside the one before or under it.
+        var places = buttons.Select(b => new Rect(b.TranslatePoint(default, window)!.Value, b.Bounds.Size)).ToList();
+        places.ShouldAllBe(p => p.Right <= width - 28);
+        places.Zip(places.Skip(1)).ShouldAllBe(two => two.Second.Left >= two.First.Right + 8 || two.Second.Top >= two.First.Bottom + 8);
+        Save(window, $"{page}-saved-{width}-end-{(dark ? "dark" : "light")}");
+    });
+
+    // The system's words, with a path that has no space to break at.
+    [Theory]
+    [InlineData("3-write", false)]
+    [InlineData("4-steps", true)]
+    [InlineData("7-result", false)]
+    public Task A_page_whose_test_couldnt_be_saved(string page, bool dark) => ShowAsync($"{page}-not-saved-420", dark, async app =>
+    {
+        Directory.CreateDirectory(_vera.FolderPath);
+        await File.WriteAllTextAsync(Path.Combine(_vera.FolderPath, "saved"), "");
+        var saving = (await SavableAsync(app, page)).SaveCommand.RunAsync();
+        app.Question!.Close(Reply.Yes);
+        await saving;
+    }, 420, 640, window =>
+    {
+        NothingIsTooWide(window);
+        var problem = Find<TextBlock>(window, t => t.Text?.StartsWith("VERA couldn't save the test: ", StringComparison.Ordinal) == true);
+        problem.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        IsInView(problem, window).ShouldBeTrue();
+        Save(window, $"{page}-not-saved-420-end-{(dark ? "dark" : "light")}");
+    });
+
+    private async Task<ISavablePage> SavableAsync(AppViewModel app, string page)
+    {
+        if (page == "3-write")
+        {
+            await app.WriteTestAsync(FakeVera.Word);
+            var write = (WriteTestViewModel)app.Page!;
+            write.Text = Name;
+            return write;
+        }
+
+        SavablePage savable = page == "4-steps"
+            ? new StepsViewModel(app, _vera.Session, Name, Plan)
+            : new ResultViewModel(app, Ran(Understood) with { Sheet = null, Talk = [new TalkLine(false, Name, DateTimeOffset.Now)] }, _vera.Session);
+        app.Show(savable);
+        return savable;
+    }
+
+    [Theory]
     [MemberData(nameof(Themes))]
     public Task Conversation(bool dark) => ShowAsync("7-conversation", dark, app =>
     {

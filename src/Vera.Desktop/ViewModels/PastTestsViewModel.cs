@@ -75,7 +75,7 @@ public sealed class PastTestsViewModel : ObservableObject
         await DeleteAsync(all, all.Count == 1 ? "Delete your past test?" : $"Delete all {all.Count} past tests?");
     });
 
-    private void Load() => Past = [.. _app.Vera.Past.List().Take(Most).Select(t => new PastRow(t, Open, Again, t => DeleteAsync([t], $"Delete \"{Short(t.Name)}\"?")))];
+    private void Load() => Past = [.. _app.Vera.Past.List().Take(Most).Select(t => new PastRow(t, Open, Again, t => DeleteAsync([t], $"Delete \"{Words.Short(t.Name)}\"?")))];
 
     private async Task DeleteAsync(IReadOnlyList<PastTest> tests, string question)
     {
@@ -99,8 +99,6 @@ public sealed class PastTestsViewModel : ObservableObject
 
         Load();
     }
-
-    private static string Short(string name) => name.Length <= 80 ? name : $"{name[..80].TrimEnd()}…";
 
     private void Open(PastTest test) => _app.Show(new ResultViewModel(_app, test, session: null));
 
@@ -131,11 +129,11 @@ public sealed class PastTestsViewModel : ObservableObject
         {
             var write = new WriteTestViewModel(app, session, test.Name, "This test stopped before all its steps were written, so VERA has to write them again.", talk);
             await write.LoadAsync();
-            app.GoOn(talk, write);
+            app.GoOn(test, talk, write);
             return null;
         }
 
-        app.GoOn(talk, new StepsViewModel(app, session, test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
+        app.GoOn(test, talk, new StepsViewModel(app, session, test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
         return null;
     }
 }

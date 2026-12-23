@@ -44,10 +44,16 @@
       <TextBlock Classes="warning" Text="{Binding Warning}" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <TextBlock Classes="quiet" Text="VERA uses your mouse and keyboard while it runs." />
 
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,6,0,0">
-        <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />
-        <Button Grid.Column="2" Classes="main" Content="Run the test" Command="{Binding RunCommand}" />
-      </Grid>
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <!-- The main button at the right, or under the others when there is no room. -->
+      <WrapPanel ItemsAlignment="Justify" ItemSpacing="10" LineSpacing="10" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" />
+        </StackPanel>
+        <Button Classes="main" Content="Run the test" Command="{Binding RunCommand}" />
+      </WrapPanel>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

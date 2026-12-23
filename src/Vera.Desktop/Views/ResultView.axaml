@@ -88,11 +88,16 @@
       <views:TalkView DataContext="{Binding Talk}" MaxWidth="820" Margin="0,0,14,0" />
     </ScrollViewer>
 
-    <WrapPanel Grid.Row="2" LineSpacing="8">
-      <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
-      <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
-      <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />
-      <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" />
-    </WrapPanel>
+    <StackPanel Grid.Row="2" Spacing="10">
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <WrapPanel LineSpacing="8">
+        <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Save" Command="{Binding SaveCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />
+        <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" />
+      </WrapPanel>
+    </StackPanel>
   </Grid>
 </UserControl>

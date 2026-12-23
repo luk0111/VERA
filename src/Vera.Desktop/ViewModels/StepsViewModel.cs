@@ -66,7 +66,7 @@ public sealed class StepRow : ObservableObject
 }
 
 /// <summary>"VERA will do this": the tester reads the steps, changes them if needed, and starts the test.</summary>
-public sealed class StepsViewModel : ObservableObject, ITestPage
+public sealed class StepsViewModel : SavablePage, ITestPage
 {
     // Typing the address and pressing enter.
     private const int StepsToSite = 2;
@@ -82,6 +82,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     private string? _error;
 
     public StepsViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan)
+        : base(app)
     {
         (_app, _session, _plan, Name) = (app, session, plan, name);
         foreach (var step in plan.Steps)
@@ -135,11 +136,23 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
     {
         Add("");
         Error = null;
+        ClearSaved();
     });
 
     public Command RunCommand => field ??= new Command(RunAsync);
 
     public Command BackCommand => field ??= new Command(BackAsync);
+
+    public override SavedTest Snapshot() => new("", App.Name, default, Name)
+    {
+        Steps = [.. Steps.Select(s => s.Text)],
+        LookAgain = LooksAgain,
+        ProposedByVera = _plan.ProposedByVera && Steps.Select(s => Parse(s.Text)).SequenceEqual(_plan.Steps),
+        Sheet = _sheet,
+        Note = Note,
+        LeftOut = [.. _leftOut],
+        Talk = _app.Talk.Lines,
+    };
 
     private void Add(string text)
     {
@@ -230,6 +243,7 @@ public sealed class StepsViewModel : ObservableObject, ITestPage
 
     private void Look()
     {
+        ClearSaved();
         var steps = Steps.Select(s => Parse(s.Text)).ToList();
         Note = steps.Take(StepsToSite).SequenceEqual(_plan.Steps.Take(StepsToSite)) ? _plan.Note : null;
         Understood?.IsNotOpenYet = Note is not null;

@@ -6,8 +6,23 @@ namespace Vera.Desktop.Services;
 /// <summary>Names and sentences for people who don't know VERA's inside.</summary>
 internal static class Words
 {
+    private const int Longest = 80;
+
     /// <inheritdoc cref="AppNames.Shown"/>
     public static string AppName(string name) => AppNames.Shown(name);
+
+    /// <summary>At most 80 characters, then <c>…</c>.</summary>
+    public static string Short(string text)
+    {
+        if (text.Length <= Longest)
+        {
+            return text;
+        }
+
+        // An emoji is two characters, and half of one is none.
+        var end = char.IsHighSurrogate(text[Longest - 1]) ? Longest - 1 : Longest;
+        return $"{text[..end].TrimEnd()}…";
+    }
 
     /// <summary>What a reader of the steps can fix, without the list of every command.</summary>
     public static string StepProblem(FormatException error) =>

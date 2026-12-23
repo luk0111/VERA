@@ -5,12 +5,12 @@ using Vera.Vision.Viewer.ViewModels;
 namespace Vera.Desktop.ViewModels;
 
 /// <summary>How a test went: what happened at the top, the steps, and what VERA saw at the step that is picked.</summary>
-public sealed class ResultViewModel : ObservableObject, ITestPage
+public sealed class ResultViewModel : SavablePage, ITestPage
 {
     private readonly AppViewModel _app;
-    private readonly PastTest _test;
     private readonly ITestSession? _ranIn;
     private readonly string? _note;
+    private PastTest _test;
     private ITestSession? _session;
     private StepLine? _selected;
     private string? _notice;
@@ -20,6 +20,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     /// <param name="notice">Something the tester should know besides the result.</param>
     /// <param name="note"><see cref="TestPlan.Note"/> of the test that just ran, whose first steps are still the first ones here.</param>
     public ResultViewModel(AppViewModel app, PastTest test, ITestSession? session, string? notice = null, string? note = null)
+        : base(app)
     {
         (_app, _test, _session, _ranIn, _notice, _note) = (app, test, session, session, notice, note);
         Ending = EndingOf.Test(test);
@@ -131,7 +132,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     {
         if (_session is not null && Plan() is { } plan)
         {
-            _app.Show(new StepsViewModel(_app, _session, Name, plan));
+            _app.GoOn(_test, _app.Talk, new StepsViewModel(_app, _session, Name, plan));
         }
         else
         {
@@ -145,6 +146,45 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
     {
         _session = _session is null ? null : await _app.Vera.OpenAsync(_session.App);
         return this;
+    }
+
+    // One from the past isn't the test being made, which has its own.
+    private protected override TestKeeper Keeper => IsPast ? (field ??= OwnKeeper()) : base.Keeper;
+
+    public override SavedTest Snapshot() => new("", _test.App, default, Name)
+    {
+        Steps = [.. _test.Steps.Where(s => !s.Replaced).Select(s => s.Text)],
+        LookAgain = _test.Unfinished,
+        ProposedByVera = _test.ProposedByVera,
+        Sheet = _test.Sheet,
+        Note = _note,
+        Talk = _test.Talk,
+    };
+
+    private TestKeeper OwnKeeper()
+    {
+        var keeper = new TestKeeper(_app.Vera.Saved);
+        keeper.Begin(_app.Vera.Saved.Find(_test.SavedId));
+        return keeper;
+    }
+
+    // So the past tests know which saved test this run belongs to.
+    private protected override void Saved(SavedTest test)
+    {
+        _test = _test with { SavedId = test.Id, Title = test.Name };
+        if (_test.File is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _app.Vera.Past.Update(_test);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The run was deleted meanwhile, or can't be written: the test is saved all the same.
+        }
     }
 
     private StepLine Line(int number, PastStep step)
