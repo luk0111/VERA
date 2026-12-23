@@ -248,14 +248,11 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         (_app, _session, _plan, _talk, Name, Running) = (app, session, plan, talk, name, running);
         _showsDetails = app.Vera.Settings.ShowDetails;
         AddSteps(plan.Steps);
-        running.Stopping += (_, _) =>
-        {
-            _talk.Tester("Stop.");
-            Raise(nameof(IsStopping));
-            Raise(nameof(Activity));
-            StopCommand.Refresh();
-        };
+        running.Stopping += OnStopping;
     }
+
+    /// <summary>For a test of a row that is over and no longer shows: a later stop is nothing to it.</summary>
+    internal void Unfollow() => Running.Stopping -= OnStopping;
 
     public string Name { get; }
 
@@ -421,6 +418,14 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             Running.CouldntBeKept = true;
             return (test, "This test couldn't be saved, so it won't be in your past tests.");
         }
+    }
+
+    private void OnStopping(object? sender, EventArgs e)
+    {
+        _talk.Tester("Stop.");
+        Raise(nameof(IsStopping));
+        Raise(nameof(Activity));
+        StopCommand.Refresh();
     }
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>

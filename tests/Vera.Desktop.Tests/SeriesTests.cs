@@ -343,8 +343,94 @@ public sealed class SeriesTests : IDisposable
         row.Rows.Select(r => r.Details).ShouldAllBe(d => d == "Word · Passed · This test couldn't be saved, so it won't be in your past tests.");
         row.Headline.ShouldBe("2 of 2 passed");
         await row.Rows[0].OpenCommand.RunAsync();
-        _app.Page.ShouldBeOfType<ResultViewModel>().Headline.ShouldBe("Passed");
+        var result = _app.Page.ShouldBeOfType<ResultViewModel>();
+        result.Headline.ShouldBe("Passed");
+
+        // As after a single run: it says so, and it isn't shown as one of the past tests.
+        result.Notice.ShouldBe("This test couldn't be saved, so it won't be in your past tests.");
+        (_app.IsTest, _app.IsPast).ShouldBe((true, false));
+        await _app.TestCommand.RunAsync();
+        _app.Page.ShouldBeSameAs(row);
     }
+
+    [Fact]
+    public async Task An_unexpected_error_in_one_test_is_its_line_and_the_next_one_goes_on()
+    {
+        // A result nothing can be made of.
+        _run = (number, plan, _, _) => Task.FromResult(
+            number == 0 ? FakeSession.Passed(plan) with { Steps = [new TestStep(null!, null)] } : FakeSession.Passed(plan));
+
+        var row = await RunAsync(Keep("One", "click 1"), Keep("Two", "click 2"));
+
+        row.Rows.Select(r => r.Ending).ShouldBe([Ending.Unfinished, Ending.Passed]);
+        row.Rows[0].Details.ShouldStartWith("Word · ");
+        row.Rows[0].Details.ShouldContain("Object reference");
+        (row.Headline, row.Rows[0].OpenCommand.CanExecute()).ShouldBe(("1 of 2 passed", false));
+    }
+
+    [Fact]
+    public async Task The_row_ends_also_when_something_goes_wrong_after_the_last_test()
+    {
+        _vera.Notifying = () => throw new InvalidOperationException("No notifications.");
+        var running = _app.RunRowAsync([Keep("One", "click 1")]);
+        var ended = _sessions.Count;
+
+        await Should.ThrowAsync<InvalidOperationException>(() => running);
+
+        (_app.CanCloseNow, _vera.Esc).ShouldBe((true, null));
+        ended.ShouldBe(1);
+    }
+
+    // Else a long row keeps every page, and they all hear of a stop.
+    [Fact]
+    public async Task A_test_that_is_over_doesnt_hear_of_a_stop()
+    {
+        _run = async (number, plan, _, ct) => number == 0 ? FakeSession.Passed(plan) : await UntilStoppedAsync(plan, ct);
+        RunViewModel? first = null;
+        _app.PropertyChanged += (_, _) => first ??= _app.Page as RunViewModel;
+        var running = RunAsync(Keep("One", "click 1"), Keep("Two", "click 2"));
+        await FlowTests.Until(() => _sessions.Count == 2 && _sessions[1].Plans.Count == 1);
+        List<string?> raised = [];
+        first.ShouldNotBeNull().PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+        Stop("Stop");
+        await running;
+
+        raised.ShouldBeEmpty();
+    }
+
+    // The tester may have dragged it out of the way.
+    [Theory]
+    [InlineData("Word", true)]
+    [InlineData("opera.exe", false)]
+    public Task The_floating_window_moves_only_for_another_app_window(string secondApp, bool stays) => WithWindow(async _ =>
+    {
+        var end = new TaskCompletionSource();
+        _run = async (number, plan, _, ct) =>
+        {
+            if (number == 0)
+            {
+                await end.Task;
+                return FakeSession.Passed(plan);
+            }
+
+            return await UntilStoppedAsync(plan, ct);
+        };
+        var running = RunAsync(Keep("One", "click 1"), _vera.Saved.Save(Keep("Two", "click 2") with { App = secondApp }));
+        await FlowTests.Until(() => _sessions.Count == 1 && _sessions[0].Plans.Count == 1);
+        var floating = _screen.Window.ShouldBeOfType<FloatingWindow>();
+        var dragged = new Avalonia.PixelPoint(7, 9);
+        floating.Position.ShouldNotBe(dragged);
+        floating.Position = dragged;
+
+        end.SetResult();
+        await FlowTests.Until(() => _sessions.Count == 2 && _sessions[1].Plans.Count == 1);
+        Dispatcher.UIThread.RunJobs();
+
+        (floating.Position == dragged).ShouldBe(stays);
+        Stop("Stop");
+        await running;
+    });
 
     [Fact]
     public async Task The_result_of_one_opens_and_Test_leads_back_to_the_row()
@@ -668,6 +754,23 @@ public sealed class SeriesTests : IDisposable
         row.Rows[0].Details.ShouldContain("couldn't be saved");
         window.Close();
         _isClosed.ShouldBeTrue();
+    });
+
+    // No page says anything yet, so there is nothing to stay open for.
+    [Fact]
+    public Task A_test_that_doesnt_answer_the_stop_doesnt_keep_VERA_open_for_a_run_before_it() => WithWindow(async window =>
+    {
+        var (one, two) = (Keep("One", "click 1"), Keep("Two", "click 2"));
+        await BlockPastAsync();
+        _run = (number, plan, _, _) => number == 0 ? Task.FromResult(FakeSession.Passed(plan)) : new TaskCompletionSource<TestResult>().Task;
+        _app.TimeToStop = TimeSpan.FromMilliseconds(50);
+        _ = RunAsync(one, two);
+        await FlowTests.Until(() => _sessions.Count == 2 && _sessions[1].Plans.Count == 1);
+
+        window.Close();
+        await AnswerAsync(Closing, Reply.Yes);
+
+        await FlowTests.Until(() => _isClosed);
     });
 
     private Task WithWindow(Func<MainWindow, Task> test) => Ui.RunAsync(async () =>

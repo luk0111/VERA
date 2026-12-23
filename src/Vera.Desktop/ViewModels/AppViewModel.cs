@@ -222,7 +222,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         HomeViewModel or SetupViewModel => Section.Home,
         SettingsViewModel => Section.Settings,
         SavedTestsViewModel => Section.Saved,
-        PastTestsViewModel or ResultViewModel { IsPast: true } => Section.Past,
+        PastTestsViewModel or ResultViewModel { IsInPastTests: true } => Section.Past,
         _ => Section.Test,
     };
 
@@ -454,7 +454,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
                 await Task.WhenAny(run.Ended, Task.Delay(TimeToStop));
                 waited = run;
-                if (run.CouldntBeKept)
+                if (run.CouldntBeKept && run.Ended.IsCompleted)
                 {
                     // Its page says so, and the tester has to be able to read it.
                     return false;
@@ -610,17 +610,23 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         // Before the first one: nobody asks again about the test that is left.
         LeaveResult();
         (_test, _testSettings, _row) = (series, ModelSettings, series.Running);
-        await series.RunAsync();
-        _row = null;
-        Page = series;
-
-        // As after a single test.
-        if (!series.Running.IsStopping)
+        try
         {
-            TellDone(series.Headline, series.Apps);
-        }
+            await series.RunAsync();
+            Page = series;
 
-        await series.Running.EndAsync();
+            // As after a single test.
+            if (!series.Running.IsStopping)
+            {
+                TellDone(series.Headline, series.Apps);
+            }
+        }
+        finally
+        {
+            // Whatever went wrong: else VERA would think the row still runs, and the floating window would have no page.
+            (_row, Page) = (null, series);
+            await series.Running.EndAsync();
+        }
     });
 
     internal void Show(ObservableObject page) => Page = page;
@@ -738,7 +744,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     private async Task OpenTestAsync()
     {
-        if (IsTest)
+        // A result of a row that isn't in the past tests is under Test too, and Test is the way back to the row.
+        if (IsTest && Page is not ResultViewModel { IsPast: true })
         {
             // What is being written is never thrown away by a click on the menu; Back does that.
             if (Page is not (WriteTestViewModel or StepsViewModel))

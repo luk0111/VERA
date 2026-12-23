@@ -37,30 +37,20 @@
       <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
         <TextBlock Classes="body" Text="{Binding Notice}" />
       </Border>
-      <Border Classes="ending"
-              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}">
-        <Grid ColumnDefinitions="Auto,*">
-          <PathIcon Classes="state" Width="20" Height="20"
-                    Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-                    Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-                    Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
-                    Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
-          <StackPanel Grid.Column="1" Margin="14,0,0,0" Spacing="3">
-            <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
-            <TextBlock Classes="body" Text="{Binding Details}" />
-            <TextBlock Classes="body detour" Text="{Binding WorthALook}" IsVisible="{Binding WorthALook, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            <WrapPanel IsVisible="{Binding Before, Converter={x:Static ObjectConverters.IsNotNull}}">
-              <TextBlock Classes="body" Margin="0,0,10,0" Text="{Binding Before}" />
-              <Button Classes="link" Margin="-6,0" Command="{Binding SeeBeforeCommand}"><TextBlock Text="See it" /></Button>
-            </WrapPanel>
-            <TextBlock Classes="quiet">
-              <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
-            </TextBlock>
-          </StackPanel>
-        </Grid>
-      </Border>
+      <views:EndingBox>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
+          <TextBlock Classes="body" Text="{Binding Details}" />
+          <TextBlock Classes="body detour" Text="{Binding WorthALook}" IsVisible="{Binding WorthALook, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel IsVisible="{Binding Before, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock Classes="body" Margin="0,0,10,0" Text="{Binding Before}" />
+            <Button Classes="link" Margin="-6,0" Command="{Binding SeeBeforeCommand}"><TextBlock Text="See it" /></Button>
+          </WrapPanel>
+          <TextBlock Classes="quiet">
+            <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
+          </TextBlock>
+        </StackPanel>
+      </views:EndingBox>
     </StackPanel>
 
     <!-- Scrolls in a narrow window, and when there is more above the steps. -->

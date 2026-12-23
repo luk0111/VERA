@@ -1,0 +1,31 @@
+<ContentControl xmlns="https://github.com/avaloniaui"
+                xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                xmlns:vm="using:Vera.Desktop.ViewModels"
+                x:Class="Vera.Desktop.Views.EndingBox"
+                x:CompileBindings="False">
+  <ContentControl.Template>
+    <!-- The page's own data: it says how it ended. -->
+    <ControlTemplate>
+      <Border Classes="ending"
+              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
+              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
+              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}">
+        <!-- A style, because the app's own size for these icons would win over one set on the icon here. -->
+        <Border.Styles>
+          <Style Selector="PathIcon.state">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+          </Style>
+        </Border.Styles>
+        <Grid ColumnDefinitions="Auto,*">
+          <PathIcon Classes="state"
+                    Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
+                    Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
+                    Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
+                    Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
+          <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Margin="14,0,0,0" Content="{TemplateBinding Content}" />
+        </Grid>
+      </Border>
+    </ControlTemplate>
+  </ContentControl.Template>
+</ContentControl>

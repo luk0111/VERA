@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.SeriesView"
              x:DataType="vm:SeriesViewModel">
   <UserControl.Styles>
@@ -12,22 +13,12 @@
     </Style>
   </UserControl.Styles>
   <Grid RowDefinitions="Auto,*,Auto" Margin="28,22" MaxWidth="860">
-    <Border Classes="ending"
-            Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-            Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-            Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}">
-      <Grid ColumnDefinitions="Auto,*">
-        <PathIcon Classes="state" Width="20" Height="20"
-                  Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-                  Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-                  Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
-                  Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
-        <StackPanel Grid.Column="1" Margin="14,0,0,0" Spacing="3">
-          <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
-          <TextBlock Classes="quiet" Text="{Binding Apps}" />
-        </StackPanel>
-      </Grid>
-    </Border>
+    <views:EndingBox>
+      <StackPanel Spacing="3">
+        <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
+        <TextBlock Classes="quiet" Text="{Binding Apps}" />
+      </StackPanel>
+    </views:EndingBox>
 
     <!-- Up to the window's edge, so its bar isn't over the tests. -->
     <ScrollViewer Grid.Row="1" Margin="0,16,-28,16">

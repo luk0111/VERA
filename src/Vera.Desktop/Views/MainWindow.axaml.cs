@@ -38,6 +38,9 @@ public partial class MainWindow : Window
     private readonly FloatingScreen? _screen;
     private readonly DispatcherTimer _timer;
     private FloatingWindow? _floating;
+
+    // What the floating window was last placed for, and over which app.
+    private (ObservableObject Doing, RunningAppInfo App)? _placed;
     private IconWindow? _icon;
 
     // How the window was before it opened small beside the icon; null while it isn't small.
@@ -566,6 +569,10 @@ public partial class MainWindow : Window
         var found = BesideApp.Find(over, screens, width, (int)(besideHeight * scale))
             ?? BesideApp.Over(over, screens, width, (int)(overHeight * scale));
         var isNew = _floating is null;
+
+        // The next test of a row, in the same app window: the tester may have dragged VERA out of the way.
+        var stays = !isNew && _placed is { } last && last.Doing != doing && (last.App.ProcessId, last.App.Window) == (app.ProcessId, app.Window);
+        _placed = (doing, app);
         try
         {
             if (_floating is null)
@@ -584,7 +591,11 @@ public partial class MainWindow : Window
 
             _floating.Follow(doing);
             (_floating.Width, _floating.Height) = (found.Width / scale, found.Height / scale);
-            _floating.Position = found.Position;
+            if (!stays)
+            {
+                _floating.Position = found.Position;
+            }
+
             if (!_floating.IsVisible)
             {
                 _floating.Show();

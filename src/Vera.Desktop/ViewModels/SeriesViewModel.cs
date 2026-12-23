@@ -22,15 +22,23 @@ public sealed class SeriesRow
     internal SeriesRow(SavedTest test, string why)
         : this(test) => Details = $"Not run · {why}";
 
+    /// <summary>One VERA couldn't finish with: there is no result to open.</summary>
+    internal static SeriesRow Broken(SavedTest test, string why)
+    {
+        var row = new SeriesRow(test) { Ending = ViewModels.Ending.Unfinished };
+        row.Details = $"{row.AppName} · {why}";
+        return row;
+    }
+
     private SeriesRow(SavedTest test) => (Name, AppName) = (SavedRow.NameOf(test), Words.AppName(test.App));
 
     /// <summary>On one line.</summary>
     public string Name { get; }
 
     /// <summary>Null when it didn't run.</summary>
-    public Ending? Ending { get; }
+    public Ending? Ending { get; private init; }
 
-    public string Details { get; } = "";
+    public string Details { get; private set; } = "";
 
     /// <summary>Opens the result, when there is one.</summary>
     public Command OpenCommand => field ??= new Command(() => _open?.Invoke(), () => _open is not null);
@@ -54,22 +62,26 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
         : Ending.Unfinished;
 
     /// <summary>All of them once the row is over, also those that didn't run.</summary>
-    public IReadOnlyList<SeriesRow> Rows { get; private set; } = [];
+    public IReadOnlyList<SeriesRow> Rows => _rows;
 
     /// <summary>The same tests, as they are saved by then.</summary>
     public Command RunAgainCommand => field ??= new Command(() => app.RunRowAsync(tests));
 
     internal Running Running { get; } = new(app);
 
+    private readonly List<SeriesRow> _rows = [];
+
+    // The test that shows, also between two tests: its page still says that VERA is stopping.
+    private RunViewModel? _shown;
+
     internal async Task RunAsync()
     {
-        var rows = new List<SeriesRow>();
         foreach (var test in tests)
         {
-            rows.Add(await RunAsync(test, $"Test {rows.Count + 1} of {tests.Count}"));
+            _rows.Add(await RunAsync(test, $"Test {_rows.Count + 1} of {tests.Count}"));
         }
 
-        Rows = rows;
+        _shown?.Unfollow();
     }
 
     private async Task<SeriesRow> RunAsync(SavedTest test, string inRow)
@@ -113,6 +125,8 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
 
             run = new RunViewModel(app, session, now, steps, Running) { InRow = inRow };
             app.Show(run);
+            _shown?.Unfollow();
+            _shown = run;
         }
 #pragma warning disable CA1031 // Whatever it is, the tests after this one can still run.
         catch (Exception e)
@@ -121,9 +135,18 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
             return new SeriesRow(now, ModelErrors.Describe(e, app.Vera.Model));
         }
 
-        var (ran, notSaved) = await run.RunToEndAsync();
+        try
+        {
+            var (ran, notSaved) = await run.RunToEndAsync();
 
-        // Read again: a star or a name given in the past tests meanwhile shows.
-        return new SeriesRow(now, ran, notSaved, () => app.Show(new ResultViewModel(app, app.Vera.Past.Find(ran.File) ?? ran, session: null)));
+            // Read again: a star or a name given in the past tests meanwhile shows.
+            return new SeriesRow(now, ran, notSaved, () => app.Show(new ResultViewModel(app, app.Vera.Past.Find(ran.File) ?? ran, session: null, notSaved)));
+        }
+#pragma warning disable CA1031 // Whatever it is, the tests after this one can still run.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return SeriesRow.Broken(now, ModelErrors.Describe(e, app.Vera.Model));
+        }
     }
 }
