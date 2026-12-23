@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 
+using Avalonia.Threading;
+
 using Vera.Application;
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -80,7 +82,20 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public AppViewModel NewApp()
     {
-        var app = new AppViewModel(this, new ThemeViewModel(new ThemeSettings(Path.Combine(_folder, "theme.json"))), post: a => a());
+        // A test with a window: what VERA does on another thread must change the pages on the window's, as in the real app. Such a thread can still work when
+        // the test is over, and would otherwise take Avalonia's one window thread from the next test.
+        var window = SynchronizationContext.Current is AvaloniaSynchronizationContext ? Dispatcher.CurrentDispatcher : null;
+        var app = new AppViewModel(this, new ThemeViewModel(new ThemeSettings(Path.Combine(_folder, "theme.json"))), post: a =>
+        {
+            if (window?.CheckAccess() ?? true)
+            {
+                a();
+            }
+            else
+            {
+                window.Post(a);
+            }
+        });
         app.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(app.Page) && app.Page is ResultViewModel result)

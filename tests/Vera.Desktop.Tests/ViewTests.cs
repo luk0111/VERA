@@ -2196,6 +2196,26 @@ public sealed class ViewTests : IDisposable
         part.Opacity.ShouldBe(1);
     });
 
+    // A question of a run is taken away on the run's thread, also after the test that asked it is over.
+    [Fact]
+    public Task What_another_thread_says_reaches_the_pages_on_the_windows_thread() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var threads = new List<int>();
+        app.PropertyChanged += (_, _) => threads.Add(Environment.CurrentManagedThreadId);
+
+        var answer = await Task.Run(() =>
+        {
+            var asked = app.AskAsync("Go ahead?");
+            app.Post(() => app.Question!.Close(Reply.Yes));
+            return asked;
+        });
+
+        answer.ShouldBeTrue();
+        app.HasQuestion.ShouldBeFalse();
+        threads.Distinct().ShouldBe([Environment.CurrentManagedThreadId]);
+    });
+
     [Theory]
     [MemberData(nameof(Themes))]
     public Task A_question_over_the_run(bool dark) => ShowAsync("6-question", dark, app =>
