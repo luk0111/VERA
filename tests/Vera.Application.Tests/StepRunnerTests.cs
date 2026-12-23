@@ -2283,7 +2283,37 @@ public sealed class StepRunnerTests : IDisposable
         result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
         hints.Count.ShouldBe(2);
         hints[1].ShouldNotBeNull().Advice.ShouldContain("Your last answer didn't fit: it looks greyed out, and another place with the same name doesn't.");
+        result.Steps[0].Detour.ShouldBe(secondFindsIt ? null : "What VERA clicked looks greyed out, so the click may have done nothing.");
         await locating.Received(1).ClickAsync(ActionTarget.Element(secondFindsIt ? 4 : 3), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // A click on what is greyed out does nothing, and the step would say it is done. When the step gives only the name, the place that isn't greyed out is meant as well.
+    [Theory]
+    [InlineData("the Continue button", 2, "What VERA found first looks greyed out, so it used the place with the same name that doesn't.")]
+    [InlineData("Continue", 2, "What VERA found first looks greyed out, so it used the place with the same name that doesn't.")]
+    [InlineData("the Continue button under New card", 3, "What VERA clicked looks greyed out, so the click may have done nothing.")]
+    public async Task A_busy_model_doesnt_leave_a_greyed_out_pick_unsaid(string target, int clicked, string detour)
+    {
+        var (locating, grey, _) = TwoContinues("#b3b3b3", "#101010");
+        var into = _locatedInto;
+        var asked = 0;
+        locating.LocateAsync(target, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (asked++ > 0)
+            {
+                throw new HttpRequestException("The model is busy.");
+            }
+
+            into(grey);
+            return new LocateResult(grey, "Found it", false);
+        });
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps($"click {target}"), _ => Task.FromResult(true), null, null, Ct);
+
+        asked.ShouldBe(2);
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        result.Steps[0].Detour.ShouldBe(detour);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(clicked), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
     }
 
     // The example text in an empty field is grey too, and its label often says the same.

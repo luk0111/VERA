@@ -406,6 +406,9 @@ public sealed partial class StepRunner(
         // What went another way than planned, for StepResult.Detour.
         private string? _detour;
 
+        // The model gave no answer when it was asked once more: it was busy, or didn't find the element any more.
+        private bool _noSecondAnswer;
+
         // What the step is doing now, told with every change of a part.
         private StepPhase _phase;
 
@@ -2102,14 +2105,14 @@ public sealed partial class StepRunner(
 
             // An element from an earlier run was checked then, or worked: only typing still looks whether it takes text.
             var fit = Check(first, description);
+            if (fit.Doubt is null && recorded is null && _found.LastOrDefault(f => f.Description == description)?.FromMemory != true && NotGreyedOut(fit.Element, description).Count > 0)
+            {
+                return await PressableAsync(fit.Element).ConfigureAwait(false);
+            }
+
             if (fit.Doubt is null && recorded is null && _compared is { Sure: false, Other: not null })
             {
                 return await SureAsync(fit.Element, "another place seems to fit as well").ConfigureAwait(false);
-            }
-
-            if (fit.Doubt is null && recorded is null && LooksOff(fit.Element, description) && _found.LastOrDefault(f => f.Description == description)?.FromMemory != true)
-            {
-                return await SureAsync(fit.Element, "it looks greyed out, and another place with the same name doesn't").ConfigureAwait(false);
             }
 
             if (fit.Doubt is not { } doubt || recorded is not null || _found.LastOrDefault(f => f.Description == description)?.FromMemory == true)
@@ -2170,6 +2173,31 @@ public sealed partial class StepRunner(
                 return await OtherAsync(description, chosen, why).ConfigureAwait(false) ?? chosen;
             }
 
+            // A click on what is greyed out does nothing, and the step would still say it is done. So the tester is told, and a model that gives no second answer,
+            // because it is busy, isn't needed when the step says nothing but the name and only one place with that name isn't greyed out.
+            async Task<UiElement> PressableAsync(UiElement chosen)
+            {
+                var used = await SureAsync(chosen, "it looks greyed out, and another place with the same name doesn't").ConfigureAwait(false);
+                var instead = NotGreyedOut(used, description);
+                if (instead.Count == 0)
+                {
+                    return used;
+                }
+
+                if (_noSecondAnswer && instead is [var only] && FindAdvice.SaysOnly(description, only.Name, runner.Knowledge))
+                {
+                    _detour = "What VERA found first looks greyed out, so it used the place with the same name that doesn't.";
+
+                    // What the model compared was about the place it chose.
+                    (_compared, _firstCalled) = (null, chosen);
+                    Settle(description, only, "The only place with this name that doesn't look greyed out.");
+                    return only;
+                }
+
+                _detour = "What VERA clicked looks greyed out, so the click may have done nothing.";
+                return used;
+            }
+
             StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.") { HasNoPlace = true };
         }
 
@@ -2177,20 +2205,18 @@ public sealed partial class StepRunner(
             ? ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge)
             : new Fit(element);
 
-        // Whether a pick off the picture looks greyed out, while the screen shows the name the step gives at another place that doesn't. The system says itself
-        // which of its own elements can't be used, and the example text in an empty field is grey too.
-        private bool LooksOff(UiElement element, string description)
+        // The places with the name the step gives that don't look greyed out, when a pick off the picture with that name does; none when it doesn't. The system says
+        // itself which of its own elements can't be used, and the example text in an empty field is grey too.
+        private IReadOnlyList<UiElement> NotGreyedOut(UiElement element, string description)
         {
             if (element.Source != ElementSource.Vision || runner.Knowledge is not { } knowledge || WindowOf(_screen!) is not { } window
                 || Use == StepUse.Type || knowledge.KindOf(element.Role)?.TakesText == true)
             {
-                return false;
+                return [];
             }
 
-            var named = FindAdvice.NamedIn(description, knowledge, _screen!.Elements).FirstOrDefault().Elements ?? [];
-            var inside = named.Where(e => e.Id != element.Id && FindAdvice.Holds(element.Bounds, e.Bounds)).ToList();
-            return named.Any(e => e.Id != element.Id && !inside.Contains(e)) && Off(inside is [var words, ..] ? words : element) == true
-                && named.Any(e => e.Id != element.Id && !inside.Contains(e) && Off(e) == false);
+            var named = (FindAdvice.NamedIn(description, knowledge, _screen!.Elements).FirstOrDefault().Elements ?? []).Where(e => e.Id != element.Id).ToLookup(e => FindAdvice.Holds(element.Bounds, e.Bounds));
+            return named[false].Any() && Off(named[true].FirstOrDefault() ?? element) == true ? [.. named[false].Where(e => Off(e) == false)] : [];
 
             bool? Off(UiElement e) =>
                 GreyedOut.Looks(_screen!.ScreenshotPng, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }, window.Width);
@@ -2215,6 +2241,7 @@ public sealed partial class StepRunner(
                 again = null;
             }
 
+            _noSecondAnswer = again is null;
             if (again is { IsEnabled: true } && !TextLines.Is(again) && Check(again, description) is { Doubt: null, Element: var other }
                 && !ElementFinder.SamePlace(chosen, other))
             {

@@ -81,6 +81,18 @@ internal static partial class FindAdvice
             .Select(g => (Name: InWords(description, g.Key), Elements: (IReadOnlyList<UiElement>)[.. g]))
             .Where(n => n.Name is not null)!;
 
+    /// <summary>Whether a step's words are just this name, perhaps with an article and the kind of object: nothing tells one place with that name from another.</summary>
+    public static bool SaysOnly(string description, string name, UiKnowledge knowledge)
+    {
+        if (InWords(description, name) is not { } said)
+        {
+            return false;
+        }
+
+        var rest = Article().Replace(description, "").Replace(said, "", StringComparison.Ordinal).Trim(Ends);
+        return rest.Length == 0 || knowledge.Objects.Any(o => o.TesterWords.Contains(rest, StringComparer.OrdinalIgnoreCase));
+    }
+
     private static string? InWords(string description, string name) =>
         Regex.Match(description, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) is { Success: true } match
             ? match.Value : null;
