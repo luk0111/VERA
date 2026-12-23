@@ -322,8 +322,13 @@ public sealed partial class StepRunner(
     // Once a site is there, a page that is still loading gets this many more looks.
     private const int LooksToSettle = 3;
 
-    // Every common browser goes to its address bar with these; on a Mac the input layer presses Cmd for Ctrl.
+    // Every common browser goes to its address bar, or opens a new tab with the focus in its address bar, with these; on a Mac the input layer presses Cmd for Ctrl.
+    // A page can take the first for itself, but not the second.
     private const string AddressBarKeys = "ctrl+l";
+    private const string NewTabKeys = "ctrl+t";
+
+    // How much of the address bar looks different once it has the focus, at least: its text is selected then.
+    private const double Focused = 0.1;
 
     private const string AddressBarName = "field \"address bar\"";
 
@@ -334,7 +339,7 @@ public sealed partial class StepRunner(
     /// <summary>An address that was typed in a browser.</summary>
     /// <param name="Text">What was typed, without any secret.</param>
     /// <param name="Before">The last reading before it was typed: afterwards the bar shows the new address over the old page.</param>
-    /// <param name="ByKeys">It went where <see cref="AddressBarKeys"/> go, so into the address bar, and not into a field that was found.</param>
+    /// <param name="ByKeys">It went into the address bar, which VERA reaches with keys, and not into a field that was found.</param>
     /// <param name="OnPage">It went into a field on the page, where it is only searched for.</param>
     private sealed record TypedAddress(TestSite Site, string Text, ScreenState Before, bool ByKeys, bool OnPage);
 
@@ -526,13 +531,13 @@ public sealed partial class StepRunner(
             SetPart(StepPartKind.Check, PartState.Running, "Typing it into the address bar…");
             try
             {
-                await adapter.TypeAfterKeysAsync(AddressBarKeys, typed.Text, ct).ConfigureAwait(false);
+                (_, now) = await GoToAddressBarAsync(typed.Text, now).ConfigureAwait(false);
                 await runner.PauseAsync(ct).ConfigureAwait(false);
                 _before = await SeeAfterAsync().ConfigureAwait(false) ?? now;
                 await adapter.PressKeyAsync("enter", ct).ConfigureAwait(false);
                 await runner.PauseAsync(ct).ConfigureAwait(false);
             }
-            catch (Exception e) when (CouldntAct(e) && !ct.IsCancellationRequested)
+            catch (Exception e) when ((CouldntAct(e) || e is StepNotDoneException) && !ct.IsCancellationRequested)
             {
                 SetPart(StepPartKind.Check, PartState.Failed, "VERA couldn't type it into the address bar");
                 return (message, e.Message);
@@ -1161,6 +1166,9 @@ public sealed partial class StepRunner(
         private async Task<(StepOutcome, string)> TypeIntoAddressBarAsync(TypeStep type)
         {
             var name = AddressBarName;
+            SetPart(StepPartKind.Find, PartState.Running, "Going to the address bar…");
+            var (how, ready) = await GoToAddressBarAsync(type.Text, _screen!).ConfigureAwait(false);
+            (_screen, _asRead, _before) = (ready, ready, ready);
             if (KnownAddressBar() is { } bar)
             {
                 name = Called(bar, type.Target);
@@ -1172,9 +1180,84 @@ public sealed partial class StepRunner(
 
             SetPart(StepPartKind.Find, PartState.Done, name);
             Tell(StepPhase.Acting);
-            await adapter.TypeAfterKeysAsync(AddressBarKeys, type.Text, ct).ConfigureAwait(false);
             _acted = _clock.Elapsed;
-            return (StepOutcome.Done, $"typed into {name}, reached with {AddressBarKeysShown}");
+            return (StepOutcome.Done, $"typed into {name}, {how}");
+        }
+
+        // Types into the address bar without touching the open page: another site gets a new tab, so nothing on the page is lost. The page's own site stays in its
+        // tab, where one may be signed in, but only when the bar visibly has the focus. Returns how, for the message, and the reading before the typing.
+        private async Task<(string How, ScreenState Ready)> GoToAddressBarAsync(string text, ScreenState now)
+        {
+            var byKeys = $"reached with {AddressBarKeysShown}";
+            string how;
+            ScreenState ready;
+            if (PlaceNow.IsEmptyPage(now))
+            {
+                await adapter.PressKeyAsync(AddressBarKeys, ct).ConfigureAwait(false);
+                (how, ready) = (byKeys, now);
+            }
+            else if (TestSite.Typed(text)?.Match(PlaceNow.Of(now, isBrowser: true)) == SiteMatch.Yes && await FocusesBarAsync(now).ConfigureAwait(false))
+            {
+                (how, ready) = (byKeys, now);
+            }
+            else
+            {
+                (how, ready) = ("in a new tab", await OpenTabAsync(now).ConfigureAwait(false));
+            }
+
+            await adapter.TypeAtFocusAsync(text, ct).ConfigureAwait(false);
+            if (!await LooksUntilAsync(s => PlaceNow.IsTypedAtTop(s, text)).ConfigureAwait(false))
+            {
+                await adapter.PressKeyAsync("ctrl+z", ct).ConfigureAwait(false);
+                throw new StepNotDoneException("VERA couldn't see the text in the address bar, so it undid the typing and stopped.");
+            }
+
+            // Takes away what the browser completed the address with, which is selected: enter would open that page instead.
+            await adapter.PressKeyAsync("delete", ct).ConfigureAwait(false);
+            return (how, ready);
+        }
+
+        // Whether the keys selected the address in the bar. A page that takes them for itself leaves the bar as it was, and so does a bar that had the focus already.
+        private async Task<bool> FocusesBarAsync(ScreenState now)
+        {
+            if (PlaceNow.BarWithSite(now) is not { } bar || now.ScreenshotPng.IsEmpty)
+            {
+                return false;
+            }
+
+            var window = now.Elements[0].Bounds;
+            var area = bar.Bounds with { X = bar.Bounds.X - window.X, Y = bar.Bounds.Y - window.Y };
+            await adapter.PressKeyAsync(AddressBarKeys, ct).ConfigureAwait(false);
+            return await LooksUntilAsync(s => ScreenSimilarity.ChangedShare(now.ScreenshotPng, s.ScreenshotPng, area, window.Width) >= Focused).ConfigureAwait(false);
+        }
+
+        // Returns the reading of the new tab. A window without tabs, such as a site opened as an app, leaves the page as it was: then nothing is typed.
+        private async Task<ScreenState> OpenTabAsync(ScreenState now)
+        {
+            await adapter.PressKeyAsync(NewTabKeys, ct).ConfigureAwait(false);
+            ScreenState? tab = null;
+            return await LooksUntilAsync(s => PlaceNow.IsNewTab(now, tab = s)).ConfigureAwait(false) ? tab!
+                : throw new StepNotDoneException("VERA couldn't open a new tab in this window, so it typed nothing.");
+        }
+
+        // Reads the window until it shows this, a few times at most. Without any wait, a step reads once.
+        private async Task<bool> LooksUntilAsync(Func<ScreenState, bool> shows)
+        {
+            for (var looks = 0; ; looks++)
+            {
+                await runner.PauseAsync(ct).ConfigureAwait(false);
+                if (shows(await ReadWindowAsync().ConfigureAwait(false)))
+                {
+                    return true;
+                }
+
+                if (looks == MoreLooks || runner._wait == TimeSpan.Zero)
+                {
+                    return false;
+                }
+
+                await Task.Delay(runner.LooksApart, ct).ConfigureAwait(false);
+            }
         }
 
         private string? TextIn(UiElement element) => TextInside.Of(element, _texts is null ? _screen! : _screen! with { Texts = _texts });

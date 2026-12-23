@@ -46,7 +46,7 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
             return new(page, screen.WindowTitle, FromPage: true);
         }
 
-        var (host, fromPicture) = ReadBar(screen);
+        var (host, fromPicture, _) = ReadBar(screen);
         return new(host, screen.WindowTitle, FromPage: false) { FromPicture = fromPicture };
     }
 
@@ -85,22 +85,58 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
             : "a page of its own";
     }
 
+    /// <summary>
+    /// Whether the browser shows an empty tab, where nothing can be lost: the page's address says so, or its title when the page doesn't say its address,
+    /// as on a picture.
+    /// </summary>
+    internal static bool IsEmptyPage(ScreenState screen) =>
+        PageAddress(screen) is { Length: > 0 } address ? EmptyPage().IsMatch(address) : EmptyTitle().IsMatch(UiKnowledge.Default.WithoutBrowser(screen.WindowTitle).Trim());
+
+    /// <summary>Whether a new tab was opened between these two readings: the tab is empty, or at least it shows another page.</summary>
+    internal static bool IsNewTab(ScreenState before, ScreenState after) =>
+        IsEmptyPage(after) || (before.WindowTitle != after.WindowTitle && (PageAddress(after) is not { Length: > 0 } address || address != PageAddress(before)));
+
+    /// <summary>
+    /// Whether this text can be read above the page, where the address bar is. Text read off a picture may have a few wrong letters, and the end of a long text
+    /// may be cut off.
+    /// </summary>
+    internal static bool IsTypedAtTop(ScreenState screen, string text)
+    {
+        var typed = Plain(text);
+        return typed.Length == 0 || (TestSite.Typed(text) is { } site && InBar(screen) == site.Host) || AboveThePage(screen).Any(e =>
+            e.Source == ElementSource.Vision || TextLines.Is(e) ? IsAlike(Plain(e.Value ?? e.Name), typed)
+            : e.Role == "Edit" && Plain(e.Value ?? "").Contains(typed, StringComparison.Ordinal));
+    }
+
+    // Without what a browser may leave out or add: https://, spaces and signs.
+    private static string Plain(string text) =>
+        string.Concat(Protocol().Replace(text.Trim(), "").Where(char.IsLetterOrDigit)).ToLowerInvariant();
+
+    // Enough of a long text to tell it from other lines, when the bar only shows a part.
+    private const int LongEnough = 12;
+
+    private static bool IsAlike(string read, string typed) =>
+        Misread.IsIn(read, typed) || (read.Length >= LongEnough && read.Length < typed.Length && Misread.IsIn(typed, read));
+
     /// <summary>The site in a browser's address bar, open or only typed; null when it can't be read.</summary>
     internal static string? InBar(ScreenState screen) => ReadBar(screen).Host;
 
-    private static (string? Host, bool FromPicture) ReadBar(ScreenState screen)
+    /// <summary>The field or line above the page that shows a site; null when none does, or when it isn't clear which one is the address bar.</summary>
+    internal static UiElement? BarWithSite(ScreenState screen) => ReadBar(screen).Bar;
+
+    private static (string? Host, bool FromPicture, UiElement? Bar) ReadBar(ScreenState screen)
     {
         var atTop = AboveThePage(screen);
         foreach (var field in atTop.Where(e => e.Role == "Edit"))
         {
             if (SiteOf(field.Value) is { } host)
             {
-                return (host, field.Source == ElementSource.Vision);
+                return (host, field.Source == ElementSource.Vision, field);
             }
         }
 
-        var read = ReadLines(atTop);
-        return (read, read is not null);
+        var (read, line) = ReadLines(atTop);
+        return (read, read is not null, line);
     }
 
     /// <summary>
@@ -165,15 +201,15 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
         PageAddresses.Matches(address) || address?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true;
 
     // In a picture the address bar is a line of text like any other: two sites up there, as in a tab and a bookmark, leave it unknown.
-    private static string? ReadLines(IEnumerable<UiElement> atTop)
+    private static (string? Host, UiElement? Line) ReadLines(IEnumerable<UiElement> atTop)
     {
-        var hosts = atTop
+        var sites = atTop
             .Where(e => TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText))
-            .Select(e => SiteOf(e.Name))
-            .OfType<string>()
-            .Distinct()
+            .Select(e => (Host: SiteOf(e.Name), Line: e))
+            .Where(s => s.Host is not null)
+            .DistinctBy(s => s.Host)
             .ToList();
-        return hosts is [var only] ? only : null;
+        return sites is [var only] ? only : (null, null);
     }
 
     // Counted from the window, which can be anywhere, also left of the main monitor.
@@ -196,4 +232,11 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
 
     [GeneratedRegex(@"^(?:about:(?:blank|newtab|home)(?![\w-])|(?:chrome|chrome-search|edge|brave|opera|vivaldi|arc)://(?:new-?tab|startpage|local-ntp))", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EmptyPage();
+
+    // A new tab's title, in the languages of the browsers VERA is most likely to meet; Firefox shows only its own name. Edge adds "and 2 more pages".
+    [GeneratedRegex(@"^(?:|new (?:private )?tab|start ?page|speed dial|filă nouă|neuer tab|nouvel onglet|nueva pestaña|nuova scheda|nova guia|novo separador|nieuw tabblad|nowa karta|új lap)(?: (?:and|și) \d+ .+)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex EmptyTitle();
+
+    [GeneratedRegex(@"^https?://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Protocol();
 }

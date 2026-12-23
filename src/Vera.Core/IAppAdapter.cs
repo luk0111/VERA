@@ -22,10 +22,10 @@ public interface IAppAdapter : IAsyncDisposable
     Task TypeAsync(ActionTarget target, string text, CancellationToken ct);
 
     /// <summary>
-    /// Presses keys that put the focus in a field, e.g. <c>Ctrl+L</c> for a browser's address bar, and replaces the text there, like <see cref="TypeAsync"/> but without
-    /// a target: for a field that nobody has to find.
+    /// Types <paramref name="text"/> where the focus is, e.g. in a browser's address bar after <c>Ctrl+T</c>. Unlike <see cref="TypeAsync"/> it clicks and selects nothing,
+    /// so text that is there already stays.
     /// </summary>
-    Task TypeAfterKeysAsync(string keys, string text, CancellationToken ct);
+    Task TypeAtFocusAsync(string text, CancellationToken ct);
 
     /// <summary>Presses keys, e.g. <c>Enter</c> or <c>Ctrl+S</c>.</summary>
     Task PressKeyAsync(string keys, CancellationToken ct);

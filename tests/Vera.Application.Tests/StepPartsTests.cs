@@ -788,7 +788,7 @@ public sealed class StepPartsTests : IDisposable
             new(StepPartKind.Page, PartState.Done, "google.com"),
             new(StepPartKind.Do, PartState.Done, "pressed enter"),
             new(StepPartKind.Check, PartState.Done, "Opened en.wikipedia.org")]);
-        await WasRead(4);
+        await WasRead(6);
     }
 
     [Fact]
@@ -797,7 +797,7 @@ public sealed class StepPartsTests : IDisposable
         Goes(from: Site("google.com"), OnceTyped("google.com"), OnceTyped("google.com"), Site(null), OnceTyped("google.com"), OnceTyped("google.com"), Site("wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
-        await WasRead(8);
+        await WasRead(10);
     }
 
     [Fact]
@@ -820,7 +820,7 @@ public sealed class StepPartsTests : IDisposable
         Goes(from: Site("google.com"), OnceTyped("google.com"), Site("a.example.com"), Site("b.example.com"), OnceTyped("google.com"), Site("b.example.com"), Site("wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).Text.ShouldBe("Opened wikipedia.org");
-        await WasRead(8);
+        await WasRead(10);
     }
 
     [Fact]
@@ -830,7 +830,7 @@ public sealed class StepPartsTests : IDisposable
 
         await EnterAsync(Long);
 
-        await WasRead(4);
+        await WasRead(6);
     }
 
     [Fact]
@@ -896,7 +896,7 @@ public sealed class StepPartsTests : IDisposable
 
         step.Outcome.ShouldBe(StepOutcome.Done);
         CheckOf(step).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
-        await WasRead(7);
+        await WasRead(9);
     }
 
     // Another title, or another page of the browser's own: something happened, so the test goes on.
@@ -1053,7 +1053,7 @@ public sealed class StepPartsTests : IDisposable
         Goes(from: Reads("https://en.wikipedia.org/wiki/Cat", "Page", "en.wikipedia.org"), old, old, old, Reads(address, title, "en.wikipedia.org"));
 
         CheckOf(await EnterAsync(Long)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened en.wikipedia.org"));
-        await WasRead(6);
+        await WasRead(8);
     }
 
     // In Computer vision a step waits longer, but a page that was loaded again may never look different.
@@ -1081,8 +1081,8 @@ public sealed class StepPartsTests : IDisposable
         CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
         await _adapter.Received(1).PressKeyAsync("tab", Arg.Any<CancellationToken>());
 
-        // Two before enter, two of the empty page, two of the whole one, and three after tab, which changes nothing.
-        await WasRead(9);
+        // Two before the address is typed, two before enter, two of the empty page, two of the whole one, and three after tab, which changes nothing.
+        await WasRead(11);
     }
 
     [Theory]
@@ -1094,7 +1094,7 @@ public sealed class StepPartsTests : IDisposable
         Goes(from: Site("google.com"), OnceTyped("google.com"), [.. Enumerable.Range(1, 9).Select(Reads)]);
 
         CheckOf(await EnterAsync(Quick)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
-        await WasRead(6);
+        await WasRead(8);
     }
 
     [Fact]
@@ -1111,10 +1111,12 @@ public sealed class StepPartsTests : IDisposable
     [Fact]
     public async Task A_site_that_opened_stays_opened_when_the_window_cant_be_read_again()
     {
-        var (entered, readings) = (false, 0);
-        _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(entered = true));
+        var readings = 0;
+        var keyboard = Tabs(Site("google.com"), EmptyTab);
         _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-            !entered ? OnceTyped("google.com") : ++readings == 1 ? Site("wikipedia.org") : throw new InvalidOperationException("The app is closed."));
+            keyboard is [] ? Site("google.com")
+            : keyboard[^1] != "enter" ? EmptyTab("wikipedia.org")
+            : ++readings == 1 ? Site("wikipedia.org") : throw new InvalidOperationException("The app is closed."));
 
         CheckOf(await EnterAsync(Quick)).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
     }
@@ -1127,7 +1129,7 @@ public sealed class StepPartsTests : IDisposable
         Goes(from: Site("google.com"), OnceTyped("google.com", typed), Site(after, bar: typed));
 
         (await EnterAsync(TimeSpan.Zero)).Outcome.ShouldBe(outcome);
-        await WasRead(3);
+        await WasRead(5);
     }
 
     [Fact]
@@ -1138,7 +1140,7 @@ public sealed class StepPartsTests : IDisposable
         var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick, parts: false);
 
         result.Verdict.ShouldBe(Verdict.Passed);
-        await WasRead(2);
+        await WasRead(4);
     }
 
     [Fact]
@@ -1261,7 +1263,7 @@ public sealed class StepPartsTests : IDisposable
         }
 
         CheckOf(await EnterAsync(Long, "gmail.com")).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened mail.google.com"));
-        await WasRead(4);
+        await WasRead(6);
     }
 
     // With the typed address still in the bar, something new on the page can be an ad while the site is loading.
@@ -1318,7 +1320,7 @@ public sealed class StepPartsTests : IDisposable
 
         await EnterAsync(Long);
 
-        await WasRead(4);
+        await WasRead(6);
     }
 
     [Fact]
@@ -1353,7 +1355,7 @@ public sealed class StepPartsTests : IDisposable
     public async Task Enter_after_other_text_is_just_enter(params string[] lines)
     {
         _secrets.GetAsync("site", Arg.Any<CancellationToken>()).Returns("wikipedia.org");
-        Shows("Page", Site("google.com").Elements);
+        Tabs(Site("google.com"), EmptyTab);
 
         var result = await RunAsync(lines, "Google Chrome", wait: Quick);
 
@@ -1382,7 +1384,7 @@ public sealed class StepPartsTests : IDisposable
     [InlineData("expect the address bar contains \"google\"")]
     public async Task The_address_bar_is_found_without_the_model(string line)
     {
-        Shows("Page", Site("google.com").Elements);
+        Tabs(Site("google.com"), EmptyTab);
 
         var step = await StepAsync(line, "Google Chrome");
 
@@ -1399,13 +1401,14 @@ public sealed class StepPartsTests : IDisposable
     public async Task Of_two_fields_at_the_top_the_one_with_an_address_is_the_address_bar(string address, int? found)
     {
         var search = new UiElement(4, "Edit", "Search the web", new ScreenRect(360, 110, 100, 20), true, "search", "cats");
-        Shows("Page", [.. Unsaid(address, "Page").Elements, search]);
+        ScreenState With(string bar, string title) => State(title, [.. Unsaid(bar, title).Elements, search]);
+        Tabs(With("shop.example", "Page"), typed => With(typed.Length == 0 ? address : typed, "New page"));
 
         var step = await StepAsync("type \"cats\" into the address bar", "Google Chrome");
 
         step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
         (step.Found!.SingleOrDefault()?.Element?.Id).ShouldBe(found);
-        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "cats", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAtFocusAsync("cats", Arg.Any<CancellationToken>());
         await ModelWasAskedAsync(0);
     }
 
@@ -1416,7 +1419,7 @@ public sealed class StepPartsTests : IDisposable
     [InlineData("", "field \"address bar\"")]
     public async Task Without_the_page_the_only_field_at_the_top_needs_an_address(string text, string found)
     {
-        Shows("Page", Unsaid(text, "Page").Elements);
+        Tabs(Unsaid("shop.example", "Page"), typed => Unsaid(typed.Length == 0 ? text : typed, "New page"));
 
         var step = await StepAsync("type \"cats\" into the address bar", "Google Chrome");
 
@@ -1447,40 +1450,107 @@ public sealed class StepPartsTests : IDisposable
     [InlineData("ana's shoes", true, "field \"address bar\"")]
     public async Task What_the_address_bar_holds_is_in_no_part(string name, bool picture, string text)
     {
-        Shows("Page", Window, Bar("google.com") with { Name = name, Source = picture ? ElementSource.Vision : ElementSource.UiTree });
+        ScreenState With(string bar, string title) => State(title, Window, Bar(bar) with { Name = name, Source = picture ? ElementSource.Vision : ElementSource.UiTree });
+        Tabs(With("google.com", "Page"), typed => With(typed.Length == 0 ? "google.com" : typed, "New page"));
 
         FindOf(await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Text.ShouldBe(text);
 
         await ModelWasAskedAsync(0);
     }
 
-    // Every common browser goes to its address bar with these keys, so nobody has to find it on the picture.
+    // Every common browser opens a tab with these keys and has the focus in its address bar then, so nobody has to find it on the picture, and nothing on the
+    // open page is lost: a page can take Ctrl+L for itself.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Typing_into_the_address_bar_goes_there_with_the_keys(bool picture)
+    public async Task Another_site_opens_in_a_new_tab(bool picture)
     {
-        if (picture)
-        {
-            _adapter = OnPicture().Adapter;
-        }
-        else
-        {
-            Shows("Page", Site("google.com").Elements);
-        }
+        var keyboard = picture ? PictureTabs("google.com") : Tabs(Site("google.com"), EmptyTab);
 
         var step = await StepAsync("type \"www.wikipedia.org\" into the address bar", "Google Chrome");
 
         step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
-        step.Message.ShouldBe($"typed into {(picture ? "field \"address bar\"" : "field \"Address\"")}, reached with {(OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L")}");
-        step.Parts!.Take(3).ShouldBe([
-            new(StepPartKind.Page, PartState.Done, picture ? "Shop - cats" : "google.com"),
+        step.Message.ShouldBe($"typed into {(picture ? "field \"address bar\"" : "field \"Address\"")}, in a new tab");
+        step.Parts!.ShouldBe([
+            new(StepPartKind.Page, PartState.Done, "google.com"),
             new(StepPartKind.Find, PartState.Done, picture ? "field \"address bar\"" : "field \"Address\""),
-            new(StepPartKind.Do, PartState.Done, "typed")]);
-        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "www.wikipedia.org", Arg.Any<CancellationToken>());
+            new(StepPartKind.Do, PartState.Done, "typed"),
+            new(StepPartKind.Check, PartState.Done, "The text is in the field")]);
+        keyboard.ShouldBe(["ctrl+t", "\"www.wikipedia.org\"", "delete"]);
         await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
         await ModelLocatedAsync(0);
         await ModelWasAskedAsync(0);
+    }
+
+    // Some sites keep who is signed in per tab. Only a bar that visibly takes the focus is typed into, and its text is selected then.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_same_site_stays_in_its_tab_when_the_bar_takes_the_focus(bool takesFocus)
+    {
+        var selected = Site("wikipedia.org") with { ScreenshotPng = PictureWith(Bar("").Bounds with { X = 50, Y = 10 }) };
+        var plain = selected with { ScreenshotPng = PictureWith(null) };
+        var keyboard = Tabs(plain, EmptyTab);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => keyboard switch
+        {
+            [] => plain,
+            ["ctrl+l", ..] when takesFocus => selected,
+            [.., "ctrl+t"] => EmptyTab(""),
+            _ => keyboard.Contains("ctrl+t") ? EmptyTab("wikipedia.org/cats") : plain,
+        });
+
+        var step = await StepAsync("type \"wikipedia.org/cats\" into the address bar", "Google Chrome");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        keyboard.ShouldBe(takesFocus ? ["ctrl+l", "\"wikipedia.org/cats\"", "delete"] : ["ctrl+l", "ctrl+t", "\"wikipedia.org/cats\"", "delete"]);
+        step.Message.ShouldEndWith(takesFocus ? $"reached with {(OperatingSystem.IsMacOS() ? "Cmd+L" : "Ctrl+L")}" : "in a new tab");
+    }
+
+    // There is nothing to lose there. On a picture only the title says so.
+    [Theory]
+    [InlineData("chrome://newtab/", "New Tab - Google Chrome")]
+    [InlineData(null, "New Tab - Google Chrome")]
+    [InlineData(null, "Filă nouă - Google Chrome")]
+    [InlineData(null, "New tab and 2 more pages - Personal - Microsoft\u200b Edge")]
+    [InlineData(null, "Mozilla Firefox")]
+    public async Task An_empty_tab_is_used_again(string? address, string title)
+    {
+        ScreenState Empty(string bar) => address is null ? Unsaid(bar, title) : OwnPage(address, title, bar);
+        var keyboard = Tabs(Empty(""), Empty);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Empty(keyboard.Count > 1 ? "cats" : ""));
+
+        (await StepAsync("type \"cats\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
+
+        keyboard.ShouldBe(["ctrl+l", "\"cats\"", "delete"]);
+    }
+
+    // As in a site opened as an app: the new tab comes in another window, or nowhere.
+    [Fact]
+    public async Task Without_a_new_tab_nothing_is_typed()
+    {
+        var keyboard = Tabs(Site("google.com"), _ => Site("google.com"));
+
+        var step = await StepAsync("type \"wikipedia.org\" into the address bar", "Google Chrome");
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA couldn't open a new tab in this window, so it typed nothing.");
+        keyboard.ShouldBe(["ctrl+t"]);
+    }
+
+    // The title changed by itself, and the text went into the page.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_text_that_isnt_in_the_address_bar_is_undone(bool picture)
+    {
+        var keyboard = Tabs(Unsaid("google.com", "Page", picture), typed => Unsaid("google.com", "Page (1)", picture, "Images", typed));
+
+        var result = await RunAsync(ToWikipedia, "Google Chrome");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("VERA couldn't see the text in the address bar, so it undid the typing and stopped.");
+        keyboard.ShouldBe(["ctrl+t", "\"wikipedia.org\"", "ctrl+z"]);
     }
 
     // A field the system lists is clicked, as before; on the picture the keys go there.
@@ -1517,23 +1587,19 @@ public sealed class StepPartsTests : IDisposable
         (await StepAsync("type \"{{secret:site}}\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
 
         await _adapter.Received(1).TypeAsync(ActionTarget.Element(1), "intranet.example", Arg.Any<CancellationToken>());
-        await _adapter.DidNotReceiveWithAnyArgs().TypeAfterKeysAsync(default!, default!, Ct);
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAtFocusAsync(default!, Ct);
     }
 
+    // One or two letters of a line can be read wrong.
     [Theory]
-    [InlineData("google.com", "wikipedia.org", "The text is in the field", PartState.Done)]
-    [InlineData("google.com", "google.com", "VERA can't read this field", PartState.NotSure)]
-    public async Task On_a_picture_the_address_that_was_typed_is_read_at_the_top(string before, string after, string text, PartState state)
+    [InlineData("wikipedia.org")]
+    [InlineData("https://www.wikipedia.org/")]
+    [InlineData("Q www.wlkipedia.orq")]
+    public async Task On_a_picture_the_address_that_was_typed_is_read_at_the_top(string read)
     {
-        var window = new DrawnBoxWindow(Window.Bounds, ReadLine(before));
-        _adapter = window.Adapter;
-        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ =>
-        {
-            window.Reads(ReadLine(after));
-            return Task.CompletedTask;
-        });
+        PictureTabs("google.com", typed => typed.Length == 0 ? "" : read);
 
-        CheckOf(await StepAsync("type \"https://www.wikipedia.org/\" into the address bar", "Google Chrome")).ShouldBe(new StepPart(StepPartKind.Check, state, text));
+        (await StepAsync("type \"https://www.wikipedia.org/\" into the address bar", "Google Chrome")).Outcome.ShouldBe(StepOutcome.Done);
     }
 
     // What an earlier test took for the address bar can be a field on the page.
@@ -1544,32 +1610,33 @@ public sealed class StepPartsTests : IDisposable
         var memory = AppMemory.Open(folder, "Google Chrome", "Shop").ShouldNotBeNull();
         memory.Remember("the address bar", new ElementRecord("Edit", "Find", "find", 0, 150, 200, 200, 20));
         memory.Save();
-        Shows("Shop", Site("google.com").Elements);
+        Tabs(Site("google.com", title: "Shop"), EmptyTab);
 
         await RunAsync(["type \"cats\" into the address bar"], "Google Chrome", memory: folder);
 
-        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "cats", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAtFocusAsync("cats", Arg.Any<CancellationToken>());
         await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
     }
 
     [Fact]
     public async Task A_replay_goes_to_the_address_bar_with_the_keys_too()
     {
-        _adapter = OnPicture().Adapter;
+        PictureTabs("google.com");
         var line = "type \"wikipedia.org\" into the address bar";
         var record = new RunRecord("Google Chrome", "Shop", DateTimeOffset.UnixEpoch, nameof(Verdict.Passed), [new StepRecord(1, line, nameof(StepOutcome.Done), "", [], null)]);
 
         var result = await RunAsync([line], "Google Chrome", replay: new ReplaySource("run", record));
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
-        await _adapter.Received(1).TypeAfterKeysAsync("ctrl+l", "wikipedia.org", Arg.Any<CancellationToken>());
+        await _adapter.Received(1).TypeAtFocusAsync("wikipedia.org", Arg.Any<CancellationToken>());
     }
 
     [Fact]
     public async Task On_a_picture_the_site_is_checked_after_enter()
     {
-        var onPage = ReadLine("Images") with { Id = 2, Bounds = new ScreenRect(150, 240, 120, 16) };
-        _adapter = new DrawnBoxWindow(Window.Bounds, ReadLine("google.com"), onPage).Adapter;
+        _adapter = OnPicture().Adapter;
+        ScreenState Reads(string bar) => Unsaid(bar, "Page", picture: true);
+        Goes(from: Reads("google.com"), Reads("wikipedia.org"), Reads("wikipedia.org"));
 
         var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick);
 
@@ -1592,7 +1659,7 @@ public sealed class StepPartsTests : IDisposable
         var result = await RunAsync([.. SearchesForWikipedia, "expect title contains \"Wikipedia\""], "Google Chrome", wait: Quick, site: Wikipedia);
 
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
-        keyboard.ShouldBe(["enter", "ctrl+l", "www.wikipedia.org", "enter"]);
+        keyboard.ShouldBe(["enter", "ctrl+t", "www.wikipedia.org", "delete", "enter"]);
         result.Steps[1].Message.ShouldBe("pressed enter. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.");
         CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
     }
@@ -1601,14 +1668,14 @@ public sealed class StepPartsTests : IDisposable
     public async Task A_site_that_doesnt_open_on_the_second_try_either_stops_the_test()
     {
         var keyboard = new List<string>();
-        SearchesFirst(keyboard, Site("google.com"), Site("google.com", title: "wikipedia - Google Search"), Site("google.com", title: "wikipedia - Google Search"));
+        SearchesFirst(keyboard, Site("google.com"), Site("google.com", title: "wikipedia - Google Search"), EmptyTab("www.wikipedia.org"));
 
         var result = await RunAsync([.. SearchesForWikipedia, "press tab"], "Google Chrome", wait: Quick, site: Wikipedia);
 
         result.Steps.Count.ShouldBe(2);
         result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
-        result.Steps[1].Message.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
-        keyboard.ShouldBe(["enter", "ctrl+l", "www.wikipedia.org", "enter"]);
+        result.Steps[1].Message.ShouldBe("VERA couldn't get to wikipedia.org. It is still on an empty page.");
+        keyboard.ShouldBe(["enter", "ctrl+t", "www.wikipedia.org", "delete", "enter"]);
     }
 
     [Fact]
@@ -1969,7 +2036,7 @@ public sealed class StepPartsTests : IDisposable
 
         var result = await RunAsync(ToWikipedia, "Google Chrome", wait: Quick, site: Wikipedia);
 
-        result.Steps.ShouldAllBe(s => PageOf(s) == new StepPart(StepPartKind.Page, PartState.Done, "google.com"));
+        result.Steps.Select(PageOf).ShouldBe([new(StepPartKind.Page, PartState.Done, "start.example"), new(StepPartKind.Page, PartState.Done, "google.com")]);
         result.Steps[1].Message.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
     }
 
@@ -2023,22 +2090,25 @@ public sealed class StepPartsTests : IDisposable
         return result.Steps[1];
     }
 
-    // The window before the address is typed, once it is, and at each reading after enter; the last one stays.
+    // The new tab the address is typed into, once it is typed, and at each reading after enter; the last one stays. Before that another site is open.
     private void Goes(ScreenState from, ScreenState typed, params ScreenState[] after)
     {
-        var (wasTyped, wasEntered, readings) = (false, false, 0);
+        var (hasTab, wasTyped, wasEntered, readings) = (false, false, false, 0);
+        _adapter.PressKeyAsync("ctrl+t", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(hasTab = true));
         _adapter.TypeAsync(Arg.Any<ActionTarget>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
-        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
+        _adapter.TypeAtFocusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasTyped = true));
         _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(wasEntered = true));
-        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => wasEntered ? after[Math.Min(readings++, after.Length - 1)] : wasTyped ? typed : from);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => wasEntered ? after[Math.Min(readings++, after.Length - 1)] : wasTyped ? typed : hasTab ? from : Site("start.example", title: "Elsewhere"));
     }
 
     // The window at first, after the first enter, and after the second one; and what was pressed or typed without a field.
     private void SearchesFirst(List<string> keyboard, ScreenState from, ScreenState searched, ScreenState opened)
     {
-        _adapter.TypeAfterKeysAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        // A page says its own address only when the system lists it.
+        ScreenState PictureOr(ScreenState tab) => from.Elements[1].Source == ElementSource.Vision ? Unsaid(tab.Elements[1].Value!, tab.WindowTitle, picture: true) : tab;
+        _adapter.TypeAtFocusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
         {
-            keyboard.AddRange([call.ArgAt<string>(0), call.ArgAt<string>(1)]);
+            keyboard.Add(call.ArgAt<string>(0));
             return Task.CompletedTask;
         });
         _adapter.PressKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
@@ -2046,7 +2116,13 @@ public sealed class StepPartsTests : IDisposable
             keyboard.Add(call.ArgAt<string>(0));
             return Task.CompletedTask;
         });
-        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => keyboard.Count(k => k == "enter") switch { 0 => from, 1 => searched, _ => opened });
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => keyboard.Count(k => k == "enter") switch
+        {
+            0 => from,
+            1 when keyboard.IndexOf("ctrl+t") is >= 0 and var tab => PictureOr(EmptyTab(keyboard.ElementAtOrDefault(tab + 1) ?? "")),
+            1 => searched,
+            _ => opened,
+        });
     }
 
     // A browser that says the page's own address, as on Windows. Without one the page isn't listed yet, and the bar shows what was typed.
@@ -2085,6 +2161,34 @@ public sealed class StepPartsTests : IDisposable
     }
 
     private static UiElement Bar(string address) => new(1, "Edit", "Address", new ScreenRect(150, 110, 200, 20), true, "bar", address);
+
+    // A browser with tabs: what is open first, and what a new tab shows with this text in its address bar. Returns every key and text in turn.
+    private List<string> Tabs(ScreenState open, Func<string, ScreenState> tab)
+    {
+        var (keyboard, inBar) = (new List<string>(), (string?)null);
+        _adapter.PressKeyAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            keyboard.Add(call.ArgAt<string>(0));
+            inBar = keyboard[^1] == "ctrl+t" ? "" : inBar;
+            return Task.CompletedTask;
+        });
+        _adapter.TypeAtFocusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            keyboard.Add($"\"{inBar = call.ArgAt<string>(0)}\"");
+            return Task.CompletedTask;
+        });
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => inBar is null ? open : tab(inBar));
+        return keyboard;
+    }
+
+    // The same on a picture, where the address bar is only a line that is read; what is read in it may not be quite what was typed.
+    private List<string> PictureTabs(string open, Func<string, string>? reads = null)
+    {
+        _adapter = OnPicture().Adapter;
+        return Tabs(Unsaid(open, "Page", picture: true), typed => Unsaid(reads?.Invoke(typed) ?? typed, "New Tab", picture: true));
+    }
+
+    private static ScreenState EmptyTab(string bar) => OwnPage("chrome://newtab/", "New Tab - Google Chrome", bar);
 
     private void Shows(string title, IReadOnlyList<UiElement> elements) => Shows(title, [.. elements]);
 

@@ -42,27 +42,32 @@ public static class ScreenSimilarity
     /// </summary>
     /// <param name="area">The area, from the window's top-left corner.</param>
     /// <param name="windowWidth">The window's width; the pictures can be bigger than the window (Retina).</param>
-    public static bool SameArea(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth)
+    public static bool SameArea(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth) =>
+        ChangedShare(pngA, pngB, area, windowWidth) == 0;
+
+    /// <summary>How much of one area looks different in two pictures of a window, from 0 to 1, counted as in <see cref="SameArea"/>. 0 when there is nothing to compare.</summary>
+    /// <inheritdoc cref="SameArea" path="/param"/>
+    public static double ChangedShare(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth)
     {
         ArgumentNullException.ThrowIfNull(area);
         using var a = SKBitmap.Decode(pngA.Span);
         using var b = SKBitmap.Decode(pngB.Span);
         if (a is null || b is null || a.Width != b.Width || a.Height != b.Height || windowWidth <= 0)
         {
-            return true;
+            return 0;
         }
 
         var scale = (float)a.Width / windowWidth;
         var pixels = SKRectI.Ceiling(SKRect.Create(area.X * scale, area.Y * scale, area.Width * scale, area.Height * scale), outwards: true);
         if (!pixels.IntersectsWith(a.Info.Rect))
         {
-            return true;
+            return 0;
         }
 
         pixels.Intersect(a.Info.Rect);
         using var partA = new SKBitmap();
         using var partB = new SKBitmap();
-        return !a.ExtractSubset(partA, pixels) || !b.ExtractSubset(partB, pixels) || ChangedPixels(partA, partB) == 0;
+        return !a.ExtractSubset(partA, pixels) || !b.ExtractSubset(partB, pixels) ? 0 : (double)ChangedPixels(partA, partB) / (pixels.Width * pixels.Height);
     }
 
     private static int ChangedPixels(SKBitmap a, SKBitmap b)

@@ -43,16 +43,16 @@ public sealed class ScreenAdapterRetinaTests
         _screen.Clicks.ShouldBe([(70, 40)]);
     }
 
-    // As for a browser's address bar: nothing is clicked.
+    // As in a browser's address bar: what is there already is never selected, so it can't be replaced.
     [Theory]
-    [InlineData("wikipedia.org", "ctrl+l, ctrl+a, \"wikipedia.org\"")]
-    [InlineData("", "ctrl+l, ctrl+a, delete")]
-    public async Task Keys_that_go_to_a_field_come_before_the_text(string text, string keyboard)
+    [InlineData("wikipedia.org", "\"wikipedia.org\"")]
+    [InlineData("", "")]
+    public async Task Typing_at_the_focus_selects_nothing(string text, string keyboard)
     {
         await using var adapter = await StartedAsync();
         await ReadAsync(adapter);
 
-        await adapter.TypeAfterKeysAsync("ctrl+l", text, Ct);
+        await adapter.TypeAtFocusAsync(text, Ct);
 
         string.Join(", ", _screen.Keyboard).ShouldBe(keyboard);
         _screen.Clicks.ShouldBeEmpty();
@@ -65,7 +65,7 @@ public sealed class ScreenAdapterRetinaTests
         await ReadAsync(adapter);
         _geometry.Bounds = WindowPoints with { X = 101 };
 
-        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAfterKeysAsync("ctrl+l", "wikipedia.org", Ct))).Message.ShouldBe(ScreenAdapter.WindowMoved);
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAtFocusAsync("wikipedia.org", Ct))).Message.ShouldBe(ScreenAdapter.WindowMoved);
         _screen.Keyboard.ShouldBeEmpty();
     }
 

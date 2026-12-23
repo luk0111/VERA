@@ -187,18 +187,17 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         await ActAsync(() => ReplaceTextAsync(text, ct)).ConfigureAwait(false);
     }
 
-    /// <summary>Presses keys that put the focus in a field, after bringing the window to the front, then replaces the text there. The text is never logged.</summary>
+    /// <summary>Types where the focus is, after bringing the window to the front. Nothing is clicked or selected. The text is never logged.</summary>
     /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
-    public async Task TypeAfterKeysAsync(string keys, string text, CancellationToken ct)
+    public async Task TypeAtFocusAsync(string text, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(text);
         _ = LatestReading();
         await BeforeActingAsync(ct).ConfigureAwait(false);
-        await ActAsync(async () =>
+        if (text.Length > 0)
         {
-            await screen.KeyAsync(keys, ct: ct).ConfigureAwait(false);
-            await ReplaceTextAsync(text, ct).ConfigureAwait(false);
-        }).ConfigureAwait(false);
+            await ActAsync(() => TypeTextAsync(text, ct)).ConfigureAwait(false);
+        }
     }
 
     // In the field that has the focus.
@@ -211,10 +210,12 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         }
         else
         {
-            // The text may be a filled-in secret, so only its length is logged.
-            await screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct).ConfigureAwait(false);
+            await TypeTextAsync(text, ct).ConfigureAwait(false);
         }
     }
+
+    // The text may be a filled-in secret, so only its length is logged.
+    private Task TypeTextAsync(string text, CancellationToken ct) => screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct);
 
     /// <summary>Presses a key or combo such as <c>Enter</c> or <c>Ctrl+S</c> (Command+S on a Mac) in the app, after bringing it to the front.</summary>
     /// <exception cref="InvalidKeyComboException">The combo can't be parsed or isn't allowed. Nothing is pressed.</exception>

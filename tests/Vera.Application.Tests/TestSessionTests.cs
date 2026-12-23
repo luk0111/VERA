@@ -1117,14 +1117,14 @@ public sealed class TestSessionTests : IDisposable
     [Fact]
     public async Task A_site_that_doesnt_open_ends_the_test()
     {
-        OpensOnEnter("https://google.com/", "https://google.com/");
+        OpensOnEnter("https://google.com/", "chrome://newtab/", "New Tab");
         var client = new FakeChatClient(AboutWikipedia);
         var session = Session(client, UiKnowledge.Default, "chrome");
 
         var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, false, Ct);
 
         result.Verdict.ShouldBe(Verdict.Inconclusive);
-        result.Problem.ShouldBe("VERA couldn't get to wikipedia.org. It is still on google.com.");
+        result.Problem.ShouldBe("VERA couldn't get to wikipedia.org. It is still on an empty page.");
         result.Unfinished.ShouldBeTrue();
         client.Calls.Count.ShouldBe(1);
     }
@@ -1147,7 +1147,7 @@ public sealed class TestSessionTests : IDisposable
     [Fact]
     public async Task Run_again_after_the_site_didnt_open_writes_the_rest()
     {
-        OpensOnEnter("https://google.com/", "https://google.com/");
+        OpensOnEnter("https://google.com/", "chrome://newtab/", "New Tab");
         var client = new FakeChatClient(AboutWikipedia) { LaterReplies = [[TwoSteps]] };
         var session = Session(client, UiKnowledge.Default, "chrome");
         var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct));
@@ -1216,11 +1216,11 @@ public sealed class TestSessionTests : IDisposable
     }
 
     // A browser on Windows, where the page gives its own address; null gives none, and the bar shows none either.
-    private static ScreenState Browser(string? address, string title = "Shop - cats") => new(
+    private static ScreenState Browser(string? address, string title = "Shop - cats", string inBar = "") => new(
         title,
         [
             new(0, "Window", title, new ScreenRect(0, 0, 400, 300), true, "window"),
-            new(1, "Edit", "Address and search bar", new ScreenRect(50, 10, 200, 20), true, "bar", ""),
+            new(1, "Edit", "Address and search bar", new ScreenRect(50, 10, 200, 20), true, "bar", inBar),
             new(2, "Document", "Page", new ScreenRect(0, 60, 400, 240), true, "page", address),
         ],
         Png(), []);
@@ -1234,12 +1234,15 @@ public sealed class TestSessionTests : IDisposable
 
     private static UiElement MacBar(string address) => new(1, "Edit", "Address and search bar", new ScreenRect(50, 10, 200, 20), true, "bar", address);
 
-    // One address until enter is pressed, another one after it.
+    // One address at first, a new tab the site's address is typed into, and another address after enter.
     private void OpensOnEnter(string before, string after, string title = "Shop - cats")
     {
-        var entered = false;
+        var (hasTab, typed, entered) = (false, "", false);
+        _adapter.PressKeyAsync("ctrl+t", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(hasTab = true));
+        _adapter.TypeAtFocusAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(call => Task.FromResult(typed = call.ArgAt<string>(0)));
         _adapter.PressKeyAsync("enter", Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(entered = true));
-        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => entered ? Browser(after, title) : Browser(before));
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+            entered ? Browser(after, title) : hasTab ? Browser("chrome://newtab/", "New Tab", typed) : Browser(before, inBar: typed));
         _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"));
     }
