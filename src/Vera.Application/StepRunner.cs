@@ -236,9 +236,9 @@ public sealed partial class StepRunner(
         };
         var runResult = new StepRunResult(verdict, results, folder, stoppedBy, stoppedByTester) { ChangedNothing = changedNothing };
         Record(runResult, steps, appName ?? windowTitle, windowTitle, started, replay?.Name, proposedByVera);
-        if (memory is not null && verdict == Verdict.Passed)
+        if (memory is not null)
         {
-            Learn(memory, results);
+            Learn(memory, results, passed: verdict == Verdict.Passed);
         }
 
         return runResult;
@@ -246,15 +246,26 @@ public sealed partial class StepRunner(
 
     // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
     // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
-    // Nor is a field that showed something else after typing: it may be the wrong one, and the next run would go straight to it.
-    private static void Learn(Memories memories, IReadOnlyList<StepResult> results)
+    // Nor is a place where nothing visibly happened: it may be the wrong one, and the next run would go straight to it. One that was remembered before is
+    // forgotten then, whether the run passed or not.
+    private static void Learn(Memories memories, IReadOnlyList<StepResult> results, bool passed)
     {
         var learned = new HashSet<AppMemory>();
-        foreach (var found in results.Where(r => r.Parts?.Any(p => p.Text == StepEffect.OtherText) != true).SelectMany(r => r.Found ?? []))
+        foreach (var (result, found) in results.SelectMany(r => (r.Found ?? []).Select(f => (r, f))))
         {
-            if (found.Element is { } element && !TextLines.Is(element) && memories.For(found.WindowTitle) is { } memory)
+            var worked = result.Outcome == StepOutcome.Done && result.Parts?.Any(p => p is { Kind: StepPartKind.Check, State: not PartState.Done }) != true;
+            if (found.Element is not { } element || TextLines.Is(element) || memories.For(found.WindowTitle) is not { } memory)
+            {
+                continue;
+            }
+
+            if (worked && passed)
             {
                 memory.Remember(found.Description, Recorded(element, found.Window));
+                learned.Add(memory);
+            }
+            else if (!worked && found.FromMemory && memory.Forget(found.Description))
+            {
                 learned.Add(memory);
             }
         }
@@ -552,11 +563,11 @@ public sealed partial class StepRunner(
                 await ArriveAsync(typed with { Before = now, ByKeys = true, OnPage = false }).ConfigureAwait(false));
         }
 
-        // The step's typing, when it did nothing at all in a field the model chose over another place. A field from a second look is never doubted again,
+        // The step's typing, when it did nothing at all in a field the model chose over another place, or that worked in an earlier run. A field from a second look is never doubted again,
         // and a secret is typed only once.
         private TypeStep? DidNothing() =>
             step is TypeStep type && !GoesByKeys(type) && !string.IsNullOrWhiteSpace(type.Text) && SecretPlaceholder.FindNames(type.Text).Count == 0
-            && recorded is null && !_lookedTwice && _compared?.Other is not null
+            && recorded is null && !_lookedTwice && (_compared?.Other is not null || _found.LastOrDefault()?.FromMemory == true)
             && StateOf(StepPartKind.Check) == PartState.NotSure && _element is { } field && _before is { } before && After is { } after
             && StepEffect.TypedNothing(field, before, after)
                 ? type : null;

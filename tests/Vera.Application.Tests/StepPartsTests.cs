@@ -1722,6 +1722,58 @@ public sealed class StepPartsTests : IDisposable
         (AppMemory.Open(folder, "Shop", "Shop")!.Find("the search box") is not null).ShouldBe(remembered);
     }
 
+    // The run passed, but nothing shows that this was the right button.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_click_that_changed_nothing_isnt_remembered(bool changes)
+    {
+        var folder = Path.Combine(_output, "memory");
+        ShowsInTurn(n => State(changes && n > 1 ? "Shop - cats" : "Shop", Window, SearchBox, SearchButton));
+
+        (await RunAsync(["click the search button"], memory: folder)).Verdict.ShouldBe(Verdict.Passed);
+
+        (AppMemory.Open(folder, "Shop", "Shop")!.Find("the search button") is not null).ShouldBe(changes);
+    }
+
+    // It worked once, and the app is another one now. The run may pass or not.
+    [Theory]
+    [InlineData("press tab", Verdict.Passed)]
+    [InlineData("expect the thank-you message", Verdict.Failed)]
+    public async Task A_remembered_place_that_didnt_work_is_forgotten(string next, Verdict verdict)
+    {
+        var folder = Path.Combine(_output, "memory");
+        Remembers(folder, "the search button", SearchButton);
+
+        (await RunAsync(["click the search button", next], memory: folder)).Verdict.ShouldBe(verdict);
+
+        AppMemory.Open(folder, "Shop", "Shop")!.Find("the search button").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Typing_that_did_nothing_in_a_remembered_field_asks_the_model()
+    {
+        var folder = Path.Combine(_output, "memory");
+        Remembers(folder, "the box", SearchBox);
+        AskedInTurn(Points(5, sure: true, new PlaceOption("the filter", "filter the list")));
+        TypingShows(5, "cats");
+
+        var step = (await RunAsync(["type \"cats\" into the box"], memory: folder)).Steps.ShouldHaveSingleItem();
+
+        step.Message.ShouldBe("typed into field \"Filter products\" (element 5). Typing into field \"Search\" did nothing, so VERA used this place.");
+        CheckOf(step).State.ShouldBe(PartState.Done);
+        await ModelWasAskedAsync(1);
+        AppMemory.Open(folder, "Shop", "Shop")!.Find("the box")!.Name.ShouldBe("Filter products");
+    }
+
+    private static void Remembers(string folder, string description, UiElement element)
+    {
+        var memory = AppMemory.Open(folder, "Shop", "Shop").ShouldNotBeNull();
+        var b = element.Bounds;
+        memory.Remember(description, new ElementRecord(element.Role, element.Name, element.Locator, 0, b.X, b.Y, b.Width, b.Height));
+        memory.Save();
+    }
+
     // What the model is told, and what it compared.
     private static readonly UiElement Filter = new(5, "Edit", "Filter products", new ScreenRect(110, 240, 200, 20), true, "filter", "");
     private static readonly PlaceOption ThePageSearch = new("The search box in the page", "It would search Google for it.");

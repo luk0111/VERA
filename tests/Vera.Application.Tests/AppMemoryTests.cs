@@ -157,6 +157,34 @@ public sealed class AppMemoryTests : IDisposable
         Directory.Exists(Memory).ShouldBeFalse();
     }
 
+    // Earlier versions also remembered places where nothing happened, and nobody can tell which ones.
+    [Fact]
+    public void A_file_from_an_earlier_version_opens_empty()
+    {
+        var button = new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20);
+        var memory = AppMemory.Open(Memory, "Shop", "Shop").ShouldNotBeNull();
+        memory.Remember("the search button", button);
+        memory.Save();
+        var file = Path.Combine(Memory, "Shop.json");
+        AppMemory.Open(Memory, "Shop", "Shop")!.Find("the search button").ShouldBe(button);
+
+        File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file), "\\s*\"version\": \\d+,?", ""));
+
+        AppMemory.Open(Memory, "Shop", "Shop")!.Find("the search button").ShouldBeNull();
+    }
+
+    [Fact]
+    public void What_was_forgotten_is_asked_about_again()
+    {
+        var memory = AppMemory.Open(Memory, "Shop", "Shop").ShouldNotBeNull();
+        memory.Remember("the search button", new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20));
+
+        memory.Forget("The  search button").ShouldBeTrue();
+
+        memory.Find("the search button").ShouldBeNull();
+        memory.Forget("the search button").ShouldBeFalse();
+    }
+
     // A remembered box is only a place: put back without looking, a click could land on whatever is there now. The model is asked, as without memory.
     [Fact]
     public async Task A_remembered_box_is_not_clicked_without_looking()

@@ -20,6 +20,9 @@ public sealed partial class AppMemory
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    // 2: only places where something visibly happened. Files from before may hold others, so they count as empty.
+    private const int Version = 2;
+
     private readonly string _file;
     private readonly string _key;
     private readonly Dictionary<string, ElementRecord> _elements;
@@ -67,7 +70,7 @@ public sealed partial class AppMemory
         Dictionary<string, ElementRecord> elements = [];
         try
         {
-            if (File.Exists(file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is { } saved)
+            if (File.Exists(file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is { Version: >= Version } saved)
             {
                 elements = new Dictionary<string, ElementRecord>(saved.Elements, StringComparer.Ordinal);
             }
@@ -83,13 +86,16 @@ public sealed partial class AppMemory
     /// <summary>The element remembered for a step looking for <paramref name="description"/>; null when there is none.</summary>
     public ElementRecord? Find(string description) => _elements.GetValueOrDefault(Normal(description));
 
+    /// <summary>Forgets the element remembered for <paramref name="description"/>. False when there was none.</summary>
+    public bool Forget(string description) => _elements.Remove(Normal(description));
+
     public void Remember(string description, ElementRecord element) => _elements[Normal(description)] = element;
 
     /// <exception cref="IOException">The file can't be written.</exception>
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-        File.WriteAllText(_file, JsonSerializer.Serialize(new Saved(_key, _elements), Options));
+        File.WriteAllText(_file, JsonSerializer.Serialize(new Saved(_key, Version, _elements), Options));
     }
 
     // "Click  The Search Button" and "click the search button" look for the same thing.
@@ -107,5 +113,5 @@ public sealed partial class AppMemory
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    private sealed record Saved(string Key, Dictionary<string, ElementRecord> Elements);
+    private sealed record Saved(string Key, int Version, Dictionary<string, ElementRecord> Elements);
 }
