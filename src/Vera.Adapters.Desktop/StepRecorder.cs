@@ -52,14 +52,22 @@ public static class StepRecorder
 
     /// <summary>
     /// Records until <paramref name="ct"/> is cancelled, then still gives the text of the field the tester was typing in.
-    /// Only clicks on <paramref name="processId"/>'s elements and keys pressed while it is in front count.
+    /// The app is brought to the front first. Only clicks on its elements and keys pressed while it is in front count.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Windows refused to let VERA watch the mouse and keyboard.</exception>
-    public static async IAsyncEnumerable<RecordedAction> RecordAsync(int processId, [EnumeratorCancellation] CancellationToken ct)
+    /// <exception cref="InvalidOperationException">The app has no window, or Windows refused to let VERA watch the mouse and keyboard.</exception>
+    public static async IAsyncEnumerable<RecordedAction> RecordAsync(AppTarget target, [EnumeratorCancellation] CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(target);
+        var window = ProcessWindows.Find(target);
+        var processId = target.ProcessId.GetValueOrDefault();
         var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var hooks = await Hooks.StartAsync(events.Writer, (uint)processId, withText: false).ConfigureAwait(false);
         using var stop = ct.Register(hooks.Stop);
+        if (await ToFrontAsync(window).ConfigureAwait(false) is { } behind)
+        {
+            yield return behind;
+        }
+
         using var automation = new UIA3Automation();
 
         // The channel ends when the hooks stop, after the events already noted.
@@ -79,14 +87,34 @@ public static class StepRecorder
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(screen);
         ArgumentNullException.ThrowIfNull(reader);
-        var window = new PictureWindow(ProcessWindows.Find(target), screen, reader);
+        var handle = ProcessWindows.Find(target);
+        var window = new PictureWindow(handle, screen, reader);
         var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
         using var hooks = await Hooks.StartAsync(events.Writer, (uint)target.ProcessId.GetValueOrDefault(), withText: true).ConfigureAwait(false);
         using var stop = ct.Register(hooks.Stop);
+        if (await ToFrontAsync(handle).ConfigureAwait(false) is { } behind)
+        {
+            yield return behind;
+        }
+
         await foreach (var action in StepRecording.RecordAsync(
             events.Reader, new PictureElements(window, () => Environment.TickCount64), PInvoke.GetDoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
         {
             yield return action;
+        }
+    }
+
+    // The tester can start right away. When Windows refuses, they can still click the window themselves.
+    private static async Task<RecordedSkip?> ToFrontAsync(nint window)
+    {
+        try
+        {
+            await new Win32WindowGeometry().BringToFrontAsync(window, CancellationToken.None).ConfigureAwait(false);
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return new RecordedSkip("VERA couldn't bring the app to the front. Click its window, then do the steps.");
         }
     }
 

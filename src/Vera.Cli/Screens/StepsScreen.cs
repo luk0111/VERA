@@ -596,11 +596,11 @@ internal static class StepsScreen
 
         try
         {
+            var target = new AppTarget(app.WindowTitle, AppPlatform.Desktop, "", ProcessId: app.Id, Window: app.Window);
             var recording = recordPicture is not null
-                ? recordPicture(
-                    new AppTarget(app.WindowTitle, AppPlatform.Desktop, "", ProcessId: app.Id, Window: app.Window, Mode: InteractionMode.Vision), stop.Token)
+                ? recordPicture(target with { Mode = InteractionMode.Vision }, stop.Token)
 #if WINDOWS
-                : StepRecorder.RecordAsync(app.Id, stop.Token);
+                : StepRecorder.RecordAsync(target, stop.Token);
 #else
                 : MacStepRecorder.RecordAsync(app.Id, stop.Token);
 #endif
