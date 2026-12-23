@@ -1793,6 +1793,67 @@ public sealed class StepPartsTests : IDisposable
         asked[1].Description.ShouldContain("Your last answer didn't fit: another place seems to fit as well.");
     }
 
+    // VERA has an answer already: a busy model, or one whose free requests are used up, can't take it away.
+    [Fact]
+    public async Task An_error_at_the_second_look_keeps_the_first_answer()
+    {
+        SecondLook(_ => throw new HttpRequestException("Too many requests."));
+
+        var result = await RunAsync(["type \"cats\" into the box", "press tab"]);
+
+        result.StoppedBy.ShouldBeNull();
+        result.Steps.Count.ShouldBe(2);
+        result.Steps[0].Message.ShouldBe("typed into field \"Search\" (element 1)");
+        FindOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, "field \"Search\"") { Note = "Not the filter: that would filter the list" });
+        await ModelWasAskedAsync(2);
+    }
+
+    [Fact]
+    public async Task A_slow_second_look_keeps_the_first_answer()
+    {
+        SecondLook(async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            throw new InvalidOperationException("It never answers.");
+        });
+
+        var result = await RunAsync(["type \"cats\" into the box", "press tab"], secondLook: TimeSpan.FromMilliseconds(50));
+
+        result.StoppedBy.ShouldBeNull();
+        result.StoppedByTester.ShouldBeFalse();
+        result.Steps[0].Message.ShouldBe("typed into field \"Search\" (element 1)");
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_second_look_stops_the_test()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        SecondLook(async ct =>
+        {
+            await stop.CancelAsync();
+            ct.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("The stop didn't reach the question.");
+        });
+
+        var result = await RunAsync(["type \"cats\" into the box"], ct: stop.Token);
+
+        result.StoppedByTester.ShouldBeTrue();
+        result.Steps.ShouldBeEmpty();
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    // A button for something to type into is no answer to go on with.
+    [Fact]
+    public async Task A_first_answer_that_cant_be_used_still_needs_the_second()
+    {
+        SecondLook(_ => throw new HttpRequestException("Too many requests."), first: Points(2, sure: true, new PlaceOption("the button", "search")));
+
+        var result = await RunAsync(["type \"cats\" into the box"]);
+
+        result.StoppedBy.ShouldBeOfType<HttpRequestException>();
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
     [Fact]
     public async Task A_pick_that_doesnt_fit_is_thought_about_more()
     {
@@ -2068,8 +2129,8 @@ public sealed class StepPartsTests : IDisposable
     // No pause, and no waiting unless a test asks for it: each step reads once.
     private Task<StepRunResult> RunAsync(
         string[] lines, string app = "Shop", Func<string, Task<bool>>? approveRisky = null, SecretTrail? trail = null, TimeSpan? wait = null, bool parts = true,
-        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null, TestSite? site = null, string? memory = null) =>
-        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, memoryDirectory: memory, knowledge: UiKnowledge.Default)
+        ITextReader? textReader = null, ReplaySource? replay = null, int stepsBefore = 0, CancellationToken? ct = null, TestSite? site = null, string? memory = null, TimeSpan? secondLook = null) =>
+        new StepRunner(_ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, trail: trail, textReader: textReader, memoryDirectory: memory, knowledge: UiKnowledge.Default, secondLook: secondLook)
             .RunAsync(1234, "Shop", [.. lines.Select(l => StepParser.Parse(l)!)], approveRisky, null, new Tells<StepActivity>(_activities.Add), ct ?? Ct, appName: app, replay: replay, parts: parts, stepsBefore: stepsBefore, site: site);
 
     // Every part's text that was ever reported.
@@ -2260,6 +2321,16 @@ public sealed class StepPartsTests : IDisposable
             return answers[Math.Min(asked.Count, answers.Length) - 1];
         });
         return asked;
+    }
+
+    // The model isn't sure about the search box of the shop, or gives this first answer; then it is asked again.
+    private void SecondLook(Func<CancellationToken, Task<AgentAction>> second, AgentAction? first = null)
+    {
+        first ??= Points(1, sure: false, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list"));
+        var asked = 0;
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(call => ++asked == 1 ? Task.FromResult(first) : second(call.ArgAt<CancellationToken>(3)));
+        Shows("Shop", Window, SearchBox, SearchButton, Filter);
     }
 
     // The model points at an element after it compared these places; the first one is its choice.

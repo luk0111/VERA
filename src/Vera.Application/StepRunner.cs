@@ -34,11 +34,12 @@ namespace Vera.Application;
 /// <param name="busy">Told by the model's client while it waits for a busy model.</param>
 /// <param name="knowledge">What VERA knows about kinds of apps and objects, to find the main place to write without the model and to check what the model picks (<see cref="ElementCheck"/>);
 /// null always asks the model and takes its first answer.</param>
+/// <param name="secondLook">How long the model gets to think again about an answer that can be used already; <see cref="DefaultSecondLook"/> when null.</param>
 public sealed partial class StepRunner(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, ISecretStore secrets, string outputDirectory, TimeSpan pause, TimeSpan? wait = null,
     IFrontWindow? front = null, IReadOnlyCollection<string>? apiKeyNames = null, SecretTrail? trail = null, RiskRules? rules = null,
     ITextReader? textReader = null, string? memoryDirectory = null, IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree,
-    PrivacyChoice? privacy = null, IPictureFinder? pictures = null, ModelBusy? busy = null, UiKnowledge? knowledge = null)
+    PrivacyChoice? privacy = null, IPictureFinder? pictures = null, ModelBusy? busy = null, UiKnowledge? knowledge = null, TimeSpan? secondLook = null)
 {
     /// <summary>Says when the model is busy and VERA waits to ask it again.</summary>
     public ModelBusy? Busy => busy;
@@ -52,6 +53,9 @@ public sealed partial class StepRunner(
     /// <summary>How long a step waits in Pure Computer Vision mode: each reading asks the model, so it is slow.</summary>
     public static readonly TimeSpan VisionWait = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long a second look may take when there is an answer already: a busy model can keep a test waiting for a minute.</summary>
+    public static readonly TimeSpan DefaultSecondLook = TimeSpan.FromSeconds(10);
+
     /// <summary>How often <see cref="ScrollUntilStep"/> scrolls before it gives up. Each time can cost one question to the model.</summary>
     internal const int MaxScrolls = 10;
 
@@ -59,6 +63,7 @@ public sealed partial class StepRunner(
     internal const int FirstNotches = 3;
 
     private readonly TimeSpan _wait = wait ?? DefaultWait;
+    private readonly TimeSpan _secondLook = secondLook ?? DefaultSecondLook;
 
     /// <summary>The window in front now, e.g. VERA's before the first of several batches; null when it can't be known.</summary>
     public FrontWindow? FrontNow() => front?.Current();
@@ -1782,9 +1787,10 @@ public sealed partial class StepRunner(
         // Every question to the model about an element goes through here, so the run records what it picked (#36).
         // Asked again for the same thing, e.g. after the window changed, the latest answer counts.
         // In a replay (recorded isn't null), the element the first run used is found again without the model; only a check with nothing recorded asks it.
-        // doubt: why the last answer didn't fit, for a second look.
-        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care, string? doubt = null)
+        // doubt: why the last answer didn't fit, for a second look. until: when an answer is no longer waited for, besides the tester's stop.
+        private async Task<(UiElement? Element, string Reason)> AskAsync(ScreenState screen, string description, ElementFinder.Care care, string? doubt = null, CancellationToken? until = null)
         {
+            var asks = until ?? ct;
             UiElement? element;
             string reason;
             var fromMemory = false;
@@ -1801,7 +1807,7 @@ public sealed partial class StepRunner(
             else if (Locating is { } locating)
             {
                 // One question about this element, even when a line of text has its name: two lines may, and the model sees which one is meant.
-                (element, reason, _compared) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, ct, Hint(screen, description, doubt)).ConfigureAwait(false);
+                (element, reason, _compared) = await ElementFinder.LocateAsync(locating, description, care, wantsField: step is TypeStep, asks, Hint(screen, description, doubt)).ConfigureAwait(false);
 
                 // A box the model drew is only in the adapter's latest reading: the step goes on with that, the secrets hidden again, without a new screenshot.
                 if (locating.Latest is { } latest)
@@ -1824,7 +1830,7 @@ public sealed partial class StepRunner(
             }
             else
             {
-                (element, reason, _compared) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, ct, care, Hint(screen, description, doubt)).ConfigureAwait(false);
+                (element, reason, _compared) = await ElementFinder.FindAsync(runner.Llm, screen, target, description, asks, care, Hint(screen, description, doubt)).ConfigureAwait(false);
             }
 
             _found.RemoveAll(f => f.Description == description);
@@ -2105,11 +2111,15 @@ public sealed partial class StepRunner(
             var (screen, compared, told, lookup) = (_screen!, _compared, _parts, _found.FindLast(f => f.Description == description)!);
             Tell(StepPhase.Finding);
             UiElement? again;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(runner._secondLook);
             try
             {
-                (again, _) = await AskAsync(screen, description, ElementFinder.Care.Act, doubt).ConfigureAwait(false);
+                (again, _) = await AskAsync(screen, description, ElementFinder.Care.Act, doubt, limit.Token).ConfigureAwait(false);
             }
-            catch (Exception e) when ((e is ModelGaveUpException || CouldntAct(e)) && !ct.IsCancellationRequested)
+#pragma warning disable CA1031 // The first answer can be used, so nothing that goes wrong here may end the test: not a busy model, and not an answer that can't be read.
+            catch (Exception) when (!ct.IsCancellationRequested)
+#pragma warning restore CA1031
             {
                 again = null;
             }
