@@ -218,7 +218,7 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     // One from the past isn't the test being made, which has its own.
     private protected override TestKeeper Keeper => IsPast ? (field ??= OwnKeeper()) : base.Keeper;
 
-    private protected override DateTimeOffset? Ran => _test.When;
+    private protected override PastTest? Ran => _test;
 
     public override SavedTest Snapshot() => TestKeeper.Of(_test) with { Note = _note };
 

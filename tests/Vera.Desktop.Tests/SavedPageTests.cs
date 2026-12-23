@@ -293,7 +293,7 @@ public sealed class SavedPageTests : IDisposable
         await page.Rows[0].DeleteCommand.RunAsync();
 
         window.Close();
-        _app.Question.ShouldNotBeNull().Text.ShouldBe("Save this test before VERA closes?");
+        _app.Question.ShouldNotBeNull().Text.ShouldBe($"“{Text}” isn't saved. Save it before VERA closes?");
         _vera.Saved.List().ShouldContain(t => t.Name == "Rectangle");
         _app.Question.Close(reply);
         if (reply == Reply.No)

@@ -95,11 +95,29 @@ public sealed class CloseTests : IDisposable
 
         window.Close();
         app.Question!.Name = "Rectangle";
-        await AnswerAsync(app, Unsaved, Reply.Yes);
+        await AnswerAsync(app, $"“{Text}” isn't saved. Save it before VERA closes?", Reply.Yes);
         await UntilClosedAsync();
 
         var saved = _vera.Saved.List().ShouldHaveSingleItem();
         (saved.Name, saved.What, saved.IsDraft).ShouldBe(("Rectangle", Text, false));
+    });
+
+    [Theory]
+    [InlineData(Text, 1)]
+    [InlineData("With a wrong password", 2)]
+    public Task Closing_never_saves_over_a_test_under_another_name(string name, int saved) => WithVera(async (app, window) =>
+    {
+        await SavedAsync(app);
+        var id = app.Keeper.SavedId;
+        ((WriteTestViewModel)app.Page!).Text += " in red";
+
+        window.Close();
+        app.Question!.Name = name;
+        await AnswerAsync(app, Unsaved, Reply.Yes);
+        await UntilClosedAsync();
+
+        _vera.Saved.List().Count.ShouldBe(saved);
+        (_vera.Saved.Find(id)!.Name, _vera.Saved.Find(id)!.What).ShouldBe((Text, saved == 1 ? Text + " in red" : Text));
     });
 
     [Fact]

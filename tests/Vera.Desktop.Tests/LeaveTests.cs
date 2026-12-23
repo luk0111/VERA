@@ -11,6 +11,7 @@ public sealed class LeaveTests : IDisposable
 {
     private const string Text = "Insert a rectangle";
     private const string Closing = "Save this test before VERA closes?";
+    private const string Eighty = "A rectangle in the first document, filled with red, and then a circle beside it,";
 
     private static readonly RunningAppInfo Opera = new(8, "opera.exe", "Cats");
 
@@ -36,7 +37,9 @@ public sealed class LeaveTests : IDisposable
 
         var leaving = leave();
         var question = _app.Question.ShouldNotBeNull();
-        question.Text.ShouldBe("Save this test before you leave it?");
+        question.Text.ShouldBe(way is "Run again" or "something else after a past result"
+            ? $"“{Text}” isn't saved. Save it before you leave it?"
+            : "Save this test before you leave it?");
         (question.Yes, question.No, question.Stay, question.Name).ShouldBe(("Save", "Don't save", "Stay here", Text));
         question.Name = " Rectangle ";
         question.Close(Reply.Yes);
@@ -127,8 +130,13 @@ public sealed class LeaveTests : IDisposable
         _vera.Saved.List().ShouldHaveSingleItem().What.ShouldBe(Text);
     }
 
-    [Fact]
-    public async Task A_changed_saved_test_is_saved_over_with_the_name_from_the_box()
+    // Another name is another test: the saved one stays as it was.
+    [Theory]
+    [InlineData("Box", true)]
+    [InlineData(" Box ", true)]
+    [InlineData("box", false)]
+    [InlineData("Red rectangle", false)]
+    public async Task A_changed_saved_test_is_saved_over_only_under_its_own_name(string name, bool isOver)
     {
         var write = await WritingAsync(Text);
         await SaveAsync(write, "Rectangle");
@@ -139,12 +147,44 @@ public sealed class LeaveTests : IDisposable
         _vera.Saved.Save(_vera.Saved.Find(id)! with { Name = "Box" });
         var leaving = write.BackCommand.RunAsync();
         _app.Question!.Name.ShouldBe("Box");
-        _app.Question.Name = "Red rectangle";
+        _app.Question.Name = name;
         _app.Question.Close(Reply.Yes);
         await leaving;
 
-        var saved = _vera.Saved.List().ShouldHaveSingleItem();
-        (saved.Id, saved.Name, saved.What).ShouldBe((id, "Red rectangle", Text + " in red"));
+        _app.Page.ShouldBeOfType<PickAppViewModel>();
+        _vera.Saved.List().Select(t => (t.Id == id, t.Name, t.What)).ShouldBe(
+            isOver ? [(true, "Box", Text + " in red")] : [(true, "Box", Text), (false, name, Text + " in red")], ignoreOrder: true);
+    }
+
+    // The tester doesn't see the test behind Settings or a list of others.
+    [Theory]
+    [InlineData(Text + "\nand check it", null, Text)]
+    [InlineData(Text, "Rectangle", "Rectangle")]
+    [InlineData(Text, Eighty + " and so on", Eighty + "…")]
+    public async Task On_another_page_the_question_says_which_test_it_is_about(string text, string? saved, string says)
+    {
+        var write = await WritingAsync(text);
+        if (saved is not null)
+        {
+            await SaveAsync(write, saved);
+            write.Text += " in red";
+        }
+
+        await _app.SettingsCommand.RunAsync();
+        await AskedAsync($"“{says}” isn't saved. Save it before you leave it?", _app.NewTestAsync);
+        await AskedAsync($"“{says}” isn't saved. Save it before VERA closes?", _app.MayCloseAsync);
+
+        await _app.TestCommand.RunAsync();
+        await AskedAsync("Save this test before you leave it?", _app.NewTestAsync);
+        await AskedAsync(Closing, _app.MayCloseAsync);
+
+        async Task AskedAsync(string question, Func<Task> leave)
+        {
+            var leaving = leave();
+            _app.Question.ShouldNotBeNull().Text.ShouldBe(question);
+            _app.Question.Close(Reply.Stay);
+            await leaving;
+        }
     }
 
     [Fact]
@@ -152,7 +192,7 @@ public sealed class LeaveTests : IDisposable
     {
         var write = await WritingAsync(Text);
 
-        var leaving = _app.MayLeaveTestAsync("Save this test before VERA closes?");
+        var leaving = _app.MayLeaveTestAsync(closes: true);
         _app.Question!.Text.ShouldBe("Save this test before VERA closes?");
         _app.Question.Close(Reply.No);
 
@@ -223,7 +263,7 @@ public sealed class LeaveTests : IDisposable
     {
         await WritingAsync(Text);
         var leaving = (await ReadyAsync(way))();
-        var closing = _app.MayLeaveTestAsync(Closing);
+        var closing = _app.MayLeaveTestAsync(closes: true);
         var asked = QuestionsFromNow();
 
         _app.Question!.Close(reply);
@@ -241,7 +281,7 @@ public sealed class LeaveTests : IDisposable
     {
         var write = await WritingAsync(Text);
         var leaving = write.BackCommand.RunAsync();
-        var closing = _app.MayLeaveTestAsync(Closing);
+        var closing = _app.MayLeaveTestAsync(closes: true);
 
         _app.Question!.Close(Reply.Stay);
         await leaving;
@@ -260,7 +300,7 @@ public sealed class LeaveTests : IDisposable
     {
         var write = await WritingAsync(Text);
         var other = _app.AskAsync("Go ahead?", ct: TestContext.Current.CancellationToken);
-        var closing = _app.MayLeaveTestAsync(Closing);
+        var closing = _app.MayLeaveTestAsync(closes: true);
         write.Text = text;
 
         _app.Question!.Close(Reply.No);
@@ -278,7 +318,7 @@ public sealed class LeaveTests : IDisposable
     {
         var write = await WritingAsync(Text);
         var saving = write.SaveCommand.RunAsync();
-        var closing = _app.MayLeaveTestAsync(Closing);
+        var closing = _app.MayLeaveTestAsync(closes: true);
 
         _app.Question!.Close(Reply.Yes);
 
@@ -309,7 +349,7 @@ public sealed class LeaveTests : IDisposable
         // The answer is given, and the page of the next test isn't there yet.
         (_app.IsOpening, _app.CanUsePage, _app.PastCommand.CanExecute(), _app.TestCommand.CanExecute()).ShouldBe((true, false, false, false));
         line.AgainCommand.RunAsync().IsCompleted.ShouldBeTrue();
-        await ShouldGoUnaskedAsync(_app.MayLeaveTestAsync(Closing));
+        await ShouldGoUnaskedAsync(_app.MayLeaveTestAsync(closes: true));
 
         opened.SetResult();
         await leaving;
@@ -327,7 +367,7 @@ public sealed class LeaveTests : IDisposable
         write.Text += " in red";
         var circle = _vera.Saved.Save(new SavedTest("Circle", "Word", DateTimeOffset.Now.AddDays(-1), "Insert a circle") { Steps = ["click Shapes"] });
 
-        var closing = _app.MayLeaveTestAsync(Closing);
+        var closing = _app.MayLeaveTestAsync(closes: true);
         var plan = new TestPlan(FakeSession.Steps("click Shapes"), LookAgain: false, ProposedByVera: true);
         _app.GoOn(
             new PastTest("Insert a circle", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Shapes", "Done", null, null)], true) { SavedId = circle.Id, Title = "Circle", File = "circle.json" },
@@ -772,8 +812,8 @@ public sealed class LeaveTests : IDisposable
     /// <summary>For one that waits in line: <see cref="LeaveAsync"/> would wait for ever if it asked.</summary>
     private async Task ShouldGoUnaskedAsync(Task<bool> leaving)
     {
-        await FlowTests.Until(() => leaving.IsCompleted || _app.Question?.Text == Closing);
-        _app.Question?.Text.ShouldNotBe(Closing);
+        await FlowTests.Until(() => leaving.IsCompleted || _app.Question?.Text.EndsWith("before VERA closes?", StringComparison.Ordinal) == true);
+        leaving.IsCompleted.ShouldBeTrue();
         (await leaving).ShouldBeTrue();
     }
 

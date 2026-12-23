@@ -404,15 +404,16 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>Asks what to do with the test being made. True when it may go: saved, not wanted, or nothing to lose.</summary>
     /// <remarks>Its draft stays until another test begins, because the other app can still fail to open.</remarks>
-    internal Task<bool> MayLeaveTestAsync(string question = "Save this test before you leave it?") => InLineAsync(async () =>
+    /// <param name="closes">VERA closes; else only this test is left.</param>
+    internal Task<bool> MayLeaveTestAsync(bool closes = false) => InLineAsync(async () =>
     {
-        var mayGo = _mayGo || await AskToSaveAsync(question);
+        var mayGo = _mayGo || await AskToSaveAsync(closes ? "before VERA closes?" : "before you leave it?");
         _mayGo = mayGo && IsOpening;
         return mayGo;
     });
 
     // In line: the question before this one can have saved the test, or another test has taken its place.
-    private async Task<bool> AskToSaveAsync(string question)
+    private async Task<bool> AskToSaveAsync(string before)
     {
         // Both of the test that is asked about, whatever opens meanwhile.
         var (keeper, snapshot) = (Keeper, Unsaved);
@@ -422,6 +423,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
 
         keeper.Refresh();
+
+        // On another page the tester doesn't see which test it is about. While the test runs, it is the one on the screen.
+        var question = Page == _test || Page is RunViewModel
+            ? $"Save this test {before}"
+            : $"“{Words.Short(SavedRow.NameOf(snapshot with { Name = keeper.SavedName ?? "" }))}” isn't saved. Save it {before}";
         var asked = new QuestionViewModel(question, "Save", "Don't save", stay: "Stay here", name: keeper.StartName ?? NameFor(snapshot));
         var reply = await ShowAsync(asked);
         _answered = reply == Reply.Stay ? null : keeper;
@@ -473,7 +479,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 }
             }
 
-            if (!await MayLeaveTestAsync("Save this test before VERA closes?"))
+            if (!await MayLeaveTestAsync(closes: true))
             {
                 return false;
             }
@@ -681,16 +687,16 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>Saves over the saved test it is, else asks for a name first.</summary>
     /// <param name="keeper">Of a test that isn't the one being made; null for that one.</param>
-    /// <param name="run">When the run started that the snapshot is of: a saved test changed after that is never written over. Null when it isn't of a run.</param>
+    /// <param name="run">What the snapshot is of: a saved test that is ahead of it is never written over. Null when it isn't of a run.</param>
     /// <param name="name">What the tester called it already; null to take the saved test's name or ask.</param>
     /// <param name="ownName">What a question for a name starts with, when the tester named the run.</param>
     /// <returns>The saved test, or why not; both null when the tester chose not to.</returns>
-    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null, string? name = null, string? ownName = null)
+    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, PastTest? run = null, string? name = null, string? ownName = null)
     {
         keeper ??= Keeper;
         try
         {
-            var newer = keeper.ChangedSince(run);
+            var newer = keeper.AheadOf(run);
             if (newer is not null && TestKeeper.IsSame(newer, snapshot))
             {
                 // It is in the file already, with what was said since: nothing to write, and no draft to keep.

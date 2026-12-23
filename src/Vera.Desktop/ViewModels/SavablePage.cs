@@ -32,8 +32,8 @@ public abstract class SavablePage(AppViewModel app) : ObservableObject, ISavable
     /// <summary>Knows which saved test this page's is.</summary>
     private protected virtual TestKeeper Keeper => app.Keeper;
 
-    /// <summary>When the run started that this page shows; null on a page where the test is made.</summary>
-    private protected virtual DateTimeOffset? Ran => null;
+    /// <summary>The run that this page shows; null on a page where the test is made.</summary>
+    private protected virtual PastTest? Ran => null;
 
     /// <summary>What the tester called the run that this page shows; a question for a name starts with it.</summary>
     private protected virtual string? OwnName => null;

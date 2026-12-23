@@ -637,7 +637,7 @@ public sealed class DraftTests : IDisposable
         var home = (HomeViewModel)_app.Page!;
 
         var going = home.GoOnCommand.RunAsync();
-        _app.Question.ShouldNotBeNull().Text.ShouldBe("Save this test before you leave it?");
+        _app.Question.ShouldNotBeNull().Text.ShouldBe($"“{Text}” isn't saved. Save it before you leave it?");
         _app.Question.Close(reply);
         await going;
 

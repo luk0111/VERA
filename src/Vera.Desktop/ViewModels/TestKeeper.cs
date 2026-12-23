@@ -84,7 +84,7 @@ internal sealed class TestKeeper(SavedTests saved)
         LeaveNewer(from.When, from);
     }
 
-    /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that changed since: see <see cref="LeaveNewer(PastTest)"/>.</summary>
+    /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that one is ahead: see <see cref="LeaveNewer(PastTest)"/>.</summary>
     /// <remarks>One that isn't in the past tests is the test before, and goes on in its draft: that is all there is of it.</remarks>
     public void Begin(PastTest ran)
     {
@@ -92,8 +92,8 @@ internal sealed class TestKeeper(SavedTests saved)
         LeaveNewer(ran);
     }
 
-    /// <summary>Goes on as a new test when the saved one was changed after this run of it, so that Save never goes over newer steps.</summary>
-    public void LeaveNewer(PastTest ran) => LeaveNewer(ran.When, Of(ran));
+    /// <summary>Goes on as a new test when the saved one is ahead of this run of it, so that Save never goes over newer steps, nor over those the run left out.</summary>
+    public void LeaveNewer(PastTest ran) => LeaveNewer(Since(ran), Of(ran));
 
     /// <summary>Looks at the saved test's file again: it can be renamed meanwhile, or deleted, and then this is a new test.</summary>
     public void Refresh()
@@ -109,10 +109,18 @@ internal sealed class TestKeeper(SavedTests saved)
         }
     }
 
-    /// <summary>The saved test as it is now, when it was changed after a run of it started; null when that run is the newer one.</summary>
+    /// <summary>
+    /// The saved test as it is now, when a run of it must not take its place: it was changed after the run started, or VERA took another way in the run, and
+    /// what was planned after that is only in the saved test. Else null.
+    /// </summary>
     /// <param name="run">Null when it didn't run. Then only what another window saved over the test of its draft counts, when this one is a copy of that draft.</param>
     /// <exception cref="IOException">It is there but can't be read, so nobody knows.</exception>
-    public SavedTest? ChangedSince(DateTimeOffset? run)
+    public SavedTest? AheadOf(PastTest? run) => ChangedSince(Since(run));
+
+    // With another way the saved test is ahead whenever it was saved.
+    private static DateTimeOffset? Since(PastTest? run) => run?.Steps.Any(s => s.Replaced) == true ? DateTimeOffset.MinValue : run?.When;
+
+    private SavedTest? ChangedSince(DateTimeOffset? run)
     {
         var since = SavedId == _shared && (run is null || run > _seen) ? _seen : run;
         if (SavedId is null || since is null)
@@ -162,16 +170,23 @@ internal sealed class TestKeeper(SavedTests saved)
     /// <summary>The draft of the test being made is there.</summary>
     public bool HasDraft => saved.Exists(_draftId);
 
-    /// <summary>Writes over the saved test this one is, else a new one. The draft goes.</summary>
+    /// <summary>Writes over the saved test this one is, else a new one. Another name makes a new one too. The draft goes.</summary>
     /// <param name="asNew">Leaves the saved test as it is: from now on this one is another.</param>
     /// <exception cref="IOException">The file couldn't be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The folder can't be written to.</exception>
     public SavedTest Save(SavedTest snapshot, string name, bool asNew = false)
     {
-        var over = asNew ? null : saved.Find(SavedId);
+        if (SavedName is null)
+        {
+            // Its file couldn't be read before, and maybe can now.
+            Refresh();
+        }
+
+        asNew |= !IsCalled(name);
+        var before = saved.Find(SavedId);
 
         // Only the page where a condition was left out knows it. With the same sheet it is still left out.
-        var leftOut = snapshot.LeftOut.Count == 0 && over is not null && Json(over.Sheet) == Json(snapshot.Sheet) ? over.LeftOut : snapshot.LeftOut;
+        var leftOut = snapshot.LeftOut.Count == 0 && before is not null && Json(before.Sheet) == Json(snapshot.Sheet) ? before.LeftOut : snapshot.LeftOut;
         var kept = saved.Save(Unnamed(snapshot) with { Name = name, When = DateTimeOffset.Now, Id = asNew ? null : SavedId, LeftOut = leftOut });
         (SavedId, SavedName, _seen) = (kept.Id, kept.Name, kept.When);
         Clean(snapshot);
@@ -228,6 +243,9 @@ internal sealed class TestKeeper(SavedTests saved)
         _isDropped = true;
         DeleteDraft();
     }
+
+    // As a box with one line shows it.
+    private bool IsCalled(string name) => SavedName?.ReplaceLineEndings(" ").Trim() == name.ReplaceLineEndings(" ").Trim();
 
     private void Begin(string? savedId, string? name, SavedTest? draft = null, bool keepsDraft = false)
     {

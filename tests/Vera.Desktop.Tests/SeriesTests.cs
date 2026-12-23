@@ -485,7 +485,7 @@ public sealed class SeriesTests : IDisposable
         var before = _sessions.Count;
 
         var running = page.RunCommand.RunAsync();
-        _app.Question.ShouldNotBeNull().Text.ShouldBe(Leaving);
+        _app.Question.ShouldNotBeNull().Text.ShouldBe("“Insert a circle” isn't saved. Save it before you leave it?");
         _sessions.Count.ShouldBe(before);
         _app.Question.Close(reply);
         await running;

@@ -569,6 +569,49 @@ public sealed class SaveTests : IDisposable
         _vera.Saved.Find(id)!.Steps[0].ShouldBe("click File");
     }
 
+    // What was planned after the step VERA replaced is only in the saved test.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_result_with_another_way_never_goes_over_its_saved_test(bool fromThePast)
+    {
+        var id = await RanAnotherWayAsync();
+        var result = fromThePast ? await OpenPastAsync() : (ResultViewModel)_app.Page!;
+
+        await SaveAsync(result, starts: "Rectangle", name: "Rectangle by Forms");
+
+        result.SavedNote.ShouldBe("Saved as “Rectangle by Forms”. You find it under Saved tests.");
+        ShouldBeBoth(id);
+        _vera.Past.List().ShouldHaveSingleItem().Title.ShouldBe("Rectangle by Forms");
+        await SaveOverAsync(result);
+        (result.SavedNote, _vera.Saved.List().Count).ShouldBe(("Saved.", 2));
+    }
+
+    [Theory]
+    [InlineData("Run again on the result")]
+    [InlineData("Run again on the past result")]
+    [InlineData("Change the steps on the result")]
+    [InlineData("Change the steps on the past result")]
+    public async Task A_result_with_another_way_goes_on_as_a_new_test(string from)
+    {
+        var id = await RanAnotherWayAsync();
+        var result = from.EndsWith("past result", StringComparison.Ordinal) ? await OpenPastAsync() : (ResultViewModel)_app.Page!;
+        if (from == "Run again on the result")
+        {
+            await FlowTests.RunToEndAsync(_app, result.RunAgainCommand.RunAsync);
+        }
+        else
+        {
+            await (from.StartsWith("Run again", StringComparison.Ordinal) ? result.RunAgainCommand : result.ChangeStepsCommand).RunAsync();
+            var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+            _app.Keeper.IsUnsaved(steps.Snapshot()).ShouldBeFalse();
+        }
+
+        await SaveAsync((ISavablePage)_app.Page!, starts: "Rectangle", name: "Rectangle by Forms");
+
+        ShouldBeBoth(id);
+    }
+
     // Saved again as it ran: the time is newer, the test is the same.
     [Fact]
     public async Task An_old_run_goes_on_in_its_saved_test_when_only_the_time_is_newer()
@@ -736,6 +779,29 @@ public sealed class SaveTests : IDisposable
         await RunAsync(steps);
         return _vera.Saved.List().ShouldHaveSingleItem().Id!;
     }
+
+    /// <summary>Saved as "Rectangle" and run, but VERA took another way from the second step on.</summary>
+    /// <returns>The saved test's Id.</returns>
+    private Task<string> RanAnotherWayAsync()
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "click Shapes", "expect the rectangle")));
+        _vera.Session.Run = (plan, _, _) =>
+        {
+            _vera.Session.Run = (again, _, _) => Task.FromResult(FakeSession.Passed(again));
+            var other = FakeSession.Steps("click Forms")[0];
+            return Task.FromResult(new TestResult(Verdict.Passed, false,
+                [
+                    new TestStep(plan.Steps[0], FakeSession.Done(1, plan.Steps[0])),
+                    new TestStep(plan.Steps[1], FakeSession.Done(2, plan.Steps[1]) with { Outcome = StepOutcome.NotDone }) { Replaced = true },
+                    new TestStep(other, FakeSession.Done(3, other)),
+                ], null));
+        };
+        return RanSavedAsync();
+    }
+
+    /// <summary>"Rectangle" as it was planned, and the way VERA took under a name of its own.</summary>
+    private void ShouldBeBoth(string id) => _vera.Saved.List().Select(t => (t.Id == id, t.Name, string.Join(", ", t.Steps))).ShouldBe(
+        [(true, "Rectangle", "click Insert, click Shapes, expect the rectangle"), (false, "Rectangle by Forms", "click Insert, click Forms")], ignoreOrder: true);
 
     /// <summary>Saved as "Rectangle" and run, but VERA stopped before it wrote the last steps.</summary>
     /// <param name="change">What the tester does with the steps before saving them. Rows after the second are taken out again for the run.</param>

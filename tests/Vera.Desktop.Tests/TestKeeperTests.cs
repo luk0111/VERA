@@ -282,19 +282,40 @@ public sealed class TestKeeperTests : IDisposable
         }
     }
 
+    // The name wasn't known when the draft was opened, so nobody knew whether the tester means that test.
+    [Theory]
+    [InlineData("Rectangle", true)]
+    [InlineData("Insert a box", false)]
+    public void A_saved_test_that_couldnt_be_read_is_saved_over_only_under_its_name(string name, bool isOver)
+    {
+        var saved = _vera.Saved.Save(Test("one") with { Name = "Rectangle", When = Earlier });
+        var draft = _vera.Saved.Save(Test("two") with { When = Earlier.AddDays(1), IsDraft = true, DraftOf = saved.Id });
+        using (new FileStream(Path.Combine(Folder, saved.Id + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            _keeper.Begin(draft);
+            (_keeper.SavedId, _keeper.SavedName).ShouldBe((saved.Id, null));
+        }
+
+        _keeper.Save(Test("two"), name);
+
+        _vera.Saved.List().Select(t => (t.Id == saved.Id, t.Name, t.What)).ShouldBe(
+            isOver ? [(true, "Rectangle", "two")] : [(true, "Rectangle", "one"), (false, name, "two")], ignoreOrder: true);
+    }
+
     // Only the steps page knows what was left out, and only of the sheet it was left out of.
     [Theory]
-    [InlineData("the same", new[] { "It is red" })]
-    [InlineData("another", new string[0])]
-    public void What_was_left_out_stays_with_its_sheet(string goal, string[] leftOut)
+    [InlineData("the same", "Rectangle", new[] { "It is red" })]
+    [InlineData("the same", "Another name", new[] { "It is red" })]
+    [InlineData("another", "Rectangle", new string[0])]
+    public void What_was_left_out_stays_with_its_sheet(string goal, string name, string[] leftOut)
     {
         static TaskSheet Sheet(string goal) => new(goal, null, [new PassCondition("It is shown", [])], []);
         _keeper.Save(Test("one") with { Sheet = Sheet("the same"), LeftOut = ["It is red"] }, "Rectangle");
 
         var now = Test("one", "click Insert") with { Sheet = Sheet(goal) };
-        _keeper.Save(now, "Rectangle").LeftOut.ShouldBe(leftOut);
+        _keeper.Save(now, name).LeftOut.ShouldBe(leftOut);
 
-        _vera.Saved.List().ShouldHaveSingleItem().LeftOut.ShouldBe(leftOut);
+        _vera.Saved.Find(_keeper.SavedId)!.LeftOut.ShouldBe(leftOut);
         _keeper.IsUnsaved(now).ShouldBeFalse();
     }
 
