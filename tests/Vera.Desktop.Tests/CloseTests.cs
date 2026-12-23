@@ -47,8 +47,7 @@ public sealed class CloseTests : IDisposable
                 break;
             case "a test that ran":
                 await WritingAsync(app, Text);
-                app.RunTest(_vera.Session, Text, Plan);
-                await FlowTests.Until(() => app.Page is ResultViewModel);
+                await FlowTests.RunToEndAsync(app, () => app.RunTest(_vera.Session, Text, Plan));
                 break;
             case "a question about something else":
                 _ = app.AskAsync("Delete all past tests?", ct: TestContext.Current.CancellationToken);
@@ -219,9 +218,11 @@ public sealed class CloseTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(_vera.FolderPath, "tests"), "", TestContext.Current.CancellationToken);
         Run(app);
 
-        window.Close();
-        await AnswerAsync(app, Running, Reply.Yes);
-        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(app, async () =>
+        {
+            window.Close();
+            await AnswerAsync(app, Running, Reply.Yes);
+        });
         Dispatcher.UIThread.RunJobs();
 
         ShouldBeOpen(window);
@@ -242,8 +243,7 @@ public sealed class CloseTests : IDisposable
         await AnswerAsync(app, Running, Reply.No);
         ShouldRunOn(app, window);
 
-        _ends.SetResult();
-        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(app, () => _ends.SetResult());
         ShouldBeOpen(window);
         _vera.Past.List().ShouldHaveSingleItem().StoppedByTester.ShouldBeFalse();
     });
@@ -258,16 +258,18 @@ public sealed class CloseTests : IDisposable
         window.Close();
         app.HasQuestion.ShouldBeTrue();
 
-        if (byEsc)
+        await FlowTests.RunToEndAsync(app, () =>
         {
-            _vera.Esc!();
-        }
-        else
-        {
-            _ends.SetResult();
-        }
-
-        await FlowTests.Until(() => app.Page is ResultViewModel && !app.HasQuestion);
+            if (byEsc)
+            {
+                _vera.Esc!();
+            }
+            else
+            {
+                _ends.SetResult();
+            }
+        });
+        await FlowTests.Until(() => !app.HasQuestion);
         Dispatcher.UIThread.RunJobs();
         ShouldBeOpen(window);
         window.Close();
@@ -398,8 +400,7 @@ public sealed class CloseTests : IDisposable
         await FlowTests.Until(() => app.Question?.Text == Unsaved);
         app.KeepDraft();
         _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
-        _ends.SetResult();
-        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(app, () => _ends.SetResult());
         await AnswerAsync(app, Unsaved, reply);
         await UntilClosedAsync();
 
@@ -421,8 +422,7 @@ public sealed class CloseTests : IDisposable
         app.TimeToStop = TimeSpan.FromMilliseconds(20);
         Directory.CreateDirectory(_vera.FolderPath);
         await File.WriteAllTextAsync(Path.Combine(_vera.FolderPath, "tests"), "", TestContext.Current.CancellationToken);
-        app.RunTest(_vera.Session, Text, Plan);
-        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(app, () => app.RunTest(_vera.Session, Text, Plan));
 
         // It runs once more and doesn't stop in time.
         _vera.Session.Run = (_, _, _) => UntilEndAsync();
@@ -449,8 +449,7 @@ public sealed class CloseTests : IDisposable
         ShouldRunOn(app, window);
 
         // "Don't save" was for closing, which didn't happen.
-        app.Page.ShouldBeOfType<RunViewModel>().Stop();
-        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(app, () => app.Page.ShouldBeOfType<RunViewModel>().Stop());
         ShouldBeOpen(window);
     });
 

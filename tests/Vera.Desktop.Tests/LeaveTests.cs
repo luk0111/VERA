@@ -606,8 +606,7 @@ public sealed class LeaveTests : IDisposable
         await write.StepsAgainCommand.RunAsync();
         var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
         steps.Steps[0].Text.ShouldBe("click File");
-        await steps.RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, steps.RunCommand.RunAsync);
         (_vera.Session.Plans.Count, _vera.Reopened!.Plans.Count).ShouldBe((0, 1));
     }
 

@@ -72,10 +72,9 @@ public sealed class ShortcutTests : IDisposable
         CursorIn(window, "click Insert");
         window.KeyTextInput(" tab");
 
-        Press(window, PhysicalKey.Enter);
+        await FlowTests.RunToEndAsync(_app, () => Press(window, PhysicalKey.Enter));
 
         _taken.ShouldBeTrue();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
         _vera.Session.Plans.ShouldHaveSingleItem().Steps.Select(s => s.ToString()).ShouldBe(["click Insert tab", "expect the rectangle"]);
     });
 

@@ -132,7 +132,7 @@ public sealed class DraftTests : IDisposable
         _app.KeepDraft();
 
         var (again, page) = await GoOnAgainAsync();
-        await RunToEndAsync(again, ((StepsViewModel)page).RunCommand);
+        await FlowTests.RunToEndAsync(again, ((StepsViewModel)page).RunCommand.RunAsync);
 
         var plan = _vera.Reopened!.Plans.ShouldHaveSingleItem();
         (plan.ProposedByVera, plan.LookAgain, plan.Sheet!.PassesWhen.Count, plan.Note).ShouldBe((!changed, false, 2, changed ? null : "First the way there."));
@@ -185,8 +185,7 @@ public sealed class DraftTests : IDisposable
         var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
         await steps.Steps[1].DeleteCommand.RunAsync();
 
-        await steps.RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, steps.RunCommand.RunAsync);
 
         _vera.Session.Plans.ShouldHaveSingleItem().ProposedByVera.ShouldBeFalse();
         _app.Talk.Lines[0].Text.ShouldStartWith("I changed the steps.");
@@ -363,8 +362,7 @@ public sealed class DraftTests : IDisposable
         _app.KeepDraft();
         Drafts.ShouldHaveSingleItem();
 
-        await steps.RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, steps.RunCommand.RunAsync);
 
         Drafts.ShouldBeEmpty();
         _app.KeepDraft();
@@ -431,8 +429,7 @@ public sealed class DraftTests : IDisposable
         var draft = Drafts.ShouldHaveSingleItem();
         draft.Steps.ShouldBe(["click Insert", "expect the rectangle"]);
         draft.Talk![^1].Text.ShouldBe("Run the test.");
-        ends.SetResult();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, () => ends.SetResult());
         Drafts.ShouldBeEmpty();
     }
 
@@ -444,15 +441,14 @@ public sealed class DraftTests : IDisposable
         Directory.CreateDirectory(_vera.FolderPath);
         await File.WriteAllTextAsync(past, "", TestContext.Current.CancellationToken);
 
-        await steps.RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, steps.RunCommand.RunAsync);
         _app.KeepDraft();
         Drafts.ShouldHaveSingleItem().Steps.Count.ShouldBe(2);
 
         File.Delete(past);
-        await ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel && _vera.Past.List().Count == 1);
-        await FlowTests.Until(() => Drafts.Count == 0);
+        await FlowTests.RunToEndAsync(_app, ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync);
+        _vera.Past.List().Count.ShouldBe(1);
+        Drafts.ShouldBeEmpty();
     }
 
     // The disk is full: the draft is the only place where these steps are.
@@ -828,8 +824,7 @@ public sealed class DraftTests : IDisposable
             await TheySaveAsync();
         }
 
-        await ((StepsViewModel)page).RunCommand.RunAsync();
-        await FlowTests.Until(() => other.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(other, ((StepsViewModel)page).RunCommand.RunAsync);
         if (when == "before the result")
         {
             await TheySaveAsync();
@@ -903,16 +898,6 @@ public sealed class DraftTests : IDisposable
         Drafts.ShouldHaveSingleItem().What.ShouldBe(Text);
     }
 
-    // VERA still writes files while a test runs, so the folder must not go before it is over.
-    private static async Task RunToEndAsync(AppViewModel app, Command run)
-    {
-        RunViewModel? running = null;
-        app.PropertyChanged += (_, _) => running = app.Page as RunViewModel ?? running;
-        await run.RunAsync();
-        await running.ShouldNotBeNull().Ended.WaitAsync(TestContext.Current.CancellationToken);
-        app.Page.ShouldBeOfType<ResultViewModel>();
-    }
-
     private async Task<WriteTestViewModel> WritingAsync(string text)
     {
         await _app.WriteTestAsync(FakeVera.Word);
@@ -950,8 +935,7 @@ public sealed class DraftTests : IDisposable
         await ((HomeViewModel)_app.Page!).GoOnCommand.RunAsync();
         var past = Path.Combine(_vera.FolderPath, "tests");
         await File.WriteAllTextAsync(past, "", TestContext.Current.CancellationToken);
-        await _app.Page.ShouldBeOfType<StepsViewModel>().RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        await FlowTests.RunToEndAsync(_app, _app.Page.ShouldBeOfType<StepsViewModel>().RunCommand.RunAsync);
         File.Delete(past);
         Drafts.ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
         return ((ResultViewModel)_app.Page!, draft);

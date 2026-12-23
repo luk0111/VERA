@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Vera.Application;
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -798,6 +800,32 @@ public sealed class FlowTests : IDisposable
         _app.Question!.Close(yes ? Reply.Yes : Reply.No);
         await Until(() => !_app.HasQuestion);
     }
+
+    /// <summary>Does what starts a run, or ends the one that is on, and waits for the whole of it.</summary>
+    /// <remarks>VERA still works on its files when the result shows, so a test must not end or look at them before.</remarks>
+    internal static async Task RunToEndAsync(AppViewModel app, Func<Task> start)
+    {
+        var running = app.Page as RunViewModel;
+        void Follow(object? sender, PropertyChangedEventArgs e) => running = app.Page as RunViewModel ?? running;
+        app.PropertyChanged += Follow;
+        try
+        {
+            await start();
+            await running.ShouldNotBeNull().Ended.WaitAsync(TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            app.PropertyChanged -= Follow;
+        }
+
+        app.Page.ShouldBeOfType<ResultViewModel>();
+    }
+
+    internal static Task RunToEndAsync(AppViewModel app, Action start) => RunToEndAsync(app, () =>
+    {
+        start();
+        return Task.CompletedTask;
+    });
 
     internal static async Task Until(Func<bool> done)
     {

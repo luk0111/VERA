@@ -304,8 +304,7 @@ public sealed class SaveTests : IDisposable
         await SaveAsync(steps);
         await RunAsync(steps);
         var first = (ResultViewModel)_app.Page!;
-        await first.RunAgainCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel && _app.Page != first);
+        await FlowTests.RunToEndAsync(_app, first.RunAgainCommand.RunAsync);
         await SaveOverAsync((ResultViewModel)_app.Page!);
         var newer = _vera.Saved.List().ShouldHaveSingleItem();
 
@@ -564,8 +563,7 @@ public sealed class SaveTests : IDisposable
         ChangeSaved(id);
         var first = (ResultViewModel)_app.Page!;
 
-        await first.RunAgainCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel && _app.Page != first);
+        await FlowTests.RunToEndAsync(_app, first.RunAgainCommand.RunAsync);
 
         await SaveAsync((ISavablePage)_app.Page!, starts: "Rectangle", name: "Old rectangle");
         _vera.Saved.Find(id)!.Steps[0].ShouldBe("click File");
@@ -727,11 +725,7 @@ public sealed class SaveTests : IDisposable
         return _app.Page.ShouldBeOfType<StepsViewModel>();
     }
 
-    private async Task RunAsync(StepsViewModel steps)
-    {
-        await steps.RunCommand.RunAsync();
-        await FlowTests.Until(() => _app.Page is ResultViewModel);
-    }
+    private Task RunAsync(StepsViewModel steps) => FlowTests.RunToEndAsync(_app, steps.RunCommand.RunAsync);
 
     /// <summary>Saved as "Rectangle" and run.</summary>
     /// <returns>The saved test's Id.</returns>
