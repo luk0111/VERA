@@ -20,6 +20,7 @@ internal static class LastTime
         var when = Words.When(before.When);
         var said = passed.Then == passed.Now && (passed.Now || then == at)
             ? $"Same as last time ({when})."
+            : then is { } a && at is { } b && a.Number == b.Number ? $"Same step as last time ({when}), but for another reason."
             : $"Last time ({when}) it {(passed.Then ? "passed" : then is { } was ? $"stopped at step {was.Number}" : "didn't finish")}. "
                 + $"Now it {(passed.Now ? "passes" : at is { } step ? $"stops at step {step.Number}" : "doesn't finish")}.";
         return Changed(now, before) ? $"{said} The steps have changed since." : said;
@@ -41,14 +42,25 @@ internal static class LastTime
         return null;
     }
 
-    // VERA writes some tests' later steps as it goes: a run that ended before that has only the first ones, which is no change.
-    private static bool Changed(PastTest now, PastTest before)
-    {
-        var (a, b) = (Texts(now), Texts(before));
-        var compared = Math.Min(a.Count, b.Count);
-        return !a.Take(compared).SequenceEqual(b.Take(compared))
-            || (a.Count < b.Count && !now.Unfinished) || (b.Count < a.Count && !before.Unfinished);
+    // A way VERA took by itself isn't the tester's change. The file keeps none of the planned steps after a replaced one, and doesn't say where the
+    // other way ends, so steps differ only when they do both as planned and as they ended up.
+    private static bool Changed(PastTest now, PastTest before) => Differ(Planned(now), Planned(before)) && Differ(Ended(now), Ended(before));
 
-        static List<string> Texts(PastTest test) => [.. test.Steps.Where(s => !s.Replaced).Select(s => s.Text)];
+    // VERA writes some tests' later steps as it goes: a run that ended before that has only the first ones, which is no change.
+    private static bool Differ((List<string> Steps, bool Partial) a, (List<string> Steps, bool Partial) b)
+    {
+        var compared = Math.Min(a.Steps.Count, b.Steps.Count);
+        return !a.Steps.Take(compared).SequenceEqual(b.Steps.Take(compared))
+            || (a.Steps.Count < b.Steps.Count && !a.Partial) || (b.Steps.Count < a.Steps.Count && !b.Partial);
     }
+
+    // Up to the first step VERA replaced, that one too.
+    private static (List<string>, bool) Planned(PastTest test)
+    {
+        var replaced = test.Steps.TakeWhile(s => !s.Replaced).Count();
+        var cut = replaced < test.Steps.Count;
+        return ([.. test.Steps.Take(replaced + 1).Select(s => s.Text)], cut || test.Unfinished);
+    }
+
+    private static (List<string>, bool) Ended(PastTest test) => ([.. test.Steps.Where(s => !s.Replaced).Select(s => s.Text)], test.Unfinished);
 }

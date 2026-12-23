@@ -28,7 +28,8 @@ public sealed class LastTimeTests : IDisposable
     [InlineData("3", "3", "Same as last time ({0}).")]
     [InlineData("3!", "3!", "Same as last time ({0}).")]
     [InlineData("2", "4", "Last time ({0}) it stopped at step 2. Now it stops at step 4.")]
-    [InlineData("3!", "3", "Last time ({0}) it stopped at step 3. Now it stops at step 3.")]
+    [InlineData("3!", "3", "Same step as last time ({0}), but for another reason.")]
+    [InlineData("3", "3!", "Same step as last time ({0}), but for another reason.")]
     [InlineData("passed", "unfinished", "Last time ({0}) it passed. Now it doesn't finish.")]
     [InlineData("unfinished", "passed", "Last time ({0}) it didn't finish. Now it passes.")]
     [InlineData("unfinished", "2", "Last time ({0}) it didn't finish. Now it stops at step 2.")]
@@ -62,6 +63,25 @@ public sealed class LastTimeTests : IDisposable
         var before = Ran(Now.AddDays(-1), steps: [new("click a", "Done", null, null), new("click c", "Done", null, null)]);
 
         LastTime.Say(now, before).ShouldBe($"Last time ({Words.When(before.When)}) it passed. Now it stops at step 3.");
+    }
+
+    // "b*" is a step VERA replaced: what comes after it is VERA's other way, not the tester's steps.
+    [Theory]
+    [InlineData("a|b|c", "a|b*|x|y", false)]
+    [InlineData("a|b|c", "a|b*|x", false)]
+    [InlineData("a|b", "a|b*|x|y", false)]
+    [InlineData("a|b*|x", "a|b*|y|z", false)]
+    [InlineData("a|b*|x|c", "a|x|c", false)]
+    [InlineData("a|b|c", "a|z*|x", true)]
+    [InlineData("a", "a|b*|x", true)]
+    public void A_way_VERA_took_by_itself_is_no_change(string one, string other, bool changed)
+    {
+        foreach (var (then, now) in new[] { (one, other), (other, one) })
+        {
+            var said = LastTime.Say(Ran(steps: Way(now)), Ran(Now.AddDays(-1), steps: Way(then)));
+
+            said.EndsWith("The steps have changed since.", StringComparison.Ordinal).ShouldBe(changed, $"{then} then {now}");
+        }
     }
 
     // VERA writes the later steps as it goes, so a run that ended early has only the first ones.
@@ -208,11 +228,20 @@ public sealed class LastTimeTests : IDisposable
 
         app.Show(new HomeViewModel(app));
         posted.ForEach(a => a());
-
         page.Before.ShouldBeNull();
+
+        posted.Clear();
+        app.Show(page);
+        await page.Comparing;
+        posted.ForEach(a => a());
+
+        page.Before.ShouldNotBeNull();
     }
 
     private static PastStep[] Steps(string texts) => [.. texts.Split('|').Select(t => new PastStep(t, "Done", null, null))];
+
+    private static PastStep[] Way(string texts) =>
+        [.. Steps(texts).Select(s => s.Text.EndsWith('*') ? s with { Text = s.Text[..^1], Outcome = "NotDone", Replaced = true } : s)];
 
     private static PastTest Ran(
         DateTimeOffset? when = null, string verdict = "Passed", bool stopped = false, string name = Text, string app = "Word", PastStep[]? steps = null) =>
