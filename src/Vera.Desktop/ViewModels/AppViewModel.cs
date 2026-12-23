@@ -189,7 +189,16 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         },
         () => CanUseMenu);
 
-    public Command PastCommand => field ??= new Command(() => Leave(() => new PastTestsViewModel(this)), () => CanUseMenu);
+    public Command PastCommand => field ??= new Command(
+        () =>
+        {
+            // As for the saved tests: Undo can still bring back what was deleted here.
+            if (Page is not PastTestsViewModel)
+            {
+                Leave(() => new PastTestsViewModel(this));
+            }
+        },
+        () => CanUseMenu);
 
     public Command SettingsCommand => field ??= new Command(
         () =>

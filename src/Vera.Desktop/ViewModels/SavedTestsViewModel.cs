@@ -1,5 +1,3 @@
-using System.Collections.ObjectModel;
-
 using Vera.Application;
 using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
@@ -58,28 +56,25 @@ public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Tas
 }
 
 /// <summary>The tests the tester kept: drafts first, then newest first.</summary>
-public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISearchPage
+public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISearchPage, IDeletingPage
 {
     /// <summary>As many as are found without a search.</summary>
     private const int Few = 5;
 
-    /// <summary>Rows are made this many at a time: hundreds at once hold up the window.</summary>
-    private const int Some = 50;
-
     private readonly AppViewModel _app;
     private readonly Deleted<SavedTest> _deleted;
+    private readonly ShownRows<SavedRow> _shown;
 
     // Also those that are deleted or that the search doesn't find.
     private IReadOnlyList<SavedRow> _all = [];
-    private ObservableCollection<SavedRow> _rows = [];
     private string _search = "";
-    private int _limit = Some;
     private bool _isSearchAsked;
     private string? _notice;
 
     public SavedTestsViewModel(AppViewModel app)
     {
         _app = app;
+        _shown = new ShownRows<SavedRow>(() => Found);
         _deleted = new Deleted<SavedTest>(DeleteForGood, Back);
         _deleted.PropertyChanged += (_, _) => Raise(nameof(DeletedText));
         Load();
@@ -92,7 +87,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     public event EventHandler<SavedRow?>? NameAsked;
 
     /// <summary>The first of what the search finds.</summary>
-    public IReadOnlyList<SavedRow> Rows => _rows;
+    public IReadOnlyList<SavedRow> Rows => _shown.Rows;
 
     /// <summary>There is no saved test, whatever the search says.</summary>
     public bool IsEmpty => !Kept.Any();
@@ -105,8 +100,8 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         {
             if (Set(ref _search, value))
             {
-                _limit = Some;
-                ShowRows();
+                _shown.FromTheTop();
+                TellRows();
             }
         }
     }
@@ -129,12 +124,11 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     public Command UndoCommand => _deleted.UndoCommand;
 
     /// <summary>The search finds more than are shown.</summary>
-    public bool HasMore => Found.Skip(Rows.Count).Any();
+    public bool HasMore => _shown.HasMore;
 
     public Command MoreCommand => field ??= new Command(() =>
     {
-        _limit += Some;
-        Fill();
+        _shown.More();
         TellRows();
     });
 
@@ -152,25 +146,11 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     {
         var last = _app.Vera.Past.List().Where(t => t.SavedId is not null).DistinctBy(t => t.SavedId).ToDictionary(t => t.SavedId!);
         _all = [.. SavedOpener.List(_app).Select(t => new SavedRow(t, last.GetValueOrDefault(t.Id!), OpenAsync, RenameAsync, Delete))];
-        ShowRows();
-    }
-
-    private IEnumerable<SavedRow> Found => Kept.Where(r => r.Matches(Search));
-
-    private void ShowRows()
-    {
-        _rows = [.. Found.Take(_limit)];
+        _shown.Anew();
         TellRows();
     }
 
-    // Row by row, not the list anew: the others stay where they are.
-    private void Fill()
-    {
-        foreach (var row in Found.Skip(_rows.Count).Take(_limit - _rows.Count))
-        {
-            _rows.Add(row);
-        }
-    }
+    private IEnumerable<SavedRow> Found => Kept.Where(r => r.Matches(Search));
 
     private void TellRows()
     {
@@ -232,8 +212,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Notice = null;
         _deleted.Add(row.Test, row.Test.Id!, row.Name);
         _app.AfterDelete(row.Test);
-        _rows.Remove(row);
-        Fill();
+        _shown.Remove(row);
         TellRows();
     }
 
@@ -242,23 +221,12 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Notice = null;
         // Its file may have gone, and the list been read again.
         var row = _all.FirstOrDefault(r => r.Test.Id == test.Id);
-        var at = -1;
         if (row is not null)
         {
             _app.Keeper.Remember(test.Id!);
-            at = Found.ToList().IndexOf(row);
         }
 
-        var isShown = at >= 0 && at < _limit;
-        if (isShown)
-        {
-            _rows.Insert(at, row!);
-            if (_rows.Count > _limit)
-            {
-                _rows.RemoveAt(_limit);
-            }
-        }
-
+        var isShown = row is not null && _shown.Back(row);
         TellRows();
         CameBack?.Invoke(this, isShown ? row : null);
     }

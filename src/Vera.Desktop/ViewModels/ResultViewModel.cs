@@ -170,19 +170,25 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     // So the past tests know which saved test this run belongs to.
     private protected override void Saved(SavedTest test)
     {
-        _test = _test with { SavedId = test.Id, Title = test.Name };
-        if (_test.File is null)
+        // Read again: a star or a name given in the past tests meanwhile has to stay.
+        var past = _app.Vera.Past;
+        if (past.Find(_test.File) is not { } now)
         {
+            // Not in the past tests, or deleted or held right now: the test is saved all the same.
+            _test = _test with { SavedId = test.Id, Title = test.Name };
             return;
         }
 
+        // A title that isn't the saved test's name is one the tester gave this run.
+        var title = now.Title is { } own && own != _app.Vera.Saved.Find(now.SavedId)?.Name ? own : test.Name;
+        _test = _test with { SavedId = test.Id, Title = title, Starred = now.Starred };
         try
         {
-            _app.Vera.Past.Update(_test);
+            past.Update(now with { SavedId = test.Id, Title = title });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // The run was deleted meanwhile, or can't be written: the test is saved all the same.
+            // The run was deleted meanwhile, or can't be written.
         }
     }
 

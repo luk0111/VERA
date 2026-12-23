@@ -125,7 +125,7 @@ public sealed class MenuTests : IDisposable
     }
 
     [Fact]
-    public async Task Past_tests_are_deleted_only_after_a_yes()
+    public async Task One_past_test_goes_without_a_question_and_all_only_after_a_yes()
     {
         foreach (var name in new[] { "One", "Two", "Three" })
         {
@@ -135,22 +135,19 @@ public sealed class MenuTests : IDisposable
         _app.PickApp();
         await _app.PastCommand.RunAsync();
         var page = (PastTestsViewModel)_app.Page!;
-        var two = page.Past.Single(p => p.Name == "Two");
 
-        var keeping = two.DeleteCommand.RunAsync();
-        _app.Question!.Text.ShouldStartWith("Delete \"Two\"?");
+        await page.Past.Single(p => p.Name == "Two").DeleteCommand.RunAsync();
+
+        _app.HasQuestion.ShouldBeFalse();
+        page.Past.Select(p => p.Name).ShouldBe(["One", "Three"], ignoreOrder: true);
+        var keeping = page.DeleteAllCommand.RunAsync();
+        _app.Question!.Text.ShouldStartWith("Delete all 2 past tests?");
         await _app.Question.NoCommand.RunAsync();
         await keeping;
-        page.Past.Count.ShouldBe(3);
-
-        var deleting = two.DeleteCommand.RunAsync();
-        await _app.Question!.YesCommand.RunAsync();
-        await deleting;
-        page.Past.Select(p => p.Name).ShouldBe(["One", "Three"], ignoreOrder: true);
+        page.Past.Count.ShouldBe(2);
 
         var all = page.DeleteAllCommand.RunAsync();
-        _app.Question!.Text.ShouldStartWith("Delete all 2 past tests?");
-        await _app.Question.YesCommand.RunAsync();
+        await _app.Question!.YesCommand.RunAsync();
         await all;
         page.IsEmpty.ShouldBeTrue();
         _vera.Past.List().ShouldBeEmpty();

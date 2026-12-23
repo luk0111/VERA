@@ -102,6 +102,9 @@ public sealed class PastTests(string folder)
         return test with { File = WholeFile.WriteNew(folder, test.When, JsonSerializer.Serialize(test, Options)) };
     }
 
+    /// <summary>The run in this file as it is now; null when it is gone or can't be read.</summary>
+    public PastTest? Find(string? file) => file is null ? null : Read(Path.Combine(folder, Path.GetFileName(file)));
+
     /// <summary>Writes a changed test over its file.</summary>
     /// <exception cref="ArgumentException">It has no <see cref="PastTest.File"/>.</exception>
     /// <exception cref="FileNotFoundException">The file is gone: a deleted test must not come back.</exception>

@@ -157,17 +157,233 @@ public sealed class ViewTests : IDisposable
     [InlineData(false, 1040)]
     [InlineData(true, 1040)]
     [InlineData(false, 620)]
+    [InlineData(true, 620)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
     public Task Past_tests(bool dark, int width) => ShowAsync($"2-past-{width}", dark, async app =>
     {
-        Past(Verdict.Passed, 5);
-        Past(Verdict.Failed, 4);
-        Past(Verdict.Inconclusive, 3);
-        Past(Verdict.Inconclusive, 2, stopped: true);
+        KeepPast();
         app.PickApp();
-        _vera.Running.Clear();
         await app.PastCommand.RunAsync();
-        await ((PastTestsViewModel)app.Page!).Past[0].AgainCommand.RunAsync();
-    }, width);
+    }, width, check: window =>
+    {
+        NothingIsTooWide(window);
+        if (width < 700)
+        {
+            NothingIsCutOff(window);
+        }
+
+        Find<Button>(window, b => b.Name == "PasttestsItem").Classes.ShouldContain("selected");
+        Find<Control>(window, c => AutomationProperties.GetName(c) == "Search");
+        Find<Control>(window, c => AutomationProperties.GetName(c) == "App");
+        Find<Control>(window, c => AutomationProperties.GetName(c) == "Result");
+
+        // On one line, and beside the test in its middle.
+        var (again, delete, tile) = (Find<Button>(window, b => b.Content as string == "Run again"), Find<Button>(window, b => b.Content as string == "Delete"),
+            Find<Button>(window, b => b.Classes.Contains("tile")));
+        Top(delete).ShouldBe(Top(again));
+        if (width >= 700)
+        {
+            (Top(delete) + (delete.Bounds.Height / 2)).ShouldBe(Top(tile) + (tile.Bounds.Height / 2), 1);
+        }
+
+        // The star and the three buttons, all inside the window.
+        foreach (var button in window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content as string is "Run again" or "Rename" or "Delete"))
+        {
+            (button.TranslatePoint(new Point(button.Bounds.Width, 0), window)!.Value.X <= window.ClientSize.Width).ShouldBeTrue();
+        }
+
+        var page = (PastTestsViewModel)((AppViewModel)window.DataContext!).Page!;
+        page.App = "Word";
+        page.Result = "Passed";
+        page.OnlyStarred = true;
+        Dispatcher.UIThread.RunJobs();
+        Shows(window).ShouldBe(["The box"]);
+        Texts(window).ShouldContain("1 of 7 tests");
+        NothingIsTooWide(window);
+        Save(window, $"2-past-{width}-filtered-{(dark ? "dark" : "light")}");
+
+        page.Search = "nothing like this";
+        Dispatcher.UIThread.RunJobs();
+        Texts(window).ShouldContain("No past test fits.");
+        Texts(window).ShouldContain("0 of 7 tests");
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        Save(window, $"2-past-{width}-nothing-{(dark ? "dark" : "light")}");
+
+        Press(window, "Show all");
+        Shows(window).Count.ShouldBe(7);
+        Find<TextBox>(window, b => b.Name == "SearchBox").Text.ShouldBeNullOrEmpty();
+        Find<ComboBox>(window, b => b.Name == "AppBox").SelectedItem.ShouldBe("All apps");
+        Find<ComboBox>(window, b => b.Name == "ResultBox").SelectedItem.ShouldBe("All results");
+        Find<CheckBox>(window, _ => true).IsChecked.ShouldBe(false);
+
+        // What is chosen in the boxes filters.
+        Find<ComboBox>(window, b => b.Name == "ResultBox").SelectedItem = "Found a problem";
+        Dispatcher.UIThread.RunJobs();
+        Shows(window).ShouldHaveSingleItem();
+        page.Result = "All results";
+
+        Press(window, "Delete");
+        NothingIsTooWide(window);
+        Texts(window).ShouldContain($"“{Name} (1)” deleted.");
+        Save(window, $"2-past-{width}-deleted-{(dark ? "dark" : "light")}");
+        Press(window, "Undo");
+        Shows(window).Count.ShouldBe(7);
+
+        _vera.Running.Clear();
+        Press(window, "Run again");
+        Texts(window).ShouldContain("Word isn't open. Open Word first, then choose Run again.");
+        Save(window, $"2-past-{width}-not-open-{(dark ? "dark" : "light")}");
+    });
+
+    [Theory]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    public Task Many_past_tests_are_shown_fifty_at_a_time(bool dark, int width) => ShowAsync($"2-past-more-{width}", dark, async app =>
+    {
+        KeepManyPast();
+        app.PickApp();
+        await app.PastCommand.RunAsync();
+    }, width, 640, window =>
+    {
+        TileCount(window).ShouldBe(50);
+        var scroller = Find<PastTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First();
+        scroller.ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        NothingIsTooWide(window);
+        Save(window, $"2-past-more-{width}-end");
+
+        var at = scroller.Offset.Y;
+        Press(window, "Show more");
+        TileCount(window).ShouldBe(100);
+        scroller.Offset.Y.ShouldBe(at, 1);
+
+        Click(window, window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Delete" && IsInView(b, window)));
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
+        Press(window, "Undo");
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
+
+        var app = (AppViewModel)window.DataContext!;
+        Click(window, window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "Star" && IsInView(b, window)));
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
+        Click(window, window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Rename" && IsInView(b, window)));
+        app.Question.ShouldNotBeNull().Name = "Box";
+        app.Question.Close(Reply.Yes);
+        Dispatcher.UIThread.RunJobs();
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
+    });
+
+    // The row a button was on is gone or made anew, so the keyboard would be nowhere.
+    [Fact]
+    public Task The_keyboard_stays_on_the_past_tests() => ShowAsync("2-past-keys", dark: true, async app =>
+    {
+        KeepManyPast();
+        app.PickApp();
+        await app.PastCommand.RunAsync();
+    }, 420, 640, window =>
+    {
+        var app = (AppViewModel)window.DataContext!;
+        var page = (PastTestsViewModel)app.Page!;
+
+        On("Delete", 2);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("UndoButton");
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Classes.ShouldContain("tile");
+        Focused(window).DataContext.ShouldBeOfType<PastRow>().Name.ShouldBe("Test 3");
+
+        On("Rename", 1);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Name = "Box";
+        Type(window, PhysicalKey.Enter);
+        Renaming("Box");
+        Type(window, PhysicalKey.Enter);
+        Type(window, PhysicalKey.Escape);
+        Renaming("Box");
+
+        Star(1);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("Star");
+        Focused(window).DataContext.ShouldBeOfType<PastRow>().IsStarred.ShouldBeTrue();
+
+        // Its row no longer fits, so it is gone.
+        page.OnlyStarred = true;
+        Dispatcher.UIThread.RunJobs();
+        Star(0);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("SearchBox");
+
+        On("Show all", 0);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("SearchBox");
+
+        // A click shows no ring, and puts the keyboard nowhere.
+        Press(window, "Delete");
+        window.FocusManager!.GetFocusedElement().ShouldNotBe(Find<Button>(window, b => b.Name == "UndoButton"));
+        Press(window, "Undo");
+        (window.FocusManager!.GetFocusedElement() as Button)?.Classes.ShouldNotContain("tile");
+
+        void On(string button, int row)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && (b.Content as string == button || Says(b, button)))
+                .OrderBy(b => Top(b)).ElementAt(row).Focus(NavigationMethod.Tab);
+        }
+
+        void Star(int row)
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Name == "Star")
+                .OrderBy(b => Top(b)).ElementAt(row).Focus(NavigationMethod.Tab);
+        }
+
+        void Renaming(string name)
+        {
+            var button = Focused(window);
+            (button as Button)?.Content.ShouldBe("Rename");
+            button.DataContext.ShouldBeOfType<PastRow>().Name.ShouldBe(name);
+        }
+    });
+
+    // All that a screen reader says of a button.
+    [Fact]
+    public Task The_buttons_of_a_past_test_say_which_one() => ShowAsync("2-past-read", dark: true, async app =>
+    {
+        _vera.Past.Save(new PastTest("Insert a rectangle", "Word", DateTimeOffset.Now, "Passed", [], true) { Title = "Rectangle" });
+        app.PickApp();
+        await app.PastCommand.RunAsync();
+    }, check: window =>
+    {
+        ToolTip.GetTip(Find<Button>(window, b => b.Classes.Contains("tile"))).ShouldBe("Insert a rectangle");
+        var star = Find<Button>(window, b => b.Name == "Star");
+        (Read(star), ToolTip.GetTip(star)).ShouldBe(("Star “Rectangle”", "Star"));
+        Read(Find<Button>(window, b => b.Content as string == "Run again")).ShouldBe("Run “Rectangle” again");
+        Read(Find<Button>(window, b => b.Content as string == "Rename")).ShouldBe("Rename “Rectangle”");
+        Read(Find<Button>(window, b => b.Content as string == "Delete")).ShouldBe("Delete “Rectangle”");
+
+        Click(window, star);
+        (Read(star), ToolTip.GetTip(star)).ShouldBe(("Remove the star from “Rectangle”", "Remove the star"));
+
+        static string Read(Button button) => ControlAutomationPeer.CreatePeerForElement(button).GetName();
+    });
+
+    [Fact]
+    public Task Ctrl_F_searches_the_past_tests_also_when_there_are_few() => ShowAsync("2-past-find", dark: true, async app =>
+    {
+        _vera.Past.Save(new PastTest("Insert a rectangle", "Word", DateTimeOffset.Now, "Passed", [], true));
+        app.PickApp();
+        await app.PastCommand.RunAsync();
+    }, check: window =>
+    {
+        var box = () => window.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "SearchBox");
+        box().IsEffectivelyVisible.ShouldBeFalse();
+
+        Type(window, PhysicalKey.F, OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control);
+
+        box().IsEffectivelyVisible.ShouldBeTrue();
+        box().IsFocused.ShouldBeTrue();
+    });
 
     [Theory]
     [InlineData(false, 1040)]
@@ -2795,6 +3011,29 @@ public sealed class ViewTests : IDisposable
         var ran = _vera.Saved.Save(new SavedTest(Name, "Word", now.AddDays(-1), Name) { Steps = ["click the Insert tab", "click Shapes", "expect the rectangle"] });
         _vera.Saved.Save(new SavedTest("Insert a line", "Word", now.AddDays(-2), "Insert a line"));
         _vera.Past.Save(new PastTest(Name, "Word", now, nameof(Verdict.Passed), [new PastStep("click the Insert tab", "Done", null, null)], true) { SavedId = ran.Id });
+    }
+
+    /// <summary>Seven of them: one with a name given and a star, one with a very long name, one of another app, and every ending.</summary>
+    private void KeepPast()
+    {
+        var now = DateTimeOffset.Now;
+        Past(Verdict.Passed, 1);
+        Past(Verdict.Failed, 2);
+        Past(Verdict.Inconclusive, 3);
+        Past(Verdict.Inconclusive, 4, stopped: true);
+        _vera.Past.Save(new PastTest(Name, "Word", now.AddHours(-5), nameof(Verdict.Passed), [], true) { Title = "The box", Starred = true });
+        _vera.Past.Save(new PastTest(LongName, "Word", now.AddHours(-6), nameof(Verdict.Passed), [], true));
+        _vera.Past.Save(new PastTest("Look for cats", "opera.exe", now.AddHours(-7), nameof(Verdict.Passed), [], true) { Starred = true });
+    }
+
+    // Newest first, so "Test 1" is at the top.
+    private void KeepManyPast()
+    {
+        for (var i = 1; i <= 120; i++)
+        {
+            var name = i % 7 == 4 ? $"Test {i} {LongName}" : $"Test {i}";
+            _vera.Past.Save(new PastTest(name, "Word", DateTimeOffset.Now.AddMinutes(-i), nameof(Verdict.Passed), [], true));
+        }
     }
 
     // Which of the many the control is on.

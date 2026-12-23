@@ -9,13 +9,7 @@
     <Border DockPanel.Dock="Top" Classes="notice" Margin="28,24,28,8" MaxWidth="860" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
       <TextBlock Classes="body" Text="{Binding Notice}" />
     </Border>
-    <Border DockPanel.Dock="Bottom" Padding="28,10" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,1,0,0"
-            IsVisible="{Binding DeletedText, Converter={x:Static ObjectConverters.IsNotNull}}">
-      <WrapPanel MaxWidth="860" ItemSpacing="14">
-        <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding DeletedText}" />
-        <Button Name="UndoButton" Classes="link" Margin="-6,0" Command="{Binding UndoCommand}" Click="Pressed"><TextBlock Text="Undo" /></Button>
-      </WrapPanel>
-    </Border>
+    <views:DeletedBar x:Name="Bar" DockPanel.Dock="Bottom" />
     <ScrollViewer>
       <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
         <TextBlock Classes="question" Text="Your saved tests" />

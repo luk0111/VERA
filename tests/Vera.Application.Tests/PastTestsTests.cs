@@ -318,6 +318,21 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void Find_reads_the_file_as_it_is_now()
+    {
+        var past = new PastTests(_folder);
+        var saved = past.Save(Test("One", "Word", 9));
+        past.Update(saved with { Title = "Two", Starred = true });
+
+        var now = past.Find(saved.File).ShouldNotBeNull();
+
+        (now.Title, now.Starred, now.File).ShouldBe(("Two", true, saved.File));
+        past.Delete(now);
+        past.Find(saved.File).ShouldBeNull();
+        past.Find(null).ShouldBeNull();
+    }
+
+    [Fact]
     public void Update_doesnt_bring_back_a_deleted_test()
     {
         var past = new PastTests(_folder);
