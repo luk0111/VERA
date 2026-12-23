@@ -20,6 +20,28 @@ public sealed class PastTestsTests : IDisposable
         loaded.Commands()!.Select(c => c.ToString()).ShouldBe(["click Insert", "type \"{{secret:pin}}\" into the box"]);
     }
 
+    // The result page reads them in the background. On Windows only a file opened for that can be changed or deleted meanwhile.
+    [Fact]
+    public void A_test_can_be_changed_and_deleted_while_it_is_read()
+    {
+        var past = new PastTests(_folder);
+        var test = past.Save(Test("One", "Word", 9));
+
+        using (WholeFile.Open(test.File!))
+        {
+            past.Update(test with { Starred = true });
+        }
+
+        past.Find(test.File)!.Starred.ShouldBeTrue();
+        using (WholeFile.Open(test.File!))
+        {
+            past.Delete(test);
+        }
+
+        past.List().ShouldBeEmpty();
+        Directory.GetFiles(_folder).ShouldBeEmpty();
+    }
+
     [Fact]
     public void Every_run_is_listed_newest_first()
     {

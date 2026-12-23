@@ -190,7 +190,7 @@ public sealed class PastTests(string folder)
         try
         {
             // A file from something else can leave any of them out.
-            return JsonSerializer.Deserialize<PastTest>(File.ReadAllText(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
+            return JsonSerializer.Deserialize<PastTest>(WholeFile.Read(path)) is { Name: not null, App: not null, Verdict: not null, Steps: not null } test
                 && test.Steps.All(s => s?.Text is not null) && test.Talk?.All(t => t?.Text is not null) != false
                 ? test with { File = path, Steps = [.. test.Steps.Select(WholeParts)] } : null;
         }

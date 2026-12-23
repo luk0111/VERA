@@ -145,7 +145,7 @@ public sealed class SavedTests(string folder) : IDisposable
         try
         {
             // Nobody holds the one that is left after a crash.
-            using var free = new FileStream(path + Mark, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var free = WholeFile.Open(path + Mark);
             return false;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -210,7 +210,7 @@ public sealed class SavedTests(string folder) : IDisposable
         try
         {
             // A file from something else can leave any of them out.
-            return JsonSerializer.Deserialize<SavedTest>(File.ReadAllText(path)) is { Name: not null, App: not null, What: not null, Asked: not null, Steps: not null, LeftOut: not null } test
+            return JsonSerializer.Deserialize<SavedTest>(WholeFile.Read(path)) is { Name: not null, App: not null, What: not null, Asked: not null, Steps: not null, LeftOut: not null } test
                 && test.Asked.All(a => a is not null) && test.Steps.All(s => s is not null) && test.LeftOut.All(l => l is not null)
                 && test.Talk?.All(t => t?.Text is not null) != false
                 ? test with { Id = Path.GetFileNameWithoutExtension(path) } : null;

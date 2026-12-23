@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 using Vera.Application;
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -17,6 +19,10 @@ internal sealed class FakeVera : IVera, IDisposable
 
     private readonly string _folder;
     private readonly bool _isShared;
+    private readonly List<AppViewModel> _apps = [];
+
+    // Every result shown so far. Not a list: a run can end on another thread than the test's.
+    private readonly ConcurrentBag<ResultViewModel> _results = [];
 
     /// <param name="folder">Of another one, which deletes it, as when two windows of VERA are open; null for its own.</param>
     public FakeVera(string? folder = null)
@@ -72,7 +78,19 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public string FolderPath => _folder;
 
-    public AppViewModel NewApp() => new(this, new ThemeViewModel(new ThemeSettings(Path.Combine(_folder, "theme.json"))), post: a => a());
+    public AppViewModel NewApp()
+    {
+        var app = new AppViewModel(this, new ThemeViewModel(new ThemeSettings(Path.Combine(_folder, "theme.json"))), post: a => a());
+        app.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(app.Page) && app.Page is ResultViewModel result)
+            {
+                _results.Add(result);
+            }
+        };
+        _apps.Add(app);
+        return app;
+    }
 
     public IReadOnlyList<PermissionInfo> Permissions() => Missing;
 
@@ -194,7 +212,11 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public void Dispose()
     {
-        // Windows doesn't delete a folder with an open file in it.
+        // Windows doesn't delete a folder with an open file in it. A result reads the past tests in the background, and one that shows only just now is
+        // still about to: this starts it, so that nothing starts later.
+        var shown = _apps.Select(a => a.Page).OfType<ResultViewModel>().ToList();
+        shown.ForEach(r => r.Compare());
+        Task.WaitAll([.. _results.Concat(shown).Select(r => r.Reading)]);
         Saved.Dispose();
         if (!_isShared && Directory.Exists(_folder))
         {

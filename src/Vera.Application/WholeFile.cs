@@ -6,6 +6,16 @@ namespace Vera.Application;
 // Every file is written beside its place first, so a full disk or a shutdown never leaves half a file.
 internal static class WholeFile
 {
+    /// <summary>All of the text.</summary>
+    public static string Read(string path)
+    {
+        using var reader = new StreamReader(Open(path));
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>To read it, while others can still replace or delete it: by default Windows lets nobody do that as long as it is open.</summary>
+    public static FileStream Open(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
     /// <summary>Writes over the file, or makes it.</summary>
     public static void Write(string path, string text) => Write(path, Text(text));
 

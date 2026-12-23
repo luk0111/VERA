@@ -238,6 +238,38 @@ public sealed class LastTimeTests : IDisposable
         page.Before.ShouldNotBeNull();
     }
 
+    // Windows doesn't delete the folder of a test while a file in it is open.
+    [Fact]
+    public async Task Nothing_is_read_any_more_when_a_run_is_over()
+    {
+        SaveLong();
+
+        await RunAsync();
+
+        ((ResultViewModel)_app.Page!).Reading.IsCompleted.ShouldBeTrue();
+    }
+
+    // Also for a test that ends on a result, or left one, without waiting.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_made_up_VERA_goes_only_when_nothing_is_read_any_more(bool isLeft)
+    {
+        SaveLong();
+        var page = new ResultViewModel(_app, Save(Ran()), session: null);
+        _app.Show(page);
+        var reading = page.Reading;
+        reading.IsCompleted.ShouldBeFalse();
+        if (isLeft)
+        {
+            _app.Show(new HomeViewModel(_app));
+        }
+
+        _vera.Dispose();
+
+        reading.IsCompleted.ShouldBeTrue();
+    }
+
     private static PastStep[] Steps(string texts) => [.. texts.Split('|').Select(t => new PastStep(t, "Done", null, null))];
 
     private static PastStep[] Way(string texts) =>
@@ -258,6 +290,9 @@ public sealed class LastTimeTests : IDisposable
 
     private PastTest Save(PastTest test) => _vera.Past.Save(test);
 
+    /// <summary>One so long that reading it takes a while.</summary>
+    private void SaveLong() => Save(Ran(Now.AddDays(-1)) with { Problem = new string('a', 30_000_000) });
+
     private async Task<ResultViewModel> ShowAsync(PastTest test)
     {
         await _app.StartAsync();
@@ -277,8 +312,6 @@ public sealed class LastTimeTests : IDisposable
         });
         await _app.StartAsync();
         await FlowTests.RunToEndAsync(_app, () => _app.RunTest(_vera.Session, Text, plan));
-        var page = _app.Page.ShouldBeOfType<ResultViewModel>();
-        await page.Comparing;
-        return page;
+        return _app.Page.ShouldBeOfType<ResultViewModel>();
     }
 }

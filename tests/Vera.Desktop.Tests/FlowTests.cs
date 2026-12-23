@@ -802,7 +802,7 @@ public sealed class FlowTests : IDisposable
     }
 
     /// <summary>Does what starts a run, or ends the one that is on, and waits for the whole of it.</summary>
-    /// <remarks>VERA still works on its files when the result shows, so a test must not end or look at them before.</remarks>
+    /// <remarks>VERA still works on its files when the result shows, and reads the past tests for it, so a test must not end or look at them before.</remarks>
     internal static async Task RunToEndAsync(AppViewModel app, Func<Task> start)
     {
         var running = app.Page as RunViewModel;
@@ -818,7 +818,7 @@ public sealed class FlowTests : IDisposable
             app.PropertyChanged -= Follow;
         }
 
-        app.Page.ShouldBeOfType<ResultViewModel>();
+        await app.Page.ShouldBeOfType<ResultViewModel>().Comparing.WaitAsync(TestContext.Current.CancellationToken);
     }
 
     internal static Task RunToEndAsync(AppViewModel app, Action start) => RunToEndAsync(app, () =>

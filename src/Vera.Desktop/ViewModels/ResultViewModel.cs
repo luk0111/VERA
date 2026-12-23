@@ -144,13 +144,16 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     /// <summary>Done once <see cref="Before"/> is known.</summary>
     internal Task Comparing => _comparing ?? Task.CompletedTask;
 
+    /// <summary>Done once the past tests are read for <see cref="Before"/>: until then one of their files can be open.</summary>
+    internal Task Reading { get; private set; } = Task.CompletedTask;
+
     /// <summary>Looks for the run before, when the page is shown. The past tests are read once.</summary>
     internal void Compare() => _comparing ??= _test.StoppedByTester ? Task.CompletedTask : CompareAsync();
 
     private async Task CompareAsync()
     {
         var (test, past) = (_test, _app.Vera.Past);
-        var last = await Task.Run(() =>
+        var reading = Task.Run(() =>
         {
             try
             {
@@ -161,6 +164,8 @@ public sealed class ResultViewModel : SavablePage, ITestPage
                 return null;
             }
         });
+        Reading = reading;
+        var last = await reading;
         _app.Post(() =>
         {
             if (_app.Page != this)

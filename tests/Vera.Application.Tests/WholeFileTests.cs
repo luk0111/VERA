@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Vera.Application.Tests;
 
 public sealed class WholeFileTests : IDisposable
@@ -48,6 +50,17 @@ public sealed class WholeFileTests : IDisposable
         WholeFile.Restore(path, path + ".bak");
 
         File.ReadAllText(path).ShouldBe("new");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_file_is_read_as_it_was_written(bool hasMark)
+    {
+        var path = Path.Combine(_folder, "test.json");
+        File.WriteAllText(path, "„ă” 😀\r\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: hasMark));
+
+        WholeFile.Read(path).ShouldBe("„ă” 😀\r\n");
     }
 
     [Fact]
