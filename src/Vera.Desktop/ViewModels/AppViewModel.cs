@@ -160,7 +160,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         },
         () => CanUseMenu);
 
-    /// <summary>Drops the test that is being written for one of <see cref="Offer"/>.</summary>
+    /// <summary>Leaves the test that is being written, after asking, for one of <see cref="Offer"/>.</summary>
     public Command TakeOfferCommand => field ??= new Command(() => OpeningAsync(() => OpenAppAsync(Offer, DropOffer)), () => !IsOpening && !IsWritingSteps);
 
     private Section Section => Page switch
@@ -243,7 +243,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         var (isKept, app) = _test switch
         {
             StepsViewModel steps => (true, steps.App),
-            WriteTestViewModel write => (!string.IsNullOrWhiteSpace(write.Text) || IsSame(write.App, front), write.App),
+            WriteTestViewModel write => (write.Snapshot() is not null || IsSame(write.App, front), write.App),
             _ => (false, null),
         };
 
@@ -263,6 +263,47 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     public void PickApp(string? notice = null) => Page = new PickAppViewModel(this, notice);
+
+    /// <summary>Asks what to do with the test being made. True when it may go: saved, not wanted, or nothing to lose.</summary>
+    /// <remarks>Its draft stays until another test begins, because the other app can still fail to open.</remarks>
+    internal async Task<bool> MayLeaveTestAsync(string question = "Save this test before you leave it?")
+    {
+        // One that ran is in the past tests.
+        var snapshot = _test is ISavablePage page and not ResultViewModel ? page.Snapshot() : null;
+        if (snapshot is null || !Keeper.IsUnsaved(snapshot))
+        {
+            return true;
+        }
+
+        Keeper.Refresh();
+        var asked = new QuestionViewModel(question, "Save", "Don't save", stay: "Stay here", name: Keeper.StartName ?? NameFor(snapshot));
+        var reply = await AskAsync(asked);
+        if (reply != Reply.Yes)
+        {
+            return reply == Reply.No;
+        }
+
+        var (_, problem) = await SaveTestAsync(snapshot, name: asked.Name.Trim());
+        if (problem is not null)
+        {
+            // Another page can be open.
+            await OpenTestAsync();
+        }
+
+        // After a change in Settings the test is on a new page.
+        (_test as SavablePage)?.SaveProblem = problem;
+        return problem is null;
+    }
+
+    /// <summary>Leaves the test being made, after asking, for the list of apps.</summary>
+    internal async Task NewTestAsync()
+    {
+        if (await MayLeaveTestAsync())
+        {
+            PickApp();
+            Keeper.Drop();
+        }
+    }
 
     public async Task WriteTestAsync(RunningAppInfo app)
     {
@@ -308,7 +349,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         // While its process runs, another one of the same name is not it, also when this window is gone.
         if ((apps.FirstOrDefault(a => IsSame(app, a)) ?? (IsGone(app, apps) ? apps.FirstOrDefault(a => a.Name == app.Name) : app)) is { } open)
         {
-            await WriteTestAsync(open);
+            if (await MayLeaveTestAsync())
+            {
+                await WriteTestAsync(open);
+            }
         }
         else
         {
@@ -346,8 +390,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <summary>Saves over the saved test it is, else asks for a name first.</summary>
     /// <param name="keeper">Of a test that isn't the one being made; null for that one.</param>
     /// <param name="run">When the run started that the snapshot is of: a saved test changed after that is never written over. Null when it isn't of a run.</param>
+    /// <param name="name">What the tester called it already; null to take the saved test's name or ask.</param>
     /// <returns>The saved test, or why not; both null when the tester chose not to.</returns>
-    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null)
+    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null, string? name = null)
     {
         keeper ??= Keeper;
         try
@@ -361,10 +406,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 return (newer, null);
             }
 
-            var name = keeper.SavedName;
+            name ??= keeper.SavedName;
             if (name is null || newer is not null)
             {
-                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: name ?? NameFor(snapshot));
+                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: keeper.StartName ?? NameFor(snapshot));
                 if (await AskAsync(question) != Reply.Yes)
                 {
                     return default;

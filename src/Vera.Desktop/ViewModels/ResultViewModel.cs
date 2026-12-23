@@ -119,6 +119,7 @@ public sealed class ResultViewModel : SavablePage, ITestPage
         _session = _session is null ? null : await _app.StillOpenAsync(_session);
         if (_session is not null && Plan() is { } plan)
         {
+            _app.Keeper.LeaveNewer(_test);
             _app.Talk.Tester("Run the test again.");
             _app.RunTest(_session, Name, plan);
         }
@@ -140,7 +141,8 @@ public sealed class ResultViewModel : SavablePage, ITestPage
         }
     });
 
-    public Command NewTestCommand => field ??= new Command(() => _app.PickApp());
+    /// <summary>Asks only when another test is being made: this one is kept in the past tests.</summary>
+    public Command NewTestCommand => field ??= new Command(_app.NewTestAsync);
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
     {
@@ -153,15 +155,7 @@ public sealed class ResultViewModel : SavablePage, ITestPage
 
     private protected override DateTimeOffset? Ran => _test.When;
 
-    public override SavedTest Snapshot() => new("", _test.App, default, Name)
-    {
-        Steps = [.. _test.Steps.Where(s => !s.Replaced).Select(s => s.Text)],
-        LookAgain = _test.Unfinished,
-        ProposedByVera = _test.ProposedByVera,
-        Sheet = _test.Sheet,
-        Note = _note,
-        Talk = _test.Talk,
-    };
+    public override SavedTest Snapshot() => TestKeeper.Of(_test) with { Note = _note };
 
     private TestKeeper OwnKeeper()
     {

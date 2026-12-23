@@ -12,6 +12,7 @@
       </Panel>
       <TextBox Name="What" Text="{Binding Text}" PlaceholderText="Write it like you'd tell a person, e.g. make a new document and check that it is empty"
                AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="300" Padding="12" IsEnabled="{Binding CanWrite}" />
+      <Button Classes="link" Margin="-6,0" HorizontalAlignment="Left" Command="{Binding StepsAgainCommand}" IsVisible="{Binding HasStepsBefore}"><TextBlock Text="Back to the steps" /></Button>
       <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding ShowsError}" />
 
       <Border Classes="card" IsVisible="{Binding ShowsAnswer}">

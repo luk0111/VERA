@@ -74,17 +74,19 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
     private readonly List<string> _leftOut = [];
+    private readonly ITestSession _writtenIn;
     private ITestSession _session;
     private TaskSheet? _sheet;
     private UnderstoodViewModel? _understood;
     private string? _note;
     private string? _warning;
     private string? _error;
+    private string _name;
 
     public StepsViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan)
         : base(app)
     {
-        (_app, _session, _plan, Name) = (app, session, plan, name);
+        (_app, _session, _writtenIn, _plan, _name) = (app, session, session, plan, name);
         foreach (var step in plan.Steps)
         {
             Add(step.ToString()!);
@@ -95,8 +97,18 @@ public sealed class StepsViewModel : SavablePage, ITestPage
 
     public RunningAppInfo App => _session.App;
 
-    /// <summary>What the tester asked VERA to check.</summary>
-    public string Name { get; }
+    /// <summary>What the tester asked VERA to check. It can change on the text's page while the steps stay.</summary>
+    public string Name
+    {
+        get => _name;
+        internal set
+        {
+            if (Set(ref _name, value))
+            {
+                ClearSaved();
+            }
+        }
+    }
 
     public string AppName => Words.AppName(_session.App.Name);
 
@@ -118,6 +130,9 @@ public sealed class StepsViewModel : SavablePage, ITestPage
 
     /// <summary>VERA can't know yet what comes after these steps.</summary>
     public bool LooksAgain => _plan.LookAgain;
+
+    /// <summary>Only the session that wrote steps after which VERA looks again knows how the test goes on.</summary>
+    internal bool CanGoOn => !LooksAgain || _session == _writtenIn;
 
     /// <summary>Steps that may change something, a test that checks nothing, or conditions no step checks.</summary>
     public string? Warning
@@ -219,11 +234,14 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         return LooksAgain ? await WriteAsync() : this;
     }
 
+    /// <summary>The steps stay, but run in another session from now on.</summary>
+    internal void GoOnIn(ITestSession session) => _session = session;
+
     private async Task BackAsync() => _app.Show(await WriteAsync());
 
     private async Task<WriteTestViewModel> WriteAsync(string? answer = null)
     {
-        var write = new WriteTestViewModel(_app, _session, Name, answer);
+        var write = new WriteTestViewModel(_app, _session, Name, answer, stepsBefore: this);
         await write.LoadAsync();
         return write;
     }

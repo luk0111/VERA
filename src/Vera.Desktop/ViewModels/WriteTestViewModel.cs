@@ -38,6 +38,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     private readonly AppViewModel _app;
     private readonly Conversation _talk;
+    private readonly StepsViewModel? _stepsBefore;
     private ITestSession _session;
     private string _text;
     private string? _error;
@@ -54,10 +55,11 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     private ITestSession? _askedBy;
 
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
-    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null)
+    /// <param name="stepsBefore">The steps the tester came back from. They are part of the test until there are new ones.</param>
+    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null, StepsViewModel? stepsBefore = null)
         : base(app)
     {
-        (_app, _session, _text, _answer) = (app, session, text, answer);
+        (_app, _session, _text, _answer, _stepsBefore) = (app, session, text, answer, stepsBefore);
         AppName = Words.AppName(session.App.Name);
         _talk = talk ?? app.Talk;
         // Never removed: the conversation is of this test only, and goes when the next one starts.
@@ -135,6 +137,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
                 Raise(nameof(CanWrite));
                 Raise(nameof(Working));
                 SaveCommand.Refresh();
+                StepsAgainCommand.Refresh();
                 _app.RefreshMenu();
             }
         }
@@ -163,23 +166,36 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     public Command MakeStepsCommand => field ??= new Command(MakeStepsAsync);
 
+    /// <summary>There are steps to go back to.</summary>
+    public bool HasStepsBefore => _stepsBefore is { CanGoOn: true };
+
+    /// <summary>Shows the steps the tester came back from, for the text as it is now.</summary>
+    public Command StepsAgainCommand => field ??= new Command(
+        () =>
+        {
+            _stepsBefore!.Name = _asked is [var first, ..] ? first : StepsName;
+            _app.Show(_stepsBefore);
+        },
+        () => HasStepsBefore && CanWrite);
+
     /// <summary>While VERA writes the steps, Back only stops that.</summary>
     public Command BackCommand => field ??= new Command(() =>
     {
-        if (_stop is { } stop)
+        if (_stop is not { } stop)
         {
-            stop.Cancel();
+            return _app.NewTestAsync();
         }
-        else
-        {
-            _app.PickApp();
-        }
+
+        stop.Cancel();
+        return Task.CompletedTask;
     });
 
     private protected override bool CanSave => CanWrite && Snapshot() is not null;
 
-    public override SavedTest? Snapshot() => string.IsNullOrWhiteSpace(Text) && _asked.Count == 0
-        ? null : new SavedTest("", App.Name, default, Text) { Asked = _asked, Talk = Talk };
+    // The steps it came from stay in it also when the text changed: the tester may have written them by hand.
+    public override SavedTest? Snapshot() => _stepsBefore is not null ? _stepsBefore.Snapshot() with { What = StepsName, Asked = _asked }
+        : string.IsNullOrWhiteSpace(Text) && _asked.Count == 0 ? null
+        : new SavedTest("", App.Name, default, Text) { Asked = _asked, Talk = Talk };
 
     /// <summary>Says again what VERA waits for; the window calls it every second.</summary>
     public void Tick() => Raise(nameof(Working));
@@ -199,10 +215,15 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
     {
-        var page = new WriteTestViewModel(_app, await _app.Vera.OpenAsync(_session.App), Text) { _asked = _asked };
+        var session = await _app.Vera.OpenAsync(_session.App);
+        _stepsBefore?.GoOnIn(session);
+        var page = new WriteTestViewModel(_app, session, Text, stepsBefore: _stepsBefore) { _asked = _asked };
         await page.LoadAsync();
         return page;
     }
+
+    // What the steps are for. An empty box doesn't take that away from them.
+    private string StepsName => string.IsNullOrWhiteSpace(Text) ? _stepsBefore!.Name : Text.Trim();
 
     // A question keeps what the tester wrote, so the answer doesn't take the test's place. An empty reply changes nothing: the question still waits.
     private void Remember(StepProposal reply, string what)

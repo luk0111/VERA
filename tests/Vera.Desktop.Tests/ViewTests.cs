@@ -149,6 +149,35 @@ public sealed class ViewTests : IDisposable
         await write.MakeStepsCommand.RunAsync();
     }, 420, 640);
 
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task Back_from_the_steps_and_then_out_of_the_test(bool dark, int width) => ShowAsync($"3-write-steps-before-{width}", dark, async app =>
+    {
+        var steps = new StepsViewModel(app, _vera.Session, Name, Plan);
+        app.Show(steps);
+        await steps.BackCommand.RunAsync();
+    }, width, 640, window =>
+    {
+        var app = (AppViewModel)window.DataContext!;
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+
+        Press(window, "Back to the steps");
+        app.Page.ShouldBeOfType<StepsViewModel>().Steps.Count.ShouldBe(3);
+        Press(window, "Back");
+        app.Page.ShouldBeOfType<WriteTestViewModel>();
+        app.HasQuestion.ShouldBeFalse();
+
+        Press(window, "Back");
+        app.HasQuestion.ShouldBeTrue();
+        Save(window, $"3-write-leaving-{width}-{(dark ? "dark" : "light")}");
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+    });
+
     [Fact]
     public Task In_a_small_window_the_newest_line_is_in_view() => Ui.RunAsync(async () =>
     {
@@ -1177,6 +1206,9 @@ public sealed class ViewTests : IDisposable
         _vera.Opening = () => opened.Task;
 
         Press(window, app.OfferText!);
+        Press(window, "Don't save");
+        await FlowTests.Until(() => _vera.Opened == 2 && !app.HasQuestion);
+        Dispatcher.UIThread.RunJobs();
 
         Find<TextBox>(window, b => b.Name == "What").IsEffectivelyEnabled.ShouldBeFalse();
         opened.SetResult();

@@ -182,7 +182,10 @@ public sealed class FlowTests : IDisposable
 
         _app.Page.ShouldBe(write);
         write.Error.ShouldBeNull();
-        await write.BackCommand.RunAsync();
+        _app.HasQuestion.ShouldBeFalse();
+        var leaving = write.BackCommand.RunAsync();
+        _app.Question!.Close(Reply.No);
+        await leaving;
         _app.Page.ShouldBeOfType<PickAppViewModel>();
     }
 

@@ -53,7 +53,9 @@ public sealed class FromIconTests : IAsyncLifetime
         _app.Page.ShouldBeSameAs(write);
         write.Text.ShouldBe("half");
         _app.OfferText.ShouldBe($"Test {Words.AppName("opera.exe")} instead");
-        await _app.TakeOfferCommand.RunAsync();
+        var taking = _app.TakeOfferCommand.RunAsync();
+        _app.Question!.Close(Reply.No);
+        await taking;
         _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(Other);
         _app.Offer.ShouldBeNull();
     }
@@ -78,7 +80,9 @@ public sealed class FromIconTests : IAsyncLifetime
 
         _app.Page.ShouldBeSameAs(steps);
         _app.OfferText.ShouldBe($"Test {Words.AppName("opera.exe")} instead");
-        await _app.TakeOfferCommand.RunAsync();
+        var taking = _app.TakeOfferCommand.RunAsync();
+        _app.Question!.Close(Reply.No);
+        await taking;
         _app.Page.ShouldBeOfType<WriteTestViewModel>().App.ShouldBe(Other);
         _app.Offer.ShouldBeNull();
     }
@@ -294,6 +298,8 @@ public sealed class FromIconTests : IAsyncLifetime
         await _app.OpenFromIconAsync(Other);
         var opened = Hold();
         var taking = _app.TakeOfferCommand.RunAsync();
+        _app.Question!.Close(Reply.No);
+        await FlowTests.Until(() => _vera.Opened == 2);
 
         _app.IsOpening.ShouldBeTrue();
         _app.TakeOfferCommand.CanExecute().ShouldBeFalse();

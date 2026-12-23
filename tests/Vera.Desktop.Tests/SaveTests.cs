@@ -269,8 +269,8 @@ public sealed class SaveTests : IDisposable
         }
         else
         {
-            // By another window, while the result is open.
-            _vera.Saved.Save(_vera.Saved.Find(id)! with { Steps = ["click File", "expect the rectangle"], When = DateTimeOffset.Now });
+            // While the result is open.
+            ChangeSaved(id);
         }
 
         var saving = result.SaveCommand.RunAsync();
@@ -495,11 +495,13 @@ public sealed class SaveTests : IDisposable
             await ((PastTestsViewModel)_app.Page!).Past[0].OpenCommand.RunAsync();
         }
 
-        await (_app.Page switch
+        var opening = (_app.Page switch
         {
             PastTestsViewModel past => past.Past[0].AgainCommand,
             var result => ((ResultViewModel)result!).ChangeStepsCommand,
         }).RunAsync();
+        _app.Question?.Close(Reply.No); // The other test isn't saved.
+        await opening;
 
         var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
         _app.Keeper.IsUnsaved(steps.Snapshot()).ShouldBeFalse();
@@ -514,6 +516,72 @@ public sealed class SaveTests : IDisposable
         steps.SavedNote.ShouldBe("Saved.");
         var saved = _vera.Saved.List().ShouldHaveSingleItem();
         (saved.Id, saved.Name, saved.Steps[0]).ShouldBe((id, "Rectangle", "click File"));
+    }
+
+    // The steps it ran with aren't the ones the tester kept since: they are another test, and nothing is lost by saving them.
+    [Theory]
+    [InlineData("Run again in the past tests")]
+    [InlineData("Run again on the past result")]
+    [InlineData("Change the steps on the past result")]
+    [InlineData("Change the steps on the result")]
+    public async Task An_old_run_goes_on_as_a_new_test_when_its_saved_test_changed(string from)
+    {
+        var id = await RanSavedAsync();
+        ChangeSaved(id);
+        if (from != "Change the steps on the result")
+        {
+            await OpenPastAsync();
+        }
+
+        if (from == "Run again in the past tests")
+        {
+            await _app.PastCommand.RunAsync();
+        }
+
+        await (_app.Page switch
+        {
+            PastTestsViewModel past => past.Past[0].AgainCommand,
+            ResultViewModel result when from.StartsWith("Run again", StringComparison.Ordinal) => result.RunAgainCommand,
+            var result => ((ResultViewModel)result!).ChangeStepsCommand,
+        }).RunAsync();
+
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        steps.Steps[0].Text.ShouldBe("click Insert");
+        _app.Keeper.IsUnsaved(steps.Snapshot()).ShouldBeFalse();
+        await RunAsync(steps);
+        var again = _vera.Past.List()[0];
+        (again.SavedId, again.Title).ShouldBe((null, null));
+
+        await SaveAsync((ISavablePage)_app.Page!, starts: "Rectangle", name: "Old rectangle");
+        _vera.Saved.List().Select(t => (t.Name, t.Steps[0])).ShouldBe([("Rectangle", "click File"), ("Old rectangle", "click Insert")], ignoreOrder: true);
+    }
+
+    // It doesn't open its steps first, so it has to notice by itself.
+    [Fact]
+    public async Task A_result_that_runs_again_never_goes_over_newer_steps()
+    {
+        var id = await RanSavedAsync();
+        ChangeSaved(id);
+        var first = (ResultViewModel)_app.Page!;
+
+        await first.RunAgainCommand.RunAsync();
+        await FlowTests.Until(() => _app.Page is ResultViewModel && _app.Page != first);
+
+        await SaveAsync((ISavablePage)_app.Page!, starts: "Rectangle", name: "Old rectangle");
+        _vera.Saved.Find(id)!.Steps[0].ShouldBe("click File");
+    }
+
+    // Saved again as it ran: the time is newer, the test is the same.
+    [Fact]
+    public async Task An_old_run_goes_on_in_its_saved_test_when_only_the_time_is_newer()
+    {
+        var id = await RanSavedAsync();
+        _vera.Saved.Save(_vera.Saved.Find(id)! with { When = DateTimeOffset.Now, Note = "Another way there.", LeftOut = ["It is red"], Talk = [] });
+        await _app.PastCommand.RunAsync();
+
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+
+        (_app.Keeper.SavedId, _app.Keeper.SavedName).ShouldBe((id, "Rectangle"));
     }
 
     [Fact]
@@ -609,6 +677,9 @@ public sealed class SaveTests : IDisposable
         await RunAsync(steps);
         return _vera.Saved.List().ShouldHaveSingleItem().Id!;
     }
+
+    /// <summary>As another window does it.</summary>
+    private void ChangeSaved(string id) => _vera.Saved.Save(_vera.Saved.Find(id)! with { Steps = ["click File", "expect the rectangle"], When = DateTimeOffset.Now });
 
     /// <param name="number">Counted from the newest, which is 0.</param>
     private async Task<ResultViewModel> OpenPastAsync(int number = 0)

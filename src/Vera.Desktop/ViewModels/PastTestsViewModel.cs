@@ -107,7 +107,7 @@ public sealed class PastTestsViewModel : ObservableObject
 
     /// <summary>
     /// Opens a past test's steps, ready to run; or says why that can't be done. A test that stopped before its last steps were written starts again from
-    /// what the tester asked: the steps it has could pass without testing anything.
+    /// what the tester asked: the steps it has could pass without testing anything. Asks first when another test is being made.
     /// </summary>
     internal static async Task<string?> RunAgainAsync(AppViewModel app, PastTest test)
     {
@@ -121,6 +121,11 @@ public sealed class PastTestsViewModel : ObservableObject
         if (app.Vera.Apps().FirstOrDefault(a => a.Name == test.App) is not { } running)
         {
             return $"{name} isn't open. Open {name} first, then choose Run again.";
+        }
+
+        if (!await app.MayLeaveTestAsync())
+        {
+            return null;
         }
 
         var session = await app.Vera.OpenAsync(running);

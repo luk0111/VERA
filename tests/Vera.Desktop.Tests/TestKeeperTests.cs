@@ -163,6 +163,30 @@ public sealed class TestKeeperTests : IDisposable
         (_keeper.SavedId, _keeper.SavedName).ShouldBe((null, null));
     }
 
+    // Nobody begins another one without having asked about the one before.
+    [Fact]
+    public void The_draft_of_the_test_before_goes_when_another_begins()
+    {
+        _keeper.KeepDraft(Test("one"));
+
+        _keeper.Begin();
+
+        _vera.Saved.List().ShouldBeEmpty();
+        _keeper.KeepDraft(Test("one"));
+        _vera.Saved.List().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public void A_draft_opened_again_stays()
+    {
+        _keeper.KeepDraft(Test("one"));
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+
+        _keeper.Begin(draft);
+
+        _vera.Saved.List().ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
+    }
+
     // A virus scanner can hold it.
     [Fact]
     public void A_saved_test_that_cant_be_read_isnt_forgotten()

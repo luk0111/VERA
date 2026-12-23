@@ -20,7 +20,7 @@ public abstract class SavablePage(AppViewModel app) : ObservableObject, ISavable
     public string? SaveProblem
     {
         get => _saveProblem;
-        private set => Set(ref _saveProblem, value);
+        internal set => Set(ref _saveProblem, value);
     }
 
     public Command SaveCommand => field ??= new Command(SaveAsync, () => CanSave);

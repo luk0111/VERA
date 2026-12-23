@@ -24,22 +24,57 @@ internal sealed class TestKeeper(SavedTests saved)
     private string? _draftId;
     private string? _drafted;
 
+    // Of the saved test that this one isn't any more.
+    private string? _nameBefore;
+
     /// <summary>The saved test this one is; null for a new one.</summary>
     public string? SavedId { get; private set; }
 
     public string? SavedName { get; private set; }
 
-    /// <summary>Starts with another test. The draft of the one before stays where it is.</summary>
+    /// <summary>What a question for a name starts with; null when only the test itself can tell.</summary>
+    public string? StartName => SavedName ?? _nameBefore;
+
+    /// <summary>The test that ran, without a name or a time.</summary>
+    public static SavedTest Of(PastTest ran) => new("", ran.App, default, ran.Name)
+    {
+        Steps = [.. ran.Steps.Where(s => !s.Replaced).Select(s => s.Text)],
+        LookAgain = ran.Unfinished,
+        ProposedByVera = ran.ProposedByVera,
+        Sheet = ran.Sheet,
+        Talk = ran.Talk,
+    };
+
+    /// <summary>Starts with another test. The draft of the one before goes: nobody gets here without having asked about it.</summary>
     /// <param name="from">What it was opened from, whose file it goes on in; null for a new test. A draft goes on as the draft it is.</param>
     public void Begin(SavedTest? from = null)
     {
         var draft = from is { IsDraft: true } ? from : null;
-        Begin(draft is null ? from?.Id : draft.DraftOf, draft is null ? from?.Name : null);
-        (_draftId, _drafted) = (draft?.Id, draft is null ? null : Json(draft));
+        Begin(draft is null ? from?.Id : draft.DraftOf, draft is null ? from?.Name : null, draft);
     }
 
-    /// <summary>Goes on with a test that ran, in the file of the saved test it is of.</summary>
-    public void Begin(PastTest ran) => Begin(ran.SavedId, ran.Title);
+    /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that changed since: see <see cref="LeaveNewer"/>.</summary>
+    public void Begin(PastTest ran)
+    {
+        Begin(ran.SavedId, ran.Title);
+        LeaveNewer(ran);
+    }
+
+    /// <summary>Goes on as a new test when the saved one was changed after this run of it, so that Save never goes over newer steps.</summary>
+    public void LeaveNewer(PastTest ran)
+    {
+        try
+        {
+            if (ChangedSince(ran.When) is { } newer && !IsSame(newer, Of(ran)))
+            {
+                (SavedId, SavedName, _nameBefore) = (null, null, newer.Name);
+            }
+        }
+        catch (IOException)
+        {
+            // Nobody knows right now, so it stays the test it was.
+        }
+    }
 
     /// <summary>Looks at the saved test's file again: it can be renamed meanwhile, or deleted, and then this is a new test.</summary>
     public void Refresh()
@@ -131,10 +166,15 @@ internal sealed class TestKeeper(SavedTests saved)
         DeleteDraft();
     }
 
-    private void Begin(string? savedId, string? name)
+    private void Begin(string? savedId, string? name, SavedTest? draft = null)
     {
-        (_clean, _isDropped, _draftId, _drafted) = (null, false, null, null);
-        (SavedId, SavedName) = (savedId, name);
+        if (draft is null || draft.Id != _draftId)
+        {
+            DeleteDraft();
+        }
+
+        (_clean, _isDropped, _draftId, _drafted) = (null, false, draft?.Id, draft is null ? null : Json(draft));
+        (SavedId, SavedName, _nameBefore) = (savedId, name, null);
         Refresh();
     }
 
