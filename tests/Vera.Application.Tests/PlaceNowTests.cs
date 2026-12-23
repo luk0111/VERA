@@ -83,6 +83,7 @@ public class PlaceNowTests
     [InlineData("® localhost:8252/other", "localhost")]
     [InlineData("© en.wikipedia.org/wiki/Cat", "en.wikipedia.org")]
     [InlineData("25 emag.ro/a", "emag.ro")]
+    [InlineData("< > CG — @ emag.ro/a", "emag.ro")]
     [InlineData("Not secure 10.0.0.5:8080/login", "10.0.0.5")]
     [InlineData("A Nesecurizat emag.ro/a", "emag.ro")]
     [InlineData("@ Node.js", null)]

@@ -222,9 +222,9 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
         return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
     }
 
-    // What OCR reads in front of the address, on the same line: the icon there, as a sign or two, and the browser's warning. A tab has an icon before its title
+    // What OCR reads in front of the address, on the same line: the icon there and the buttons before it, as a sign or two each, and the browser's warning. A tab has an icon before its title
     // too, and a title such as "Node.js" looks like a site, so only an address with something after the site counts.
-    [GeneratedRegex(@"^(?:\S{1,2}\s+)?(?:(?:not secure|nesecurizat)\s+)?(?=\S+[:/?#]\S*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:\S{1,2}\s+)*(?:(?:not secure|nesecurizat)\s+)?(?=\S+[:/?#]\S*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BeforeAddress();
 
     // chrome-error is IsErrorPage.
