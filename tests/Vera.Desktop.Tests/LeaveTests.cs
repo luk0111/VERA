@@ -482,7 +482,7 @@ public sealed class LeaveTests : IDisposable
         _app.Show(write);
 
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Shapes")));
-        await MakeNewStepsAsync(write);
+        await MakeStepsUnaskedAsync(write);
 
         var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
         steps.ShouldNotBeSameAs(before);
@@ -498,6 +498,9 @@ public sealed class LeaveTests : IDisposable
     {
         var steps = await ChangedStepsAsync();
         var write = await AnsweringAsync(steps);
+        await write.StepsAgainCommand.RunAsync();
+        steps.Steps[0].Text = "click Shapes";
+        await steps.BackCommand.RunAsync();
         var (kept, asked, talk) = (write.Snapshot()!.Steps, _vera.Session.Asked.Count, write.Talk.Count);
 
         var making = write.MakeStepsCommand.RunAsync();
@@ -517,6 +520,41 @@ public sealed class LeaveTests : IDisposable
         (write.Text, write.Answer, write.Error, write.HasStepsBefore).ShouldBe(("the open", "Which document?", null, true));
         (_vera.Session.Asked.Count, write.Talk.Count).ShouldBe((asked, talk));
         write.Snapshot()!.Steps.ShouldBe(kept);
+    }
+
+    // Once said, it holds for those steps: VERA's question and a model that doesn't answer lead to another press.
+    [Theory]
+    [InlineData("VERA asks back")]
+    [InlineData("the model fails")]
+    public async Task New_steps_arent_asked_about_twice(string first)
+    {
+        await (await ChangedStepsAsync()).BackCommand.RunAsync();
+        var write = (WriteTestViewModel)_app.Page!;
+        var propose = _vera.Session.Write;
+        _vera.Session.Write = first == "VERA asks back"
+            ? (_, _) => Task.FromResult(new StepProposal("Which document?", []) { Sheet = new TaskSheet("", null, [], [], "Which document?") })
+            : (_, _) => throw new InvalidOperationException("no answer");
+        await MakeNewStepsAsync(write);
+        _vera.Session.Write = propose;
+        write.Text = "the open one";
+
+        await MakeStepsUnaskedAsync(write);
+
+        _app.Page.ShouldBeOfType<StepsViewModel>();
+    }
+
+    [Fact]
+    public async Task New_steps_are_asked_about_again_after_the_steps_changed_once_more()
+    {
+        var steps = await ChangedStepsAsync();
+        var write = await AnsweringAsync(steps);
+        await write.StepsAgainCommand.RunAsync();
+        steps.Steps[0].Text = "click Shapes";
+        await steps.BackCommand.RunAsync();
+
+        await MakeNewStepsAsync((WriteTestViewModel)_app.Page!);
+
+        _app.Page.ShouldBeOfType<StepsViewModel>().ShouldNotBeSameAs(steps);
     }
 
     [Theory]
@@ -561,7 +599,7 @@ public sealed class LeaveTests : IDisposable
         var again = _app.Page.ShouldBeOfType<WriteTestViewModel>();
         (again == write).ShouldBe(!withNewModel);
         (again.Text, again.HasStepsBefore).ShouldBe(("the open", true));
-        await MakeNewStepsAsync(again);
+        await MakeStepsUnaskedAsync(again);
 
         // Only the model that asked knows what is answered.
         (withNewModel ? _vera.Reopened! : _vera.Session).Asked[^1].ShouldBe(withNewModel ? Text + "\nthe open" : "the open");
@@ -637,7 +675,7 @@ public sealed class LeaveTests : IDisposable
         write.HasStepsBefore.ShouldBeTrue();
 
         write.Text = "Insert a circle";
-        await MakeNewStepsAsync(write);
+        await MakeStepsUnaskedAsync(write);
         write.Text = Text;
 
         (write.HasStepsBefore, write.StepsAgainCommand.CanExecute()).ShouldBe((false, false));
@@ -797,6 +835,14 @@ public sealed class LeaveTests : IDisposable
     {
         var making = write.MakeStepsCommand.RunAsync();
         _app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        await making;
+    }
+
+    /// <summary>For when VERA must not ask: a question would never be answered here.</summary>
+    private async Task MakeStepsUnaskedAsync(WriteTestViewModel write)
+    {
+        var making = write.MakeStepsCommand.RunAsync();
+        _app.HasQuestion.ShouldBeFalse();
         await making;
     }
 

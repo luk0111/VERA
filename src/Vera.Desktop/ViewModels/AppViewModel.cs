@@ -91,12 +91,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <summary>Opens a file with the computer's own program for it. Set by the window.</summary>
     internal Func<string, Task>? OpenFile { get; set; }
 
-    /// <summary>What of the test that is being made is saved.</summary>
     /// <summary>Over once VERA closes: what is only being written for the tester stops then.</summary>
     internal CancellationToken Closing => _closing.Token;
 
     internal void StopReports() => _closing.Cancel();
 
+    /// <summary>What of the test that is being made is saved.</summary>
     internal TestKeeper Keeper { get; private set; } = new(vera.Saved);
 
     public ObservableObject? Page

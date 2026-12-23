@@ -57,6 +57,9 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     // The test the session was told last from this page; null when it still knows the one the steps before are for.
     private string? _told;
 
+    // The changed steps the tester said VERA may write new ones over: not asked about again while they stay like that.
+    private IReadOnlyList<string> _mayReplace = [];
+
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
     /// <param name="stepsBefore">The steps the tester came back from, or those of the saved test. They are part of the test until there are new ones.</param>
     /// <param name="asked">What the tester wrote before VERA's question, when that still waits for an answer. The session doesn't know it.</param>
@@ -241,7 +244,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     private async Task<WriteTestViewModel> CopyAsync(ITestSession session, string? answer = null)
     {
-        var page = new WriteTestViewModel(_app, session, Text, answer, stepsBefore: _stepsBefore, asked: _asked);
+        var page = new WriteTestViewModel(_app, session, Text, answer, stepsBefore: _stepsBefore, asked: _asked) { _mayReplace = _mayReplace };
         await page.LoadAsync();
         return page;
     }
@@ -300,9 +303,22 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     }
 
     // Only when something would be lost: VERA's own steps can be made again, and saved ones are still there.
-    private async Task<bool> MayReplaceStepsAsync() =>
-        _stepsBefore is null || Snapshot() is not { ProposedByVera: false } test || test.Steps.All(string.IsNullOrWhiteSpace) || _app.Keeper.HasSteps(test.Steps)
-        || await _app.AskAsync("VERA writes new steps in place of the ones you changed. Go on?", "Write new steps", "Keep my steps");
+    private async Task<bool> MayReplaceStepsAsync()
+    {
+        if (_stepsBefore is null || Snapshot() is not { ProposedByVera: false } test || test.Steps.All(string.IsNullOrWhiteSpace)
+            || test.Steps.SequenceEqual(_mayReplace) || _app.Keeper.HasSteps(test.Steps))
+        {
+            return true;
+        }
+
+        if (!await _app.AskAsync("VERA writes new steps in place of the ones you changed. Go on?", "Write new steps", "Keep my steps"))
+        {
+            return false;
+        }
+
+        _mayReplace = test.Steps;
+        return true;
+    }
 
     private async Task MakeStepsAsync()
     {
