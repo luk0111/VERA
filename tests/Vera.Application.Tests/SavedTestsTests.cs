@@ -73,6 +73,46 @@ public sealed class SavedTestsTests : IDisposable
         saved.List().Count.ShouldBe(2);
     }
 
+    // Another window or the terminal app uses the same folder.
+    [Fact]
+    public async Task Many_saved_at_once_in_the_same_second_are_all_kept()
+    {
+        var saved = new SavedTests(Folder);
+
+        var ids = await Task.WhenAll(Enumerable.Range(0, 64).Select(i => Task.Run(() => saved.Save(Test($"{i}", 9)).Id!)));
+
+        ids.Distinct().Count().ShouldBe(64);
+        saved.List().Select(t => t.Name).Order().ShouldBe(Enumerable.Range(0, 64).Select(i => $"{i}").Order());
+        Directory.GetFiles(Folder).ShouldAllBe(f => f.EndsWith(".json", StringComparison.Ordinal));
+    }
+
+    // A file written in place would change under the reader, and be half a file if the writing stopped.
+    [Fact]
+    public void Saving_again_never_writes_into_the_old_file()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows doesn't move over a file that is open.");
+        var saved = new SavedTests(Folder);
+        var first = saved.Save(Test("One", 9));
+        var path = Path.Combine(Folder, first.Id + ".json");
+        var before = File.ReadAllText(path);
+        using var old = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+
+        saved.Save(first with { Name = "Two" });
+
+        old.ReadToEnd().ShouldBe(before);
+    }
+
+    [Fact]
+    public void A_save_that_fails_leaves_nothing_behind()
+    {
+        Directory.CreateDirectory(Path.Combine(Folder, "taken.json"));
+
+        var error = Should.Throw<Exception>(() => new SavedTests(Folder).Save(Test("One", 9) with { Id = "taken" }));
+
+        (error is IOException or UnauthorizedAccessException).ShouldBeTrue(error.ToString());
+        Directory.GetFiles(Folder).ShouldBeEmpty();
+    }
+
     [Fact]
     public void Newest_first_and_a_broken_file_is_skipped()
     {

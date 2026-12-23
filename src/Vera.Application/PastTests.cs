@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -60,19 +59,7 @@ public sealed record PastTest(
     public string Shown => string.IsNullOrWhiteSpace(Title) ? Name : Title;
 
     /// <summary>The steps to run again, without those another way took the place of; null when VERA doesn't know one of them.</summary>
-    public IReadOnlyList<StepCommand>? Commands()
-    {
-        try
-        {
-            var steps = Steps.Where(s => !s.Replaced).ToList();
-            var commands = steps.Select(s => StepParser.Parse(s.Text)).OfType<StepCommand>().ToList();
-            return commands.Count > 0 && commands.Count == steps.Count ? commands : null;
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
+    public IReadOnlyList<StepCommand>? Commands() => StepLines.Commands([.. Steps.Where(s => !s.Replaced).Select(s => s.Text)]);
 }
 
 // A sheet that can't be read is left out: the test still opens.
@@ -112,15 +99,7 @@ public sealed class PastTests(string folder)
     {
         ArgumentNullException.ThrowIfNull(test);
         Directory.CreateDirectory(folder);
-        var name = test.When.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var path = Path.Combine(folder, name + ".json");
-        for (var i = 2; File.Exists(path); i++)
-        {
-            path = Path.Combine(folder, $"{name}-{i}.json");
-        }
-
-        WholeFile.Write(path, JsonSerializer.Serialize(test, Options));
-        return test with { File = path };
+        return test with { File = WholeFile.WriteNew(folder, test.When, JsonSerializer.Serialize(test, Options)) };
     }
 
     /// <summary>Writes a changed test over its file.</summary>
@@ -140,7 +119,8 @@ public sealed class PastTests(string folder)
             throw new FileNotFoundException("The test was deleted.", path);
         }
 
-        WholeFile.Write(path, JsonSerializer.Serialize(test, Options));
+        // Another window can delete it right now, and it must not come back then either.
+        WholeFile.Replace(path, JsonSerializer.Serialize(test, Options));
         return test;
     }
 

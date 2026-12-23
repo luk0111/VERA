@@ -222,6 +222,33 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public async Task Many_at_once_in_the_same_second_are_all_kept()
+    {
+        var past = new PastTests(_folder);
+
+        var files = await Task.WhenAll(Enumerable.Range(0, 64).Select(i => Task.Run(() => past.Save(Test($"{i}", "Word", 9)).File!)));
+
+        files.Distinct().Count().ShouldBe(64);
+        past.List().Count.ShouldBe(64);
+        Directory.GetFiles(_folder).ShouldAllBe(f => f.EndsWith(".json", StringComparison.Ordinal));
+    }
+
+    // A file written in place would change under the reader, and be half a file if the writing stopped.
+    [Fact]
+    public void Update_never_writes_into_the_old_file()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows doesn't replace a file that is open this way.");
+        var past = new PastTests(_folder);
+        var saved = past.Save(Test("One", "Word", 9));
+        var before = File.ReadAllText(saved.File!);
+        using var old = new StreamReader(new FileStream(saved.File!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+
+        past.Update(saved with { Title = "Two" });
+
+        old.ReadToEnd().ShouldBe(before);
+    }
+
+    [Fact]
     public void A_file_that_cant_be_read_is_skipped()
     {
         var past = new PastTests(_folder);

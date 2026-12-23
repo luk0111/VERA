@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -41,18 +40,7 @@ public sealed record SavedTest(string Name, string App, DateTimeOffset When, str
     public string? Id { get; init; }
 
     /// <summary>The steps to run; null when there are none or VERA doesn't know one of them.</summary>
-    public IReadOnlyList<StepCommand>? Commands()
-    {
-        try
-        {
-            var commands = Steps.Select(StepParser.Parse).OfType<StepCommand>().ToList();
-            return commands.Count > 0 && commands.Count == Steps.Count ? commands : null;
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
+    public IReadOnlyList<StepCommand>? Commands() => StepLines.Commands(Steps);
 }
 
 /// <summary>Keeps the tester's saved tests and drafts as files in one folder, one per test.</summary>
@@ -70,19 +58,14 @@ public sealed class SavedTests(string folder)
     {
         ArgumentNullException.ThrowIfNull(test);
         Directory.CreateDirectory(folder);
-        var id = test.Id;
-        if (PathOf(id) is not { } path)
+        var text = JsonSerializer.Serialize(test, Options);
+        if (PathOf(test.Id) is not { } path)
         {
-            var name = test.When.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            id = name;
-            for (var i = 2; File.Exists(path = Path.Combine(folder, id + ".json")); i++)
-            {
-                id = $"{name}-{i}";
-            }
+            return test with { Id = Path.GetFileNameWithoutExtension(WholeFile.WriteNew(folder, test.When, text)) };
         }
 
-        WholeFile.Write(path, JsonSerializer.Serialize(test, Options));
-        return test with { Id = id };
+        WholeFile.Write(path, text);
+        return test;
     }
 
     /// <summary>Deletes the file for good. Nothing happens when it is gone.</summary>

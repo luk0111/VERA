@@ -1,12 +1,84 @@
+using System.Globalization;
+using System.Text;
+
 namespace Vera.Application;
 
+// Every file is written beside its place first, so a full disk or a shutdown never leaves half a file.
 internal static class WholeFile
 {
-    // Written beside it first, so a full disk or a shutdown never leaves half a file.
-    public static void Write(string path, string text)
+    /// <summary>Writes over the file, or makes it.</summary>
+    public static void Write(string path, string text) => Beside(path, text, temporary => File.Move(temporary, path, overwrite: true));
+
+    /// <summary>Writes over a file that is there.</summary>
+    /// <remarks>On macOS and Linux .NET looks and then moves, so a delete exactly in between isn't seen.</remarks>
+    /// <exception cref="FileNotFoundException">It is gone, and stays gone.</exception>
+    public static void Replace(string path, string text) => Beside(path, text, temporary => File.Replace(temporary, path, destinationBackupFileName: null));
+
+    /// <summary>Writes a new .json file named after the time, with -2, -3… when that is taken. Returns its path.</summary>
+    public static string WriteNew(string folder, DateTimeOffset when, string text)
     {
-        var beside = path + ".tmp";
-        File.WriteAllText(beside, text);
-        File.Move(beside, path, overwrite: true);
+        var name = when.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        var path = Path.Combine(folder, name + ".json");
+        Beside(path, text, temporary =>
+        {
+            for (var i = 2; !TryMove(temporary, path); i++)
+            {
+                path = Path.Combine(folder, $"{name}-{i}.json");
+            }
+        });
+        return path;
+    }
+
+    // False when the name is taken. File.Move looks first and moves then on macOS and Linux, so two programs
+    // could both get through: the name is claimed first, which only one of them can.
+    private static bool TryMove(string from, string to)
+    {
+        var claim = to + ".new";
+        try
+        {
+            new FileStream(claim, FileMode.CreateNew, FileAccess.Write).Dispose();
+        }
+        catch (IOException) when (File.Exists(claim) || File.Exists(to))
+        {
+            return false;
+        }
+
+        try
+        {
+            if (File.Exists(to))
+            {
+                return false;
+            }
+
+            File.Move(from, to);
+            return true;
+        }
+        finally
+        {
+            File.Delete(claim);
+        }
+    }
+
+    private static void Beside(string path, string text, Action<string> put)
+    {
+        // A name of its own, so two programs never write into the same one.
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+            {
+                stream.Write(Encoding.UTF8.GetBytes(text));
+
+                // On the disk before it gets the real name, or a power cut could leave that empty.
+                stream.Flush(flushToDisk: true);
+            }
+
+            put(temporary);
+        }
+        finally
+        {
+            // Gone already when it got its place.
+            File.Delete(temporary);
+        }
     }
 }
