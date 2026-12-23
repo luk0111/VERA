@@ -10,6 +10,7 @@ namespace Vera.Desktop.Tests;
 public sealed class LeaveTests : IDisposable
 {
     private const string Text = "Insert a rectangle";
+    private const string Closing = "Save this test before VERA closes?";
 
     private static readonly RunningAppInfo Opera = new(8, "opera.exe", "Cats");
 
@@ -19,6 +20,8 @@ public sealed class LeaveTests : IDisposable
     public LeaveTests() => _app = _vera.NewApp();
 
     public static TheoryData<string> Ways => ["Back", "the offer", "Run again", "a new test", "something else after a past result"];
+
+    public static MatrixTheoryData<string, Reply> WaysToGo => new(Ways.Select(w => w.Data), [Reply.Yes, Reply.No]);
 
     private string SavedFolder => Path.Combine(_vera.FolderPath, "saved");
 
@@ -214,6 +217,131 @@ public sealed class LeaveTests : IDisposable
         _vera.Saved.List().ShouldBeEmpty();
     }
 
+    // Closing VERA's window asks too, also while the question of a press is still open.
+    [Theory]
+    [MemberData(nameof(WaysToGo))]
+    public async Task A_test_that_may_go_is_not_asked_about_twice(string way, Reply reply)
+    {
+        await WritingAsync(Text);
+        var leaving = (await ReadyAsync(way))();
+        var closing = _app.MayLeaveTestAsync(Closing);
+        var asked = QuestionsFromNow();
+
+        _app.Question!.Close(reply);
+
+        await ShouldGoUnaskedAsync(closing);
+        await leaving;
+        asked.ShouldBeEmpty();
+        _vera.Saved.List().Count.ShouldBe(reply == Reply.Yes ? 1 : 0);
+        ShouldHaveLeft(way);
+    }
+
+    // "Stay here" was only about what the first one was leaving for.
+    [Fact]
+    public async Task After_Stay_here_the_next_one_still_asks()
+    {
+        var write = await WritingAsync(Text);
+        var leaving = write.BackCommand.RunAsync();
+        var closing = _app.MayLeaveTestAsync(Closing);
+
+        _app.Question!.Close(Reply.Stay);
+        await leaving;
+
+        await FlowTests.Until(() => _app.Question?.Text == Closing);
+        _app.Question!.Close(Reply.Stay);
+        (await closing).ShouldBeFalse();
+        await ShouldStillBeThereAsync(write);
+    }
+
+    // Any other question can be open first.
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(Text + " in red", Text + " in red")]
+    public async Task What_is_asked_about_is_the_test_as_it_is_when_the_question_comes(string text, string? saved)
+    {
+        var write = await WritingAsync(Text);
+        var other = _app.AskAsync("Go ahead?", ct: TestContext.Current.CancellationToken);
+        var closing = _app.MayLeaveTestAsync(Closing);
+        write.Text = text;
+
+        _app.Question!.Close(Reply.No);
+        await other;
+
+        await FlowTests.Until(() => closing.IsCompleted || _app.Question?.Text == Closing);
+        _app.HasQuestion.ShouldBe(saved is not null);
+        _app.Question?.Close(Reply.Yes);
+        (await closing).ShouldBeTrue();
+        _vera.Saved.List().Select(t => t.What).SingleOrDefault().ShouldBe(saved);
+    }
+
+    [Fact]
+    public async Task A_test_just_saved_with_a_name_is_not_asked_about()
+    {
+        var write = await WritingAsync(Text);
+        var saving = write.SaveCommand.RunAsync();
+        var closing = _app.MayLeaveTestAsync(Closing);
+
+        _app.Question!.Close(Reply.Yes);
+
+        await ShouldGoUnaskedAsync(closing);
+        await saving;
+        _vera.Saved.List().ShouldHaveSingleItem().Name.ShouldBe(Text);
+    }
+
+    [Fact]
+    public async Task While_the_test_is_being_left_another_press_does_nothing()
+    {
+        await WritingAsync(Text);
+        await ReadyAsync("Run again");
+        _vera.Past.Save(new PastTest("Insert a line", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Lines", "Done", null, null)], true));
+        await _app.HomeCommand.RunAsync();
+        await _app.PastCommand.RunAsync();
+        var past = ((PastTestsViewModel)_app.Page!).Past;
+        var (circle, line) = (past.Single(p => p.Name == "Insert a circle"), past.Single(p => p.Name == "Insert a line"));
+        var opened = new TaskCompletionSource();
+        _vera.Opening = () => opened.Task;
+
+        var leaving = circle.AgainCommand.RunAsync();
+        var asked = QuestionsFromNow();
+        line.AgainCommand.RunAsync().IsCompleted.ShouldBeTrue();
+        _app.Question!.Close(Reply.No);
+        await FlowTests.Until(() => _vera.Opened == 2);
+
+        // The answer is given, and the page of the next test isn't there yet.
+        (_app.IsOpening, _app.CanUsePage, _app.PastCommand.CanExecute(), _app.TestCommand.CanExecute()).ShouldBe((true, false, false, false));
+        line.AgainCommand.RunAsync().IsCompleted.ShouldBeTrue();
+        await ShouldGoUnaskedAsync(_app.MayLeaveTestAsync(Closing));
+
+        opened.SetResult();
+        await leaving;
+        asked.ShouldBeEmpty();
+        (_app.IsOpening, _vera.Opened).ShouldBe((false, 2));
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe("Insert a circle");
+    }
+
+    [Fact]
+    public async Task Save_is_for_the_test_in_the_question_also_when_another_one_opened_since()
+    {
+        var write = await WritingAsync(Text);
+        await SaveAsync(write, "Rectangle");
+        var rectangle = _app.Keeper.SavedId;
+        write.Text += " in red";
+        var circle = _vera.Saved.Save(new SavedTest("Circle", "Word", DateTimeOffset.Now.AddDays(-1), "Insert a circle") { Steps = ["click Shapes"] });
+
+        var closing = _app.MayLeaveTestAsync(Closing);
+        var plan = new TestPlan(FakeSession.Steps("click Shapes"), LookAgain: false, ProposedByVera: true);
+        _app.GoOn(
+            new PastTest("Insert a circle", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Shapes", "Done", null, null)], true) { SavedId = circle.Id, Title = "Circle" },
+            new Conversation(), new StepsViewModel(_app, _vera.Session, "Insert a circle", plan));
+        _app.Question!.Close(Reply.Yes);
+        (await closing).ShouldBeTrue();
+
+        var (saved, other) = (_vera.Saved.Find(rectangle)!, _vera.Saved.Find(circle.Id)!);
+        (saved.Name, saved.What).ShouldBe(("Rectangle", Text + " in red"));
+        (other.Name, other.What, other.Steps.Count, _vera.Saved.List().Count).ShouldBe(("Circle", "Insert a circle", 1, 2));
+        (_app.Keeper.SavedId, _app.Keeper.IsUnsaved(((StepsViewModel)_app.Page!).Snapshot())).ShouldBe((circle.Id, false));
+    }
+
     [Fact]
     public async Task The_app_that_isnt_open_is_told_before_any_question()
     {
@@ -323,6 +451,123 @@ public sealed class LeaveTests : IDisposable
         ((WriteTestViewModel)_app.Page!).Snapshot()!.Steps.ShouldBe(["click Shapes"]);
     }
 
+    // Half an answer is nowhere else.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_half_written_answer_is_there_again_after_the_steps(bool withNewModel)
+    {
+        var write = await AnsweringAsync(await ChangedStepsAsync());
+        await write.StepsAgainCommand.RunAsync();
+        if (withNewModel)
+        {
+            await ChangeTheModelAsync();
+        }
+
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        steps.Name.ShouldBe(Text);
+        await steps.BackCommand.RunAsync();
+
+        var again = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        (again == write).ShouldBe(!withNewModel);
+        (again.Text, again.HasStepsBefore).ShouldBe(("the open", true));
+        await again.MakeStepsCommand.RunAsync();
+
+        // Only the model that asked knows what is answered.
+        (withNewModel ? _vera.Reopened! : _vera.Session).Asked[^1].ShouldBe(withNewModel ? Text + "\nthe open" : "the open");
+        _app.Page.ShouldBeOfType<StepsViewModel>().Name.ShouldBe(Text);
+    }
+
+    [Fact]
+    public async Task A_half_written_answer_behind_the_steps_is_saved_and_asked_about()
+    {
+        var write = await AnsweringAsync(await ChangedStepsAsync());
+        await write.StepsAgainCommand.RunAsync();
+        var steps = (StepsViewModel)_app.Page!;
+        await SaveAsync(steps, "Rectangle");
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        (saved.What, saved.Asked.ShouldHaveSingleItem(), saved.Steps.Count).ShouldBe(("the open", Text, 3));
+        _app.Keeper.IsUnsaved(steps.Snapshot()).ShouldBeFalse();
+
+        await steps.BackCommand.RunAsync();
+        _app.Keeper.IsUnsaved(write.Snapshot()).ShouldBeFalse();
+        write.Text += " one";
+        await write.StepsAgainCommand.RunAsync();
+
+        steps.SavedNote.ShouldBeNull();
+        await AnswerAsync(await ReadyAsync("Run again"), Reply.Yes);
+        _vera.Saved.List().ShouldHaveSingleItem().What.ShouldBe("the open one");
+    }
+
+    [Fact]
+    public async Task The_text_isnt_said_to_be_saved_when_its_steps_changed_since()
+    {
+        await (await ChangedStepsAsync()).BackCommand.RunAsync();
+        var write = (WriteTestViewModel)_app.Page!;
+        await SaveAsync(write, "Rectangle");
+        await write.StepsAgainCommand.RunAsync();
+        var steps = (StepsViewModel)_app.Page!;
+        steps.Steps[0].Text = "click Shapes";
+
+        await steps.BackCommand.RunAsync();
+
+        ((WriteTestViewModel)_app.Page!).SavedNote.ShouldBeNull();
+        _app.Keeper.IsUnsaved(((WriteTestViewModel)_app.Page!).Snapshot()).ShouldBeTrue();
+    }
+
+    // Their session writes the rest for the text it knows: "Passed" for another one would stand on something nobody tested.
+    [Theory]
+    [InlineData(Text + " in red", false)]
+    [InlineData(" " + Text + "\n", true)]
+    [InlineData(" ", true)]
+    public async Task Steps_that_look_again_are_only_for_the_text_they_were_written_for(string text, bool isOffered)
+    {
+        await (await ChangedStepsAsync(more: true)).BackCommand.RunAsync();
+        var write = (WriteTestViewModel)_app.Page!;
+        var (shown, enabled) = (write.HasStepsBefore, write.StepsAgainCommand.CanExecute());
+        (shown, enabled).ShouldBe((true, true));
+        write.PropertyChanged += (_, e) => shown = e.PropertyName == nameof(write.HasStepsBefore) ? write.HasStepsBefore : shown;
+        write.StepsAgainCommand.CanExecuteChanged += (_, _) => enabled = write.StepsAgainCommand.CanExecute();
+
+        write.Text = text;
+
+        (shown, enabled, write.HasStepsBefore).ShouldBe((isOffered, isOffered, isOffered));
+        write.Snapshot()!.Steps.Count.ShouldBe(3);
+        write.Text = Text;
+        (shown, enabled, write.HasStepsBefore).ShouldBe((true, true, true));
+    }
+
+    [Fact]
+    public async Task Steps_that_look_again_are_gone_once_their_session_was_told_something_else()
+    {
+        await (await ChangedStepsAsync(more: true)).BackCommand.RunAsync();
+        var write = (WriteTestViewModel)_app.Page!;
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("I can't do that.", []));
+        await write.MakeStepsCommand.RunAsync();
+        write.HasStepsBefore.ShouldBeTrue();
+
+        write.Text = "Insert a circle";
+        await write.MakeStepsCommand.RunAsync();
+        write.Text = Text;
+
+        (write.HasStepsBefore, write.StepsAgainCommand.CanExecute()).ShouldBe((false, false));
+        write.Snapshot()!.Steps.Count.ShouldBe(3);
+    }
+
+    // The question is about the same text.
+    [Fact]
+    public async Task Steps_that_look_again_stay_while_VERAs_question_waits()
+    {
+        var steps = await ChangedStepsAsync(more: true);
+        var write = await AnsweringAsync(steps);
+
+        write.HasStepsBefore.ShouldBeTrue();
+        await write.StepsAgainCommand.RunAsync();
+
+        _app.Page.ShouldBeSameAs(steps);
+        steps.Name.ShouldBe(Text);
+    }
+
     [Fact]
     public async Task While_VERA_works_the_steps_before_wait()
     {
@@ -418,6 +663,19 @@ public sealed class LeaveTests : IDisposable
         return steps;
     }
 
+    /// <summary>Back from the steps, VERA asked something, and the answer is half written.</summary>
+    private async Task<WriteTestViewModel> AnsweringAsync(StepsViewModel steps)
+    {
+        await steps.BackCommand.RunAsync();
+        var write = (WriteTestViewModel)_app.Page!;
+        var propose = _vera.Session.Write;
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document?", []) { Sheet = new TaskSheet("", null, [], [], "Which document?") });
+        await write.MakeStepsCommand.RunAsync();
+        _vera.Session.Write = propose;
+        write.Text = "the open";
+        return write;
+    }
+
     private async Task ChangeTheModelAsync()
     {
         await _app.SettingsCommand.RunAsync();
@@ -497,6 +755,28 @@ public sealed class LeaveTests : IDisposable
         var leaving = leave();
         _app.Question.ShouldNotBeNull().Close(reply);
         await leaving;
+    }
+
+    /// <summary>Every question that comes after the one that is open.</summary>
+    private List<string> QuestionsFromNow()
+    {
+        var asked = new List<string>();
+        _app.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(_app.Question) && _app.Question is { } question)
+            {
+                asked.Add(question.Text);
+            }
+        };
+        return asked;
+    }
+
+    /// <summary>For one that waits in line: <see cref="LeaveAsync"/> would wait for ever if it asked.</summary>
+    private async Task ShouldGoUnaskedAsync(Task<bool> leaving)
+    {
+        await FlowTests.Until(() => leaving.IsCompleted || _app.Question?.Text == Closing);
+        _app.Question?.Text.ShouldNotBe(Closing);
+        (await leaving).ShouldBeTrue();
     }
 
     /// <summary>Where nothing is asked: a question nobody answers would wait for ever.</summary>

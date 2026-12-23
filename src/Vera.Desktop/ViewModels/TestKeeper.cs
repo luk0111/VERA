@@ -24,6 +24,9 @@ internal sealed class TestKeeper(SavedTests saved)
     private string? _draftId;
     private string? _drafted;
 
+    // Drafts of the tests before, whose files couldn't be deleted yet.
+    private HashSet<string> _undeleted = [];
+
     // Of the saved test that this one isn't any more.
     private string? _nameBefore;
 
@@ -44,6 +47,19 @@ internal sealed class TestKeeper(SavedTests saved)
         Sheet = ran.Sheet,
         Talk = ran.Talk,
     };
+
+    /// <summary>The saved test that Save writes over when this run is opened again; null when it would be a new one.</summary>
+    public static SavedTest? KeptOf(PastTest ran, SavedTests saved)
+    {
+        var keeper = new TestKeeper(saved);
+        keeper.Begin(ran);
+
+        // Its file can't be read right now: the run's steps are the closest there are.
+        return keeper.SavedId is null ? null : saved.Find(keeper.SavedId) ?? Of(ran);
+    }
+
+    /// <summary>For the test that takes this one's place. This one goes on knowing its own: a question about it can still be open.</summary>
+    public TestKeeper Next() => new(saved) { _draftId = _draftId, _undeleted = _undeleted };
 
     /// <summary>Starts with another test. The draft of the one before goes: nobody gets here without having asked about it.</summary>
     /// <param name="from">What it was opened from, whose file it goes on in; null for a new test. A draft goes on as the draft it is.</param>
@@ -148,6 +164,7 @@ internal sealed class TestKeeper(SavedTests saved)
             return;
         }
 
+        _undeleted.RemoveWhere(TryDelete);
         try
         {
             var draft = saved.Save(Unnamed(snapshot) with { When = DateTimeOffset.Now, Id = _draftId, IsDraft = true, DraftOf = SavedId });
@@ -168,9 +185,18 @@ internal sealed class TestKeeper(SavedTests saved)
 
     private void Begin(string? savedId, string? name, SavedTest? draft = null)
     {
+        if (draft?.Id is { } opened)
+        {
+            _undeleted.Remove(opened);
+        }
+
         if (draft is null || draft.Id != _draftId)
         {
             DeleteDraft();
+            if (_draftId is not null)
+            {
+                _undeleted.Add(_draftId);
+            }
         }
 
         (_clean, _isDropped, _draftId, _drafted) = (null, false, draft?.Id, draft is null ? null : Json(draft));
@@ -180,19 +206,24 @@ internal sealed class TestKeeper(SavedTests saved)
 
     private void DeleteDraft()
     {
-        if (_draftId is null)
+        _undeleted.RemoveWhere(TryDelete);
+        if (_draftId is not null && TryDelete(_draftId))
         {
-            return;
+            (_draftId, _drafted) = (null, null);
         }
+    }
 
+    // False when the file can't be deleted now; it is tried again the next time.
+    private bool TryDelete(string id)
+    {
         try
         {
-            saved.Delete(_draftId);
-            (_draftId, _drafted) = (null, null);
+            saved.Delete(id);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Tried again the next time.
+            return false;
         }
     }
 

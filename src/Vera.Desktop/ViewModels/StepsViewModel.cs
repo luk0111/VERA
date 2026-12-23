@@ -74,7 +74,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
     private readonly List<string> _leftOut = [];
-    private readonly ITestSession _writtenIn;
+    private readonly ITestSession? _writtenIn;
     private ITestSession _session;
     private TaskSheet? _sheet;
     private UnderstoodViewModel? _understood;
@@ -83,13 +83,30 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     private string? _error;
     private string _name;
 
+    // The text's page the tester came back from; null before that.
+    private WriteTestViewModel? _write;
+
     public StepsViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan)
+        : this(app, session, writtenIn: session, name, plan, plan.Steps.Select(s => s.ToString()!))
+    {
+    }
+
+    /// <summary>The steps of a saved test as they are written there. The session that wrote them is gone.</summary>
+    internal StepsViewModel(AppViewModel app, ITestSession session, SavedTest saved)
+        : this(
+            app, session, writtenIn: null, saved.Asked is [var first, ..] ? first : saved.What,
+            new TestPlan([.. saved.Steps.Select(Parse).OfType<StepCommand>()], saved.LookAgain, saved.ProposedByVera, saved.Sheet) { Note = saved.Note }, saved.Steps)
+    {
+        _leftOut.AddRange(saved.LeftOut);
+    }
+
+    private StepsViewModel(AppViewModel app, ITestSession session, ITestSession? writtenIn, string name, TestPlan plan, IEnumerable<string> written)
         : base(app)
     {
-        (_app, _session, _writtenIn, _plan, _name) = (app, session, session, plan, name);
-        foreach (var step in plan.Steps)
+        (_app, _session, _writtenIn, _plan, _name) = (app, session, writtenIn, plan, name);
+        foreach (var step in written)
         {
-            Add(step.ToString()!);
+            Add(step);
         }
 
         Understand(plan.Sheet);
@@ -101,13 +118,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     public string Name
     {
         get => _name;
-        internal set
-        {
-            if (Set(ref _name, value))
-            {
-                ClearSaved();
-            }
-        }
+        private set => Set(ref _name, value);
     }
 
     public string AppName => Words.AppName(_session.App.Name);
@@ -158,8 +169,13 @@ public sealed class StepsViewModel : SavablePage, ITestPage
 
     public Command BackCommand => field ??= new Command(BackAsync);
 
-    public override SavedTest Snapshot() => new("", App.Name, default, Name)
+    // An answer to VERA that is half written is only on the text's page, so it is part of the test here too.
+    public override SavedTest Snapshot() => _write?.Snapshot() ?? SnapshotFor(Name, []);
+
+    /// <summary>These steps with what is on the text's page.</summary>
+    internal SavedTest SnapshotFor(string what, IReadOnlyList<string> asked) => new("", App.Name, default, what)
     {
+        Asked = asked,
         Steps = [.. Steps.Select(s => s.Text)],
         LookAgain = LooksAgain,
         ProposedByVera = _plan.ProposedByVera && Steps.Select(s => Parse(s.Text)).SequenceEqual(_plan.Steps),
@@ -237,10 +253,23 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     /// <summary>The steps stay, but run in another session from now on.</summary>
     internal void GoOnIn(ITestSession session) => _session = session;
 
+    /// <summary>The tester comes back to the steps from the text's page. Back leads there again.</summary>
+    /// <param name="name">What the steps are for now.</param>
+    internal void ComeFrom(WriteTestViewModel write, string name)
+    {
+        (_write, Name) = (write, name);
+        ClearSaved();
+    }
+
     private async Task BackAsync() => _app.Show(await WriteAsync());
 
     private async Task<WriteTestViewModel> WriteAsync(string? answer = null)
     {
+        if (_write is not null)
+        {
+            return await _write.InAsync(_session, answer);
+        }
+
         var write = new WriteTestViewModel(_app, _session, Name, answer, stepsBefore: this);
         await write.LoadAsync();
         return write;

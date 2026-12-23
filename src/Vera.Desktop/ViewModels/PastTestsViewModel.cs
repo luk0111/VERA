@@ -123,22 +123,21 @@ public sealed class PastTestsViewModel : ObservableObject
             return $"{name} isn't open. Open {name} first, then choose Run again.";
         }
 
-        if (!await app.MayLeaveTestAsync())
+        await app.LeaveTestAsync(async () =>
         {
-            return null;
-        }
+            var session = await app.Vera.OpenAsync(running);
+            var talk = new Conversation(test.Talk);
+            if (steps is null || test.Unfinished)
+            {
+                var kept = TestKeeper.KeptOf(test, app.Vera.Saved) is { Steps.Count: > 0 } saved ? new StepsViewModel(app, session, saved) : null;
+                var write = new WriteTestViewModel(app, session, test.Name, "This test stopped before all its steps were written, so VERA has to write them again.", talk, kept);
+                await write.LoadAsync();
+                app.GoOn(test, talk, write);
+                return;
+            }
 
-        var session = await app.Vera.OpenAsync(running);
-        var talk = new Conversation(test.Talk);
-        if (steps is null || test.Unfinished)
-        {
-            var write = new WriteTestViewModel(app, session, test.Name, "This test stopped before all its steps were written, so VERA has to write them again.", talk);
-            await write.LoadAsync();
-            app.GoOn(test, talk, write);
-            return null;
-        }
-
-        app.GoOn(test, talk, new StepsViewModel(app, session, test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
+            app.GoOn(test, talk, new StepsViewModel(app, session, test.Name, new TestPlan(steps, LookAgain: false, test.ProposedByVera, test.Sheet)));
+        });
         return null;
     }
 }

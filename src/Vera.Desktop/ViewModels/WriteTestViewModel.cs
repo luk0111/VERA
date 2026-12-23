@@ -54,8 +54,11 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     // The session that asked: only its model knows the question.
     private ITestSession? _askedBy;
 
+    // The test the session was told last from this page; null when it still knows the one the steps before are for.
+    private string? _told;
+
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
-    /// <param name="stepsBefore">The steps the tester came back from. They are part of the test until there are new ones.</param>
+    /// <param name="stepsBefore">The steps the tester came back from, or those of the saved test. They are part of the test until there are new ones.</param>
     public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null, StepsViewModel? stepsBefore = null)
         : base(app)
     {
@@ -84,6 +87,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
             ClearSaved();
             SaveCommand.Refresh();
+            RefreshStepsBefore();
             if (!string.IsNullOrWhiteSpace(_text))
             {
                 Error = null;
@@ -137,7 +141,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
                 Raise(nameof(CanWrite));
                 Raise(nameof(Working));
                 SaveCommand.Refresh();
-                StepsAgainCommand.Refresh();
+                RefreshStepsBefore();
                 _app.RefreshMenu();
             }
         }
@@ -166,14 +170,14 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     public Command MakeStepsCommand => field ??= new Command(MakeStepsAsync);
 
-    /// <summary>There are steps to go back to.</summary>
-    public bool HasStepsBefore => _stepsBefore is { CanGoOn: true };
+    /// <summary>There are steps to go back to. Steps after which VERA looks again are only for the text their session was told: the rest would be written for that one.</summary>
+    public bool HasStepsBefore => _stepsBefore is { CanGoOn: true } steps && (!steps.LooksAgain || (StepsTask == steps.Name && (_told ?? steps.Name) == steps.Name));
 
     /// <summary>Shows the steps the tester came back from, for the text as it is now.</summary>
     public Command StepsAgainCommand => field ??= new Command(
         () =>
         {
-            _stepsBefore!.Name = _asked is [var first, ..] ? first : StepsName;
+            _stepsBefore!.ComeFrom(this, StepsTask);
             _app.Show(_stepsBefore);
         },
         () => HasStepsBefore && CanWrite);
@@ -192,8 +196,8 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     private protected override bool CanSave => CanWrite && Snapshot() is not null;
 
-    // The steps it came from stay in it also when the text changed: the tester may have written them by hand.
-    public override SavedTest? Snapshot() => _stepsBefore is not null ? _stepsBefore.Snapshot() with { What = StepsName, Asked = _asked }
+    // The steps before stay in it also when the text changed: the tester may have written them by hand.
+    public override SavedTest? Snapshot() => _stepsBefore is not null ? _stepsBefore.SnapshotFor(StepsName, _asked)
         : string.IsNullOrWhiteSpace(Text) && _asked.Count == 0 ? null
         : new SavedTest("", App.Name, default, Text) { Asked = _asked, Talk = Talk };
 
@@ -217,13 +221,40 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     {
         var session = await _app.Vera.OpenAsync(_session.App);
         _stepsBefore?.GoOnIn(session);
-        var page = new WriteTestViewModel(_app, session, Text, stepsBefore: _stepsBefore) { _asked = _asked };
+        return await CopyAsync(session);
+    }
+
+    /// <summary>This page again, or one with the same text and what VERA asked when the session is another one.</summary>
+    internal async Task<WriteTestViewModel> InAsync(ITestSession session, string? answer = null)
+    {
+        if (session != _session)
+        {
+            return await CopyAsync(session, answer);
+        }
+
+        // The steps can have changed since.
+        ClearSaved();
+        return this;
+    }
+
+    private async Task<WriteTestViewModel> CopyAsync(ITestSession session, string? answer = null)
+    {
+        var page = new WriteTestViewModel(_app, session, Text, answer, stepsBefore: _stepsBefore) { _asked = _asked };
         await page.LoadAsync();
         return page;
     }
 
-    // What the steps are for. An empty box doesn't take that away from them.
+    // What is in the box. An empty one doesn't take away what the steps are for.
     private string StepsName => string.IsNullOrWhiteSpace(Text) ? _stepsBefore!.Name : Text.Trim();
+
+    // What the steps are for: an answer to VERA's question isn't the test.
+    private string StepsTask => _asked is [var first, ..] ? first : StepsName;
+
+    private void RefreshStepsBefore()
+    {
+        Raise(nameof(HasStepsBefore));
+        StepsAgainCommand.Refresh();
+    }
 
     // A question keeps what the tester wrote, so the answer doesn't take the test's place. An empty reply changes nothing: the question still waits.
     private void Remember(StepProposal reply, string what)
@@ -282,6 +313,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
         _session = await _app.StillOpenAsync(_session);
         using var stop = new CancellationTokenSource();
         _stop = stop;
+        _told = _asked is [var first, ..] ? first : what;
         _app.Talk.Tester(what);
         IsWorking = true;
         try
@@ -309,7 +341,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
             else
             {
                 _app.Talk.Vera($"{proposal.Text}\n{(proposal.Note is { } note ? $"{note}\n" : "")}{Conversation.Numbered(proposal.Steps)}{(proposal.More ? "\nThen I look at the app again and write the next steps." : "")}");
-                _app.Show(new StepsViewModel(_app, _session, _asked.Count > 0 ? _asked[0] : what, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet) { Note = proposal.Note }));
+                _app.Show(new StepsViewModel(_app, _session, _told, new TestPlan(proposal.Steps, proposal.More, ProposedByVera: true, proposal.Sheet) { Note = proposal.Note }));
             }
         }
 #pragma warning disable CA1031 // The app can be closed and the model can fail in many ways: the tester reads why and tries again.

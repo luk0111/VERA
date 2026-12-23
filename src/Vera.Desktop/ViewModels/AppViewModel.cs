@@ -36,6 +36,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     private RunningAppInfo? _offer;
     private bool _isOpening;
 
+    // The tester said that the test may go, and the next page isn't there yet: nobody else asks about it then.
+    private bool _mayGo;
+
     public IVera Vera { get; } = vera;
 
     public ThemeViewModel Theme { get; } = theme;
@@ -58,7 +61,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal Conversation Talk { get; private set; } = new();
 
     /// <summary>What of the test that is being made is saved.</summary>
-    internal TestKeeper Keeper { get; } = new(vera.Saved);
+    internal TestKeeper Keeper { get; private set; } = new(vera.Saved);
 
     public ObservableObject? Page
     {
@@ -98,7 +101,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public bool HasQuestion => Question is not null;
 
-    /// <summary>An app is being opened from the icon or the offer, and its page isn't shown yet.</summary>
+    /// <summary>The test being made is being left, or an app is being opened, and the next page isn't shown yet.</summary>
     public bool IsOpening
     {
         get => _isOpening;
@@ -234,7 +237,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
         finally
         {
-            IsOpening = false;
+            (_mayGo, IsOpening) = (false, false);
         }
     }
 
@@ -266,24 +269,33 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>Asks what to do with the test being made. True when it may go: saved, not wanted, or nothing to lose.</summary>
     /// <remarks>Its draft stays until another test begins, because the other app can still fail to open.</remarks>
-    internal async Task<bool> MayLeaveTestAsync(string question = "Save this test before you leave it?")
+    internal Task<bool> MayLeaveTestAsync(string question = "Save this test before you leave it?") => InLineAsync(async () =>
     {
-        // One that ran is in the past tests.
-        var snapshot = _test is ISavablePage page and not ResultViewModel ? page.Snapshot() : null;
-        if (snapshot is null || !Keeper.IsUnsaved(snapshot))
+        var mayGo = _mayGo || await AskToSaveAsync(question);
+        _mayGo = mayGo && IsOpening;
+        return mayGo;
+    });
+
+    // In line: the question before this one can have saved the test, or another test has taken its place.
+    private async Task<bool> AskToSaveAsync(string question)
+    {
+        // Both of the test that is asked about, whatever opens meanwhile. One that ran is in the past tests.
+        var (keeper, snapshot) = (Keeper, _test is ISavablePage page and not ResultViewModel ? page.Snapshot() : null);
+        if (snapshot is null || !keeper.IsUnsaved(snapshot))
         {
             return true;
         }
 
-        Keeper.Refresh();
-        var asked = new QuestionViewModel(question, "Save", "Don't save", stay: "Stay here", name: Keeper.StartName ?? NameFor(snapshot));
-        var reply = await AskAsync(asked);
+        keeper.Refresh();
+        var asked = new QuestionViewModel(question, "Save", "Don't save", stay: "Stay here", name: keeper.StartName ?? NameFor(snapshot));
+        var reply = await ShowAsync(asked);
         if (reply != Reply.Yes)
         {
             return reply == Reply.No;
         }
 
-        var (_, problem) = await SaveTestAsync(snapshot, name: asked.Name.Trim());
+        // It has a name, so this asks nothing.
+        var (_, problem) = await SaveTestAsync(snapshot, keeper, name: asked.Name.Trim());
         if (problem is not null)
         {
             // Another page can be open.
@@ -295,15 +307,22 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         return problem is null;
     }
 
-    /// <summary>Leaves the test being made, after asking, for the list of apps.</summary>
-    internal async Task NewTestAsync()
+    /// <summary>Leaves the test being made, after asking, for the page that <paramref name="open"/> shows. Does nothing while it is being left already.</summary>
+    internal Task LeaveTestAsync(Func<Task> open) => IsOpening ? Task.CompletedTask : OpeningAsync(async () =>
     {
         if (await MayLeaveTestAsync())
         {
-            PickApp();
-            Keeper.Drop();
+            await open();
         }
-    }
+    });
+
+    /// <summary>Leaves the test being made, after asking, for the list of apps.</summary>
+    internal Task NewTestAsync() => LeaveTestAsync(() =>
+    {
+        PickApp();
+        Keeper.Drop();
+        return Task.CompletedTask;
+    });
 
     public async Task WriteTestAsync(RunningAppInfo app)
     {
@@ -312,6 +331,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await write.LoadAsync();
         // Only now: an app that fails to open leaves the test before it as it was.
         Talk = talk;
+        Keeper = Keeper.Next();
         Keeper.Begin();
         Page = write;
     }
@@ -382,6 +402,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal void GoOn(PastTest test, Conversation talk, SavablePage page)
     {
         Talk = talk;
+        Keeper = Keeper.Next();
         Keeper.Begin(test);
         Keeper.Clean(page.Snapshot());
         Page = page;
@@ -407,18 +428,17 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
             }
 
             name ??= keeper.SavedName;
-            if (name is null || newer is not null)
+            if (name is not null && newer is null)
             {
-                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: keeper.StartName ?? NameFor(snapshot));
-                if (await AskAsync(question) != Reply.Yes)
-                {
-                    return default;
-                }
-
-                name = question.Name.Trim();
+                return (keeper.Save(snapshot, name), null);
             }
 
-            return (keeper.Save(snapshot, name, asNew: newer is not null), null);
+            // Saved before the next question comes, which can be about this test.
+            return await InLineAsync<(SavedTest?, string?)>(async () =>
+            {
+                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: keeper.StartName ?? NameFor(snapshot));
+                return await ShowAsync(question) == Reply.Yes ? (keeper.Save(snapshot, question.Name.Trim(), asNew: newer is not null), null) : default;
+            });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -489,27 +509,38 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await using var taken = ct.Register(question.CloseSafely);
         try
         {
-            await _line.WaitAsync(ct);
+            return await InLineAsync(() => ShowAsync(question), ct);
         }
         catch (OperationCanceledException)
         {
             return await question.Answer;
         }
+    }
 
+    // After the questions asked before. The next one comes when all of this is done, so nothing in it may ask in line again.
+    private async Task<T> InLineAsync<T>(Func<Task<T>> ask, CancellationToken ct = default)
+    {
+        await _line.WaitAsync(ct);
         try
         {
-            if (!question.Answer.IsCompleted)
-            {
-                post(() => Question = question);
-                await question.Answer;
-                post(() => Question = null);
-            }
-
-            return await question.Answer;
+            return await ask();
         }
         finally
         {
             _line.Release();
         }
+    }
+
+    // Only in line: it would take the place of the question that is open.
+    private async Task<Reply> ShowAsync(QuestionViewModel question)
+    {
+        if (!question.Answer.IsCompleted)
+        {
+            post(() => Question = question);
+            await question.Answer;
+            post(() => Question = null);
+        }
+
+        return await question.Answer;
     }
 }

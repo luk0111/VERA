@@ -598,6 +598,71 @@ public sealed class SaveTests : IDisposable
         _app.Keeper.IsUnsaved(write.Snapshot()).ShouldBeTrue();
     }
 
+    // They have to be written again, but until then they are what the tester kept, also one that isn't a step yet.
+    [Fact]
+    public async Task Steps_of_a_run_that_stopped_early_stay_in_the_saved_test_until_there_are_new_ones()
+    {
+        var steps = await StoppedEarlyAsync(async steps =>
+        {
+            await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+            await steps.AddCommand.RunAsync();
+            steps.Steps[2].Text = "dance wildly";
+        });
+        var before = _vera.Saved.List().ShouldHaveSingleItem();
+        before.Steps.ShouldBe(["click Insert", "expect the rectangle", "dance wildly"]);
+
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        (write.HasStepsBefore, _app.Keeper.IsUnsaved(write.Snapshot())).ShouldBe((false, false));
+        write.Text += " in red";
+        await SaveOverAsync(write);
+
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        (saved.Id, saved.What, saved.LookAgain, saved.Note).ShouldBe((before.Id, "Insert a rectangle in red", true, "First the way there."));
+        saved.Steps.ShouldBe(before.Steps);
+        saved.LeftOut.ShouldBe(["It is red"]);
+        write.Snapshot()!.LeftOut.ShouldBe(saved.LeftOut);
+        saved.Sheet!.PassesWhen.ShouldHaveSingleItem().Text.ShouldBe("A rectangle is shown");
+        await write.MakeStepsCommand.RunAsync();
+        _app.Page.ShouldBeOfType<StepsViewModel>().Snapshot().Steps.ShouldBe(["click Insert", "expect the rectangle"]);
+    }
+
+    // Nobody can look into the file right now, and the run has steps too.
+    [Fact]
+    public async Task The_steps_stay_also_when_the_saved_test_cant_be_read_for_a_moment()
+    {
+        await StoppedEarlyAsync();
+        await _app.PastCommand.RunAsync();
+        using (Lock(_vera.Saved.List()[0].Id!))
+        {
+            await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+        }
+
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Text += " in red";
+        await SaveOverAsync(write);
+
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        (saved.What, saved.LookAgain).ShouldBe(("Insert a rectangle in red", true));
+        saved.Steps.ShouldBe(["click Insert", "expect the rectangle"]);
+    }
+
+    // Then this run is another test, and those steps aren't its own.
+    [Fact]
+    public async Task A_run_that_stopped_early_doesnt_take_newer_steps()
+    {
+        await StoppedEarlyAsync();
+        ChangeSaved(_vera.Saved.List()[0].Id!);
+        await _app.PastCommand.RunAsync();
+
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Snapshot()!.Steps.ShouldBeEmpty();
+        _app.Keeper.SavedId.ShouldBeNull();
+    }
+
     // The name of a test that was saved elsewhere since stays as it is there.
     [Fact]
     public async Task A_new_name_given_elsewhere_stays()
@@ -678,6 +743,24 @@ public sealed class SaveTests : IDisposable
         return _vera.Saved.List().ShouldHaveSingleItem().Id!;
     }
 
+    /// <summary>Saved as "Rectangle" and run, but VERA stopped before it wrote the last steps.</summary>
+    /// <param name="change">What the tester does with the steps before saving them. Rows after the second are taken out again for the run.</param>
+    private async Task<StepsViewModel> StoppedEarlyAsync(Func<StepsViewModel, Task>? change = null)
+    {
+        ProposeWithSheet(more: true);
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Verdict = Verdict.Inconclusive, Sheet = plan.Sheet, Unfinished = plan.LookAgain });
+        var steps = await StepsAsync();
+        await (change?.Invoke(steps) ?? Task.CompletedTask);
+        await SaveAsync(steps);
+        while (steps.Steps.Count > 2)
+        {
+            await steps.Steps[2].DeleteCommand.RunAsync();
+        }
+
+        await RunAsync(steps);
+        return steps;
+    }
+
     /// <summary>As another window does it.</summary>
     private void ChangeSaved(string id) => _vera.Saved.Save(_vera.Saved.Find(id)! with { Steps = ["click File", "expect the rectangle"], When = DateTimeOffset.Now });
 
@@ -690,10 +773,10 @@ public sealed class SaveTests : IDisposable
     }
 
     /// <summary>VERA understands two conditions, and says why the first steps are there. A run keeps what was understood.</summary>
-    private void ProposeWithSheet()
+    private void ProposeWithSheet(bool more = false)
     {
         var sheet = new TaskSheet("A rectangle is inserted", null, [new PassCondition("A rectangle is shown", ["expect the rectangle"]), new PassCondition("It is red", [])], []);
-        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle")) { Sheet = sheet, Note = "First the way there." });
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle")) { Sheet = sheet, Note = "First the way there.", More = more });
         _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Sheet = plan.Sheet });
     }
 

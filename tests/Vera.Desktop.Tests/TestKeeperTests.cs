@@ -187,6 +187,45 @@ public sealed class TestKeeperTests : IDisposable
         _vera.Saved.List().ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
     }
 
+    // Else it would be offered at the next start, though the tester chose not to keep it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_draft_that_cant_be_deleted_goes_the_next_time(bool written)
+    {
+        _keeper.KeepDraft(Test("one"));
+        var stuck = _vera.Saved.List().ShouldHaveSingleItem().Id!;
+        using (Hold(stuck))
+        {
+            _keeper.Drop();
+            _keeper.Begin();
+            _keeper.Begin();
+            _vera.Saved.Exists(stuck).ShouldBeTrue();
+        }
+
+        // The next test has a keeper of its own.
+        _keeper.Next().KeepDraft(written ? Test("two") : null);
+
+        _vera.Saved.List().Select(t => t.What).ShouldBe(written ? ["two"] : []);
+    }
+
+    // It is the test being made again.
+    [Fact]
+    public void A_draft_that_couldnt_be_deleted_stays_when_it_is_opened()
+    {
+        _keeper.KeepDraft(Test("one"));
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+        using (Hold(draft.Id!))
+        {
+            _keeper.Begin();
+        }
+
+        _keeper.Begin(draft);
+        _keeper.KeepDraft(Test("one"));
+
+        _vera.Saved.List().ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
+    }
+
     // A virus scanner can hold it.
     [Fact]
     public void A_saved_test_that_cant_be_read_isnt_forgotten()
@@ -238,5 +277,64 @@ public sealed class TestKeeperTests : IDisposable
         _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
     }
 
+    /// <summary>The file can be read but not deleted until the result is disposed.</summary>
+    private Holding Hold(string id)
+    {
+        var holding = new Holding(Folder, id);
+        Assert.SkipUnless(holding.Holds, "This user may delete any file, e.g. root in a container.");
+        return holding;
+    }
+
     private static SavedTest Test(string what, params string[] steps) => new("", "Word", default, what) { Steps = [.. steps] };
+
+    private sealed class Holding : IDisposable
+    {
+        private readonly string _folder;
+        private readonly FileStream? _open;
+
+        public Holding(string folder, string id)
+        {
+            _folder = folder;
+            if (OperatingSystem.IsWindows())
+            {
+                _open = new FileStream(Path.Combine(folder, id + ".json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                Holds = true;
+                return;
+            }
+
+            // There a file that is open can be deleted, but not from a folder that can't be written to.
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            Holds = !CanWrite();
+            if (!Holds)
+            {
+                Dispose();
+            }
+        }
+
+        public bool Holds { get; }
+
+        public void Dispose()
+        {
+            _open?.Dispose();
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+        }
+
+        private bool CanWrite()
+        {
+            try
+            {
+                var file = Path.Combine(_folder, "probe");
+                File.WriteAllText(file, "");
+                File.Delete(file);
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+    }
 }
