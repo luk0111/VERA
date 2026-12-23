@@ -15,9 +15,16 @@ internal sealed class FakeVera : IVera, IDisposable
     public static readonly ConfiguredModel Gemini = new("gemini", "Gemini", "Gemini", "g", true, "gemini");
     public static readonly RunningAppInfo Word = new(7, "Word", "Document1");
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "vera-desktop-tests", Guid.NewGuid().ToString("N"));
+    private readonly string _folder;
+    private readonly bool _isShared;
 
-    public FakeVera() => (Past, Saved) = (new PastTests(Path.Combine(_folder, "tests")), new SavedTests(Path.Combine(_folder, "saved")));
+    /// <param name="folder">Of another one, which deletes it, as when two windows of VERA are open; null for its own.</param>
+    public FakeVera(string? folder = null)
+    {
+        _isShared = folder is not null;
+        _folder = folder ?? Path.Combine(Path.GetTempPath(), "vera-desktop-tests", Guid.NewGuid().ToString("N"));
+        (Past, Saved) = (new PastTests(Path.Combine(_folder, "tests")), new SavedTests(Path.Combine(_folder, "saved")));
+    }
 
     public IReadOnlyList<ConfiguredModel> Models { get; } = [Gemini, Local];
 
@@ -133,9 +140,25 @@ internal sealed class FakeVera : IVera, IDisposable
         return Task.FromResult<IDisposable?>(EscAllowed ? new Nothing() : null);
     }
 
+    /// <summary>Nothing can be written to the saved tests, as on a full disk, until the file "saved" is deleted.</summary>
+    public void BlockSaving()
+    {
+        var saved = Path.Combine(_folder, "saved");
+        Saved.Dispose();
+        if (Directory.Exists(saved))
+        {
+            Directory.Delete(saved, recursive: true);
+        }
+
+        Directory.CreateDirectory(_folder);
+        File.WriteAllText(saved, "");
+    }
+
     public void Dispose()
     {
-        if (Directory.Exists(_folder))
+        // Windows doesn't delete a folder with an open file in it.
+        Saved.Dispose();
+        if (!_isShared && Directory.Exists(_folder))
         {
             Directory.Delete(_folder, recursive: true);
         }

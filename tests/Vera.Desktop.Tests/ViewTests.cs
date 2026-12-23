@@ -89,6 +89,48 @@ public sealed class ViewTests : IDisposable
     public Task Home(bool dark) => ShowAsync("0-home", dark, app => app.StartAsync());
 
     [Theory]
+    [InlineData(1040, false)]
+    [InlineData(1040, true)]
+    [InlineData(420, false)]
+    [InlineData(420, true)]
+    public Task Home_with_a_draft(int width, bool dark) => ShowAsync($"0-home-draft-{width}", dark, async app =>
+    {
+        _vera.Saved.Save(new SavedTest("", "Word", DateTimeOffset.Now, "Insert a rectangle") { IsDraft = true });
+        await app.StartAsync();
+    }, width, 640, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var goOn = Find<Button>(window, b => b.IsEffectivelyVisible && Texts(b) is ["Go on with “Insert a rectangle”"]);
+        Top(goOn).ShouldBeGreaterThan(Top(Find<Button>(window, b => b.Name == "Start")));
+
+        // The app isn't open: it says so and stays.
+        _vera.Running.Clear();
+        Press(window, "Go on with “Insert a rectangle”");
+        Dispatcher.UIThread.RunJobs();
+        Texts(window).ShouldContain("Word isn't open. Open Word first, then try again.");
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        Save(window, $"0-home-draft-{width}-not-open-{(dark ? "dark" : "light")}");
+    });
+
+    // As long as a name gets, in the small window.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Home_with_a_long_draft(bool dark) => ShowAsync("0-home-draft-long-420", dark, async app =>
+    {
+        _vera.Saved.Save(new SavedTest("", "Word", DateTimeOffset.Now, string.Join(' ', Enumerable.Repeat("rectangle", 200))) { IsDraft = true });
+        await app.StartAsync();
+    }, 420, 640, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var settings = Find<Button>(window, b => b.IsEffectivelyVisible && Texts(b) is ["Settings"]);
+        (Top(settings) + settings.Bounds.Height).ShouldBeLessThan(window.ClientSize.Height);
+    });
+
+    [Theory]
     [MemberData(nameof(Themes))]
     public Task Setup(bool dark) => ShowAsync("1-setup", dark, async app =>
     {

@@ -151,6 +151,8 @@ public partial class MainWindow : Window
         // Without an app it is the IDE's preview.
         if (_mayClose || _app is null || !AsksFirst(reason, _app.CanCloseNow))
         {
+            // When nobody was asked, e.g. because the computer shuts down, the draft is all that stays.
+            _app?.KeepDraft();
             return false;
         }
 
@@ -392,6 +394,7 @@ public partial class MainWindow : Window
 
     private void Tick()
     {
+        _app.KeepDraft();
         if (_icon is not null)
         {
             _app.Vera.NoteFront();

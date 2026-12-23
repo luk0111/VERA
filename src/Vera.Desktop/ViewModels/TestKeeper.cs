@@ -62,14 +62,20 @@ internal sealed class TestKeeper(SavedTests saved)
     public TestKeeper Next() => new(saved) { _draftId = _draftId, _undeleted = _undeleted };
 
     /// <summary>Starts with another test. The draft of the one before goes: nobody gets here without having asked about it.</summary>
-    /// <param name="from">What it was opened from, whose file it goes on in; null for a new test. A draft goes on as the draft it is.</param>
+    /// <param name="from">What it was opened from, whose file it goes on in; null for a new test. A draft goes on as the draft it is, or as a copy when another window is writing it.</param>
     public void Begin(SavedTest? from = null)
     {
-        var draft = from is { IsDraft: true } ? from : null;
-        Begin(draft is null ? from?.Id : draft.DraftOf, draft is null ? from?.Name : null, draft);
+        if (from is not { IsDraft: true })
+        {
+            Begin(from?.Id, from?.Name);
+            return;
+        }
+
+        Begin(from.DraftOf, name: null, from);
+        LeaveNewer(from.When, from);
     }
 
-    /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that changed since: see <see cref="LeaveNewer"/>.</summary>
+    /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that changed since: see <see cref="LeaveNewer(PastTest)"/>.</summary>
     public void Begin(PastTest ran)
     {
         Begin(ran.SavedId, ran.Title);
@@ -77,20 +83,7 @@ internal sealed class TestKeeper(SavedTests saved)
     }
 
     /// <summary>Goes on as a new test when the saved one was changed after this run of it, so that Save never goes over newer steps.</summary>
-    public void LeaveNewer(PastTest ran)
-    {
-        try
-        {
-            if (ChangedSince(ran.When) is { } newer && !IsSame(newer, Of(ran)))
-            {
-                (SavedId, SavedName, _nameBefore) = (null, null, newer.Name);
-            }
-        }
-        catch (IOException)
-        {
-            // Nobody knows right now, so it stays the test it was.
-        }
-    }
+    public void LeaveNewer(PastTest ran) => LeaveNewer(ran.When, Of(ran));
 
     /// <summary>Looks at the saved test's file again: it can be renamed meanwhile, or deleted, and then this is a new test.</summary>
     public void Refresh()
@@ -132,6 +125,9 @@ internal sealed class TestKeeper(SavedTests saved)
     /// <summary>It isn't as it was when it was opened or last saved. False for null.</summary>
     public bool IsUnsaved(SavedTest? snapshot) => snapshot is not null && !_isDropped && Json(snapshot) != _clean;
 
+    /// <summary>It is the draft of the test being made, or of one before that the tester didn't want and whose file couldn't be deleted yet.</summary>
+    public bool Has(SavedTest draft) => draft.Id is { } id && (id == _draftId || _undeleted.Contains(id));
+
     /// <summary>Writes over the saved test this one is, else a new one. The draft goes.</summary>
     /// <param name="asNew">Leaves the saved test as it is: from now on this one is another.</param>
     /// <exception cref="IOException">The file couldn't be written.</exception>
@@ -169,6 +165,7 @@ internal sealed class TestKeeper(SavedTests saved)
         {
             var draft = saved.Save(Unnamed(snapshot) with { When = DateTimeOffset.Now, Id = _draftId, IsDraft = true, DraftOf = SavedId });
             (_draftId, _drafted) = (draft.Id, now);
+            saved.Take(draft.Id!);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -185,12 +182,14 @@ internal sealed class TestKeeper(SavedTests saved)
 
     private void Begin(string? savedId, string? name, SavedTest? draft = null)
     {
-        if (draft?.Id is { } opened)
+        // Null too for one that isn't there to go on in: another window is writing it, or finished it meanwhile.
+        var opened = draft?.Id is { } id && saved.Take(id) ? id : null;
+        if (opened is not null)
         {
             _undeleted.Remove(opened);
         }
 
-        if (draft is null || draft.Id != _draftId)
+        if (opened is null || opened != _draftId)
         {
             DeleteDraft();
             if (_draftId is not null)
@@ -199,9 +198,24 @@ internal sealed class TestKeeper(SavedTests saved)
             }
         }
 
-        (_clean, _isDropped, _draftId, _drafted) = (null, false, draft?.Id, draft is null ? null : Json(draft));
+        (_clean, _isDropped, _draftId, _drafted) = (null, false, opened, opened is null ? null : Json(draft!));
         (SavedId, SavedName, _nameBefore) = (savedId, name, null);
         Refresh();
+    }
+
+    private void LeaveNewer(DateTimeOffset when, SavedTest old)
+    {
+        try
+        {
+            if (ChangedSince(when) is { } newer && !IsSame(newer, old))
+            {
+                (SavedId, SavedName, _nameBefore) = (null, null, newer.Name);
+            }
+        }
+        catch (IOException)
+        {
+            // Nobody knows right now, so it stays the test it was.
+        }
     }
 
     private void DeleteDraft()

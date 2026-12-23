@@ -113,6 +113,76 @@ public sealed class SavedTestsTests : IDisposable
         Directory.GetFiles(Folder).ShouldBeEmpty();
     }
 
+    // Two windows of VERA use the same folder.
+    [Fact]
+    public void A_draft_is_only_one_windows_until_that_one_ends()
+    {
+        using var first = new SavedTests(Folder);
+        using var second = new SavedTests(Folder);
+        var id = first.Save(Test("", 9) with { IsDraft = true }).Id!;
+
+        first.Take(id).ShouldBeTrue();
+        first.Take(id).ShouldBeTrue();
+        second.Take(id).ShouldBeFalse();
+        second.List().ShouldHaveSingleItem().Id.ShouldBe(id);
+
+        first.Dispose();
+        second.Take(id).ShouldBeTrue();
+        second.Delete(id);
+        second.Take(id).ShouldBeFalse();
+        Directory.GetFiles(Folder).ShouldBeEmpty();
+    }
+
+    // The mark is still there after a power cut, and belongs to nobody.
+    [Fact]
+    public void A_draft_of_a_VERA_that_crashed_can_be_taken()
+    {
+        using var saved = new SavedTests(Folder);
+        var id = saved.Save(Test("", 9) with { IsDraft = true }).Id!;
+        File.WriteAllText(Path.Combine(Folder, id + ".json.open"), "");
+
+        saved.Take(id).ShouldBeTrue();
+        saved.Delete(id);
+
+        Directory.GetFiles(Folder).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void A_folder_that_cant_be_read_has_no_tests()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Needs the rights of a Mac or Linux folder.");
+            return;
+        }
+
+        var saved = new SavedTests(Folder);
+        saved.Save(Test("One", 9));
+        File.SetUnixFileMode(Folder, UnixFileMode.None);
+        try
+        {
+            Assert.SkipWhen(CanList(), "This user may read any folder, e.g. root in a container.");
+
+            saved.List().ShouldBeEmpty();
+        }
+        finally
+        {
+            File.SetUnixFileMode(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        bool CanList()
+        {
+            try
+            {
+                return Directory.GetFiles(Folder).Length > 0;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+    }
+
     [Fact]
     public void Newest_first_and_a_broken_file_is_skipped()
     {

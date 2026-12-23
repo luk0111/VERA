@@ -375,6 +375,66 @@ public sealed class CloseTests : IDisposable
         await UntilClosedAsync();
     });
 
+    // It took longer than VERA waits, and the tester said what to do with it.
+    [Theory]
+    [InlineData(Reply.No, true)]
+    [InlineData(Reply.No, false)]
+    [InlineData(Reply.Yes, true)]
+    [InlineData(Reply.Yes, false)]
+    public Task A_run_that_ends_while_VERA_asks_leaves_no_draft(Reply reply, bool canBeKept) => WithVera(async (app, window) =>
+    {
+        app.TimeToStop = TimeSpan.FromMilliseconds(20);
+        app.Show(new StepsViewModel(app, _vera.Session, Text, Plan));
+        app.Keeper.IsUnsaved(((StepsViewModel)app.Page!).Snapshot()).ShouldBeTrue();
+        _vera.Session.Run = (_, _, _) => UntilEndAsync();
+        app.RunTest(_vera.Session, Text, Plan);
+        if (!canBeKept)
+        {
+            await File.WriteAllTextAsync(Path.Combine(_vera.FolderPath, "tests"), "", TestContext.Current.CancellationToken);
+        }
+
+        window.Close();
+        await AnswerAsync(app, Running, Reply.Yes);
+        await FlowTests.Until(() => app.Question?.Text == Unsaved);
+        app.KeepDraft();
+        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
+        _ends.SetResult();
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        await AnswerAsync(app, Unsaved, reply);
+        await UntilClosedAsync();
+
+        _vera.Past.List().Count.ShouldBe(canBeKept ? 1 : 0);
+        _vera.Saved.List().Select(t => t.IsDraft).ShouldBe(reply == Reply.Yes ? [false] : []);
+    });
+
+    // "Don't save" was said before, about leaving a test that then went on. Now nobody asked, and the draft is all there is.
+    [Fact]
+    public Task An_old_Dont_save_says_nothing_about_a_run_that_couldnt_be_kept() => WithVera(async (app, window) =>
+    {
+        var write = await WritingAsync(app, Text);
+        await app.OpenFromIconAsync(_vera.Running[1]);
+        _vera.Opening = () => throw new InvalidOperationException("Gone.");
+        var leaving = app.TakeOfferCommand.RunAsync();
+        await AnswerAsync(app, "Save this test before you leave it?", Reply.No);
+        await Should.ThrowAsync<InvalidOperationException>(() => leaving);
+        write.Text += " in red";
+        app.TimeToStop = TimeSpan.FromMilliseconds(20);
+        Directory.CreateDirectory(_vera.FolderPath);
+        await File.WriteAllTextAsync(Path.Combine(_vera.FolderPath, "tests"), "", TestContext.Current.CancellationToken);
+        app.RunTest(_vera.Session, Text, Plan);
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+
+        // It runs once more and doesn't stop in time.
+        _vera.Session.Run = (_, _, _) => UntilEndAsync();
+        await ((ResultViewModel)app.Page!).RunAgainCommand.RunAsync();
+        window.Close();
+        await AnswerAsync(app, Running, Reply.Yes);
+        await UntilClosedAsync();
+
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+        (draft.What, draft.IsDraft).ShouldBe((Text + " in red", true));
+    });
+
     // The app took a while to open again, and the test starts under the question.
     [Fact]
     public Task A_test_that_starts_meanwhile_is_asked_about_too() => WithVera(async (app, window) =>
@@ -394,23 +454,40 @@ public sealed class CloseTests : IDisposable
         ShouldBeOpen(window);
     });
 
+    // On Windows a sign-out comes as the end of the app. A restart of VERA on a Mac does too, and doesn't ask the window.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task When_the_computer_shuts_down_nothing_is_asked(bool isAsking) => WithVera(async (app, window) =>
+    [InlineData(WindowCloseReason.OSShutdown, false, false)]
+    [InlineData(WindowCloseReason.OSShutdown, false, true)]
+    [InlineData(WindowCloseReason.ApplicationShutdown, false, false)]
+    [InlineData(WindowCloseReason.ApplicationShutdown, true, false)]
+    public Task When_the_computer_shuts_down_the_draft_is_kept_and_nothing_is_asked(WindowCloseReason reason, bool isForced, bool isAsking) => WithVera(async (app, window) =>
     {
-        var write = await WritingAsync(app, Text);
-        app.Keeper.KeepDraft(write.Snapshot());
+        await WritingAsync(app, Text);
         if (isAsking)
         {
             window.Close();
         }
 
-        Ui.CloseCore(window, WindowCloseReason.OSShutdown, isProgrammatic: false, ignoreCancel: false);
+        _vera.Saved.List().ShouldBeEmpty();
+        Ui.CloseCore(window, reason, isProgrammatic: isForced, ignoreCancel: isForced);
 
         _isClosed.ShouldBeTrue();
         app.HasQuestion.ShouldBe(isAsking);
-        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+        (draft.What, draft.IsDraft).ShouldBe((Text, true));
+    });
+
+    [Fact]
+    public Task When_the_computer_shuts_down_during_a_run_the_draft_is_kept() => WithVera(async (app, window) =>
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Text, Plan));
+        Run(app);
+        app.Talk.Vera("Step 1 couldn't be done, so I try another way.");
+
+        Ui.CloseCore(window, WindowCloseReason.OSShutdown, isProgrammatic: false, ignoreCancel: false);
+
+        _isClosed.ShouldBeTrue();
+        _vera.Saved.List().ShouldHaveSingleItem().Talk!.Count.ShouldBeGreaterThan(0);
     });
 
     [Theory]
@@ -568,6 +645,7 @@ public sealed class CloseTests : IDisposable
         window.OnShutdownRequested(null, request);
 
         (request.Cancel, app.HasQuestion).ShouldBe((false, false));
+        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
     });
 
     // An Avalonia update can rename what tells it; Cmd+Q must still work then.

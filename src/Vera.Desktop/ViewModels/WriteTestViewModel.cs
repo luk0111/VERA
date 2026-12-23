@@ -49,7 +49,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
     private CancellationTokenSource? _stop;
 
     // While VERA's question waits for an answer: what the tester wrote so far, the test first. Empty when nothing was asked.
-    private IReadOnlyList<string> _asked = [];
+    private IReadOnlyList<string> _asked;
 
     // The session that asked: only its model knows the question.
     private ITestSession? _askedBy;
@@ -59,10 +59,12 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     /// <param name="talk">Of a new test; null to go on with the conversation there is.</param>
     /// <param name="stepsBefore">The steps the tester came back from, or those of the saved test. They are part of the test until there are new ones.</param>
-    public WriteTestViewModel(AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null, StepsViewModel? stepsBefore = null)
+    /// <param name="asked">What the tester wrote before VERA's question, when that still waits for an answer. The session doesn't know it.</param>
+    public WriteTestViewModel(
+        AppViewModel app, ITestSession session, string text = "", string? answer = null, Conversation? talk = null, StepsViewModel? stepsBefore = null, IReadOnlyList<string>? asked = null)
         : base(app)
     {
-        (_app, _session, _text, _answer, _stepsBefore) = (app, session, text, answer, stepsBefore);
+        (_app, _session, _text, _answer, _stepsBefore, _asked) = (app, session, text, answer, stepsBefore, asked ?? []);
         AppName = Words.AppName(session.App.Name);
         _talk = talk ?? app.Talk;
         // Never removed: the conversation is of this test only, and goes when the next one starts.
@@ -239,7 +241,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
 
     private async Task<WriteTestViewModel> CopyAsync(ITestSession session, string? answer = null)
     {
-        var page = new WriteTestViewModel(_app, session, Text, answer, stepsBefore: _stepsBefore) { _asked = _asked };
+        var page = new WriteTestViewModel(_app, session, Text, answer, stepsBefore: _stepsBefore, asked: _asked);
         await page.LoadAsync();
         return page;
     }

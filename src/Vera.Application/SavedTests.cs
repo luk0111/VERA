@@ -43,13 +43,16 @@ public sealed record SavedTest(string Name, string App, DateTimeOffset When, str
     public IReadOnlyList<StepCommand>? Commands() => StepLines.Commands(Steps);
 }
 
-/// <summary>Keeps the tester's saved tests and drafts as files in one folder, one per test.</summary>
-public sealed class SavedTests(string folder)
+/// <summary>Keeps the tester's saved tests and drafts as files in one folder, one per test. Two windows of VERA can use the same folder.</summary>
+public sealed class SavedTests(string folder) : IDisposable
 {
     /// <summary>Beside the past tests.</summary>
     public const string DefaultFolder = "runs/saved";
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+
+    // A file held open beside each draft taken. The system lets go of it when VERA ends, also when it crashes.
+    private readonly Dictionary<string, FileStream> _taken = [];
 
     /// <summary>Writes over the file of <see cref="SavedTest.Id"/>, or a new one without it. Returns the test with its Id.</summary>
     /// <exception cref="IOException">The file couldn't be written.</exception>
@@ -78,6 +81,49 @@ public sealed class SavedTests(string folder)
         {
             File.Delete(path);
         }
+
+        if (_taken.Remove(id, out var mark))
+        {
+            mark.Dispose();
+        }
+    }
+
+    /// <summary>Makes a draft this window's, until it is deleted or VERA ends.</summary>
+    /// <returns>False when it is another window's, or gone.</returns>
+    public bool Take(string id)
+    {
+        if (!Exists(id))
+        {
+            return false;
+        }
+
+        if (_taken.ContainsKey(id))
+        {
+            return true;
+        }
+
+        var mark = PathOf(id) + ".open";
+        try
+        {
+            _taken[id] = new FileStream(mark, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Without a mark, e.g. on a full disk, it is nobody else's.
+            return !File.Exists(mark);
+        }
+    }
+
+    /// <summary>Lets go of the drafts it took; they stay.</summary>
+    public void Dispose()
+    {
+        foreach (var mark in _taken.Values)
+        {
+            mark.Dispose();
+        }
+
+        _taken.Clear();
     }
 
     /// <summary>Null when it is gone or can't be read, and for no Id.</summary>
@@ -86,7 +132,7 @@ public sealed class SavedTests(string folder)
     /// <summary>Its file is there, also when it can't be read right now.</summary>
     public bool Exists(string? id) => PathOf(id) is { } path && File.Exists(path);
 
-    /// <summary>Every saved test and draft, newest first. Files that can't be read are skipped.</summary>
+    /// <summary>Every saved test and draft, newest first. What can't be read is skipped.</summary>
     public IReadOnlyList<SavedTest> List()
     {
         if (!Directory.Exists(folder))
@@ -94,8 +140,16 @@ public sealed class SavedTests(string folder)
             return [];
         }
 
-        return [.. Directory.EnumerateFiles(folder, "*.json").Select(Read).OfType<SavedTest>()
-            .OrderByDescending(t => t.When)];
+        try
+        {
+            return [.. Directory.EnumerateFiles(folder, "*.json").Select(Read).OfType<SavedTest>()
+                .OrderByDescending(t => t.When)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The front page reads it, and VERA must start without it too.
+            return [];
+        }
     }
 
     // An Id is only ever a file's name, so it can't reach outside the folder.

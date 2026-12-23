@@ -166,8 +166,7 @@ public sealed class LeaveTests : IDisposable
     {
         var write = await WritingAsync(Text);
         var leave = await ReadyAsync(way);
-        Directory.CreateDirectory(_vera.FolderPath);
-        File.WriteAllText(SavedFolder, "");
+        _vera.BlockSaving();
 
         await AnswerAsync(leave, Reply.Yes);
 
@@ -190,7 +189,7 @@ public sealed class LeaveTests : IDisposable
         await _app.SettingsCommand.RunAsync();
         _vera.Settings = new UserSettings(SelectedProfile: FakeVera.Local.ProfileName);
         var leave = await ReadyAsync("Run again");
-        File.WriteAllText(SavedFolder, "");
+        _vera.BlockSaving();
 
         await AnswerAsync(leave, Reply.Yes);
 

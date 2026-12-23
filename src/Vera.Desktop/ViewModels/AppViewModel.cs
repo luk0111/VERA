@@ -39,6 +39,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // The tester said that the test may go, and the next page isn't there yet: nobody else asks about it then.
     private bool _mayGo;
 
+    // The test the tester said what to do with, since VERA began to close.
+    private TestKeeper? _answered;
+
     public IVera Vera { get; } = vera;
 
     public ThemeViewModel Theme { get; } = theme;
@@ -82,6 +85,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 Raise(nameof(IsPast));
                 Raise(nameof(IsSettings));
                 RefreshMenu();
+                KeepDraft();
             }
         }
     }
@@ -293,6 +297,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         keeper.Refresh();
         var asked = new QuestionViewModel(question, "Save", "Don't save", stay: "Stay here", name: keeper.StartName ?? NameFor(snapshot));
         var reply = await ShowAsync(asked);
+        _answered = reply == Reply.Stay ? null : keeper;
         if (reply != Reply.Yes)
         {
             return reply == Reply.No;
@@ -321,6 +326,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal async Task<bool> MayCloseAsync()
     {
         RunViewModel? waited = null;
+        _answered = null;
         do
         {
             // First: one that ran is in the past tests, so there is nothing more to ask about it.
@@ -356,12 +362,31 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     /// <summary>For right before VERA closes, when it asked: no draft is left of a test that the tester didn't want.</summary>
-    /// <remarks>Not of one that ran and couldn't be kept: nobody asked about that.</remarks>
+    /// <remarks>Of one that ran and couldn't be kept only when it was asked about before it ended.</remarks>
     internal void DropUnsaved()
     {
-        if (Unsaved is not null)
+        if (Unsaved is not null || _answered == Keeper)
         {
             Keeper.Drop();
+        }
+    }
+
+    /// <summary>Writes the draft of the test being made when something changed, also while the test runs. The window calls it every second, and before it closes without asking.</summary>
+    internal void KeepDraft()
+    {
+        switch (_test)
+        {
+            case ResultViewModel result:
+                // One that couldn't be kept is nowhere else, so its draft stays.
+                if (result.IsKept)
+                {
+                    Keeper.KeepDraft(null);
+                }
+
+                break;
+            case ISavablePage page:
+                Keeper.KeepDraft(page.Snapshot());
+                break;
         }
     }
 
@@ -463,6 +488,20 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         Keeper = Keeper.Next();
         Keeper.Begin(test);
         Keeper.Clean(page.Snapshot());
+        Page = page;
+    }
+
+    /// <summary>Goes on with a saved test or a draft on this page, and with what was said then. A draft is still unsaved.</summary>
+    internal void GoOn(SavedTest test, Conversation talk, SavablePage page)
+    {
+        Talk = talk;
+        Keeper = Keeper.Next();
+        Keeper.Begin(test);
+        if (!test.IsDraft)
+        {
+            Keeper.Clean(page.Snapshot());
+        }
+
         Page = page;
     }
 
