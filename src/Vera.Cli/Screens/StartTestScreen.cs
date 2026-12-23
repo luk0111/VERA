@@ -9,7 +9,7 @@ internal static class StartTestScreen
 {
     public static async Task ShowAsync(AppSettings settings, IRunningAppSource runningApps, Func<ChatSession> newChatSession, Func<InteractionMode, ChatAppContextReader> newReader,
         Func<InteractionMode, FindElementService> newFind, Func<InteractionMode, StepRunner> newSteps, Func<InteractionMode, VisionPreviewService> newPreview, StepFileStore store,
-        VisionFrames frames, VisionLabLauncher lab, Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordPicture)
+        VisionFrames frames, VisionLabLauncher lab, Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordSteps)
     {
         if (ModePicker.Pick(settings) is not { } mode)
         {
@@ -27,7 +27,7 @@ internal static class StartTestScreen
 
             // The chat reads the app at once, and Pure CV sends a picture to do it, so this comes first.
             await PrivacyQuestion.StartAsync(settings, app, session.HidesPersonalData);
-            await ChatScreen.ShowAsync(settings, app, session, newReader(mode), newFind(mode), newSteps(mode), newPreview(mode), store, mode, recordPicture);
+            await ChatScreen.ShowAsync(settings, app, session, newReader(mode), newFind(mode), newSteps(mode), newPreview(mode), store, mode, recordSteps);
         }
     }
 

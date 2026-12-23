@@ -21,12 +21,14 @@ public static class DesktopAdapterServiceCollectionExtensions
         // Finds the faces to cover in them.
         services.AddSingleton<IPictureFinder>(_ => new SamePictureFinder(new WindowsPictureFinder()));
 
-        // Records the tester's steps in Pure CV (#160). A Mac has none, so the console doesn't offer it there.
+        // Records the tester's steps, with the names from the text on the screen in Pure CV (#160).
         services.AddSingleton<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
             var reader = sp.GetRequiredService<ITextReader>();
-            return (target, ct) => StepRecorder.RecordPictureAsync(target, screen, reader, ct);
+            return (target, ct) => target.Mode == InteractionMode.Vision
+                ? StepRecorder.RecordPictureAsync(target, screen, reader, ct)
+                : StepRecorder.RecordAsync(target, ct);
         });
         return services.AddSingleton<Func<IAppAdapter>>(sp =>
         {

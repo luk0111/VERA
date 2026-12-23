@@ -60,6 +60,9 @@ internal sealed record MoveInput(int X, int Y, long Time) : HookInput;
 /// <param name="Text">The character it types, only when the app is read as a picture (<see cref="IRecordedElements{TElement}.TypesFromKeys"/>); null for combos. May be part of a password: never log it.</param>
 internal sealed record KeyInput(string? Key, bool Ctrl, bool Shift, bool Alt, string? Text = null, long Time = 0) : HookInput;
 
+/// <summary>Keys are going to a password field of the app and the system hides them: macOS gives them to no other program. Only when the app is read as a picture.</summary>
+internal sealed record HiddenKeysInput(long Time = 0) : HookInput;
+
 /// <summary>Where the keyboard is: in a one-line field, a text area (where Enter and Tab are part of the text), or elsewhere.</summary>
 internal enum Focus
 {
@@ -118,6 +121,9 @@ internal interface IRecordedElements<TElement>
     /// <summary>Whether the app is what the pointer is on: the wheel turns what is under the pointer, in front or not.</summary>
     bool IsOver(int x, int y) => true;
 
+    /// <summary>Why a click there can't be a step though it is in the app, to tell the tester; null when it isn't the app's.</summary>
+    string? WhyUnseen(int x, int y) => null;
+
     /// <summary>The pointer is moving: a chance to look at the screen before the next click.</summary>
     void Look()
     {
@@ -159,6 +165,9 @@ internal static partial class StepRecording
 
     /// <summary>How soon, after the first press, a second press on the same spot makes a double click, unless the system says otherwise (its default on Windows and macOS).</summary>
     internal const long DoubleClickMilliseconds = 500;
+
+    /// <summary>What the tester is told when the system didn't let VERA bring the app to the front: they can still click its window themselves.</summary>
+    internal static readonly RecordedSkip NotInFront = new("VERA couldn't bring the app to the front. Click its window, then do the steps.");
 
     /// <summary>The most notches one scroll step takes.</summary>
     internal const int MaxNotches = 50;
@@ -322,6 +331,9 @@ internal static partial class StepRecording
                 case KeyInput key:
                     OnKey(key);
                     break;
+                case HiddenKeysInput:
+                    OnHiddenKeys();
+                    break;
                 case ClickInput down:
                     OnDown(down);
                     break;
@@ -436,6 +448,24 @@ internal static partial class StepRecording
             Write(new RecordedPress(keys));
         }
 
+        // The field is a password's, and what is typed there won't come: a secret is what the tester needs.
+        private void OnHiddenKeys()
+        {
+            ClickPressed();
+            WriteScroll();
+            WriteTyping();
+            WriteHover();
+            (_lastMove, _seen) = (null, null);
+
+            // The type step clicks the field itself.
+            _waiting = null;
+            StartTyping();
+            var into = elements.Typed(_clicked, "");
+            (_typing, _clicked, _lastPress) = (false, null, null);
+            WriteSecret(into.Role, OneLine(into.Name),
+                "macOS hides what is typed into a password field, also Tab and Enter. Put your secret's name in that step and add the keys you pressed after it, or delete it if you typed nothing there.");
+        }
+
         private void OnDown(ClickInput down)
         {
             var first = _held is { } held && down.Time != 0 && down.Time - held.Time <= doubleClick && !Far(held.X, held.Y, down.X, down.Y) ? held.Element : null;
@@ -467,6 +497,7 @@ internal static partial class StepRecording
             _lastPress = null;
             (_buttonDown, _pressed, _pressX, _pressY, _pressTime) = (true, pressed, down.X, down.Y, down.Time);
             _lastMove = null;
+            WriteUnseen(pressed, down.X, down.Y);
         }
 
         private void OnRightDown(RightClickInput right)
@@ -481,6 +512,7 @@ internal static partial class StepRecording
             (_lastMove, _lastPress) = (null, null);
             if (element is null)
             {
+                WriteUnseen(element, right.X, right.Y);
                 return;
             }
 
@@ -667,6 +699,14 @@ internal static partial class StepRecording
             }
         }
 
+        private void WriteUnseen(TElement? element, int x, int y)
+        {
+            if (element is null && elements.WhyUnseen(x, y) is { } why)
+            {
+                Write(new RecordedSkip(why));
+            }
+        }
+
         // A picture has no roles to tell the tester about.
         private RecordedSkip Nameless(string action, string what) =>
             new(elements.TypesFromKeys ? $"Skipped a {action} with no text near it." : $"Skipped a {action} {what} with no name.");
@@ -820,15 +860,22 @@ internal static partial class StepRecording
                     ? new RecordedSkip("Skipped typing with no text near it. Add a step like: type \"your text\" into the field.")
                     : new RecordedType(into.Role, name, text));
             }
-            else if (name.Length == 0)
-            {
-                Write(new RecordedSkip("Skipped typing VERA couldn't see on the screen: it may be a password. Add a step like: type \"{{secret:name}}\" into the password field."));
-            }
             else
             {
-                Write(new RecordedType(into.Role, name, "{{secret:name}}"));
-                Write(new RecordedSkip($"VERA couldn't see the text typed near \"{name}\" on the screen, so it may be a password. Put your secret's name in that step, or the text if it isn't one."));
+                WriteSecret(into.Role, name, $"VERA couldn't see the text typed near \"{name}\" on the screen, so it may be a password. Put your secret's name in that step, or the text if it isn't one.");
             }
+        }
+
+        private void WriteSecret(string role, string name, string message)
+        {
+            if (name.Length == 0)
+            {
+                Write(new RecordedSkip("Skipped typing VERA couldn't see on the screen: it may be a password. Add a step like: type \"{{secret:name}}\" into the password field."));
+                return;
+            }
+
+            Write(new RecordedType(role, name, "{{secret:name}}"));
+            Write(new RecordedSkip(message));
         }
 
         private void Write(RecordedAction action)

@@ -20,6 +20,9 @@
     <Compile Include="../Vera.Adapters.Desktop/RawElement.cs" Link="Shared/RawElement.cs" />
     <Compile Include="../Vera.Adapters.Desktop/ClickPoint.cs" Link="Shared/ClickPoint.cs" />
     <Compile Include="../Vera.Adapters.Desktop/StepRecording.cs" Link="Shared/StepRecording.cs" />
+    <!-- Recording steps in Pure CV: the same names from the text on the screen, with a Mac window (MacPictureWindow). -->
+    <Compile Include="../Vera.Adapters.Desktop/PictureElements.cs" Link="Shared/PictureElements.cs" />
+    <Compile Include="../Vera.Adapters.Desktop/PictureText.cs" Link="Shared/PictureText.cs" />
     <!-- Pure Computer Vision: the same adapter as on Windows, with a Mac window geometry (MacWindowGeometry). -->
     <Compile Include="../Vera.Adapters.Desktop/ScreenAdapter.cs" Link="Shared/ScreenAdapter.cs" />
     <Compile Include="../Vera.Adapters.Desktop/IWindowGeometry.cs" Link="Shared/IWindowGeometry.cs" />

@@ -222,6 +222,21 @@ public sealed class PicturePasswordTests
     }
 
     [Fact]
+    public async Task A_password_whose_keys_the_system_hides_is_a_secret_and_never_a_name()
+    {
+        // As on a Mac: no keys from the password field, then the eye icon shows it.
+        var tester = Line("tester", 100, 100);
+        var actions = await RecordAsync(
+            [(0, [User, Password]), (2050, [User, tester, Password]), (4600, [User, tester, Password, Dots]), (6100, [User, tester, Password, Shown])],
+            [Move(500), .. Click(120, 106, 1000), .. Type("tester", 2000), Move(3500), .. Click(120, 146, 4000), new HiddenKeysInput(4200), Move(5500),
+                .. Click(200, 146, 6000), Move(7000), .. Click(120, 146, 8000)]);
+
+        actions.OfType<RecordedType>().ShouldBe([new RecordedType("FieldNear", "User", "tester"), new RecordedType("FieldNear", "Password", "{{secret:name}}")]);
+        actions.OfType<RecordedClick>().Last().ShouldBe(new RecordedClick("FieldNear", "Password"));
+        NoPassword(actions, "hunter2");
+    }
+
+    [Fact]
     public async Task An_ordinary_login_is_recorded()
     {
         ScreenText[] form = [User, Line("City", 20, 120), Password];
@@ -306,6 +321,7 @@ public sealed class PicturePasswordTests
                 ReleaseInput e => e.Time,
                 MoveInput e => e.Time,
                 KeyInput e => e.Time,
+                HiddenKeysInput e => e.Time,
                 _ => 0,
             });
             return true;

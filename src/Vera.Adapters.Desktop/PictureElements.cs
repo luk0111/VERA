@@ -10,6 +10,9 @@ internal interface IPictureWindow
     /// <summary>Whether the app is what the mouse is on at the point, inside the part of the window VERA reads.</summary>
     bool IsAt(int x, int y);
 
+    /// <summary>Why VERA can't see what is at the point though it is the app's, to tell the tester; null when it isn't the app's.</summary>
+    string? WhyUnseen(int x, int y) => null;
+
     /// <summary>The lines of text in the window now, in screen pixels, or null when the window can't be seen.</summary>
     Task<IReadOnlyList<ScreenText>?> ReadAsync();
 }
@@ -66,6 +69,8 @@ internal sealed partial class PictureElements(IPictureWindow window, Func<long> 
     public PictureSpot? At(int x, int y, long time) => SpotAt(x, y, _last is { } last && IsCurrent(last) && last.Done <= time ? last : Read());
 
     public bool IsOver(int x, int y) => window.IsAt(x, y);
+
+    public string? WhyUnseen(int x, int y) => window.WhyUnseen(x, y);
 
     public void Look()
     {

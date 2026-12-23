@@ -5,6 +5,9 @@ namespace Vera.Adapters.Desktop.Tests;
 /// <summary>The recorder's rules when the app is read as a picture (#160): typing comes from the keys, and a spot may have no text on it.</summary>
 public sealed class PictureRecordingTests
 {
+    private const string HiddenKeys =
+        "macOS hides what is typed into a password field, also Tab and Enter. Put your secret's name in that step and add the keys you pressed after it, or delete it if you typed nothing there.";
+
     private static readonly TypedInto Email = new("FieldNear", "Email", TypedAs.Visible);
 
     [Fact]
@@ -109,6 +112,55 @@ public sealed class PictureRecordingTests
         (await RecordAsync(app, Type("hunter2"))).ShouldBe([
             new RecordedSkip("Skipped typing VERA couldn't see on the screen: it may be a password. Add a step like: type \"{{secret:name}}\" into the password field."),
         ]);
+    }
+
+    [Fact]
+    public async Task Keys_the_system_hides_become_a_secret_in_the_clicked_field()
+    {
+        // macOS gives no program the keys typed into a password field.
+        var app = new FakePicture(Email, new TypedInto("FieldNear", "Password", TypedAs.Hidden)) { [(10, 10)] = new("IconNear", "Password") };
+
+        var actions = await RecordAsync(app, [.. Type("john"), .. Click(10, 10), new HiddenKeysInput()]);
+
+        actions.ShouldBe([
+            new RecordedType("FieldNear", "Email", "john"),
+            new RecordedType("FieldNear", "Password", "{{secret:name}}"),
+            new RecordedSkip(HiddenKeys),
+        ]);
+        app.Asked.ShouldBe([(null, "john"), (app[(10, 10)], "")]);
+    }
+
+    [Fact]
+    public async Task Keys_the_system_hides_in_an_unknown_field_are_told()
+    {
+        var app = new FakePicture(new TypedInto("FieldNear", "", TypedAs.Hidden));
+
+        (await RecordAsync(app, new HiddenKeysInput())).ShouldBe([
+            new RecordedSkip("Skipped typing VERA couldn't see on the screen: it may be a password. Add a step like: type \"{{secret:name}}\" into the password field."),
+        ]);
+    }
+
+    [Fact]
+    public async Task Typing_after_hidden_keys_is_a_new_text()
+    {
+        var app = new FakePicture(new TypedInto("FieldNear", "Password", TypedAs.Hidden), Email) { [(10, 10)] = new("IconNear", "Password") };
+
+        var actions = await RecordAsync(app, [.. Click(10, 10), new HiddenKeysInput(), .. Type("john")]);
+
+        actions[^1].ShouldBe(new RecordedType("FieldNear", "Email", "john"));
+        app.Starts.ShouldBe(2);
+        app.Asked[^1].ShouldBe((null, "john"));
+    }
+
+    [Fact]
+    public async Task A_click_VERA_cannot_see_in_the_app_is_told()
+    {
+        // The menu bar on a Mac belongs to the app, but isn't in its window.
+        var app = new FakePicture { [(10, 10)] = new("", "Go") };
+        app.Outside.Add((300, 5));
+
+        (await RecordAsync(app, [.. Click(10, 10), .. Click(300, 5), new RightClickInput(300, 5), .. Click(900, 900)])).ShouldBe([
+            new RecordedClick("", "Go"), new RecordedSkip("outside"), new RecordedSkip("outside")]);
     }
 
     [Theory]
@@ -341,6 +393,11 @@ public sealed class PictureRecordingTests
         public List<long> Changes { get; } = [];
 
         public List<long> Times { get; } = [];
+
+        /// <summary>Where the app is, but not in the picture.</summary>
+        public HashSet<(int X, int Y)> Outside { get; } = [];
+
+        public string? WhyUnseen(int x, int y) => Outside.Contains((x, y)) ? "outside" : null;
 
         public int Looks { get; private set; }
 

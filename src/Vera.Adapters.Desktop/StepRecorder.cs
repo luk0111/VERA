@@ -114,7 +114,7 @@ public static class StepRecorder
         }
         catch (InvalidOperationException)
         {
-            return new RecordedSkip("VERA couldn't bring the app to the front. Click its window, then do the steps.");
+            return StepRecording.NotInFront;
         }
     }
 

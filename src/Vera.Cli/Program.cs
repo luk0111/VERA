@@ -52,8 +52,8 @@ var newPreview = services.GetRequiredService<Func<string, InteractionMode, Visio
 var newSteps = services.GetRequiredService<Func<string, InteractionMode, StepRunner>>();
 var runningApps = services.GetRequiredService<IRunningAppSource>();
 var stepFiles = services.GetRequiredService<StepFileStore>();
-// Only on Windows.
-var recordPicture = services.GetService<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>();
+// On Windows and macOS.
+var recordSteps = services.GetService<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>();
 await SettingsScreen.RefreshApiKeyStateAsync(settings, keys);
 await Ui.CheckModelAsync(settings, newChat(settings.SelectedModel.ProfileName));
 
@@ -91,7 +91,7 @@ while (true)
             await StartTestScreen.ShowAsync(
                 settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), mode => newReader(settings.SelectedModel!.ProfileName, mode),
                 mode => newFind(settings.SelectedModel!.ProfileName, mode), mode => newSteps(settings.SelectedModel!.ProfileName, mode),
-                mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create(), recordPicture);
+                mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create(), recordSteps);
             break;
         case MainMenuOption.Settings:
             await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);
