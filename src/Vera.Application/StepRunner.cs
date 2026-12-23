@@ -247,7 +247,7 @@ public sealed partial class StepRunner(
     // Named by the second; a run that starts in the same second as another (a replay right after it) gets "-2", "-3"…, so neither is overwritten.
     // Only runs that passed teach: a wrong pick that made a run fail isn't kept. Text VERA read can't be acted on, so it isn't remembered.
     // Nor is a place where nothing visibly happened: it may be the wrong one, and the next run would go straight to it. One that was remembered before is
-    // forgotten then, whether the run passed or not.
+    // forgotten then, whether the run passed or not. A check that doesn't hold says something about the app, not about the place.
     private static void Learn(Memories memories, IReadOnlyList<StepResult> results, bool passed)
     {
         var learned = new HashSet<AppMemory>();
@@ -264,7 +264,7 @@ public sealed partial class StepRunner(
                 memory.Remember(found.Description, Recorded(element, found.Window));
                 learned.Add(memory);
             }
-            else if (!worked && found.FromMemory && memory.Forget(found.Description))
+            else if (!worked && found.FromMemory && !StepProposal.IsCheck(result.Step) && memory.Forget(found.Description))
             {
                 learned.Add(memory);
             }
