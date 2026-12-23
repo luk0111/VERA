@@ -84,6 +84,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <summary>Of the test that is being made, runs or just ran.</summary>
     internal Conversation Talk { get; private set; } = new();
 
+    /// <summary>Asks where a report goes. Gets the name to start with, gives the path; null when the tester changed their mind. Set by the window.</summary>
+    internal Func<string, Task<string?>>? PickReportFile { get; set; }
+
+    /// <summary>Opens a file with the computer's own program for it. Set by the window.</summary>
+    internal Func<string, Task>? OpenFile { get; set; }
+
     /// <summary>What of the test that is being made is saved.</summary>
     internal TestKeeper Keeper { get; private set; } = new(vera.Saved);
 

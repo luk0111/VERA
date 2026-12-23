@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 using Avalonia;
@@ -6,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -76,6 +78,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        app.PickReportFile = PickReportFileAsync;
+        app.OpenFile = OpenFileAsync;
+
         // Only the icons when there is little room.
         SizeChanged += (_, e) => Menu.Classes.Set("narrow", e.NewSize.Width < NarrowWidth);
         app.PropertyChanged += OnAppChanged;
@@ -129,6 +134,10 @@ public partial class MainWindow : Window
             return false;
         }
     }
+
+    /// <summary>What opens a file with the computer's own program for it. The path is never part of a command line, so nothing in it is read as one.</summary>
+    internal static ProcessStartInfo OpenerOf(string path) =>
+        OperatingSystem.IsWindows() ? new ProcessStartInfo(path) { UseShellExecute = true } : new ProcessStartInfo("/usr/bin/open", [path]);
 
     private bool IsOnScreen => IsVisible && WindowState != WindowState.Minimized;
 
@@ -234,6 +243,32 @@ public partial class MainWindow : Window
         var box = this.GetVisualDescendants().OfType<UserControl>().FirstOrDefault(v => v.DataContext == _app.Page)?.FindControl<TextBox>("SearchBox");
         box?.Focus(NavigationMethod.Tab);
         box?.SelectAll();
+    }
+
+    // The computer's own dialog also asks before a file is written over.
+    private async Task<string?> PickReportFileAsync(string name)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save a report",
+            SuggestedFileName = name,
+            DefaultExtension = "html",
+            FileTypeChoices = [new FilePickerFileType("Web page") { Patterns = ["*.html"], AppleUniformTypeIdentifiers = ["public.html"], MimeTypes = ["text/html"] }],
+            ShowOverwritePrompt = true,
+        });
+        return file is null ? null : file.TryGetLocalPath() ?? throw new IOException("Choose a folder on this computer.");
+    }
+
+    private static Task OpenFileAsync(string path)
+    {
+        // A Mac doesn't tell VERA when it can't.
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException("The file isn't there any more.");
+        }
+
+        using var opened = Process.Start(OpenerOf(path));
+        return Task.CompletedTask;
     }
 
     private async Task AskToCloseAsync()

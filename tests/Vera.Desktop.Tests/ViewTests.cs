@@ -980,6 +980,52 @@ public sealed class ViewTests : IDisposable
         });
     }
 
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_result_whose_report_is_saved(bool dark, int width) => ShowAsync($"7-result-report-{width}", dark, async app =>
+    {
+        app.PickReportFile = name => Task.FromResult<string?>(Path.Combine(_vera.FolderPath, name));
+        var result = new ResultViewModel(app, Ran(Understood) with { Steps = [new PastStep("click Insert", "Done", "clicked", Picture())] }, _vera.Session);
+        app.Show(result);
+        await result.Report.SaveCommand.RunAsync();
+    }, width, 640, ReportIsSaid);
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_row_whose_report_is_saved(bool dark, int width) => ShowAsync($"7-row-report-{width}", dark, async app =>
+    {
+        app.PickReportFile = name => Task.FromResult<string?>(Path.Combine(_vera.FolderPath, name));
+        var ran = _vera.NewApp();
+        await ran.RunRowAsync([_vera.Saved.Save(new SavedTest("The box", "Word", DateTimeOffset.Now, "Insert a box") { Steps = ["click Box"] })]);
+        var row = ran.Page.ShouldBeOfType<SeriesViewModel>();
+        ran.PickReportFile = app.PickReportFile;
+        app.Show(row);
+        await row.Report.SaveCommand.RunAsync();
+    }, width, 640, ReportIsSaid);
+
+    private static void ReportIsSaid(MainWindow window)
+    {
+        NothingIsTooWide(window);
+        if (window.Width < 700)
+        {
+            NothingIsCutOff(window);
+        }
+
+        Find<TextBlock>(window, t => t.Text?.StartsWith("The report is saved.", StringComparison.Ordinal) == true).IsEffectivelyVisible.ShouldBeTrue();
+        foreach (var name in (string[])["Open it", "Save a report", "Run again"])
+        {
+            var button = Find<Button>(window, b => b.Content as string == name || (b.Content as TextBlock)?.Text == name);
+            button.IsEffectivelyEnabled.ShouldBeTrue();
+            IsInView(button, window).ShouldBeTrue(name);
+        }
+    }
+
     // As low and narrow as the window can be made.
     [Fact]
     public Task The_whole_menu_fits_in_the_smallest_window() => ShowAsync("2-menu-smallest", dark: true, async app =>
@@ -2309,6 +2355,10 @@ public sealed class ViewTests : IDisposable
         var check = Find<Grid>(window, g => g.DataContext == result.Steps[1].Parts[^1]);
         (check.TranslatePoint(new Point(0, check.Bounds.Height), list)!.Value.Y).ShouldBeLessThanOrEqualTo(list.Bounds.Height);
         var went = outcome switch { StepOutcome.Done => "done", StepOutcome.CheckFailed => "problem", _ => "couldn't be done" };
+
+        // The list makes only the steps that are in view, and in the small window that isn't always the last one.
+        list.ScrollIntoView(2);
+        Dispatcher.UIThread.RunJobs();
         SpokenItems(list).ShouldBe([
             "1. type \"wikipedia.org\" into the address bar, done, closed", $"2. {result.Steps[1].Text}, {went}, open", "3. click the first picture, not run",
         ]);

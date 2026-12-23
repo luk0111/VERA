@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Vera.Application"
              xmlns:vm="using:Vera.Desktop.ViewModels"
              xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.PastTestsView"
@@ -36,10 +37,10 @@
                 <Button Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Tip}">
                   <Grid ColumnDefinitions="Auto,*">
                     <PathIcon Classes="state"
-                              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Passed}}"
-                              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Problem}}"
-                              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Unfinished}}"
-                              Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:Ending.Stopped}}" />
+                              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Passed}}"
+                              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Problem}}"
+                              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Unfinished}}"
+                              Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Stopped}}" />
                     <StackPanel Grid.Column="1" Margin="12,0,0,0">
                       <TextBlock Classes="name" Text="{Binding Name}" FontSize="14" LineHeight="20" />
                       <TextBlock Classes="dim" Text="{Binding Details}" TextTrimming="CharacterEllipsis" />

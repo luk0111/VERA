@@ -52,13 +52,7 @@ public sealed class ResultViewModel : SavablePage, ITestPage
 
     public string Headline => EndingOf.Headline(Ending);
 
-    public string Details => Ending switch
-    {
-        Ending.Passed => $"{AppName} did what you expected.",
-        Ending.Problem => _test.Problem ?? $"{AppName} didn't do what you expected.",
-        Ending.Stopped => $"VERA did {Steps.Count(s => s.State == StepState.Done)} of {Steps.Count} steps before that.",
-        _ => $"{(_test.Problem ?? "Something went wrong.").TrimEnd()} This doesn't mean {AppName} is broken.",
-    };
+    public string Details => EndingOf.Details(_test);
 
     /// <summary>Names the steps of a passed test that needed another way; null when there are none.</summary>
     public string? WorthALook => Ending != Ending.Passed ? null : Steps.Where(s => s.Detour is not null).Select(s => $"{s.Number}").ToList() switch
@@ -212,6 +206,9 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     /// <summary>Asks only when another test is being made: this one is kept in the past tests.</summary>
     public Command NewTestCommand => field ??= new Command(_app.NewTestAsync);
 
+    /// <summary>This test as one file to share.</summary>
+    public ReportViewModel Report => field ??= new ReportViewModel(_app, () => (Now.Shown, _test.When), () => ([Now], []));
+
     async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
     {
         _session = _session is null ? null : await _app.Vera.OpenAsync(_session.App);
@@ -225,8 +222,10 @@ public sealed class ResultViewModel : SavablePage, ITestPage
 
     public override SavedTest Snapshot() => TestKeeper.Of(_test) with { Note = _note };
 
+    private protected override string? OwnName => Now is { Named: true } run ? run.Title : null;
+
     // Read again: the tester can have named the run since this page opened.
-    private protected override string? OwnName => (_app.Vera.Past.Find(_test.File) ?? _test) is { Named: true } run ? run.Title : null;
+    private PastTest Now => _app.Vera.Past.Find(_test.File) ?? _test;
 
     private TestKeeper OwnKeeper()
     {

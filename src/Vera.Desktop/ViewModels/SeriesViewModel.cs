@@ -1,4 +1,5 @@
 using Vera.Application;
+using Vera.Core;
 using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
 
@@ -14,18 +15,20 @@ public sealed class SeriesRow
     internal SeriesRow(SavedTest test, PastTest ran, string? notSaved, Action open)
         : this(test)
     {
-        (Ending, _open) = (EndingOf.Test(ran), open);
+        (Ending, Ran, _open) = (EndingOf.Test(ran), ran, open);
         Details = $"{AppName} · {EndingOf.Headline(EndingOf.Test(ran))}{(notSaved is null ? "" : $" · {notSaved}")}";
     }
 
     /// <param name="why">Why it didn't run.</param>
     internal SeriesRow(SavedTest test, string why)
-        : this(test) => Details = $"Not run · {why}";
+        : this(test) => (NotRun, Details) = (why, $"Not run · {why}");
 
     /// <summary>One VERA couldn't finish with: there is no result to open.</summary>
     internal static SeriesRow Broken(SavedTest test, string why)
     {
-        var row = new SeriesRow(test) { Ending = ViewModels.Ending.Unfinished };
+        // For a report: all that is known of it.
+        var ran = new PastTest(AppViewModel.TaskOf(test), test.App, DateTimeOffset.Now, nameof(Verdict.Inconclusive), [], test.ProposedByVera, Problem: why) { Title = test.Name };
+        var row = new SeriesRow(test) { Ending = EndingOf.Test(ran), Ran = ran };
         row.Details = $"{row.AppName} · {why}";
         return row;
     }
@@ -39,6 +42,12 @@ public sealed class SeriesRow
     public Ending? Ending { get; private init; }
 
     public string Details { get; private set; } = "";
+
+    /// <summary>Null when it didn't run.</summary>
+    internal PastTest? Ran { get; private init; }
+
+    /// <summary>Why it didn't run; null when it did.</summary>
+    internal string? NotRun { get; }
 
     /// <summary>Opens the result, when there is one.</summary>
     public Command OpenCommand => field ??= new Command(() => _open?.Invoke(), () => _open is not null);
@@ -66,6 +75,15 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
 
     /// <summary>The same tests, as they are saved by then.</summary>
     public Command RunAgainCommand => field ??= new Command(() => app.RunRowAsync(tests));
+
+    /// <summary>All of them as one file to share.</summary>
+    public ReportViewModel Report => field ??= new ReportViewModel(
+        app,
+        () => (Rows is [var only] ? only.Name : $"{Rows.Count} tests", Rows.Select(r => r.Ran?.When).FirstOrDefault(w => w is not null) ?? DateTimeOffset.Now),
+
+        // Read again: a name given in the past tests meanwhile shows.
+        () => ([.. Rows.Select(r => r.Ran).OfType<PastTest>().Select(t => app.Vera.Past.Find(t.File) ?? t)],
+            [.. Rows.Where(r => r.NotRun is not null).Select(r => (r.Name, r.NotRun!))]));
 
     internal Running Running { get; } = new(app);
 

@@ -7,19 +7,23 @@ namespace Vera.Application;
 internal static class WholeFile
 {
     /// <summary>Writes over the file, or makes it.</summary>
-    public static void Write(string path, string text) => Beside(path, text, temporary => File.Move(temporary, path, overwrite: true));
+    public static void Write(string path, string text) => Write(path, Text(text));
+
+    /// <summary>The same for a file too big to keep in memory.</summary>
+    /// <param name="write">When it fails, the file that was there stays as it was.</param>
+    public static void Write(string path, Action<Stream> write) => Beside(path, write, temporary => File.Move(temporary, path, overwrite: true));
 
     /// <summary>Writes over a file that is there.</summary>
     /// <remarks>On macOS and Linux .NET looks and then moves, so a delete exactly in between isn't seen.</remarks>
     /// <exception cref="FileNotFoundException">It is gone, and stays gone.</exception>
-    public static void Replace(string path, string text) => Beside(path, text, temporary => Swap(temporary, path));
+    public static void Replace(string path, string text) => Beside(path, Text(text), temporary => Swap(temporary, path));
 
     /// <summary>Writes a new .json file named after the time, with -2, -3… when that is taken. Returns its path.</summary>
     public static string WriteNew(string folder, DateTimeOffset when, string text)
     {
         var name = when.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         var path = Path.Combine(folder, name + ".json");
-        Beside(path, text, temporary =>
+        Beside(path, Text(text), temporary =>
         {
             for (var i = 2; !TryMove(temporary, path); i++)
             {
@@ -114,7 +118,9 @@ internal static class WholeFile
         }
     }
 
-    private static void Beside(string path, string text, Action<string> put)
+    private static Action<Stream> Text(string text) => stream => stream.Write(Encoding.UTF8.GetBytes(text));
+
+    private static void Beside(string path, Action<Stream> write, Action<string> put)
     {
         // A name of its own, so two programs never write into the same one.
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -122,7 +128,7 @@ internal static class WholeFile
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
             {
-                stream.Write(Encoding.UTF8.GetBytes(text));
+                write(stream);
 
                 // On the disk before it gets the real name, or a power cut could leave that empty.
                 stream.Flush(flushToDisk: true);

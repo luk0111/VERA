@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 using Vera.Application;
 using Vera.Llm;
@@ -37,7 +38,20 @@ internal static class Words
 
     /// <summary>As a notification shows it: one line of at most 120 characters.</summary>
     public static string Notice(string text) =>
-        Short(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), LongestNotice - 1);
+        Short(OneLine(text), LongestNotice - 1);
+
+    private static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>e.g. <c>VERA Insert a rectangle 2026-12-23.html</c>, at most 80 characters.</summary>
+    public static string ReportFile(string about, DateTimeOffset when)
+    {
+        // Windows allows the fewest signs, and the file is sent to others.
+        const string NotInAName = "\"<>:/\\|?*";
+        var plain = string.Concat(about.EnumerateRunes().Select(r => Rune.IsControl(r) || r == Rune.ReplacementChar || NotInAName.Contains(r.ToString()) ? " " : r.ToString()));
+        var end = $"{when.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}.html";
+        var name = Short(OneLine(plain), Longest - $"VERA … {end}".Length);
+        return name.Length == 0 ? $"VERA {end}" : $"VERA {name} {end}";
+    }
 
     /// <summary>e.g. <c>today 12:00</c>, or <c>22 Dec 18:40</c>.</summary>
     public static string When(DateTimeOffset when)
