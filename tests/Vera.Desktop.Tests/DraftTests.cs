@@ -131,11 +131,10 @@ public sealed class DraftTests : IDisposable
         before.Steps[0].Text = changed ? "click File" : before.Steps[0].Text;
         _app.KeepDraft();
 
-        var (_, page) = await GoOnAgainAsync();
-        await ((StepsViewModel)page).RunCommand.RunAsync();
+        var (again, page) = await GoOnAgainAsync();
+        await RunToEndAsync(again, ((StepsViewModel)page).RunCommand);
 
-        await FlowTests.Until(() => _vera.Reopened!.Plans.Count == 1);
-        var plan = _vera.Reopened!.Plans[0];
+        var plan = _vera.Reopened!.Plans.ShouldHaveSingleItem();
         (plan.ProposedByVera, plan.LookAgain, plan.Sheet!.PassesWhen.Count, plan.Note).ShouldBe((!changed, false, 2, changed ? null : "First the way there."));
     }
 
@@ -902,6 +901,16 @@ public sealed class DraftTests : IDisposable
         _app.Page.ShouldBeSameAs(write);
         _app.CanCloseNow.ShouldBeFalse();
         Drafts.ShouldHaveSingleItem().What.ShouldBe(Text);
+    }
+
+    // VERA still writes files while a test runs, so the folder must not go before it is over.
+    private static async Task RunToEndAsync(AppViewModel app, Command run)
+    {
+        RunViewModel? running = null;
+        app.PropertyChanged += (_, _) => running = app.Page as RunViewModel ?? running;
+        await run.RunAsync();
+        await running.ShouldNotBeNull().Ended.WaitAsync(TestContext.Current.CancellationToken);
+        app.Page.ShouldBeOfType<ResultViewModel>();
     }
 
     private async Task<WriteTestViewModel> WritingAsync(string text)
