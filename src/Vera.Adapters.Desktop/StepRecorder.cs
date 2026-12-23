@@ -324,7 +324,19 @@ public static class StepRecorder
 
                 while (PInvoke.GetMessage(out var message, HWND.Null, 0, 0) > 0)
                 {
-                    if (message.message == WmTimer && PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, _keyProc, module, 0) is { IsInvalid: false } again)
+                    if (message.message != WmTimer)
+                    {
+                        continue;
+                    }
+
+                    // No window is in front while Windows shows its own screen (Ctrl+Alt+Del, a locked PC). The keys that opened it are let go there,
+                    // where no hook sees it: still held, they would make steps of a password's letters.
+                    if (PInvoke.GetForegroundWindow().IsNull)
+                    {
+                        (_ctrl, _shift, _alt, _win) = (false, false, false, false);
+                    }
+
+                    if (PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, _keyProc, module, 0) is { IsInvalid: false } again)
                     {
                         keyboard.Dispose();
                         keyboard = again;

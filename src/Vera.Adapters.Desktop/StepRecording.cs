@@ -486,7 +486,7 @@ internal static partial class StepRecording
 
             var (role, name) = Named(element);
             Write(string.IsNullOrWhiteSpace(name) ? Nameless("right click", $"on a {role}") : new RecordedRightClick(role, name));
-            WarnOfOneLetter(name);
+            WarnOfName(role, name);
         }
 
         private void OnUp(ReleaseInput up)
@@ -640,7 +640,7 @@ internal static partial class StepRecording
             Write(!twice ? new RecordedClick(role, name)
                 : TextRoles.Contains(role) ? new RecordedSkip($"Skipped a double click in the {role} \"{name}\": VERA can't record which word it selected yet.")
                 : new RecordedDoubleClick(role, name));
-            WarnOfOneLetter(name);
+            WarnOfName(role, name);
 
             // A password field's text is never read (#30).
             if (elements.IsPassword(element))
@@ -654,9 +654,14 @@ internal static partial class StepRecording
         }
 
         // In a picture one letter can be a button ("B" for bold) or an icon read as a letter: only the tester knows.
-        private void WarnOfOneLetter(string name)
+        // A click named as a field is one on a text that may be a password.
+        private void WarnOfName(string role, string name)
         {
-            if (elements.TypesFromKeys && name.Length == 1 && char.IsLetter(name[0]))
+            if (elements.TypesFromKeys && name.Length > 0 && role is "FieldNear" or "TextUnder")
+            {
+                Write(new RecordedSkip("VERA didn't use the text there as a name, because it may be a password. Check that step."));
+            }
+            else if (elements.TypesFromKeys && name.Length == 1 && char.IsLetter(name[0]))
             {
                 Write(new RecordedSkip($"VERA read only \"{name}\" there. If it's an icon, change that step to say what it is, e.g. click the maximize button."));
             }
@@ -788,7 +793,9 @@ internal static partial class StepRecording
         private void WriteTypedKeys()
         {
             var text = _typed.ToString();
-            var edited = _edited || (_moved && text.Length > 0);
+
+            // Text that starts with a space goes on after text that was there: replaying it alone would replace that.
+            var edited = _edited || (text.Length > 0 && (_moved || (text[0] == ' ' && !string.IsNullOrWhiteSpace(text))));
             _typed.Clear();
             (_typing, _moved, _edited) = (false, false, false);
             if (text.Length == 0 && !edited)

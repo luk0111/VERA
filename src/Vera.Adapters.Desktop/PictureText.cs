@@ -20,7 +20,7 @@ internal static class PictureText
     public const string TextUnder = "TextUnder";
 
     // Words further apart than this are different things, e.g. two menus of a menu bar.
-    private const double WordGap = 0.75;
+    public const double WordGap = 0.75;
 
     // How far a button reaches past its text.
     private const double PaddingX = 2;
@@ -33,30 +33,29 @@ internal static class PictureText
     private const double LabelAbove = 2.5;
 
     /// <summary>What is at the spot: the text on it, or else the text nearest to it (<c>""</c> when nothing is near).</summary>
-    public static (string Role, string Name) At(IReadOnlyList<ScreenText> lines, int x, int y)
+    public static (string Role, string Name) At(IReadOnlyList<Piece> pieces, int x, int y)
     {
-        var pieces = Pieces(lines);
         return Nearest(pieces, x, y, p => p.OffX(x) <= PaddingX * p.LineHeight && p.OffY(y) <= PaddingY * p.LineHeight) is { } on
             ? (OnText, on.Text)
             : (IconNear, Nearest(pieces, x, y, p => p.Distance(x, y) <= Near * p.LineHeight)?.Text ?? "");
     }
 
     /// <summary>The label of the field at the spot: on its left, above it, or else the text <see cref="At"/> gives.</summary>
-    public static (string Role, string Name) FieldLabel(IReadOnlyList<ScreenText> lines, int x, int y)
+    public static (string Role, string Name) FieldLabel(IReadOnlyList<Piece> pieces, int x, int y) =>
+        Label(pieces, x, y) is { } label ? (label.Role, label.Text.Text) : (FieldNear, At(pieces, x, y).Name);
+
+    /// <summary>The text on the left of the field at the spot, or else above it, or null.</summary>
+    public static (string Role, Piece Text)? Label(IReadOnlyList<Piece> pieces, int x, int y)
     {
-        var pieces = Pieces(lines);
         if (Nearest(pieces, x, y, p => p.Right <= x && p.OffY(y) <= p.LineHeight / 2.0 && p.OffX(x) <= Near * p.LineHeight) is { } left)
         {
-            return (FieldNear, left.Text);
+            return (FieldNear, left);
         }
 
         return Nearest(pieces, x, y, p => p.Bottom <= y && p.OffY(y) <= LabelAbove * p.LineHeight && p.Bounds.X <= x && p.OffX(x) <= Near * p.LineHeight) is { } above
-            ? (TextUnder, above.Text)
-            : (FieldNear, At(lines, x, y).Name);
+            ? (TextUnder, above)
+            : null;
     }
-
-    /// <summary>Every text on the screen, split as for naming a spot: two labels next to each other are two names.</summary>
-    public static IEnumerable<string> Names(IReadOnlyList<ScreenText> lines) => Pieces(lines).Select(p => p.Text);
 
     /// <summary>Where the characters from <paramref name="start"/> up to <paramref name="end"/> of the line are; the whole line when the reader didn't place its words.</summary>
     public static ScreenRect PlaceOf(ScreenText line, int start, int end)
@@ -65,11 +64,11 @@ internal static class PictureText
         return words is { Count: > 0 } ? Around(words) : line.Bounds;
     }
 
-    private static Piece? Nearest(List<Piece> pieces, int x, int y, Func<Piece, bool> fits) =>
+    private static Piece? Nearest(IReadOnlyList<Piece> pieces, int x, int y, Func<Piece, bool> fits) =>
         pieces.Where(fits).MinBy(p => p.Distance(x, y));
 
-    // The lines, split where words are far apart. A line without word places stays whole.
-    private static List<Piece> Pieces(IReadOnlyList<ScreenText> lines)
+    /// <summary>The lines, split where words are far apart: two labels next to each other are two names. A line without word places stays whole.</summary>
+    public static List<Piece> Pieces(IReadOnlyList<ScreenText> lines)
     {
         var pieces = new List<Piece>();
         foreach (var line in lines)
@@ -106,8 +105,9 @@ internal static class PictureText
         return new ScreenRect(left, top, bounds.Max(b => b.X + b.Width) - left, bounds.Max(b => b.Y + b.Height) - top);
     }
 
-    // LineHeight, not the piece's own height: a word without tall letters is lower than its line.
-    private sealed record Piece(string Text, ScreenRect Bounds, int LineHeight)
+    /// <summary>A text that names one thing.</summary>
+    /// <param name="LineHeight">Not the piece's own height: a word without tall letters is lower than its line.</param>
+    internal sealed record Piece(string Text, ScreenRect Bounds, int LineHeight)
     {
         public int Right => Bounds.X + Bounds.Width;
 

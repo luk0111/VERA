@@ -16,7 +16,7 @@ public sealed class PictureElementsTests
         elements.At(110, 105);
         var spot = elements.At(110, 105, app.Now);
 
-        spot.ShouldBe(new PictureSpot("", "Save", 110, 105));
+        (spot!.Role, spot.Name).ShouldBe(("", "Save"));
         app.Reads.ShouldBe(1);
     }
 
@@ -91,7 +91,7 @@ public sealed class PictureElementsTests
 
         var spot = app.Elements().At(25, 55, app.Now);
 
-        spot.ShouldBe(new PictureSpot("IconNear", "", 25, 55));
+        (spot!.Role, spot.Name).ShouldBe(("IconNear", ""));
     }
 
     [Fact]
@@ -174,7 +174,8 @@ public sealed class PictureElementsTests
     [Theory]
     [InlineData("cat", "category", TypedAs.Hidden)]
     [InlineData("hello world", "hello  World", TypedAs.Visible)]
-    [InlineData("hello world", "say hello world again", TypedAs.Visible)]
+    [InlineData("hello world", "hello world x", TypedAs.Visible)]
+    [InlineData("password", "Wrong password", TypedAs.Hidden)]
     [InlineData("   ", "hello", TypedAs.Hidden)]
     internal void Text_is_compared_by_whole_words(string typed, string shown, TypedAs expected)
     {
