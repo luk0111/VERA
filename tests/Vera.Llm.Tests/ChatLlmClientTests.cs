@@ -96,6 +96,17 @@ public sealed class ChatLlmClientTests
     }
 
     [Fact]
+    public async Task After_an_unreadable_answer_the_places_arent_asked_for_again()
+    {
+        var chat = new RecordingChatClient("""{"places": [{"id": "A", "what": "the""", """{"action": "click", "target": 1, "text": null, "reason": "r"}""");
+
+        var action = await new ChatLlmClient(chat).DecideNextActionAsync(Task with { Compare = true }, Screen("OK"), [], Ct);
+
+        action.Target.ShouldBe(ActionTarget.Element(1));
+        chat.Calls.Select(c => c.Messages[0].Text.Contains("places", StringComparison.Ordinal)).ShouldBe([true, false]);
+    }
+
+    [Fact]
     public async Task Asked_to_compare_the_model_writes_the_places_first()
     {
         var chat = new RecordingChatClient("""

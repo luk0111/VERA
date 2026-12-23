@@ -142,15 +142,17 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
 
         // A check compares nothing: it only asks whether the element is there.
         var compare = hint is not null && question.Care == LocateCare.Act;
+        ChatMessage System(bool compares) => new(ChatRole.System, Prompt(format, question.Care, question.WantsField, closeUp: false, marked: question.Candidates.Count > 0, hint?.Advice, compares));
+        var shorter = compare ? System(compares: false) : null;
         List<ChatMessage> messages =
         [
-            new(ChatRole.System, Prompt(format, question.Care, question.WantsField, closeUp: false, marked: question.Candidates.Count > 0, hint?.Advice, compare)),
+            System(compare),
             new(ChatRole.User, [new TextContent($"<app>{JsonSerializer.Serialize(data, AppData)}</app>"), new DataContent(sent, "image/png")]),
         ];
 
         var numbers = question.Candidates.Select(c => c.Number).ToHashSet();
         var role = question.WantsField ? "Edit" : "Button";
-        var (answer, text) = await AskAsync(messages, width, height, numbers, ct, role, hint?.Careful == true).ConfigureAwait(false);
+        var (answer, text) = await AskAsync(messages, width, height, numbers, ct, role, hint?.Careful == true, shorter).ConfigureAwait(false);
         if (answer is null)
         {
             throw new UnreadableAnswerException("The model's answer to where the element is could not be read. Try again.");
@@ -162,7 +164,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
             // Only the same number means "the text is inside the field"; another number is other text, never the field, so it is asked once more.
             messages.Add(new ChatMessage(ChatRole.Assistant, text));
             messages.Add(new ChatMessage(ChatRole.User, FieldReminder));
-            (answer, _) = await AskAsync(messages, width, height, [first.Number], ct, role, hint?.Careful == true).ConfigureAwait(false);
+            (answer, _) = await AskAsync(messages, width, height, [first.Number], ct, role, hint?.Careful == true, shorter).ConfigureAwait(false);
             if (answer is null)
             {
                 return new GaveUp("The model pointed at text, but couldn't say where the field to type into is.");
@@ -254,8 +256,10 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
     }
 
     /// <summary>The answer, or null when two answers in a row could not be read; and the text of the last answer.</summary>
+    /// <param name="shorter">The instructions for the second try, without the comparison, which makes the answer longer; null when the first ones have none.</param>
     private async Task<(LocateAnswer? Answer, string Text)> AskAsync(
-        IReadOnlyList<ChatMessage> messages, int width, int height, IReadOnlyCollection<int> numbers, CancellationToken ct, string defaultRole = "Button", bool careful = false)
+        IReadOnlyList<ChatMessage> messages, int width, int height, IReadOnlyCollection<int> numbers, CancellationToken ct, string defaultRole = "Button", bool careful = false,
+        ChatMessage? shorter = null)
     {
         // One retry: a small model sometimes answers in prose, or with a number that isn't marked.
         var text = "";
@@ -263,6 +267,7 @@ internal sealed class ModelElementLocator(IChatClient chat, BoxFormat format, Im
         {
             var response = await chat.GetResponseAsync(messages, careful ? CarefulOptions : Options, ct).ConfigureAwait(false);
             text = response.Text;
+            messages = shorter is null ? messages : [shorter, .. messages.Skip(1)];
             if (LocateAnswerParser.Parse(text, format, width, height, numbers, defaultRole) is { } answer)
             {
                 return (answer, text);

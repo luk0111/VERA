@@ -426,6 +426,19 @@ public sealed class ModelElementLocatorTests
         answer.ShouldBeOfType<Boxed>().Element.Role.ShouldBe("Edit");
     }
 
+    // The comparison makes the answer longer, which is what a small model gets wrong.
+    [Fact]
+    public async Task After_an_unreadable_answer_the_places_arent_asked_for_again()
+    {
+        var chat = new RecordingChatClient("""{"places": [{"id": "A", "what": "the""", BigBox);
+
+        var answer = await Locator(chat).LocateAsync(Question("the Name field") with { Hint = new LocateHint("VERA will click it.") }, Ct);
+
+        answer.ShouldBeOfType<Boxed>().Compared.ShouldBeNull();
+        chat.Calls.Select(c => c.Messages[0].Text.Contains("places", StringComparison.Ordinal)).ShouldBe([true, false]);
+        chat.Calls[1].Messages[1].ShouldBe(chat.Calls[0].Messages[1]);
+    }
+
     [Fact]
     public async Task Two_unreadable_answers_throw_UnreadableAnswerException()
     {

@@ -78,7 +78,7 @@ internal sealed class ChatLlmClient(
 
         ChatMessage[] messages =
         [
-            new(ChatRole.System, task.Compare ? ComparingPrompt : SystemPrompt),
+            new(ChatRole.System, SystemPrompt),
             new(ChatRole.User,
             [
                 new TextContent(Describe(task, screen, history)),
@@ -86,9 +86,10 @@ internal sealed class ChatLlmClient(
             ]),
         ];
 
-        // One retry: a small model sometimes answers in prose or picks a number that is not on the screen.
+        // One retry: a small model sometimes answers in prose or picks a number that is not on the screen. Without the comparison, which makes the answer longer.
         for (var attempt = 0; attempt < 2; attempt++)
         {
+            messages[0] = new ChatMessage(ChatRole.System, task.Compare && attempt == 0 ? ComparingPrompt : SystemPrompt);
             var response = await chat.GetResponseAsync(messages, task.Careful ? CarefulOptions : Options, ct).ConfigureAwait(false);
             if (AgentAnswerParser.Parse(response.Text, screen.Elements, image.Pipeline.Map.ToOriginal) is { } action)
             {
