@@ -71,9 +71,9 @@
       <WrapPanel ItemsAlignment="Justify" ItemSpacing="10" LineSpacing="10" Margin="0,6,0,0">
         <StackPanel Orientation="Horizontal" Spacing="10">
           <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />
-          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
         </StackPanel>
-        <Button Classes="main" Content="Run the test" Command="{Binding RunCommand}" />
+        <Button Classes="main" Content="Run the test" Command="{Binding RunCommand}" ToolTip.Tip="{x:Static views:Shortcuts.GoTip}" />
       </WrapPanel>
     </StackPanel>
   </ScrollViewer>

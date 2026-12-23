@@ -15,12 +15,29 @@ public enum Section
     Settings,
 }
 
+/// <summary>What a press of keys asks for.</summary>
+internal enum Shortcut
+{
+    /// <summary>Makes the steps, or runs the test.</summary>
+    Go,
+    Save,
+    NewTest,
+    Search,
+}
+
 /// <summary>A page of a test that isn't running, which the tester can leave and come back to.</summary>
 internal interface ITestPage
 {
     /// <summary>The model or the way of looking changed in Settings meanwhile.</summary>
     /// <returns>The page to go on with.</returns>
     Task<ObservableObject> WithNewSettingsAsync();
+}
+
+/// <summary>A page with a search box, named <c>SearchBox</c> in its view.</summary>
+internal interface ISearchPage
+{
+    /// <summary>Shows the box, also when there are too few to need it.</summary>
+    void ShowSearch();
 }
 
 /// <summary>The window: which screen is open, and the question over it.</summary>
@@ -221,6 +238,57 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         if (setup.IsReady && Page == setup)
         {
             Page = new HomeViewModel(this);
+        }
+    }
+
+    /// <summary>Does what the button for a shortcut does.</summary>
+    /// <returns>False when it means nothing now.</returns>
+    internal bool Do(Shortcut shortcut)
+    {
+        if (!CanUsePage || IsWritingSteps || Page is RunViewModel)
+        {
+            return false;
+        }
+
+        switch (shortcut)
+        {
+            case Shortcut.Go:
+                return Press(Page switch
+                {
+                    WriteTestViewModel write => write.MakeStepsCommand,
+                    StepsViewModel steps => steps.RunCommand,
+                    _ => null,
+                });
+            case Shortcut.Save:
+                return Press((Page as ISavablePage)?.SaveCommand);
+            case Shortcut.NewTest when CanUseMenu:
+                // As from the menu: a model that doesn't answer can't test anything.
+                if (NeededSetup is { } setup)
+                {
+                    Page = setup;
+                }
+                else
+                {
+                    _ = NewTestAsync();
+                }
+
+                return true;
+            case Shortcut.Search when Page is ISearchPage search:
+                search.ShowSearch();
+                return true;
+            default:
+                return false;
+        }
+
+        static bool Press(Command? button)
+        {
+            if (button?.CanExecute() != true)
+            {
+                return false;
+            }
+
+            button.Execute();
+            return true;
         }
     }
 

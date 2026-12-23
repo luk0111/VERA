@@ -94,9 +94,9 @@
       <WrapPanel LineSpacing="8">
         <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
         <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
-        <Button Classes="plain" Margin="0,0,10,0" Content="Save" Command="{Binding SaveCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
         <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />
-        <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" />
+        <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" ToolTip.Tip="{x:Static views:Shortcuts.NewTestTip}" />
       </WrapPanel>
     </StackPanel>
   </Grid>

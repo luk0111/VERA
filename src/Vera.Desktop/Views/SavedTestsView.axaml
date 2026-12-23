@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.SavedTestsView"
              x:DataType="vm:SavedTestsViewModel">
   <DockPanel>
@@ -18,7 +19,8 @@
     <ScrollViewer>
       <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
         <TextBlock Classes="question" Text="Your saved tests" />
-        <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}" />
+        <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}"
+                 ToolTip.Tip="{x:Static views:Shortcuts.SearchTip}" />
         <TextBlock Classes="quiet" Text="No saved tests yet. Press Save while you write a test, or on its result." IsVisible="{Binding IsEmpty}" />
         <TextBlock Classes="quiet" Text="{Binding NothingFound}" IsVisible="{Binding NothingFound, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <ItemsControl Name="List" Classes="tests" ItemsSource="{Binding Rows}" KeyboardNavigation.TabNavigation="Local">

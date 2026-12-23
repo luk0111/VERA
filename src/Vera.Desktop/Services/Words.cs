@@ -13,6 +13,9 @@ internal static class Words
     /// <inheritdoc cref="AppNames.Shown"/>
     public static string AppName(string name) => AppNames.Shown(name);
 
+    /// <summary>A shortcut as a tip shows it, e.g. <c>Ctrl+S</c>, or <c>⌘S</c> on a Mac.</summary>
+    public static string Keys(string key) => !OperatingSystem.IsMacOS() ? $"Ctrl+{key}" : $"⌘{(key == "Enter" ? "↩" : key)}";
+
     /// <summary>At most 80 characters, then <c>…</c>.</summary>
     public static string Short(string text)
     {

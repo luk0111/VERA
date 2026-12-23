@@ -54,9 +54,9 @@
         <StackPanel Orientation="Horizontal" Spacing="10">
           <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding CanWrite}" />
           <Button Classes="plain" Content="Stop" Command="{Binding BackCommand}" IsVisible="{Binding IsWorking}" />
-          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
         </StackPanel>
-        <Button Classes="main" Content="Make the steps" Command="{Binding MakeStepsCommand}" />
+        <Button Classes="main" Content="Make the steps" Command="{Binding MakeStepsCommand}" ToolTip.Tip="{x:Static views:Shortcuts.GoTip}" />
       </WrapPanel>
     </StackPanel>
   </ScrollViewer>

@@ -48,6 +48,9 @@ public partial class StepsView : UserControl
     /// <summary>A step is being dragged, and the page scrolls when the pointer is at an edge.</summary>
     internal bool IsScrolling => _scrolling.IsEnabled;
 
+    /// <summary>A step is held by its number.</summary>
+    internal bool IsDragging => _dragged is not null;
+
     public StepsView()
     {
         InitializeComponent();

@@ -4,7 +4,10 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -48,6 +51,9 @@ public partial class MainWindow : Window
     private bool _isAsking;
     private bool _mayClose;
 
+    // The key of a shortcut that was done and is still held down.
+    private Key? _held;
+
     // For the XAML loader and the IDE previewer.
     public MainWindow()
         : this(null!, _ => null)
@@ -70,6 +76,13 @@ public partial class MainWindow : Window
         // Only the icons when there is little room.
         SizeChanged += (_, e) => Menu.Classes.Set("narrow", e.NewSize.Width < NarrowWidth);
         app.PropertyChanged += OnAppChanged;
+
+        // Before the text box or the button that has the keyboard, which would take the key for itself.
+        AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => _held = e.Key == _held ? null : _held, RoutingStrategies.Tunnel);
+
+        // A window that is left or put away doesn't hear that the key came up.
+        Deactivated += (_, _) => _held = null;
         Opened += (_, _) => ShowOrHideIcon();
 
         // A click on this window puts it above the icon.
@@ -129,6 +142,11 @@ public partial class MainWindow : Window
     {
         ArgumentNullException.ThrowIfNull(change);
         base.OnPropertyChanged(change);
+        if (change.Property == IsVisibleProperty && !IsVisible)
+        {
+            _held = null;
+        }
+
         if (change.Property == WindowStateProperty && WindowState != WindowState.Minimized)
         {
             _unminimized = WindowState;
@@ -159,6 +177,47 @@ public partial class MainWindow : Window
 
         _ = AskToCloseAsync();
         return true;
+    }
+
+    private void OnShortcut(object? sender, KeyEventArgs e)
+    {
+        var command = this.GetPlatformSettings()?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+        if (Shortcuts.Find(e.Key, e.KeyModifiers, command) is not { } shortcut)
+        {
+            return;
+        }
+
+        // Held down it says the same again and again: that is one press.
+        if (e.Key == _held)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // The page is about to be in another order than it shows.
+        if (shortcut is Shortcut.Go or Shortcut.Save && this.GetVisualDescendants().OfType<StepsView>().Any(v => v.IsDragging))
+        {
+            return;
+        }
+
+        // Only then, so a key that did nothing is left to what has the keyboard.
+        if (_app.Do(shortcut))
+        {
+            (_held, e.Handled) = (e.Key, true);
+            if (shortcut == Shortcut.Search)
+            {
+                GoToSearch();
+            }
+        }
+    }
+
+    // The box may only just have been shown.
+    private void GoToSearch()
+    {
+        UpdateLayout();
+        var box = this.GetVisualDescendants().OfType<UserControl>().FirstOrDefault(v => v.DataContext == _app.Page)?.FindControl<TextBox>("SearchBox");
+        box?.Focus(NavigationMethod.Tab);
+        box?.SelectAll();
     }
 
     private async Task AskToCloseAsync()

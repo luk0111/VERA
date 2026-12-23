@@ -58,7 +58,7 @@ public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Tas
 }
 
 /// <summary>The tests the tester kept: drafts first, then newest first.</summary>
-public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
+public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISearchPage
 {
     /// <summary>As many as are found without a search.</summary>
     private const int Few = 5;
@@ -70,6 +70,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
     private IReadOnlyList<SavedRow> _all = [];
     private ObservableCollection<SavedRow> _rows = [];
     private string _search = "";
+    private bool _isSearchAsked;
     private string? _notice;
 
     public SavedTestsViewModel(AppViewModel app)
@@ -105,7 +106,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
         }
     }
 
-    public bool ShowsSearch => Search.Length > 0 || Kept.Count() > Few;
+    public bool ShowsSearch => _isSearchAsked || Search.Length > 0 || Kept.Count() > Few;
 
     /// <summary>Says that the search finds nothing; null when it does.</summary>
     public string? NothingFound => Rows.Count == 0 && !IsEmpty ? $"No saved test has “{Words.Short(Search.Trim())}”." : null;
@@ -125,6 +126,12 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage
     private IEnumerable<SavedRow> Kept => _all.Where(r => !_deleted.Has(r.Test.Id!));
 
     void ILeavablePage.Left() => _deleted.Finish();
+
+    void ISearchPage.ShowSearch()
+    {
+        _isSearchAsked = true;
+        Raise(nameof(ShowsSearch));
+    }
 
     private void Load()
     {
