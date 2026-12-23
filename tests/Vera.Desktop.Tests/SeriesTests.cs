@@ -381,6 +381,17 @@ public sealed class SeriesTests : IDisposable
         ended.ShouldBe(1);
     }
 
+    // Those that didn't run aren't on the page, so nothing may look as if all went well.
+    [Fact]
+    public async Task A_row_that_an_error_ended_early_never_reads_passed()
+    {
+        await Should.ThrowAsync<NullReferenceException>(() => _app.RunRowAsync([Keep("One", "click 1"), null!, Keep("Three", "click 3")]));
+
+        var row = _app.Page.ShouldBeOfType<SeriesViewModel>();
+        row.Rows.ShouldHaveSingleItem().Ending.ShouldBe(Ending.Passed);
+        (row.Headline, row.Ending).ShouldBe(("1 of 3 passed", Ending.Unfinished));
+    }
+
     // Else a long row keeps every page, and they all hear of a stop.
     [Fact]
     public async Task A_test_that_is_over_doesnt_hear_of_a_stop()

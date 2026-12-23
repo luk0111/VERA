@@ -299,16 +299,25 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
         Covered = Words.Covered(kinds);
     }
 
+    // Only when something would be lost: VERA's own steps can be made again, and saved ones are still there.
+    private async Task<bool> MayReplaceStepsAsync() =>
+        _stepsBefore is null || Snapshot() is not { ProposedByVera: false } test || test.Steps.All(string.IsNullOrWhiteSpace) || _app.Keeper.HasSteps(test.Steps)
+        || await _app.AskAsync("VERA writes new steps in place of the ones you changed. Go on?", "Write new steps", "Keep my steps");
+
     private async Task MakeStepsAsync()
     {
-        Answer = null;
         if (string.IsNullOrWhiteSpace(Text))
         {
-            Error = "Write what to check first";
+            (Answer, Error) = (null, "Write what to check first");
             return;
         }
 
-        Error = null;
+        if (!await MayReplaceStepsAsync())
+        {
+            return;
+        }
+
+        (Answer, Error) = (null, null);
         ClearSaved();
         IsChoosingCover = false;
         var what = Text.Trim();

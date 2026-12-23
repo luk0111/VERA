@@ -55,9 +55,6 @@ public sealed class QuestionViewModel(string text, string yes, string no, string
 
     public Command StayCommand => field ??= new Command(() => Close(Reply.Stay));
 
-    /// <summary>What Esc does.</summary>
-    public Command SafeCommand => HasStay ? StayCommand : NoCommand;
-
     public void Close(Reply reply) => _answer.TrySetResult(reply);
 
     internal void CloseSafely() => Close(HasStay ? Reply.Stay : Reply.No);

@@ -59,13 +59,13 @@ public sealed class SeriesRow
 /// <param name="tests">The saved tests to run, in order.</param>
 public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> tests) : ObservableObject
 {
-    /// <summary>e.g. <c>3 of 4 passed</c>.</summary>
-    public string Headline => $"{Rows.Count(r => r.Ending == Ending.Passed)} of {Rows.Count} passed";
+    /// <summary>e.g. <c>3 of 4 passed</c>, of those the tester asked for: after an error not all of them have a row.</summary>
+    public string Headline => $"{Passed} of {tests.Count} passed";
 
     /// <summary>The apps that were tested, or should have been.</summary>
     public string Apps => string.Join(", ", Rows.Select(r => r.AppName).Distinct());
 
-    public Ending Ending => Rows.All(r => r.Ending == Ending.Passed) ? Ending.Passed
+    public Ending Ending => Passed == tests.Count ? Ending.Passed
         : Running.IsStopping ? Ending.Stopped
         : Rows.Any(r => r.Ending == Ending.Problem) ? Ending.Problem
         : Ending.Unfinished;
@@ -86,6 +86,8 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
             [.. Rows.Where(r => r.NotRun is not null).Select(r => (r.Name, r.NotRun!))]));
 
     internal Running Running { get; } = new(app);
+
+    private int Passed => Rows.Count(r => r.Ending == Ending.Passed);
 
     private readonly List<SeriesRow> _rows = [];
 

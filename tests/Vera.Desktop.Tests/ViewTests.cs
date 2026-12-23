@@ -635,6 +635,24 @@ public sealed class ViewTests : IDisposable
         IsInView(Focused(window), window).ShouldBeTrue();
     });
 
+    // An error in what comes after the press would end VERA.
+    [Fact]
+    public Task Show_more_with_the_keyboard_survives_a_list_that_got_shorter() => ShowAsync("2-saved-more-shorter", dark: true, async app =>
+    {
+        KeepMany();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        var page = (SavedTestsViewModel)((AppViewModel)window.DataContext!).Page!;
+        page.PropertyChanged += (_, e) => page.Search = e.PropertyName == nameof(page.HasMore) ? "no test is called that" : page.Search;
+        Find<Button>(window, b => b.Content as string == "Show more").Focus(NavigationMethod.Tab);
+
+        Type(window, PhysicalKey.Enter);
+
+        page.Rows.ShouldBeEmpty();
+    });
+
     [Fact]
     public Task Tab_reaches_every_saved_test_after_a_delete_a_search_and_a_scroll() => ShowAsync("2-saved-reach", dark: true, async app =>
     {
@@ -2214,6 +2232,50 @@ public sealed class ViewTests : IDisposable
             answer!.IsCompleted.ShouldBeFalse();
         });
     }
+
+    // Enter keeps the steps: the safe answer has the keyboard.
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_question_before_new_steps(bool dark, int width) => ShowAsync($"6-question-new-steps-{width}", dark, async app =>
+    {
+        await app.WriteTestAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = Name;
+        await ((WriteTestViewModel)app.Page!).MakeStepsCommand.RunAsync();
+        var steps = (StepsViewModel)app.Page!;
+        steps.Steps[0].Text = "click File";
+        await steps.BackCommand.RunAsync();
+        _ = ((WriteTestViewModel)app.Page!).MakeStepsCommand.RunAsync();
+        app.HasQuestion.ShouldBeTrue();
+    }, width, 640, window =>
+    {
+        Focused(window).ShouldBeOfType<Button>().Content.ShouldBe("Keep my steps");
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        Type(window, PhysicalKey.Enter);
+        ((AppViewModel)window.DataContext!).Page.ShouldBeOfType<WriteTestViewModel>().HasStepsBefore.ShouldBeTrue();
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_question_from_another_page_names_the_test(bool dark, int width) => ShowAsync($"6-question-other-page-{width}", dark, async app =>
+    {
+        await app.WriteTestAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = $"{Name} {LongName}";
+        await app.SettingsCommand.RunAsync();
+        _ = app.NewTestAsync();
+        app.HasQuestion.ShouldBeTrue();
+    }, width, 640, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        ((AppViewModel)window.DataContext!).Question!.Close(Reply.Stay);
+    });
 
     [Theory]
     [InlineData(PhysicalKey.Enter, Reply.Yes)]

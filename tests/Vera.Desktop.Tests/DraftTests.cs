@@ -247,7 +247,10 @@ public sealed class DraftTests : IDisposable
 
         // Kept until there are new ones: the tester wrote one of them.
         Json(write.Snapshot()!).ShouldBe(Json(before.Snapshot()));
-        await write.MakeStepsCommand.RunAsync();
+        var making = write.MakeStepsCommand.RunAsync();
+        again.Question.ShouldNotBeNull().No.ShouldBe("Keep my steps");
+        again.Question.Close(Reply.Yes);
+        await making;
         again.Page.ShouldBeOfType<StepsViewModel>().Steps.Select(s => s.Text).ShouldBe(["click Insert", "expect the rectangle"]);
     }
 

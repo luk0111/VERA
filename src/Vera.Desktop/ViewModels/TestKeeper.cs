@@ -164,6 +164,9 @@ internal sealed class TestKeeper(SavedTests saved)
     /// <summary>It isn't as it was when it was opened or last saved. False for null.</summary>
     public bool IsUnsaved(SavedTest? snapshot) => snapshot is not null && !_isDropped && Json(snapshot) != _clean;
 
+    /// <summary>It was opened or last saved with these steps, whatever else of it changed.</summary>
+    public bool HasSteps(IReadOnlyList<string> steps) => _clean is not null && JsonSerializer.Deserialize<SavedTest>(_clean)!.Steps.SequenceEqual(steps);
+
     /// <summary>It is the draft of the test being made, or of one before that the tester didn't want and whose file couldn't be deleted yet.</summary>
     public bool Has(SavedTest draft) => draft.Id is { } id && (id == _draftId || _undeleted.Contains(id));
 

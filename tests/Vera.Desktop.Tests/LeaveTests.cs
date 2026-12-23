@@ -474,7 +474,7 @@ public sealed class LeaveTests : IDisposable
 
         // A question of VERA's isn't new steps.
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document?", []) { Sheet = new TaskSheet("", null, [], [], "Which document?") });
-        await write.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(write);
         write.Text = "the open one";
         (write.HasStepsBefore, write.Snapshot()!.Steps.Count, write.Snapshot()!.Asked.Single()).ShouldBe((true, 3, Text));
         await write.StepsAgainCommand.RunAsync();
@@ -482,12 +482,63 @@ public sealed class LeaveTests : IDisposable
         _app.Show(write);
 
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Shapes")));
-        await write.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(write);
 
         var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
         steps.ShouldNotBeSameAs(before);
         await steps.BackCommand.RunAsync();
         ((WriteTestViewModel)_app.Page!).Snapshot()!.Steps.ShouldBe(["click Shapes"]);
+    }
+
+    // What the tester wrote by hand is nowhere else.
+    [Theory]
+    [InlineData(Reply.No)]
+    [InlineData(Reply.Yes)]
+    public async Task New_steps_replace_changed_ones_only_when_the_tester_says_so(Reply reply)
+    {
+        var steps = await ChangedStepsAsync();
+        var write = await AnsweringAsync(steps);
+        var (kept, asked, talk) = (write.Snapshot()!.Steps, _vera.Session.Asked.Count, write.Talk.Count);
+
+        var making = write.MakeStepsCommand.RunAsync();
+        var question = _app.Question.ShouldNotBeNull();
+        question.Text.ShouldBe("VERA writes new steps in place of the ones you changed. Go on?");
+        (question.Yes, question.No, question.HasStay, question.HasName).ShouldBe(("Write new steps", "Keep my steps", false, false));
+        question.Close(reply);
+        await making;
+
+        if (reply == Reply.Yes)
+        {
+            _app.Page.ShouldBeOfType<StepsViewModel>().Steps.Select(s => s.Text).ShouldBe(["click Insert", "expect the rectangle"]);
+            return;
+        }
+
+        _app.Page.ShouldBeSameAs(write);
+        (write.Text, write.Answer, write.Error, write.HasStepsBefore).ShouldBe(("the open", "Which document?", null, true));
+        (_vera.Session.Asked.Count, write.Talk.Count).ShouldBe((asked, talk));
+        write.Snapshot()!.Steps.ShouldBe(kept);
+    }
+
+    [Theory]
+    [InlineData("changed after Save", true)]
+    [InlineData("of a draft", true)]
+    [InlineData("changed and put back", false)]
+    [InlineData("saved", false)]
+    [InlineData("of a past test", false)]
+    [InlineData("deleted", false)]
+    public async Task New_steps_are_asked_about_only_when_something_would_be_lost(string before, bool isAsked)
+    {
+        var steps = await StepsBeforeAsync(before);
+        await steps.BackCommand.RunAsync();
+        var write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.Text += " in red";
+
+        var making = write.MakeStepsCommand.RunAsync();
+
+        _app.HasQuestion.ShouldBe(isAsked);
+        _app.Question?.Close(Reply.Yes);
+        await making;
+        _app.Page.ShouldBeOfType<StepsViewModel>().ShouldNotBeSameAs(steps);
     }
 
     // Half an answer is nowhere else.
@@ -510,7 +561,7 @@ public sealed class LeaveTests : IDisposable
         var again = _app.Page.ShouldBeOfType<WriteTestViewModel>();
         (again == write).ShouldBe(!withNewModel);
         (again.Text, again.HasStepsBefore).ShouldBe(("the open", true));
-        await again.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(again);
 
         // Only the model that asked knows what is answered.
         (withNewModel ? _vera.Reopened! : _vera.Session).Asked[^1].ShouldBe(withNewModel ? Text + "\nthe open" : "the open");
@@ -582,11 +633,11 @@ public sealed class LeaveTests : IDisposable
         await (await ChangedStepsAsync(more: true)).BackCommand.RunAsync();
         var write = (WriteTestViewModel)_app.Page!;
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("I can't do that.", []));
-        await write.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(write);
         write.HasStepsBefore.ShouldBeTrue();
 
         write.Text = "Insert a circle";
-        await write.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(write);
         write.Text = Text;
 
         (write.HasStepsBefore, write.StepsAgainCommand.CanExecute()).ShouldBe((false, false));
@@ -617,10 +668,10 @@ public sealed class LeaveTests : IDisposable
         var told = 0;
         write.StepsAgainCommand.CanExecuteChanged += (_, _) => told++;
 
-        var making = write.MakeStepsCommand.RunAsync();
+        var making = MakeNewStepsAsync(write);
+        await FlowTests.Until(() => told > 0);
 
         write.StepsAgainCommand.CanExecute().ShouldBeFalse();
-        told.ShouldBeGreaterThan(0);
         reply.SetResult(new StepProposal("", []));
         await making;
         write.StepsAgainCommand.CanExecute().ShouldBeTrue();
@@ -701,6 +752,54 @@ public sealed class LeaveTests : IDisposable
         return steps;
     }
 
+    private async Task<StepsViewModel> StepsBeforeAsync(string which)
+    {
+        switch (which)
+        {
+            case "of a draft":
+                await SavedOpener.OpenAsync(_app, _vera.Saved.Save(new SavedTest("", "Word", DateTimeOffset.Now, Text) { Steps = ["click File"], IsDraft = true }));
+                return _app.Page.ShouldBeOfType<StepsViewModel>();
+            case "of a past test":
+                _app.PickApp();
+                _vera.Past.Save(new PastTest(Text, "Word", DateTimeOffset.Now, "Passed", [new PastStep("click File", "Done", null, null)], ProposedByVera: false));
+                await _app.PastCommand.RunAsync();
+                await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+                return _app.Page.ShouldBeOfType<StepsViewModel>();
+        }
+
+        var steps = await ChangedStepsAsync();
+        switch (which)
+        {
+            case "changed and put back":
+                await steps.Steps[2].DeleteCommand.RunAsync();
+                steps.Steps[0].Text = "click Insert";
+                break;
+            case "deleted":
+                await steps.Steps[2].DeleteCommand.RunAsync();
+                await steps.Steps[1].DeleteCommand.RunAsync();
+                steps.Steps[0].Text = " ";
+                break;
+            default:
+                await SaveAsync(steps, "Rectangle");
+                break;
+        }
+
+        if (which == "changed after Save")
+        {
+            steps.Steps[0].Text = "click Shapes";
+        }
+
+        return steps;
+    }
+
+    /// <summary>For steps before that the tester changed: VERA asks about them first.</summary>
+    private async Task MakeNewStepsAsync(WriteTestViewModel write)
+    {
+        var making = write.MakeStepsCommand.RunAsync();
+        _app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        await making;
+    }
+
     /// <summary>Back from the steps, VERA asked something, and the answer is half written.</summary>
     private async Task<WriteTestViewModel> AnsweringAsync(StepsViewModel steps)
     {
@@ -708,7 +807,7 @@ public sealed class LeaveTests : IDisposable
         var write = (WriteTestViewModel)_app.Page!;
         var propose = _vera.Session.Write;
         _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("Which document?", []) { Sheet = new TaskSheet("", null, [], [], "Which document?") });
-        await write.MakeStepsCommand.RunAsync();
+        await MakeNewStepsAsync(write);
         _vera.Session.Write = propose;
         write.Text = "the open";
         return write;

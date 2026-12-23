@@ -49,7 +49,7 @@ internal sealed class TestList
         if (Keyboard.Pressed(sender))
         {
             var first = _rows().Count;
-            Keyboard.GoesTo(_page, () => ButtonOf(_rows()[first], IsTile));
+            Keyboard.GoesTo(_page, () => _rows().ElementAtOrDefault(first) is { } row ? ButtonOf(row, IsTile) : null);
         }
     }
 
