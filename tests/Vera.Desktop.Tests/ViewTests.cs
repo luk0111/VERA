@@ -224,6 +224,142 @@ public sealed class ViewTests : IDisposable
         await steps.RunCommand.RunAsync();
     });
 
+    [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 1040, 720)]
+    [InlineData(false, 420, 640)]
+    [InlineData(true, 420, 640)]
+    public Task Steps_with_one_deleted(bool dark, int width, int height) => ShowAsync($"4-steps-deleted-{width}", dark, async app =>
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Name, Twelve with { Steps = FakeSession.Steps("click the Insert tab", "click Shapes", "click Rectangle", "expect the rectangle") }));
+        await ((StepsViewModel)app.Page!).Steps[2].DeleteCommand.RunAsync();
+    }, width, height, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var said = Find<TextBlock>(window, t => t.Text == "Step 3 deleted.");
+        Top(said).ShouldBeGreaterThan(Top(Find<TextBox>(window, b => b.Text == "expect the rectangle")));
+        Top(said).ShouldBeLessThan(Top(Find<Button>(window, b => b.Content as string == "Add a step")));
+
+        Press(window, "Undo");
+        ((StepsViewModel)((AppViewModel)window.DataContext!).Page!).Steps.Count.ShouldBe(4);
+        window.GetVisualDescendants().OfType<TextBlock>().ShouldNotContain(t => t.IsEffectivelyVisible && t.Text == "Step 3 deleted.");
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task The_menu_of_a_step_moves_copies_and_inserts(bool dark) => ShowAsync("4-steps-menu", dark, OpenSteps, 420, 640, window =>
+    {
+        var steps = Shown(window);
+        var more = Find<Button>(window, b => AutomationProperties.GetName(b) == "Move or copy this step");
+        ToolTip.GetTip(more).ShouldBe("Move or copy this step");
+        var items = OpenMenu(window, 0);
+        items.Select(i => i.Header as string).ShouldBe(["Move up", "Move down", "Insert a step above", "Insert a step below", "Copy"]);
+        items.Select(i => i.IsEffectivelyEnabled).ShouldBe([false, true, true, true, true]);
+        SaveMenu(items[0], $"4-steps-menu-open-{(dark ? "dark" : "light")}");
+
+        Choose(items[1]);
+        steps.Steps.Select(s => s.Text).ShouldBe(["click Shapes", "click the Insert tab", "expect the rectangle"]);
+        FocusedStep(window).ShouldBeSameAs(steps.Steps[1]);
+        Choose(OpenMenu(window, 1)[0]);
+        steps.Steps[0].Text.ShouldBe("click the Insert tab");
+        Choose(OpenMenu(window, 0)[2]);
+        FocusedStep(window).ShouldBeSameAs(steps.Steps[0]);
+        Choose(OpenMenu(window, 0)[3]);
+        FocusedStep(window).ShouldBeSameAs(steps.Steps[1]);
+        Choose(OpenMenu(window, 2)[4]);
+        steps.Steps.Select(s => s.Text).ShouldBe(["", "", "click the Insert tab", "click the Insert tab", "click Shapes", "expect the rectangle"]);
+        FocusedStep(window).ShouldBeSameAs(steps.Steps[3]);
+    });
+
+    [Fact]
+    public Task Alt_up_and_down_move_the_step_the_cursor_is_in() => ShowAsync("4-steps-alt", dark: true, OpenSteps, check: window =>
+    {
+        var steps = Shown(window);
+        var row = steps.Steps[0];
+        var box = Find<TextBox>(window, b => b.Text == row.Text);
+        box.Focus();
+        box.CaretIndex = 5;
+        Dispatcher.UIThread.RunJobs();
+
+        Key(window, PhysicalKey.ArrowDown);
+        steps.Steps.Select(s => s.Text).ShouldBe(["click Shapes", "click the Insert tab", "expect the rectangle"]);
+        FocusedStep(window).ShouldBeSameAs(row);
+        Key(window, PhysicalKey.ArrowDown);
+        steps.Steps[2].ShouldBeSameAs(row);
+        Key(window, PhysicalKey.ArrowDown);
+        steps.Steps[2].ShouldBeSameAs(row);
+        Key(window, PhysicalKey.ArrowUp);
+        steps.Steps[1].ShouldBeSameAs(row);
+        FocusedStep(window).ShouldBeSameAs(row);
+        var focused = (TextBox)window.FocusManager!.GetFocusedElement()!;
+        focused.CaretIndex.ShouldBe(5);
+        row.Text.ShouldBe("click the Insert tab");
+    });
+
+    [Theory]
+    [InlineData(1040, 720)]
+    [InlineData(420, 640)]
+    public Task A_step_is_dragged_by_its_number(int width, int height) => ShowAsync($"4-steps-drag-{width}", dark: true, OpenSteps, width, height, window =>
+    {
+        var steps = Shown(window);
+        var rows = steps.Steps.ToList();
+        var from = Middle(window, Number(window, "1."));
+        var under = new Point(from.X, Middle(window, Number(window, "3.")).Y + 5);
+
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, under);
+        // It has moved before the button is let go.
+        steps.Steps.ShouldBe([rows[1], rows[2], rows[0]]);
+        window.MouseUp(under, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+
+        steps.Steps.Select(s => s.Text).ShouldBe(["click Shapes", "expect the rectangle", "click the Insert tab"]);
+        steps.Steps.Select(s => s.Number).ShouldBe([1, 2, 3]);
+        FocusedStep(window).ShouldBeSameAs(rows[0]);
+        // Let go: the pointer moves on without the step.
+        window.MouseMove(from);
+        Dispatcher.UIThread.RunJobs();
+        steps.Steps[2].ShouldBeSameAs(rows[0]);
+
+        // And up again, to the top.
+        var last = Middle(window, Number(window, "3."));
+        var top = new Point(last.X, Middle(window, Number(window, "1.")).Y - 5);
+        window.MouseDown(last, MouseButton.Left);
+        Drag(window, last, top);
+        window.MouseUp(top, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        steps.Steps.ShouldBe(rows);
+    });
+
+    [Fact]
+    public Task A_drag_that_ends_where_it_began_changes_nothing() => ShowAsync("4-steps-drag-back", dark: true, async app =>
+    {
+        await OpenSteps(app);
+        var saving = ((StepsViewModel)app.Page!).SaveCommand.RunAsync();
+        app.Question!.Close(Reply.Yes);
+        await saving;
+    }, check: window =>
+    {
+        var steps = Shown(window);
+        var rows = steps.Steps.ToList();
+        var note = steps.SavedNote.ShouldNotBeNull();
+        var focused = 0;
+        steps.Focus += (_, _) => focused++;
+        var from = Middle(window, Number(window, "1."));
+        var under = new Point(from.X, Middle(window, Number(window, "3.")).Y + 5);
+
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, under);
+        Drag(window, under, from);
+        window.MouseUp(from, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+
+        steps.Steps.ShouldBe(rows);
+        steps.SavedNote.ShouldBe(note);
+        focused.ShouldBe(0);
+    });
+
     // Beside the icon the window is small.
     [Theory]
     [InlineData(false, 1040, 720)]
@@ -292,7 +428,11 @@ public sealed class ViewTests : IDisposable
         Dispatcher.UIThread.RunJobs();
         Save(window, $"4-steps-site-{width}-end-{(dark ? "dark" : "light")}");
 
-        // Tab goes on to the ✕, which has no box of its own, so the focus rectangle has to show where the keyboard is.
+        // Tab goes on to the menu and the ✕, which have no box of their own, so the focus rectangle has to show where the keyboard is.
+        window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.Tab, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        AutomationProperties.GetName(Find<Button>(window, b => b.IsFocused)).ShouldBe("Move or copy this step");
         window.KeyPressQwerty(PhysicalKey.Tab, RawInputModifiers.None);
         window.KeyReleaseQwerty(PhysicalKey.Tab, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
@@ -1808,6 +1948,73 @@ public sealed class ViewTests : IDisposable
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return window;
+    }
+
+    private Task OpenSteps(AppViewModel app)
+    {
+        app.Show(new StepsViewModel(app, _vera.Session, Name, Plan));
+        return Task.CompletedTask;
+    }
+
+    private static StepsViewModel Shown(MainWindow window) => (StepsViewModel)((AppViewModel)window.DataContext!).Page!;
+
+    private static TextBlock Number(MainWindow window, string number) => Find<TextBlock>(window, t => t.Text == number);
+
+    private static Point Middle(Window window, Control control) => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+
+    // In small moves, as a hand does.
+    private static void Drag(Window window, Point from, Point to)
+    {
+        for (var i = 1; i <= 10; i++)
+        {
+            window.MouseMove(from + ((to - from) * (i / 10.0)), RawInputModifiers.LeftMouseButton);
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    private static void Key(Window window, PhysicalKey key)
+    {
+        window.KeyPressQwerty(key, RawInputModifiers.Alt);
+        window.KeyReleaseQwerty(key, RawInputModifiers.Alt);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static StepRow? FocusedStep(Window window)
+    {
+        Dispatcher.UIThread.RunJobs();
+        return (window.FocusManager!.GetFocusedElement() as TextBox)?.DataContext as StepRow;
+    }
+
+    private static List<MenuItem> OpenMenu(MainWindow window, int row)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var button = window.GetVisualDescendants().OfType<Button>().Where(b => AutomationProperties.GetName(b) == "Move or copy this step")
+            .OrderBy(b => Middle(window, b).Y).ElementAt(row);
+        Click(window, button);
+        var menu = (MenuFlyout)button.Flyout!;
+        menu.IsOpen.ShouldBeTrue();
+        return [.. menu.Items.OfType<MenuItem>()];
+    }
+
+    private static void Choose(MenuItem item)
+    {
+        var menu = TopLevel.GetTopLevel(item)!;
+        var middle = item.TranslatePoint(new Point(item.Bounds.Width / 2, item.Bounds.Height / 2), menu)!.Value;
+        menu.MouseDown(middle, MouseButton.Left);
+        menu.MouseUp(middle, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        // Also when its row has moved away from under it.
+        menu.IsVisible.ShouldBeFalse();
+    }
+
+    private static void SaveMenu(MenuItem item, string name)
+    {
+        var menu = TopLevel.GetTopLevel(item)!;
+        using var frame = menu.CaptureRenderedFrame();
+        if (frame is not null && Environment.GetEnvironmentVariable("VERA_UI_PICTURES") is { Length: > 0 } folder)
+        {
+            frame.Save(Path.Combine(folder, $"{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
     }
 
     private static T Find<T>(Window window, Func<T, bool> which)

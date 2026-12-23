@@ -10,15 +10,15 @@ namespace Vera.Desktop.ViewModels;
 /// <summary>One step the tester can change.</summary>
 public sealed class StepRow : ObservableObject
 {
-    private readonly Action _changed;
+    private readonly StepsViewModel _page;
     private string _text;
     private string? _error;
     private int _number;
 
-    public StepRow(string text, Action changed, Action<StepRow> delete)
+    public StepRow(string text, StepsViewModel page)
     {
-        (_text, _changed) = (text, changed);
-        DeleteCommand = new Command(() => delete(this));
+        (_text, _page) = (text, page);
+        DeleteCommand = new Command(() => page.Delete(this));
     }
 
     public int Number
@@ -35,7 +35,7 @@ public sealed class StepRow : ObservableObject
             if (Set(ref _text, value ?? ""))
             {
                 Error = null;
-                _changed();
+                _page.Look();
             }
         }
     }
@@ -47,6 +47,16 @@ public sealed class StepRow : ObservableObject
     }
 
     public Command DeleteCommand { get; }
+
+    public Command UpCommand => field ??= new Command(() => _page.Move(this, Number - 2), () => Number > 1);
+
+    public Command DownCommand => field ??= new Command(() => _page.Move(this, Number), () => Number < _page.Steps.Count);
+
+    public Command InsertAboveCommand => field ??= new Command(() => _page.Insert(Number - 1, ""));
+
+    public Command InsertBelowCommand => field ??= new Command(() => _page.Insert(Number, ""));
+
+    public Command CopyCommand => field ??= new Command(() => _page.Insert(Number, Text));
 
     /// <summary>The step, or null with <see cref="Error"/> saying what is wrong.</summary>
     public StepCommand? Read()
@@ -74,6 +84,8 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
     private readonly List<string> _leftOut = [];
+    // With the place each had, the last one deleted on top.
+    private readonly Stack<(StepRow Row, int At)> _deleted = new();
     private readonly ITestSession? _writtenIn;
     private ITestSession _session;
     private TaskSheet? _sheet;
@@ -106,11 +118,16 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         (_app, _session, _writtenIn, _plan, _name) = (app, session, writtenIn, plan, name);
         foreach (var step in written)
         {
-            Add(step);
+            Steps.Add(new StepRow(step, this));
         }
+
+        Number();
 
         Understand(plan.Sheet);
     }
+
+    /// <summary>A step is new or has moved, so the tester's cursor goes to it.</summary>
+    public event EventHandler<StepRow>? Focus;
 
     public RunningAppInfo App => _session.App;
 
@@ -158,12 +175,12 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         internal set => Set(ref _error, value);
     }
 
-    public Command AddCommand => field ??= new Command(() =>
-    {
-        Add("");
-        Error = null;
-        ClearSaved();
-    });
+    /// <summary>Which step Undo brings back; null when there is none.</summary>
+    public string? DeletedText => _deleted.TryPeek(out var last) ? $"Step {last.At + 1} deleted." : null;
+
+    public Command AddCommand => field ??= new Command(() => Insert(Steps.Count, ""));
+
+    public Command UndoCommand => field ??= new Command(Undo);
 
     public Command RunCommand => field ??= new Command(RunAsync);
 
@@ -185,16 +202,68 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         Talk = _app.Talk.Lines,
     };
 
-    private void Add(string text)
+    /// <param name="to">The place it gets, counted from 0; past an end means that end.</param>
+    internal void Move(StepRow row, int to)
     {
-        Steps.Add(new StepRow(text, Look, Delete));
-        Number();
+        var from = Steps.IndexOf(row);
+        Drag(row, to);
+        Drop(row, from);
     }
 
-    private void Delete(StepRow row)
+    /// <summary>Moves the row while the tester drags it; what follows from the new order waits for <see cref="Drop"/>.</summary>
+    internal void Drag(StepRow row, int to)
     {
+        var from = Steps.IndexOf(row);
+        to = Math.Clamp(to, 0, Steps.Count - 1);
+        if (from >= 0 && from != to)
+        {
+            Steps.Move(from, to);
+            Number();
+        }
+    }
+
+    /// <param name="from">Where the row was before it was moved.</param>
+    internal void Drop(StepRow row, int from)
+    {
+        var at = Steps.IndexOf(row);
+        if (at >= 0 && at != from)
+        {
+            Changed();
+            Focus?.Invoke(this, row);
+        }
+    }
+
+    internal void Insert(int at, string text)
+    {
+        var row = new StepRow(text, this);
+        Steps.Insert(at, row);
+        Changed();
+        Focus?.Invoke(this, row);
+    }
+
+    internal void Delete(StepRow row)
+    {
+        _deleted.Push((row, Steps.IndexOf(row)));
         Steps.Remove(row);
+        Changed();
+        Raise(nameof(DeletedText));
+    }
+
+    // The row itself comes back, so what was changed in others since stays.
+    private void Undo()
+    {
+        if (_deleted.TryPop(out var last))
+        {
+            Steps.Insert(Math.Min(last.At, Steps.Count), last.Row);
+            Changed();
+            Raise(nameof(DeletedText));
+        }
+    }
+
+    private void Changed()
+    {
         Number();
+        Error = null;
         Look();
     }
 
@@ -203,6 +272,13 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         for (var i = 0; i < Steps.Count; i++)
         {
             Steps[i].Number = i + 1;
+        }
+
+        // Also when a row keeps its number: it may have become the last, or stopped being it.
+        foreach (var row in Steps)
+        {
+            row.UpCommand.Refresh();
+            row.DownCommand.Refresh();
         }
     }
 
@@ -288,7 +364,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         Understand(sheet.Without(condition));
     }
 
-    private void Look()
+    internal void Look()
     {
         ClearSaved();
         var steps = Steps.Select(s => Parse(s.Text)).ToList();

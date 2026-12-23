@@ -19,14 +19,30 @@
 
       <TextBlock Classes="quiet" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
 
-      <ItemsControl ItemsSource="{Binding Steps}">
+      <ItemsControl Name="List" ItemsSource="{Binding Steps}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:StepRow">
             <StackPanel Margin="0,0,0,8" Spacing="4">
-              <Grid ColumnDefinitions="28,*,Auto">
-                <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
+              <Grid ColumnDefinitions="28,*,Auto,Auto">
+                <!-- The number is the handle for dragging: the whole height of the row, not only its figures. -->
+                <Border Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="StartDrag">
+                  <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
+                </Border>
                 <TextBox Grid.Column="1" Classes="quiet" Text="{Binding Text}" TextWrapping="Wrap" PlaceholderText="e.g. click the search button" />
-                <Button Grid.Column="2" Classes="plain bare" Margin="8,0,0,0" Padding="10,8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
+                <Button Grid.Column="2" Classes="plain bare" Margin="4,0,0,0" Padding="8" VerticalAlignment="Center" ToolTip.Tip="Move or copy this step"
+                        AutomationProperties.Name="Move or copy this step">
+                  <PathIcon Data="{StaticResource IconMore}" Width="14" Height="14" Foreground="{DynamicResource MutedBrush}" />
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="Move up" Command="{Binding UpCommand}" />
+                      <MenuItem Header="Move down" Command="{Binding DownCommand}" />
+                      <MenuItem Header="Insert a step above" Command="{Binding InsertAboveCommand}" />
+                      <MenuItem Header="Insert a step below" Command="{Binding InsertBelowCommand}" />
+                      <MenuItem Header="Copy" Command="{Binding CopyCommand}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+                <Button Grid.Column="3" Classes="plain bare" Padding="8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
                         AutomationProperties.Name="Delete this step">
                   <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" Foreground="{DynamicResource MutedBrush}" />
                 </Button>
@@ -36,6 +52,11 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+
+      <StackPanel Orientation="Horizontal" Spacing="8" Margin="28,0,0,0" IsVisible="{Binding DeletedText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding DeletedText}" />
+        <Button Classes="link" Command="{Binding UndoCommand}"><TextBlock Text="Undo" /></Button>
+      </StackPanel>
 
       <Button Classes="plain" Content="Add a step" Margin="28,0,0,0" Command="{Binding AddCommand}" />
       <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
