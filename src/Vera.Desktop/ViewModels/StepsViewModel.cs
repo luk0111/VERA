@@ -126,7 +126,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         Understand(plan.Sheet);
     }
 
-    /// <summary>A step is new or has moved, so the tester's cursor goes to it.</summary>
+    /// <summary>A step is new, has moved or is back, so the tester's cursor goes to it.</summary>
     public event EventHandler<StepRow>? Focus;
 
     public RunningAppInfo App => _session.App;
@@ -214,8 +214,13 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     internal void Drag(StepRow row, int to)
     {
         var from = Steps.IndexOf(row);
+        if (from < 0)
+        {
+            return;
+        }
+
         to = Math.Clamp(to, 0, Steps.Count - 1);
-        if (from >= 0 && from != to)
+        if (from != to)
         {
             Steps.Move(from, to);
             Number();
@@ -257,6 +262,11 @@ public sealed class StepsViewModel : SavablePage, ITestPage
             Steps.Insert(Math.Min(last.At, Steps.Count), last.Row);
             Changed();
             Raise(nameof(DeletedText));
+            // The Undo button goes away with the last one, and the keyboard with it.
+            if (_deleted.Count == 0)
+            {
+                Focus?.Invoke(this, last.Row);
+            }
         }
     }
 

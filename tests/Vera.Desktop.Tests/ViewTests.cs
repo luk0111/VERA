@@ -360,6 +360,194 @@ public sealed class ViewTests : IDisposable
         focused.ShouldBe(0);
     });
 
+    [Fact]
+    public Task A_step_is_dragged_past_what_the_window_shows() => DragAsync(Thirty, async (window, view, steps) =>
+    {
+        var row = steps.Steps[2];
+        var from = Middle(window, Number(window, "3."));
+        // Held still at the bottom edge: the page scrolls on by itself.
+        var bottom = new Point(from.X, Middle(window, view).Y + (view.Bounds.Height / 2) - 4);
+        window.MouseDown(from, MouseButton.Left);
+        view.IsScrolling.ShouldBeFalse();
+        Drag(window, from, bottom);
+        await FlowTests.Until(() => steps.Steps.IndexOf(row) == 29);
+
+        // And outside the window, above it.
+        window.MouseMove(new Point(from.X, -30), RawInputModifiers.LeftMouseButton);
+        await FlowTests.Until(() => steps.Steps.IndexOf(row) == 0 && Scroller(view).Offset.Y == 0);
+        window.MouseUp(new Point(from.X, -30), MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+
+        view.IsScrolling.ShouldBeFalse();
+    });
+
+    [Fact]
+    public Task The_wheel_scrolls_while_a_step_is_dragged() => DragAsync(Thirty, (window, view, steps) =>
+    {
+        var row = steps.Steps[2];
+        var from = Middle(window, Number(window, "3."));
+        var to = from + new Point(0, 60);
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, to);
+        var at = steps.Steps.IndexOf(row);
+
+        window.MouseWheel(to, new Vector(0, -4), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+
+        Scroller(view).Offset.Y.ShouldBeGreaterThan(100);
+        steps.Steps.IndexOf(row).ShouldBeGreaterThan(at + 2);
+        window.MouseUp(to, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_very_tall_step_doesnt_block_a_drag() => DragAsync(["click a", Tall, "click b"], (window, view, steps) =>
+    {
+        var (a, tall) = (steps.Steps[0], steps.Steps[1]);
+        var from = Middle(window, Number(window, "1."));
+        // Only a little way into the tall step, far from its middle.
+        var into = from + new Point(0, 70);
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, into);
+        steps.Steps.Take(2).ShouldBe([tall, a]);
+
+        // A hand that shakes doesn't swap them back and forth.
+        window.MouseMove(into - new Point(0, 3), RawInputModifiers.LeftMouseButton);
+        window.MouseMove(into, RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        steps.Steps.Take(2).ShouldBe([tall, a]);
+
+        Drag(window, into, from);
+        steps.Steps.Take(2).ShouldBe([a, tall]);
+        window.MouseUp(from, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task A_step_is_dragged_over_a_tall_one_in_a_scrolled_list() => DragAsync(
+        [.. Enumerable.Range(1, 12).Select(i => $"click {i}"), Tall, "click b", "click c"], (window, view, steps) =>
+        {
+            var (tall, b) = (steps.Steps[12], steps.Steps[13]);
+            var scroll = Scroller(view);
+            scroll.Offset = new Vector(0, scroll.Extent.Height);
+            Dispatcher.UIThread.RunJobs();
+            var from = Middle(window, Number(window, "14."));
+            var into = from - new Point(0, 70);
+
+            window.MouseDown(from, MouseButton.Left);
+            Drag(window, from, into);
+            window.MouseUp(into, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+
+            steps.Steps.Skip(12).Take(2).ShouldBe([b, tall]);
+            return Task.CompletedTask;
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_page_that_goes_away_ends_the_drag(bool otherSteps) => DragAsync(["click a", "click b", "click c"], async (window, view, steps) =>
+    {
+        var row = steps.Steps[0];
+        var app = (AppViewModel)window.DataContext!;
+        await SaveAsync(app, steps);
+        DragDown(window);
+
+        if (otherSteps)
+        {
+            app.Show(new StepsViewModel(app, _vera.Session, Name, Plan));
+        }
+        else
+        {
+            app.PickApp();
+        }
+
+        Dispatcher.UIThread.RunJobs();
+
+        view.IsScrolling.ShouldBeFalse();
+        steps.Steps[2].ShouldBeSameAs(row);
+        steps.SavedNote.ShouldBeNull();
+    });
+
+    [Fact]
+    public Task A_question_ends_the_drag() => DragAsync(["click a", "click b", "click c"], async (window, view, steps) =>
+    {
+        var row = steps.Steps[0];
+        var app = (AppViewModel)window.DataContext!;
+        await SaveAsync(app, steps);
+        var (from, to) = DragDown(window);
+
+        var saving = app.AskAsync(new QuestionViewModel("Go on?", "Yes", "No"));
+        Dispatcher.UIThread.RunJobs();
+
+        view.IsScrolling.ShouldBeFalse();
+        steps.SavedNote.ShouldBeNull();
+        Drag(window, to, from);
+        steps.Steps[2].ShouldBeSameAs(row);
+        app.Question!.Close(Reply.No);
+        await saving;
+    });
+
+    [Fact]
+    public Task A_drag_whose_pointer_is_taken_away_ends() => DragAsync(["click a", "click b", "click c"], async (window, view, steps) =>
+    {
+        var row = steps.Steps[0];
+        await SaveAsync((AppViewModel)window.DataContext!, steps);
+        IPointer? pointer = null;
+        window.AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer, handledEventsToo: true);
+        var (from, to) = DragDown(window);
+
+        pointer!.Capture(null);
+        Dispatcher.UIThread.RunJobs();
+
+        view.IsScrolling.ShouldBeFalse();
+        steps.SavedNote.ShouldBeNull();
+        Drag(window, to, from);
+        steps.Steps[2].ShouldBeSameAs(row);
+        window.MouseUp(from, MouseButton.Left);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task The_keyboard_stays_after_delete_and_undo(bool keys) => ShowAsync("4-steps-focus", dark: true, OpenSteps, check: window =>
+    {
+        var steps = Shown(window);
+        var row = steps.Steps[1];
+        var delete = window.GetVisualDescendants().OfType<Button>().Where(b => AutomationProperties.GetName(b) == "Delete this step").ElementAt(1);
+        if (keys)
+        {
+            delete.Focus(NavigationMethod.Tab);
+            Press(PhysicalKey.Enter);
+        }
+        else
+        {
+            Click(window, delete);
+        }
+
+        var undo = Find<Button>(window, b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Undo"));
+        undo.IsFocused.ShouldBe(keys);
+        if (keys)
+        {
+            Press(PhysicalKey.Enter);
+        }
+        else
+        {
+            Click(window, undo);
+        }
+
+        FocusedStep(window).ShouldBeSameAs(row);
+
+        void Press(PhysicalKey key)
+        {
+            window.KeyPressQwerty(key, RawInputModifiers.None);
+            window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
     // Beside the icon the window is small.
     [Theory]
     [InlineData(false, 1040, 720)]
@@ -1948,6 +2136,44 @@ public sealed class ViewTests : IDisposable
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return window;
+    }
+
+    private static readonly string[] Thirty = [.. Enumerable.Range(1, 30).Select(i => $"click {i}")];
+
+    // Higher than the small window.
+    private static readonly string Tall = $"click {string.Join(' ', Enumerable.Repeat("the very long name of a button", 50))}";
+
+    /// <summary>The steps page in the small window, for what a drag does.</summary>
+    private Task DragAsync(string[] lines, Func<MainWindow, StepsView, StepsViewModel, Task> check) => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var window = Open(app);
+        (window.Width, window.Height) = (420, 640);
+        app.Show(new StepsViewModel(app, _vera.Session, Name, Plan with { Steps = FakeSession.Steps(lines) }));
+        Dispatcher.UIThread.RunJobs();
+        await check(window, Find<StepsView>(window, _ => true), Shown(window));
+        Ui.Close(window);
+    });
+
+    private static ScrollViewer Scroller(StepsView view) => view.GetVisualDescendants().OfType<ScrollViewer>().First();
+
+    private static async Task SaveAsync(AppViewModel app, StepsViewModel steps)
+    {
+        var saving = steps.SaveCommand.RunAsync();
+        app.Question!.Close(Reply.Yes);
+        await saving;
+        steps.SavedNote.ShouldNotBeNull();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    // Step 1 under step 3, and still held.
+    private static (Point From, Point To) DragDown(MainWindow window)
+    {
+        var from = Middle(window, Number(window, "1."));
+        var to = new Point(from.X, Middle(window, Number(window, "3.")).Y + 5);
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, to);
+        return (from, to);
     }
 
     private Task OpenSteps(AppViewModel app)

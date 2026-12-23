@@ -73,6 +73,18 @@ public sealed class StepRowsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_step_that_is_gone_isnt_moved()
+    {
+        var steps = Page("click a");
+        var a = steps.Steps[0];
+        await a.DeleteCommand.RunAsync();
+
+        steps.Move(a, 0);
+
+        steps.Steps.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task Insert_above_and_below()
     {
         var steps = Page("click a", "click b");

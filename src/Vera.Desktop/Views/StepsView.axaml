@@ -4,7 +4,7 @@
              xmlns:views="using:Vera.Desktop.Views"
              x:Class="Vera.Desktop.Views.StepsView"
              x:DataType="vm:StepsViewModel">
-  <ScrollViewer>
+  <ScrollViewer Name="Scroller">
     <StackPanel Margin="28,24" Spacing="14" MaxWidth="720">
       <StackPanel Spacing="4">
         <TextBlock Classes="question" Text="VERA will do this" />
@@ -42,7 +42,7 @@
                     </MenuFlyout>
                   </Button.Flyout>
                 </Button>
-                <Button Grid.Column="3" Classes="plain bare" Padding="8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" ToolTip.Tip="Delete this step"
+                <Button Grid.Column="3" Classes="plain bare" Padding="8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" Click="AfterDelete" ToolTip.Tip="Delete this step"
                         AutomationProperties.Name="Delete this step">
                   <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" Foreground="{DynamicResource MutedBrush}" />
                 </Button>
@@ -55,7 +55,7 @@
 
       <StackPanel Orientation="Horizontal" Spacing="8" Margin="28,0,0,0" IsVisible="{Binding DeletedText, Converter={x:Static ObjectConverters.IsNotNull}}">
         <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding DeletedText}" />
-        <Button Classes="link" Command="{Binding UndoCommand}"><TextBlock Text="Undo" /></Button>
+        <Button Name="UndoButton" Classes="link" Command="{Binding UndoCommand}"><TextBlock Text="Undo" /></Button>
       </StackPanel>
 
       <Button Classes="plain" Content="Add a step" Margin="28,0,0,0" Command="{Binding AddCommand}" />
