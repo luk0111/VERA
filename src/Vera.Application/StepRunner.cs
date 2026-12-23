@@ -947,7 +947,7 @@ public sealed partial class StepRunner(
                     return (StepOutcome.Done, $"went to the address bar with {AddressBarKeysShown}");
 
                 case ClickStep click:
-                    var button = await FittingAsync(click.Target).ConfigureAwait(false);
+                    var button = await UpToDateAsync(await FittingAsync(click.Target).ConfigureAwait(false), click.Target).ConfigureAwait(false);
                     Found(button, click.Target);
                     NeverDo(button);
                     var approvedButton = button;
@@ -974,6 +974,7 @@ public sealed partial class StepRunner(
                         throw CantTakeText(field);
                     }
 
+                    field = await UpToDateAsync(field, type.Target).ConfigureAwait(false);
                     Found(field, type.Target);
                     var names = SecretPlaceholder.FindNames(type.Text);
                     if (names.FirstOrDefault(n => runner.ApiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))) is { } apiKey)
@@ -1036,6 +1037,16 @@ public sealed partial class StepRunner(
                     // Waiting for the drop target may have read the window again, so follow the dragged element into that reading.
                     dragged = await FollowAsync(dragged, drag.Source).ConfigureAwait(false)
                         ?? throw new StepNotDoneException($"{ElementFinder.Describe(dragged)} went away while VERA looked for \"{drag.Destination}\".");
+                    if (await adapter.HasChangedAsync(dragged.Bounds, ct).ConfigureAwait(false) || await adapter.HasChangedAsync(drop.Bounds, ct).ConfigureAwait(false))
+                    {
+                        _screen = await ReadAsync().ConfigureAwait(false);
+                        dragged = await StillThereAsync(dragged, drag.Source, asked: false).ConfigureAwait(false);
+                        drop = await StillThereAsync(drop, drag.Destination, mustBeEnabled: false, asked: false).ConfigureAwait(false);
+
+                        // Waiting for the second one may have read the window again.
+                        dragged = await StillThereAsync(dragged, drag.Source, asked: false).ConfigureAwait(false);
+                    }
+
                     if (drop.Id == dragged.Id)
                     {
                         throw new StepNotDoneException($"\"{drag.Source}\" and \"{drag.Destination}\" are both {ElementFinder.Describe(drop)}. Describe two different elements.");
@@ -1066,7 +1077,8 @@ public sealed partial class StepRunner(
 
                 // A right click only opens a menu, so it never asks: the click on the menu's item does. Disabled elements have menus too.
                 case RightClickStep rightClick:
-                    var clicked = Narrowed(await FoundAsync(rightClick.Target).ConfigureAwait(false), rightClick.Target);
+                    var rightOne = await FoundAsync(rightClick.Target).ConfigureAwait(false);
+                    var clicked = Narrowed(await UpToDateAsync(rightOne, rightClick.Target, mustBeEnabled: false).ConfigureAwait(false), rightClick.Target);
                     Found(clicked, rightClick.Target);
                     Tell(StepPhase.Acting);
                     await adapter.ClickAsync(ActionTarget.Element(clicked.Id), ClickKind.Right, ct).ConfigureAwait(false);
@@ -1075,7 +1087,7 @@ public sealed partial class StepRunner(
 
                 // A double click acts like a click, so it's checked the same way.
                 case DoubleClickStep twice:
-                    var target = await FittingAsync(twice.Target).ConfigureAwait(false);
+                    var target = await UpToDateAsync(await FittingAsync(twice.Target).ConfigureAwait(false), twice.Target).ConfigureAwait(false);
                     Found(target, twice.Target);
                     NeverDo(target);
                     var approvedTarget = target;
@@ -1404,9 +1416,17 @@ public sealed partial class StepRunner(
 
         // A drop target only has to be there: like FoundAsync, being disabled doesn't matter for it.
         // Asked again on a changed picture, the model may point at something else: only what the tester approved is acted on.
-        private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true)
+        // asked: false when nobody was asked, and only time went by.
+        private async Task<UiElement> StillThereAsync(UiElement element, string description, bool mustBeEnabled = true, bool asked = true)
         {
             _element = await FollowAsync(element, description).ConfigureAwait(false);
+
+            // A page that is drawn again can be without it for a moment. For a box on the picture each look would be a question to the model.
+            while (!asked && !IsDrawnBox(element) && _element is null && await ReadAgainAsync().ConfigureAwait(false))
+            {
+                _element = await FollowAsync(element, description).ConfigureAwait(false);
+            }
+
             var mayBeRefused = _element is not null && MayBeRefused(element, _element);
             if (mayBeRefused)
             {
@@ -1419,13 +1439,28 @@ public sealed partial class StepRunner(
 
             if (_element is null || !(_element.IsEnabled || !mustBeEnabled))
             {
-                throw new StepNotDoneException($"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing.");
+                throw new StepNotDoneException(asked ? $"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing."
+                    : $"{ElementFinder.Describe(element)} {(_element is null ? "went away" : "was turned off")} while VERA was looking, so VERA did nothing.");
             }
 
             NeverDo(_element);
             return ElementFinder.SameThing(element, _element) && !mayBeRefused
                 ? _element
-                : throw new StepNotDoneException($"What VERA found changed after the question (now {ElementFinder.Describe(_element)}), so it did nothing.");
+                : throw new StepNotDoneException($"What VERA found changed {(asked ? "after the question" : "while it was looking")} (now {ElementFinder.Describe(_element)}), so it did nothing.");
+        }
+
+        // The model can take seconds to answer, and the page goes on meanwhile: when the element's place looks other than in the reading, the window is read once
+        // more and the element followed there. Only once, or something that never stays the same, such as a video, would never be clicked.
+        private async Task<UiElement> UpToDateAsync(UiElement element, string description, bool mustBeEnabled = true)
+        {
+            if (!await adapter.HasChangedAsync(element.Bounds, ct).ConfigureAwait(false))
+            {
+                return element;
+            }
+
+            Tell(StepPhase.Finding);
+            _screen = await ReadAsync().ConfigureAwait(false);
+            return await StillThereAsync(element, description, mustBeEnabled, asked: false).ConfigureAwait(false);
         }
 
         // The opposite of waiting for an element: waits while it's still there. The model is asked only when the elements changed;

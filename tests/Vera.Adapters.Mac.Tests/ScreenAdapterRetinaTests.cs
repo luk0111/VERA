@@ -69,6 +69,21 @@ public sealed class ScreenAdapterRetinaTests
         _screen.Keyboard.ShouldBeEmpty();
     }
 
+    // The button is at 220, 420 on the screen, so 20, 20 in the picture of the window, 100 by 40 pixels.
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("20,20,100,40", true)]
+    [InlineData("25,25,2,30", false)] // A text cursor.
+    [InlineData("200,200,100,40", false)] // Somewhere else on the page.
+    public async Task A_new_picture_tells_whether_the_place_changed(string? black, bool changed)
+    {
+        await using var adapter = await StartedAsync();
+        var button = (await ReadAsync(adapter)).Elements[1];
+        _screen.Black = black?.Split(',').Select(int.Parse).ToArray() is [var x, var y, var w, var h] ? new ScreenRect(x, y, w, h) : null;
+
+        (await adapter.HasChangedAsync(button.Bounds, Ct)).ShouldBe(changed);
+    }
+
     [Fact]
     public async Task A_window_that_moved_is_noticed_in_points()
     {
@@ -179,6 +194,9 @@ public sealed class ScreenAdapterRetinaTests
 
         public List<(int X, int Y)> Clicks { get; } = [];
 
+        /// <summary>A black box in the picture; null for none.</summary>
+        public ScreenRect? Black { get; set; }
+
         /// <summary>The keys as they were pressed, and typed text in quotes.</summary>
         public List<string> Keyboard { get; } = [];
 
@@ -188,6 +206,11 @@ public sealed class ScreenAdapterRetinaTests
         {
             using var bitmap = new SKBitmap(width * 2, height * 2);
             bitmap.Erase(SKColors.White);
+            if (Black is { } b)
+            {
+                bitmap.Erase(SKColors.Black, SKRectI.Create(b.X, b.Y, b.Width, b.Height));
+            }
+
             using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
             return Task.FromResult(new ScreenFrame(width * 2, height * 2, 2, width * 2, height * 2, data.ToArray(), DateTimeOffset.UnixEpoch, ++_sequence));
         }

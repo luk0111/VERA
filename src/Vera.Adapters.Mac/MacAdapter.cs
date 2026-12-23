@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Vera.Adapters.Desktop;
 using Vera.Core;
 using Vera.Input;
+using Vera.Vision;
 
 namespace Vera.Adapters.Mac;
 
@@ -107,6 +108,18 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
 
         // Accessibility calls block, so they run off the caller's thread.
         return Task.Run(() => ReadWindowAsync(ct), ct);
+    }
+
+    /// <summary>Whether a part of the window looks other than in the latest reading, after bringing the window to the front.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+        var (state, window, points) = LatestReading();
+        await BeforeActingAsync(ct).ConfigureAwait(false);
+        ScreenFrame? frame = null;
+        await ActAsync(async () => frame = await screen.ScreenshotAreaAsync(points.X, points.Y, points.Width, points.Height, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        return ScreenSimilarity.LooksOther(state.ScreenshotPng, frame!.Png, area with { X = area.X - window.X, Y = area.Y - window.Y }, window.Width);
     }
 
     /// <summary>Clicks the centre of the element's visible part, after bringing the app to the front.</summary>

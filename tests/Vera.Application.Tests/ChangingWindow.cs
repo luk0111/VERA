@@ -76,6 +76,8 @@ internal sealed class ChangingWindow(
 
     public Task StartAsync(AppTarget target, CancellationToken ct) => Task.CompletedTask;
 
+    public Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct) => Task.FromResult(false);
+
     public Task ClickAsync(ActionTarget target, ClickKind kind, CancellationToken ct) => throw new NotSupportedException();
 
     public Task TypeAsync(ActionTarget target, string text, CancellationToken ct) => throw new NotSupportedException();

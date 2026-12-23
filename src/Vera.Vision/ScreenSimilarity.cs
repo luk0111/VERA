@@ -15,6 +15,9 @@ public static class ScreenSimilarity
     // 8x8 parts of 8x8 pixels: a small menu or dropdown changes its parts a lot even when the whole picture's average barely moves.
     private const int Cell = 8;
 
+    // Letters cover about a tenth of their box, and a text cursor less than a hundredth of a field.
+    private const double SmallChange = 0.05;
+
     // A pixel counts as changed past this grey difference (0 to 255).
     private const int PixelChange = 16;
 
@@ -44,6 +47,14 @@ public static class ScreenSimilarity
     /// <param name="windowWidth">The window's width; the pictures can be bigger than the window (Retina).</param>
     public static bool SameArea(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth) =>
         ChangedShare(pngA, pngB, area, windowWidth) == 0;
+
+    /// <summary>
+    /// Whether something else is in one area of a window now, or its content moved. A text cursor in a field is too small to count.
+    /// False when there is nothing to compare.
+    /// </summary>
+    /// <inheritdoc cref="SameArea" path="/param"/>
+    public static bool LooksOther(ReadOnlyMemory<byte> pngA, ReadOnlyMemory<byte> pngB, ScreenRect area, int windowWidth) =>
+        ChangedShare(pngA, pngB, area, windowWidth) > SmallChange;
 
     /// <summary>How much of one area looks different in two pictures of a window, from 0 to 1, counted as in <see cref="SameArea"/>. 0 when there is nothing to compare.</summary>
     /// <inheritdoc cref="SameArea" path="/param"/>

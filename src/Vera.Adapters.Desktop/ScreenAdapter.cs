@@ -140,6 +140,18 @@ public sealed partial class ScreenAdapter : ILocatingAdapter
         }
     }
 
+    /// <summary>Whether a part of the window looks other than in the latest reading, after bringing the window to the front.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+        var (state, window) = LatestReading();
+        await BeforeActingAsync(ct).ConfigureAwait(false);
+        ScreenFrame? frame = null;
+        await ActAsync(async () => frame = await ScreenshotAsync(_windowBounds!, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        return ScreenSimilarity.LooksOther(state.ScreenshotPng, frame!.Png, area with { X = area.X - window.X, Y = area.Y - window.Y }, window.Width);
+    }
+
     /// <summary>Clicks the centre of the element's box, or the point, after bringing the app to the front.</summary>
     /// <exception cref="ActionFailedException">The element isn't on the latest screen, or the point is outside the window.</exception>
     /// <exception cref="InvalidOperationException">No reading yet, or the window is gone, minimized or moved, or the screen can't be controlled.</exception>

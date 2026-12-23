@@ -66,6 +66,122 @@ public sealed class StepRunnerTests : IDisposable
             Arg.Any<CancellationToken>());
     }
 
+    // The page went on while the model was thinking: the button is lower now, and something else may be where it was.
+    [Theory]
+    [InlineData("click the search button", "click")]
+    [InlineData("double click the search button", "double-click")]
+    [InlineData("right click the search button", "right-click")]
+    public async Task What_moved_while_the_model_was_thinking_is_acted_on_where_it_is_now(string line, string action)
+    {
+        var moved = SearchButton with { Id = 3, Bounds = SearchButton.Bounds with { Y = 180 } };
+        var advert = Results with { Id = 2, Bounds = SearchButton.Bounds };
+        ChangesOnceFound(SearchButton.Bounds, Window, SearchBox, advert, moved);
+
+        var step = (await RunAsync(line)).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        step.Message.ShouldBe($"{action}ed button \"Search\" (element 3)");
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(3), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_field_that_moved_is_typed_into_where_it_is_now()
+    {
+        ChangesOnceFound(SearchBox.Bounds, Window, SearchButton with { Id = 1 }, SearchBox with { Id = 2, Bounds = SearchBox.Bounds with { Y = 180 } });
+
+        (await RunAsync("type \"cats\" into the search box")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "cats", Arg.Any<CancellationToken>());
+    }
+
+    // Either end of a drag.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_is_dragged_and_where_it_is_dropped_are_both_looked_at_again(bool source)
+    {
+        ChangesOnceFound((source ? Results : SearchBox).Bounds, Window, Results with { Id = 1, Bounds = Results.Bounds with { Y = 200 } }, SearchBox with { Id = 2, Bounds = SearchBox.Bounds with { Y = 260 } });
+
+        (await RunAsync("drag the results to the search box")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_went_away_while_the_model_was_thinking_isnt_clicked(bool another)
+    {
+        // "Cancel" is where "Search" was.
+        ChangesOnceFound(SearchButton.Bounds, another ? [Window, SearchBox, SearchButton with { Name = "Cancel", Locator = "cancel" }] : [Window, SearchBox]);
+
+        var step = (await RunAsync("click the search button")).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Search\" went away while VERA was looking, so VERA did nothing.");
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // The box on the picture is still there, but it is something else now.
+    [Fact]
+    public async Task What_turned_risky_while_the_model_was_thinking_is_asked_about()
+    {
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the icon", DrawnBoxWindow.Box("Button", "Open", new ScreenRect(300, 120, 20, 20)));
+        window.Adapter.HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            window.Draws("the icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+            return true;
+        });
+        var asked = new List<string>();
+
+        var result = await new StepRunner(_ => window.Adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("click the icon"), what =>
+            {
+                asked.Add(what);
+                return Task.FromResult(false);
+            }, null, null, Ct);
+
+        asked.ShouldBe(["click button \"Delete\""]);
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        await window.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // It is somewhere else for a moment while the page is drawn again.
+    [Fact]
+    public async Task What_comes_back_is_clicked()
+    {
+        var readings = 0;
+        _adapter.HasChangedAsync(SearchButton.Bounds, Arg.Any<CancellationToken>()).Returns(true);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => ++readings == 2 ? Screen("Shop", Window, SearchBox) : Screen("Shop", Window, SearchBox, SearchButton));
+
+        (await RunWaitingAsync("click the search button")).Verdict.ShouldBe(Verdict.Passed);
+
+        readings.ShouldBe(3);
+    }
+
+    // A video or a spinner on it never stays the same.
+    [Fact]
+    public async Task What_keeps_changing_is_looked_at_only_once_more()
+    {
+        _adapter.HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        (await RunAsync("click the search button")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>());
+        await _adapter.Received(2).GetScreenStateAsync(Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // This place looks other than in the first reading, and the window shows these elements now.
+    private void ChangesOnceFound(ScreenRect place, params UiElement[] now)
+    {
+        var readings = 0;
+        _adapter.HasChangedAsync(place, Arg.Any<CancellationToken>()).Returns(true);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Screen("Shop", ++readings == 1 ? [Window, SearchBox, SearchButton, Results, Delete] : now));
+    }
+
     [Fact]
     public async Task The_command_decides_the_action_not_the_model()
     {

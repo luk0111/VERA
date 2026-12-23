@@ -15,6 +15,13 @@ public interface IAppAdapter : IAsyncDisposable
     /// <summary>Reads the current window into numbered elements, a screenshot, texts and signals. Element ids are only valid for this state.</summary>
     Task<ScreenState> GetScreenStateAsync(CancellationToken ct);
 
+    /// <summary>
+    /// Whether a part of the window looks other than in the latest reading. It only takes a new picture and reads nothing, so it is quick: a page can go on
+    /// while a model is asked about it.
+    /// </summary>
+    /// <param name="area">In the units of the reading's elements, e.g. an element's bounds.</param>
+    Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct);
+
     /// <summary>Clicks the target: a left click, a right click (e.g. for a context menu) or a double click (e.g. to open a file or select a word).</summary>
     Task ClickAsync(ActionTarget target, ClickKind kind, CancellationToken ct);
 
