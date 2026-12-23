@@ -880,7 +880,7 @@ internal static class StepsScreen
     // Asked before a risky click, drop or key. The run brings this window to the front first, and the app back after the answer.
     private static bool ApproveRisky(string what)
     {
-        AnsiConsole.MarkupLine($"[yellow]VERA is about to {Markup.Escape(what)}, which may change or send something.[/]");
+        AnsiConsole.MarkupLine($"[yellow]VERA is about to {Markup.Escape(what)}. This may change or send something.[/]");
         return AnsiConsole.Confirm("[yellow]Go ahead?[/] [grey](if you can't type here, click this window first)[/]", defaultValue: false);
     }
 

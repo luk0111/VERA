@@ -2364,6 +2364,31 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // Two buttons can have the same name: only the model's words say which one it is.
+    [Theory]
+    [InlineData("click", "click", 2)]
+    [InlineData("double click", "double click", 2)]
+    [InlineData("click", "click", 1)]
+    public async Task A_risky_click_says_which_of_two_places_it_means(string line, string doing, int places)
+    {
+        const string Secret = "hunter2";
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns(Secret);
+        PlaceOption[] compared = [new($"Delete of Report A for {Secret}", "delete it"), new("Delete of Report B.", "delete it")];
+        ModelAnswers("the delete button", new AgentAction(AgentActionType.Click, ActionTarget.Element(4), null, "It is there")
+        {
+            Compared = new ComparedPlaces(compared[^places..], places - 1, Sure: true),
+        });
+        var questions = new List<string>();
+
+        await NewRunner().RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", $"{line} the delete button"), what =>
+        {
+            questions.Add(what);
+            return Task.FromResult(false);
+        }, null, null, Ct);
+
+        questions.ShouldBe([$"{doing} button \"Delete account\"{(places == 1 ? "" : ". It means: Delete of Report B. Not: Delete of Report A for ***")}"]);
+    }
+
     // The click lands on what the model first read as "Delete account", whatever it calls it now.
     [Theory]
     [InlineData("click the start area", "click item \"Card\", which the AI first called button \"Delete account\"", true)]

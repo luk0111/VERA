@@ -71,7 +71,7 @@ public sealed partial class StepRunner(
     /// <summary>Brings <paramref name="window"/> to the front, e.g. VERA's after the last batch; does nothing for null.</summary>
     public Task BringBackAsync(FrontWindow? window) => FocusReturn.BringBackAsync(front, window);
 
-    /// <param name="approveRisky">Asked before a click or drop on an element with a risky name, or a risky key (<see cref="RiskRules"/>); gets what VERA is about to do, e.g. <c>click button "Delete"</c>. False stops the run. Null acts without asking.</param>
+    /// <param name="approveRisky">Asked before a click or drop on an element with a risky name, or a risky key (<see cref="RiskRules"/>); gets what VERA is about to do, e.g. <c>click button "Delete"</c>, with more sentences when it could be another place; no full stop at the end. False stops the run. Null acts without asking.</param>
     /// <param name="progress">Told about each step as soon as it's finished.</param>
     /// <param name="activity">Told what VERA is doing in the running step, each time that changes.</param>
     /// <param name="window">The picked window (<see cref="RunningAppInfo.Window"/>); 0 finds it by <paramref name="windowTitle"/>.</param>
@@ -960,7 +960,7 @@ public sealed partial class StepRunner(
                     var approvedButton = button;
                     if (approveRisky is not null && RiskyAs(button) is { } riskyButton)
                     {
-                        await AskAsync($"click {riskyButton}", $"clicking {riskyButton}").ConfigureAwait(false);
+                        await AskAsync($"click {riskyButton}{WhichPlace()}", $"clicking {riskyButton}").ConfigureAwait(false);
                         button = await AfterAskingAsync(button, click.Target).ConfigureAwait(false);
                     }
 
@@ -1100,7 +1100,7 @@ public sealed partial class StepRunner(
                     var approvedTarget = target;
                     if (approveRisky is not null && RiskyAs(target) is { } riskyTarget)
                     {
-                        await AskAsync($"double click {riskyTarget}", $"double-clicking {riskyTarget}").ConfigureAwait(false);
+                        await AskAsync($"double click {riskyTarget}{WhichPlace()}", $"double-clicking {riskyTarget}").ConfigureAwait(false);
                         target = await AfterAskingAsync(target, twice.Target).ConfigureAwait(false);
                     }
 
@@ -1359,6 +1359,14 @@ public sealed partial class StepRunner(
             runner.Rules.IsRisky(element.Name) ? ElementFinder.Describe(element)
             : _firstCalled is { } first && runner.Rules.IsRisky(first.Name) ? $"{ElementFinder.Describe(element)}, which the AI first called {ElementFinder.Describe(first)}"
             : null;
+
+        // Two places can have the same name, so when the model compared some, the question says in its words which one is meant.
+        private string WhichPlace()
+        {
+            return _compared is { Other: { } other } compared ? $". It means: {Bare(compared.Places[compared.Choice].What)}. Not: {Bare(other.What)}" : "";
+
+            string Bare(string words) => Shown(words.Trim().TrimEnd('.'));
+        }
 
         // Asks in VERA's own window, so the tester only has to type the answer, then reads the app again: what was there before may be gone.
         private async Task AskAsync(string what, string doing)
