@@ -1661,6 +1661,7 @@ public sealed class StepPartsTests : IDisposable
         result.Verdict.ShouldBe(Verdict.Passed, result.Steps[^1].Message);
         keyboard.ShouldBe(["enter", "ctrl+t", "www.wikipedia.org", "delete", "enter"]);
         result.Steps[1].Message.ShouldBe("pressed enter. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.");
+        result.Steps.Select(s => s.Detour).ShouldBe([null, "The site didn't open from the first field, so VERA opened it from the address bar.", null]);
         CheckOf(result.Steps[1]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "Opened wikipedia.org"));
     }
 
@@ -1928,11 +1929,28 @@ public sealed class StepPartsTests : IDisposable
         var result = await RunAsync(["type \"cats\" into the box", "press tab"]);
 
         result.Steps[0].Message.ShouldBe("typed into field \"Filter products\" (element 5). Typing into field \"Search\" did nothing, so VERA used this place.");
+        result.Steps.Select(s => s.Detour).ShouldBe(["Typing into field \"Search\" did nothing, so VERA used field \"Filter products\".", null]);
         FindOf(result.Steps[0]).Text.ShouldBe("field \"Filter products\"");
         CheckOf(result.Steps[0]).ShouldBe(new StepPart(StepPartKind.Check, PartState.Done, "The text is in the field"));
         result.Steps[0].Found!.ShouldHaveSingleItem().Element!.Id.ShouldBe(5);
         await _adapter.Received(2).TypeAsync(Arg.Any<ActionTarget>(), "cats", Arg.Any<CancellationToken>());
         await ModelWasAskedAsync(2);
+    }
+
+    // On a picture the name of a field is what VERA read there, which may be what it holds: only the step's words name it, and they are the same for both.
+    [Fact]
+    public async Task On_a_picture_a_second_try_names_no_field()
+    {
+        static UiElement Drawn(UiElement field) => field with { Source = ElementSource.Vision, Name = "my notes", Value = null };
+        AskedInTurn(
+            Points(1, sure: true, new PlaceOption("the search box", "search the shop"), new PlaceOption("the filter", "filter the list")),
+            Points(5, sure: true, new PlaceOption("the filter", "filter the list")));
+        Shows("Shop", Window, Drawn(SearchBox), SearchButton, Drawn(Filter));
+
+        var step = await StepAsync("type \"cats\" into the box");
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        step.Detour.ShouldBe("Typing into the first field did nothing, so VERA used another one.");
     }
 
     [Theory]

@@ -19,7 +19,11 @@ public sealed record PastPart(string Kind, string State, string Text)
 /// <param name="Outcome">A <see cref="StepOutcome"/>; null when the step wasn't reached.</param>
 /// <param name="Screenshot">The picture's path; null when there is none.</param>
 /// <param name="Parts"><see cref="StepResult.Parts"/>; null when the step has none, and for a test from before this was kept.</param>
-public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot, IReadOnlyList<PastPart>? Parts = null);
+public sealed record PastStep(string Text, string? Outcome, string? Message, string? Screenshot, IReadOnlyList<PastPart>? Parts = null)
+{
+    /// <summary><see cref="StepResult.Detour"/>; null also for a test from before this was kept.</summary>
+    public string? Detour { get; init; }
+}
 
 /// <summary>One thing that was said while a test was made and ran.</summary>
 /// <param name="ByVera">False for the tester.</param>

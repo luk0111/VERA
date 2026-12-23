@@ -23,6 +23,7 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
 {
     private StepState _state;
     private string? _message;
+    private string? _detour;
     private IReadOnlyList<StepPartLine> _parts = [];
     private bool _isChosen;
 
@@ -55,6 +56,13 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
                 Raise(nameof(Said));
             }
         }
+    }
+
+    /// <summary>What went another way than planned; null when nothing did. The step says it also when it is done and closed.</summary>
+    public string? Detour
+    {
+        get => _detour;
+        set => Set(ref _detour, value);
     }
 
     /// <summary>What VERA saw at this step, with a box around what it used.</summary>
@@ -348,10 +356,10 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         var test = new PastTest(
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(
-                s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)))],
+                s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour })],
             _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished);
         var ended = new ResultViewModel(_app, test, _session);
-        _app.Talk.Vera($"{ended.Headline}. {ended.Details}");
+        _app.Talk.Vera($"{ended.Headline}. {ended.Details}{(ended.WorthALook is { } look ? $" {look}" : "")}");
         test = test with { Talk = _app.Talk.Lines };
         string? notSaved = null;
         try
@@ -394,7 +402,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         }
 
         var step = Steps[result.Number - 1];
-        (step.State, step.Message, step.Picture) = (StepLine.Of(result.Outcome), result.Message, FullPath(result.ScreenshotPath));
+        (step.State, step.Message, step.Detour, step.Picture) = (StepLine.Of(result.Outcome), result.Message, result.Detour, FullPath(result.ScreenshotPath));
         step.Show(result.Parts);
         Picture = step.Picture ?? Picture;
         Raise(nameof(Progress));

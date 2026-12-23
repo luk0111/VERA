@@ -403,6 +403,9 @@ public sealed partial class StepRunner(
         // When the step acted: the app gets the pause from then on, while the screenshot (of before) is covered and saved.
         private TimeSpan? _acted;
 
+        // What went another way than planned, for StepResult.Detour.
+        private string? _detour;
+
         // What the step is doing now, told with every change of a part.
         private StepPhase _phase;
 
@@ -524,7 +527,7 @@ public sealed partial class StepRunner(
                 Elsewhere = runner.Trail.Mask($"VERA is on {where}, not on {site!.Host}.");
             }
 
-            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts);
+            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts) { Detour = outcome == StepOutcome.Done ? _detour : null };
         }
 
         private static bool CouldntAct(Exception e) => e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException
@@ -559,8 +562,9 @@ public sealed partial class StepRunner(
                 return (message, e.Message);
             }
 
-            return ($"{message}. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.",
-                await ArriveAsync(typed with { Before = now, ByKeys = true, OnPage = false }).ConfigureAwait(false));
+            var whyNot = await ArriveAsync(typed with { Before = now, ByKeys = true, OnPage = false }).ConfigureAwait(false);
+            _detour = $"The site didn't open from the first field, so VERA {(StateOf(StepPartKind.Check) == PartState.Done ? "opened it from" : "typed it into")} the address bar.";
+            return ($"{message}. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.", whyNot);
         }
 
         // The step's typing, when it did nothing at all in a field the model chose over another place, or that worked in an earlier run. A field from a second look is never doubted again,
@@ -600,6 +604,9 @@ public sealed partial class StepRunner(
                 return (message, e.Message);
             }
 
+            // On a picture both can be called only by the step's own words, which are the same.
+            var (from, to) = (Called(first, type.Target), Called(field, type.Target));
+            _detour = Shown(from == to ? "Typing into the first field did nothing, so VERA used another one." : $"Typing into {from} did nothing, so VERA used {to}.");
             EndParts(StepOutcome.Done, message);
             await LookAfterAsync().ConfigureAwait(false);
             return (message, null);

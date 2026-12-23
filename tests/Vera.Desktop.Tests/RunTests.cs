@@ -397,6 +397,55 @@ public sealed class RunTests : IDisposable
         _vera.Past.List().ShouldHaveSingleItem().Steps[0].Parts![1].ShouldBe(new PastPart("Find", "Done", "tab \"Insert\""));
     }
 
+    // The step is done and the test passed: only this says that it went another way.
+    [Fact]
+    public async Task A_second_try_is_said_while_it_runs_in_the_result_and_later()
+    {
+        var goOn = new TaskCompletionSource();
+        _vera.Session.Run = async (plan, screen, _) =>
+        {
+            var first = FakeSession.Done(1, plan.Steps[0]) with { Parts = Clicked, Detour = Detour };
+            screen.Finished(first);
+            await goOn.Task;
+            return new TestResult(Verdict.Passed, false, [new TestStep(plan.Steps[0], first), new TestStep(plan.Steps[1], FakeSession.Done(2, plan.Steps[1]))], null);
+        };
+
+        _app.RunTest(_vera.Session, "Insert a rectangle", Plan);
+        var run = _app.Page.ShouldBeOfType<RunViewModel>();
+        await FlowTests.Until(() => run.Steps[0].State == StepState.Done);
+        (run.Steps[0].Said, run.Steps[0].Detour).ShouldBe((null, Detour));
+
+        goOn.SetResult();
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        Says((ResultViewModel)_app.Page!);
+        _app.Talk.Lines[^1].Text.ShouldEndWith("Worth a look: step 1 didn't go as planned.");
+        Says(new ResultViewModel(_app, _vera.Past.List().ShouldHaveSingleItem(), null));
+
+        static void Says(ResultViewModel result)
+        {
+            (result.Ending, result.Headline).ShouldBe((Ending.Passed, "Passed"));
+            result.WorthALook.ShouldBe("Worth a look: step 1 didn't go as planned.");
+            result.Steps.Select(s => s.Detour).ShouldBe([Detour, null]);
+        }
+    }
+
+    private const string Detour = "Typing into field \"Search\" did nothing, so VERA used field \"Filter\".";
+
+    [Theory]
+    [InlineData("Passed", "", null)]
+    [InlineData("Passed", "2", "Worth a look: step 2 didn't go as planned.")]
+    [InlineData("Passed", "2 5", "Worth a look: steps 2 and 5 didn't go as planned.")]
+    [InlineData("Passed", "1 2 5", "Worth a look: steps 1, 2 and 5 didn't go as planned.")]
+    [InlineData("Failed", "2", null)] // Something else is worth a look first.
+    public void A_passed_test_names_the_steps_that_went_another_way(string verdict, string steps, string? says)
+    {
+        var other = steps.Split(' ');
+        var test = new PastTest("Test", "Word", DateTimeOffset.Now, verdict,
+            [.. Enumerable.Range(1, 5).Select(i => new PastStep("click Insert", "Done", "clicked", null) { Detour = other.Contains($"{i}") ? Detour : null })], true);
+
+        new ResultViewModel(_app, test, null).WorthALook.ShouldBe(says);
+    }
+
     [Fact]
     public void In_a_result_the_picked_step_is_open()
     {

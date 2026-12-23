@@ -297,6 +297,10 @@
   <Style Selector="TextBlock.said">
     <Setter Property="Margin" Value="31,-6,10,8" />
   </Style>
+  <!-- What went another way than planned: the step is done and the test passed, but it is worth a look. -->
+  <Style Selector="TextBlock.detour">
+    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+  </Style>
   <Style Selector="Panel.parts">
     <Setter Property="Margin" Value="31,0,10,10" />
   </Style>

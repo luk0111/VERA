@@ -476,6 +476,48 @@ public sealed class ViewTests : IDisposable
 
     private const string OtherPlace = "Not the search box in the page: that would search Google for it";
 
+    // A done step is closed, and still says that it went another way. While it runs and in the result.
+    [Theory]
+    [InlineData(false, 390)]
+    [InlineData(true, 390)]
+    [InlineData(true, 1040)]
+    public Task A_step_that_needed_a_second_try(bool dark, int width) => ShowRunAsync($"5-run-detour-{width}", dark, details: true, screen =>
+    {
+        screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Parts = Clicked, Detour = Detour });
+        screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
+    }, width, 700, (window, _) => DetourShows(window));
+
+    [Theory]
+    [InlineData(false, 390)]
+    [InlineData(true, 390)]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    public Task A_result_with_a_second_try(bool dark, int width) => ShowAsync($"7-result-detour-{width}", dark, app =>
+    {
+        var parts = Clicked.Select(p => new PastPart(p.Kind.ToString(), p.State.ToString(), p.Text)).ToList();
+        app.Show(new ResultViewModel(app, new PastTest(Name, "Word", DateTimeOffset.Now, "Passed", [
+            new PastStep("type \"Shapes\" into the search box", "Done", "typed", Picture(), parts) { Detour = Detour },
+            new PastStep("click Shapes", "Done", "clicked", Picture(), parts),
+        ], true), _vera.Session));
+        return Task.CompletedTask;
+    }, width, 700, window =>
+    {
+        DetourShows(window);
+        Find<TextBlock>(window, t => t.Text == "Worth a look: step 1 didn't go as planned.").IsEffectivelyVisible.ShouldBeTrue();
+    });
+
+    private const string Detour = "Typing into field \"Search the menus and the help\" did nothing, so VERA used field \"Filter\".";
+
+    private static void DetourShows(Window window)
+    {
+        NothingIsCutOff(window);
+        var detour = Find<TextBlock>(window, t => t.Text == Detour);
+        var step = (StepLine)detour.DataContext!;
+        (step.State, step.IsOpen).ShouldBe((StepState.Done, false));
+        detour.IsEffectivelyVisible.ShouldBeTrue();
+        detour.Foreground.ShouldBe(window.FindResource(window.ActualThemeVariant, "WarningBrush"));
+    }
+
     [Fact]
     public Task Only_the_current_step_shows_without_details() => ShowRunAsync("5-run-current", dark: true, details: false, screen =>
     {

@@ -60,6 +60,7 @@
         </Button.IsVisible>
       </Button>
       <TextBlock Classes="dim said" TextWrapping="Wrap" Text="{Binding Said}" IsVisible="{Binding Said, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="dim said detour" TextWrapping="Wrap" Text="{Binding Detour}" IsVisible="{Binding Detour, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <Panel Name="Inside" Classes="parts">
         <Panel.IsVisible>
           <MultiBinding Converter="{x:Static views:StepLines.ShowsParts}">

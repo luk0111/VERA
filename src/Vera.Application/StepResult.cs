@@ -25,7 +25,11 @@ public enum StepOutcome
 /// <param name="Parts">How each part of the step went; null when the run wasn't asked for them.</param>
 public sealed record StepResult(
     int Number, StepCommand Step, StepOutcome Outcome, string Message, string? ScreenshotPath, TimeSpan Duration, IReadOnlyList<ElementLookup>? Found = null,
-    IReadOnlyList<StepPart>? Parts = null);
+    IReadOnlyList<StepPart>? Parts = null)
+{
+    /// <summary>What went another way than planned in a step that is done all the same; null when nothing did. Never what was typed, and no words of the model.</summary>
+    public string? Detour { get; init; }
+}
 
 /// <summary>What the AI picked for one thing a step looked for.</summary>
 /// <param name="Description">What the step looked for, e.g. <c>the search button</c>.</param>

@@ -88,6 +88,15 @@ public sealed class PastTestsTests : IDisposable
     }
 
     [Fact]
+    public void What_didnt_go_as_planned_is_saved()
+    {
+        var past = new PastTests(_folder);
+        past.Save(Test("One", "Word", 9) with { Steps = [new PastStep("click Insert", "Done", null, null) { Detour = "VERA used another one." }, new PastStep("click Delete", "Done", null, null)] });
+
+        past.List().ShouldHaveSingleItem().Steps.Select(s => s.Detour).ShouldBe(["VERA used another one.", null]);
+    }
+
+    [Fact]
     public void A_test_from_before_parts_still_opens()
     {
         Directory.CreateDirectory(_folder);
@@ -95,7 +104,8 @@ public sealed class PastTestsTests : IDisposable
             Path.Combine(_folder, "old.json"),
             """{"Name":"Old","App":"Word","When":"2026-12-01T09:00:00+00:00","Verdict":"Passed","Steps":[{"Text":"click Insert","Outcome":"Done"}],"ProposedByVera":true}""");
 
-        new PastTests(_folder).List().ShouldHaveSingleItem().Steps.ShouldHaveSingleItem().Parts.ShouldBeNull();
+        var step = new PastTests(_folder).List().ShouldHaveSingleItem().Steps.ShouldHaveSingleItem();
+        (step.Parts, step.Detour).ShouldBe((null, null));
     }
 
     [Fact]

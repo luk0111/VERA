@@ -50,6 +50,14 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         _ => $"{(_test.Problem ?? "Something went wrong.").TrimEnd()} This doesn't mean {AppName} is broken.",
     };
 
+    /// <summary>Names the steps of a passed test that needed another way; null when there are none.</summary>
+    public string? WorthALook => Ending != Ending.Passed ? null : Steps.Where(s => s.Detour is not null).Select(s => $"{s.Number}").ToList() switch
+    {
+        [] => null,
+        [var one] => $"Worth a look: step {one} didn't go as planned.",
+        [.. var others, var last] => $"Worth a look: steps {string.Join(", ", others)} and {last} didn't go as planned.",
+    };
+
     /// <summary>What the test was about and which conditions were met; null when the model didn't say.</summary>
     public UnderstoodViewModel? Understood { get; }
 
@@ -145,6 +153,7 @@ public sealed class ResultViewModel : ObservableObject, ITestPage
         {
             State = Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? StepLine.Of(outcome) : StepState.Waiting,
             Message = step.Message ?? (step.Outcome is null ? "Not run" : null),
+            Detour = step.Detour,
             Picture = step.Screenshot,
         };
         line.Show(step.Parts?.Select(Known).OfType<StepPart>().ToList());
