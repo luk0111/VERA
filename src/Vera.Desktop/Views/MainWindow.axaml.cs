@@ -95,7 +95,20 @@ public partial class MainWindow : Window
 
     /// <summary>Cmd+Q on a Mac, or Quit in the Dock. Asked here, because after this the icon and the floating window close whatever this window says.</summary>
     internal void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e) =>
-        e.Cancel |= StaysToAsk(IsOSShutdown(e) ? WindowCloseReason.OSShutdown : WindowCloseReason.WindowClosing);
+        e.Cancel |= StaysToAsk(ReadsAsShutdown(() => IsOSShutdown(e)) ? WindowCloseReason.OSShutdown : WindowCloseReason.WindowClosing);
+
+    internal static bool ReadsAsShutdown(Func<bool> isOSShutdown)
+    {
+        try
+        {
+            return isOSShutdown();
+        }
+        catch (MissingMethodException)
+        {
+            // Renamed by an update: VERA still asks and quits, only a Mac's shutdown then waits for the answer.
+            return false;
+        }
+    }
 
     private bool IsOnScreen => IsVisible && WindowState != WindowState.Minimized;
 
@@ -147,10 +160,11 @@ public partial class MainWindow : Window
 
     private async Task AskToCloseAsync()
     {
-        if (_floating is null && !IsOnScreen)
+        if (_floating is null)
         {
-            // Else nobody would see the question.
-            (_full is null ? (Action)ShowFull : ShowSmall)();
+            // Else nobody would see the question: the window can be put away, or behind another one.
+            Action show = IsOnScreen ? ShowInFront : _full is null ? ShowFull : ShowSmall;
+            show();
         }
 
         if (_isAsking)

@@ -309,6 +309,9 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     /// <summary>Done when the test is over and in the past tests, and its result is shown.</summary>
     public Task Ended => _ended.Task;
 
+    /// <summary>The test is over and couldn't be written to the past tests.</summary>
+    internal bool CouldntBeKept { get; private set; }
+
     public Command DetailsCommand => field ??= new Command(async () =>
     {
         ShowsDetails = !ShowsDetails;
@@ -339,7 +342,9 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             return true;
         }
 
-        if (!await _app.AskAsync(question, yes, "Keep going", _over.Token))
+        // One that stopped while the question waited for its turn needs no answer.
+        var asked = new QuestionViewModel(question, yes, "Keep going") { Known = () => IsStopping ? Reply.Yes : null };
+        if (await _app.AskAsync(asked, _over.Token) != Reply.Yes)
         {
             return false;
         }
@@ -401,6 +406,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            CouldntBeKept = true;
             notSaved = "This test couldn't be saved, so it won't be in your past tests.";
         }
 

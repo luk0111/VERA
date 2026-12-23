@@ -63,8 +63,15 @@ public partial class FloatingWindow : Window, IFloatingWindow
         {
             case RunViewModel run when !_isAsking:
                 _isAsking = true;
-                await run.AskToStopAsync("Stop the test?", "Stop");
-                _isAsking = false;
+                try
+                {
+                    await run.AskToStopAsync("Stop the test?", "Stop");
+                }
+                finally
+                {
+                    _isAsking = false;
+                }
+
                 break;
             case WriteTestViewModel { IsWorking: true } write:
                 // Nothing is lost: the text stays.

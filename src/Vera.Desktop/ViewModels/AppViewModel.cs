@@ -320,6 +320,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     /// <summary>Asks what there is to ask before VERA closes. True when it may.</summary>
     internal async Task<bool> MayCloseAsync()
     {
+        RunViewModel? waited = null;
         do
         {
             // First: one that ran is in the past tests, so there is nothing more to ask about it.
@@ -331,6 +332,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 }
 
                 await Task.WhenAny(run.Ended, Task.Delay(TimeToStop));
+                waited = run;
+                if (run.CouldntBeKept)
+                {
+                    // Its page says so, and the tester has to be able to read it.
+                    return false;
+                }
             }
 
             if (!await MayLeaveTestAsync("Save this test before VERA closes?"))
@@ -338,7 +345,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 return false;
             }
         }
-        while (Page is RunViewModel { IsStopping: false }); // It started while VERA asked.
+        while (Page is RunViewModel other && other != waited); // It started while VERA asked.
 
         if (Page is WriteTestViewModel { IsWorking: true } write)
         {
@@ -585,6 +592,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // Only in line: it would take the place of the question that is open.
     private async Task<Reply> ShowAsync(QuestionViewModel question)
     {
+        if (question.Known?.Invoke() is { } known)
+        {
+            question.Close(known);
+        }
+
         if (!question.Answer.IsCompleted)
         {
             post(() => Question = question);

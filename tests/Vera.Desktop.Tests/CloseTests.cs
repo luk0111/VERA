@@ -210,9 +210,9 @@ public sealed class CloseTests : IDisposable
         (_screen.Window, window.IconShown).ShouldBe((null, null));
     });
 
-    // Its page says so, but VERA is gone before anyone can read it.
+    // Else the run is lost and nobody reads why.
     [Fact]
-    public Task A_run_that_couldnt_be_kept_leaves_its_draft() => WithVera(async (app, window) =>
+    public Task A_run_that_couldnt_be_kept_keeps_VERA_open() => WithVera(async (app, window) =>
     {
         var write = await WritingAsync(app, Text);
         app.Keeper.KeepDraft(write.Snapshot());
@@ -221,8 +221,15 @@ public sealed class CloseTests : IDisposable
 
         window.Close();
         await AnswerAsync(app, Running, Reply.Yes);
-        await UntilClosedAsync();
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
 
+        ShouldBeOpen(window);
+        app.Page.ShouldBeOfType<ResultViewModel>().Notice.ShouldNotBeNull().ShouldContain("couldn't be saved");
+
+        window.Close();
+        app.HasQuestion.ShouldBeFalse();
+        _isClosed.ShouldBeTrue();
         _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
     });
 
@@ -281,6 +288,74 @@ public sealed class CloseTests : IDisposable
         _ends.SetResult();
         await UntilClosedAsync();
         _vera.Past.List().ShouldHaveSingleItem();
+    });
+
+    // Esc, or the test itself: it stops while the question waits for its turn.
+    [Fact]
+    public Task A_test_that_stops_before_its_question_comes_isnt_asked_about() => WithVera(async (app, window) =>
+    {
+        var other = app.AskAsync("Go ahead?", ct: TestContext.Current.CancellationToken);
+        _vera.Session.Run = (_, _, _) => UntilEndAsync();
+        app.RunTest(_vera.Session, Text, Plan);
+        var asked = QuestionsFromNow(app);
+        window.Close();
+        ((RunViewModel)app.Page!).Stop();
+
+        app.Question!.Close(Reply.Yes);
+        await other;
+        Dispatcher.UIThread.RunJobs();
+
+        asked.ShouldBeEmpty();
+        _isClosed.ShouldBeFalse();
+        _ends.SetResult();
+        await UntilClosedAsync();
+        _vera.Past.List().ShouldHaveSingleItem();
+    });
+
+    [Fact]
+    public Task A_test_that_started_and_stopped_under_the_question_is_waited_for() => WithVera(async (app, window) =>
+    {
+        await WritingAsync(app, Text);
+        window.Close();
+        _vera.Session.Run = (_, _, _) => UntilEndAsync();
+        app.RunTest(_vera.Session, Text, Plan);
+        ((RunViewModel)app.Page!).Stop();
+
+        await AnswerAsync(app, Unsaved, Reply.No);
+        Dispatcher.UIThread.RunJobs();
+
+        _isClosed.ShouldBeFalse();
+        _ends.SetResult();
+        await UntilClosedAsync();
+        _vera.Past.List().ShouldHaveSingleItem();
+    });
+
+    // Behind another window the question, and so VERA, seem to do nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task Quit_from_the_icon_brings_the_window_forward(bool isAskingAlready) => WithVera(async (app, window) =>
+    {
+        await WritingAsync(app, Text);
+        if (isAskingAlready)
+        {
+            _ = app.AskAsync("Go ahead?", ct: TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            IconTests.Choose(window, "Quit VERA");
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        var forward = 0;
+        window.Activated += (_, _) => forward++;
+        var asked = QuestionsFromNow(app);
+
+        IconTests.Choose(window, "Quit VERA");
+        Dispatcher.UIThread.RunJobs();
+
+        forward.ShouldBeGreaterThan(0);
+        asked.ShouldBeEmpty();
     });
 
     // It isn't in the past tests then, so its steps are still asked about.
@@ -399,7 +474,9 @@ public sealed class CloseTests : IDisposable
         await AnswerAsync(app, Unsaved, Reply.Yes);
         await UntilClosedAsync();
 
-        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeFalse();
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        (saved.What, saved.IsDraft).ShouldBe((Text, false));
+        saved.Steps.ShouldBeEmpty();
     });
 
     [Fact]
@@ -492,6 +569,14 @@ public sealed class CloseTests : IDisposable
 
         (request.Cancel, app.HasQuestion).ShouldBe((false, false));
     });
+
+    // An Avalonia update can rename what tells it; Cmd+Q must still work then.
+    [Fact]
+    public void A_Mac_shutdown_that_cant_be_told_is_asked_like_a_quit()
+    {
+        MainWindow.ReadsAsShutdown(() => true).ShouldBeTrue();
+        MainWindow.ReadsAsShutdown(() => throw new MissingMethodException()).ShouldBeFalse();
+    }
 
     private Task WithVera(Func<AppViewModel, MainWindow, Task> test) => Ui.RunAsync(async () =>
     {

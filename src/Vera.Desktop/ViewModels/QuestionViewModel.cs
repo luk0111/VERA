@@ -44,6 +44,9 @@ public sealed class QuestionViewModel(string text, string yes, string no, string
         }
     }
 
+    /// <summary>Asked when the question's turn comes: an answer that is known by then, so it isn't shown.</summary>
+    internal Func<Reply?>? Known { get; init; }
+
     public Task<Reply> Answer => _answer.Task;
 
     public Command YesCommand => field ??= new Command(() => Close(Reply.Yes), () => !HasName || !string.IsNullOrWhiteSpace(Name));
