@@ -72,9 +72,13 @@ internal static class WholeFile
         }
     }
 
-    // False when the name is taken. File.Move looks first and moves then on macOS and Linux, so two programs
-    // could both get through: the name is claimed first, which only one of them can.
-    private static bool TryMove(string from, string to)
+    // False when the name is taken. Windows moves without overwriting in one step. Elsewhere File.Move looks first
+    // and moves then, so two programs could both get through: the name is claimed first, which only one of them can.
+    // No claim on Windows: a claim that another program is just deleting is refused there as "access denied".
+    private static bool TryMove(string from, string to) =>
+        OperatingSystem.IsWindows() ? TryMoveInOneStep(from, to) : TryClaimAndMove(from, to);
+
+    private static bool TryClaimAndMove(string from, string to)
     {
         var claim = to + ".new";
         try
@@ -88,17 +92,25 @@ internal static class WholeFile
 
         try
         {
-            if (File.Exists(to))
-            {
-                return false;
-            }
-
-            File.Move(from, to);
-            return true;
+            return TryMoveInOneStep(from, to);
         }
         finally
         {
             File.Delete(claim);
+        }
+    }
+
+    /// <summary>Moves without overwriting. False when a file has that name; any other failure is thrown.</summary>
+    internal static bool TryMoveInOneStep(string from, string to)
+    {
+        try
+        {
+            File.Move(from, to, overwrite: false);
+            return true;
+        }
+        catch (IOException) when (File.Exists(to))
+        {
+            return false;
         }
     }
 

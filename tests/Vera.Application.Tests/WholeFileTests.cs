@@ -50,5 +50,39 @@ public sealed class WholeFileTests : IDisposable
         File.ReadAllText(path).ShouldBe("new");
     }
 
+    [Fact]
+    public void A_new_file_takes_the_next_name_when_one_is_taken()
+    {
+        var when = new DateTimeOffset(2026, 12, 23, 9, 0, 0, TimeSpan.Zero);
+
+        var first = WholeFile.WriteNew(_folder, when, "one");
+        var second = WholeFile.WriteNew(_folder, when, "two");
+
+        second.ShouldBe(Path.Combine(_folder, "20261223-090000-2.json"));
+        File.ReadAllText(first).ShouldBe("one");
+        File.ReadAllText(second).ShouldBe("two");
+    }
+
+    [Fact]
+    public void A_move_to_a_taken_name_leaves_both_files()
+    {
+        var from = Path.Combine(_folder, "from.tmp");
+        var to = Path.Combine(_folder, "to.json");
+        File.WriteAllText(from, "new");
+        File.WriteAllText(to, "old");
+
+        WholeFile.TryMoveInOneStep(from, to).ShouldBeFalse();
+
+        File.ReadAllText(from).ShouldBe("new");
+        File.ReadAllText(to).ShouldBe("old");
+    }
+
+    // Taken for a taken name, it would try one name after another for ever.
+    [Fact]
+    public void A_move_that_failed_with_the_name_free_is_an_error()
+    {
+        Should.Throw<IOException>(() => WholeFile.TryMoveInOneStep(Path.Combine(_folder, "gone.tmp"), Path.Combine(_folder, "to.json")));
+    }
+
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 }
