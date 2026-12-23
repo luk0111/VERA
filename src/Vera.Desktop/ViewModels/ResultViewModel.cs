@@ -35,8 +35,8 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     /// <summary>Opened from the past tests.</summary>
     public bool IsPast => _session is null;
 
-    /// <summary>It is in the past tests.</summary>
-    internal bool IsKept => _test.File is not null;
+    /// <summary>It is in the past tests, or the tester saved it.</summary>
+    internal bool IsKept => _test.File is not null || !Keeper.IsUnsaved(Snapshot());
 
     public Ending Ending { get; }
 

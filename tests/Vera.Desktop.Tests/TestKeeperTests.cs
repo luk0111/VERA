@@ -77,10 +77,49 @@ public sealed class TestKeeperTests : IDisposable
         var changed = _vera.Saved.List().ShouldHaveSingleItem();
         (changed.Id, changed.What).ShouldBe((draft.Id, "two"));
 
-        // Not written again: it would be back.
-        _vera.Saved.Delete(draft.Id!);
+        // Not written again: it would have another time.
         _keeper.KeepDraft(Test("two"));
-        _vera.Saved.List().ShouldBeEmpty();
+        _vera.Saved.List().ShouldHaveSingleItem().When.ShouldBe(changed.When);
+    }
+
+    // The tester types nothing more, and the draft is all there is.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_draft_whose_file_is_gone_is_written_again(bool withItsFolder)
+    {
+        Assert.SkipWhen(withItsFolder && OperatingSystem.IsWindows(), "Windows doesn't delete a folder with an open file in it.");
+        _keeper.KeepDraft(Test("one"));
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+        if (withItsFolder)
+        {
+            Directory.Delete(Folder, recursive: true);
+        }
+        else
+        {
+            File.Delete(Path.Combine(Folder, draft.Id + ".json"));
+        }
+
+        _keeper.KeepDraft(Test("one"));
+
+        var again = _vera.Saved.List().ShouldHaveSingleItem();
+        (again.Id, again.What).ShouldBe((draft.Id, "one"));
+        ShouldBeThisWindows(again);
+    }
+
+    // As when the folder comes back from the bin.
+    [Fact]
+    public void A_draft_whose_mark_is_gone_is_this_windows_again()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows doesn't delete a file that is open.");
+        _keeper.KeepDraft(Test("one"));
+        var draft = _vera.Saved.List().ShouldHaveSingleItem();
+        File.Delete(Path.Combine(Folder, draft.Id + ".json.open"));
+
+        _keeper.KeepDraft(Test("one"));
+
+        ShouldBeThisWindows(draft);
+        _vera.Saved.List().ShouldHaveSingleItem().When.ShouldBe(draft.When);
     }
 
     [Fact]
@@ -195,7 +234,7 @@ public sealed class TestKeeperTests : IDisposable
     {
         _keeper.KeepDraft(Test("one"));
         var stuck = _vera.Saved.List().ShouldHaveSingleItem().Id!;
-        using (Hold(stuck))
+        using (Holding.Of(Folder, stuck))
         {
             _keeper.Drop();
             _keeper.Begin();
@@ -215,7 +254,7 @@ public sealed class TestKeeperTests : IDisposable
     {
         _keeper.KeepDraft(Test("one"));
         var draft = _vera.Saved.List().ShouldHaveSingleItem();
-        using (Hold(draft.Id!))
+        using (Holding.Of(Folder, draft.Id!))
         {
             _keeper.Begin();
         }
@@ -277,64 +316,11 @@ public sealed class TestKeeperTests : IDisposable
         _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeTrue();
     }
 
-    /// <summary>The file can be read but not deleted until the result is disposed.</summary>
-    private Holding Hold(string id)
+    private void ShouldBeThisWindows(SavedTest draft)
     {
-        var holding = new Holding(Folder, id);
-        Assert.SkipUnless(holding.Holds, "This user may delete any file, e.g. root in a container.");
-        return holding;
+        using var other = new SavedTests(Folder);
+        other.Take(draft.Id!).ShouldBeFalse();
     }
 
     private static SavedTest Test(string what, params string[] steps) => new("", "Word", default, what) { Steps = [.. steps] };
-
-    private sealed class Holding : IDisposable
-    {
-        private readonly string _folder;
-        private readonly FileStream? _open;
-
-        public Holding(string folder, string id)
-        {
-            _folder = folder;
-            if (OperatingSystem.IsWindows())
-            {
-                _open = new FileStream(Path.Combine(folder, id + ".json"), FileMode.Open, FileAccess.Read, FileShare.Read);
-                Holds = true;
-                return;
-            }
-
-            // There a file that is open can be deleted, but not from a folder that can't be written to.
-            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            Holds = !CanWrite();
-            if (!Holds)
-            {
-                Dispose();
-            }
-        }
-
-        public bool Holds { get; }
-
-        public void Dispose()
-        {
-            _open?.Dispose();
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(_folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
-        }
-
-        private bool CanWrite()
-        {
-            try
-            {
-                var file = Path.Combine(_folder, "probe");
-                File.WriteAllText(file, "");
-                File.Delete(file);
-                return true;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return false;
-            }
-        }
-    }
 }

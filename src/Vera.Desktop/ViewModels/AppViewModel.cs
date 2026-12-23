@@ -273,7 +273,20 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
     }
 
-    public void PickApp(string? notice = null) => Page = new PickAppViewModel(this, notice);
+    public void PickApp(string? notice = null)
+    {
+        LeaveResult();
+        Page = new PickAppViewModel(this, notice);
+    }
+
+    // For right before another test takes its place. A run that couldn't be kept is only in its draft, which the front page offers from now on.
+    private void LeaveResult()
+    {
+        if (_test is ResultViewModel { IsKept: false })
+        {
+            Keeper.LeaveDraft();
+        }
+    }
 
     /// <summary>Asks what to do with the test being made. True when it may go: saved, not wanted, or nothing to lose.</summary>
     /// <remarks>Its draft stays until another test begins, because the other app can still fail to open.</remarks>
@@ -376,11 +389,15 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         switch (_test)
         {
+            // Again on the list of apps: the file of a draft nobody wants can have been held for a moment.
+            case PickAppViewModel or ResultViewModel { IsKept: true }:
+                Keeper.KeepDraft(null);
+                break;
             case ResultViewModel result:
-                // One that couldn't be kept is nowhere else, so its draft stays.
-                if (result.IsKept)
+                // The run is nowhere else, so its draft stays as it was: the page before knew more. Without one the result is all there is.
+                if (!Keeper.HasDraft)
                 {
-                    Keeper.KeepDraft(null);
+                    Keeper.KeepDraft(result.Snapshot());
                 }
 
                 break;
@@ -414,6 +431,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         await write.LoadAsync();
         // Only now: an app that fails to open leaves the test before it as it was.
         Talk = talk;
+        LeaveResult();
         Keeper = Keeper.Next();
         Keeper.Begin();
         Page = write;
@@ -481,19 +499,31 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void Show(ObservableObject page) => Page = page;
 
-    /// <summary>Goes on with a test that ran on this page, and with what was said then. It is in the past tests, so nothing is unsaved until something changes.</summary>
+    /// <summary>Goes on with a test that ran on this page, and with what was said then. When it is in the past tests, nothing is unsaved until something changes.</summary>
     internal void GoOn(PastTest test, Conversation talk, SavablePage page)
     {
+        // One that isn't in the past tests is the one of the result that is left.
+        var isKept = test.File is not null || _test is ResultViewModel { IsKept: true };
+        if (test.File is not null)
+        {
+            LeaveResult();
+        }
+
         Talk = talk;
         Keeper = Keeper.Next();
         Keeper.Begin(test);
-        Keeper.Clean(page.Snapshot());
+        if (isKept)
+        {
+            Keeper.Clean(page.Snapshot());
+        }
+
         Page = page;
     }
 
     /// <summary>Goes on with a saved test or a draft on this page, and with what was said then. A draft is still unsaved.</summary>
     internal void GoOn(SavedTest test, Conversation talk, SavablePage page)
     {
+        LeaveResult();
         Talk = talk;
         Keeper = Keeper.Next();
         Keeper.Begin(test);
@@ -515,7 +545,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         keeper ??= Keeper;
         try
         {
-            var newer = run is { } started ? keeper.ChangedSince(started) : null;
+            var newer = keeper.ChangedSince(run);
             if (newer is not null && TestKeeper.IsSame(newer, snapshot))
             {
                 // It is in the file already, with what was said since: nothing to write, and no draft to keep.
@@ -524,10 +554,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 return (newer, null);
             }
 
-            name ??= keeper.SavedName;
-            if (name is not null && newer is null)
+            name ??= newer is null ? keeper.SavedName : null;
+            if (name is not null)
             {
-                return (keeper.Save(snapshot, name), null);
+                return (keeper.Save(snapshot, name, asNew: newer is not null), null);
             }
 
             // Saved before the next question comes, which can be about this test.

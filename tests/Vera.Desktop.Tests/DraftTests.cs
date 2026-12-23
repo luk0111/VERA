@@ -17,12 +17,24 @@ public sealed class DraftTests : IDisposable
     private const string Text = "Insert a rectangle";
     private const string WrittenAgain = "VERA has to write these steps again: it only knows how they go on while the test is open.";
 
+    private const string Gone = "That test was deleted meanwhile.";
+
     private readonly FakeVera _vera = new();
     private readonly AppViewModel _app;
 
     public DraftTests() => _app = _vera.NewApp();
 
     private IReadOnlyList<SavedTest> Drafts => [.. _vera.Saved.List().Where(t => t.IsDraft)];
+
+    /// <summary>From the result of a run to another test.</summary>
+    public static TheoryData<string> WaysOn => ["Test something else", "another app", "the menu", "the front page", "a saved test", "a past test"];
+
+    /// <summary>What the tester does to the rows, and whether they are VERA's own after that.</summary>
+    public static MatrixTheoryData<bool, (string What, bool IsVERAs)> RowChanges => new(
+        [true, false],
+        [("nothing", true), ("that row is deleted", false), ("another row is deleted", false), ("that row is changed", false), ("another row is changed", false), ("that row is deleted and back", true)]);
+
+    private static DateTimeOffset Yesterday => DateTimeOffset.Now.AddDays(-1);
 
     private string SavedFolder => Path.Combine(_vera.FolderPath, "saved");
 
@@ -127,6 +139,60 @@ public sealed class DraftTests : IDisposable
         (plan.ProposedByVera, plan.LookAgain, plan.Sheet!.PassesWhen.Count, plan.Note).ShouldBe((!changed, false, 2, changed ? null : "First the way there."));
     }
 
+    // Another version of VERA wrote it: the rules for VERA's own steps must not end because this one can't read a row.
+    [Theory]
+    [MemberData(nameof(RowChanges))]
+    public async Task A_row_that_cant_be_read_is_no_change(bool isDraft, (string What, bool IsVERAs) change)
+    {
+        var test = _vera.Saved.Save(new SavedTest(isDraft ? "" : "Rectangle", "Word", Yesterday, Text)
+        {
+            Steps = ["click Insert", "dance wildly", "expect the rectangle"],
+            ProposedByVera = true,
+            Note = "First the way there.",
+            IsDraft = isDraft,
+        });
+        (await SavedOpener.OpenAsync(_app, test)).ShouldBeNull();
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        (steps.Snapshot().ProposedByVera, steps.Note).ShouldBe((true, "First the way there."));
+
+        switch (change.What)
+        {
+            case "that row is deleted":
+                await steps.Steps[1].DeleteCommand.RunAsync();
+                break;
+            case "another row is deleted":
+                await steps.Steps[2].DeleteCommand.RunAsync();
+                break;
+            case "that row is changed":
+                steps.Steps[1].Text = "dance slowly";
+                break;
+            case "another row is changed":
+                steps.Steps[2].Text = "expect the circle";
+                break;
+            case "that row is deleted and back":
+                await steps.Steps[1].DeleteCommand.RunAsync();
+                await steps.UndoCommand.RunAsync();
+                break;
+        }
+
+        steps.Snapshot().ProposedByVera.ShouldBe(change.IsVERAs);
+    }
+
+    [Fact]
+    public async Task Steps_run_without_the_row_that_cant_be_read_are_the_testers()
+    {
+        var test = _vera.Saved.Save(new SavedTest("Rectangle", "Word", Yesterday, Text) { Steps = ["click Insert", "dance wildly", "expect the rectangle"], ProposedByVera = true });
+        await SavedOpener.OpenAsync(_app, test);
+        var steps = _app.Page.ShouldBeOfType<StepsViewModel>();
+        await steps.Steps[1].DeleteCommand.RunAsync();
+
+        await steps.RunCommand.RunAsync();
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        _vera.Session.Plans.ShouldHaveSingleItem().ProposedByVera.ShouldBeFalse();
+        _app.Talk.Lines[0].Text.ShouldStartWith("I changed the steps.");
+    }
+
     [Fact]
     public async Task Asked_words_go_along_after_opening()
     {
@@ -225,6 +291,36 @@ public sealed class DraftTests : IDisposable
         await page.SaveCommand.RunAsync();
         _app.HasQuestion.ShouldBeFalse();
         _vera.Saved.List().ShouldHaveSingleItem().Id.ShouldBe(test.Id);
+    }
+
+    // Else the version from before the question shows, and counts as saved.
+    [Fact]
+    public async Task A_test_saved_in_the_question_opens_as_it_is_now()
+    {
+        var before = await SavedAsync("Rectangle");
+        ((WriteTestViewModel)_app.Page!).Text = Text + " in red";
+
+        var opening = SavedOpener.OpenAsync(_app, before);
+        _app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        (await opening).ShouldBeNull();
+
+        _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe(Text + " in red");
+        (_app.CanCloseNow, _app.Keeper.SavedId).ShouldBe((true, before.Id));
+        _vera.Saved.List().ShouldHaveSingleItem().What.ShouldBe(Text + " in red");
+    }
+
+    // Nobody knows what is in it now, so the version from before must not count as saved.
+    [Fact]
+    public async Task A_saved_test_that_cant_be_read_right_now_isnt_opened()
+    {
+        var test = _vera.Saved.Save(new SavedTest("Rectangle", "Word", Yesterday, Text));
+        await _app.StartAsync();
+        var home = _app.Page;
+        using var held = new FileStream(PathOf(test), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        (await SavedOpener.OpenAsync(_app, test)).ShouldBe("That test can't be read right now. Try again in a moment.");
+
+        (_app.Page, _vera.Opened).ShouldBe((home, 0));
     }
 
     [Fact]
@@ -360,6 +456,125 @@ public sealed class DraftTests : IDisposable
         await FlowTests.Until(() => Drafts.Count == 0);
     }
 
+    // The disk is full: the draft is the only place where these steps are.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Going_on_with_a_run_that_couldnt_be_kept_goes_on_in_its_draft(bool isUnfinished)
+    {
+        if (isUnfinished)
+        {
+            // Only the session that ran it knows how it goes on, and that one is gone with the app.
+            _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Unfinished = true });
+        }
+
+        var (result, draft) = await NotKeptAsync();
+        if (isUnfinished)
+        {
+            _vera.Running[0] = FakeVera.Word with { ProcessId = 99 };
+        }
+
+        await (isUnfinished ? result.RunAgainCommand : result.ChangeStepsCommand).RunAsync();
+
+        var page = _app.Page.ShouldBeAssignableTo<ISavablePage>()!;
+        (page is StepsViewModel).ShouldBe(!isUnfinished);
+        (_app.Keeper.IsUnsaved(page.Snapshot()), _app.CanCloseNow).ShouldBe((true, false));
+        _app.KeepDraft();
+        Drafts.ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
+    }
+
+    [Fact]
+    public async Task Change_the_steps_of_a_run_the_tester_saved_leaves_nothing_unsaved()
+    {
+        var (result, _) = await NotKeptAsync();
+        var saving = result.SaveCommand.RunAsync();
+        _app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        await saving;
+
+        await result.ChangeStepsCommand.RunAsync();
+
+        _app.Page.ShouldBeOfType<StepsViewModel>();
+        _app.CanCloseNow.ShouldBeTrue();
+        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(WaysOn))]
+    public async Task A_run_that_couldnt_be_kept_is_offered_once_it_is_left(string way)
+    {
+        var (result, draft) = await NotKeptAsync();
+
+        await GoOnToAsync(result, way);
+        _app.KeepDraft();
+        _app.HasQuestion.ShouldBeFalse();
+        Drafts.ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
+
+        // Nobody is writing it any more.
+        using (var other = new SavedTests(SavedFolder))
+        {
+            other.IsTakenElsewhere(draft.Id!).ShouldBeFalse();
+        }
+
+        await _app.HomeCommand.RunAsync();
+        var home = _app.Page.ShouldBeOfType<HomeViewModel>();
+        home.GoOnText.ShouldBe("Go on with “Insert a rectangle”");
+        await home.GoOnCommand.RunAsync();
+        _app.Page.ShouldBeOfType<StepsViewModel>().Steps.Select(s => s.Text).ShouldBe(["click Insert", "expect the rectangle"]);
+        _app.CanCloseNow.ShouldBeFalse();
+    }
+
+    [Theory]
+    [MemberData(nameof(WaysOn))]
+    public async Task A_run_that_was_saved_leaves_no_draft(string way)
+    {
+        var (result, _) = await NotKeptAsync();
+        var saving = result.SaveCommand.RunAsync();
+        _app.Question.ShouldNotBeNull().Close(Reply.Yes);
+        await saving;
+
+        await GoOnToAsync(result, way);
+        _app.KeepDraft();
+
+        _app.HasQuestion.ShouldBeFalse();
+        Drafts.ShouldBeEmpty();
+    }
+
+    // The draft couldn't be written either, and now there is room again.
+    [Fact]
+    public async Task A_run_that_couldnt_be_kept_gets_a_draft_when_it_has_none()
+    {
+        var (result, draft) = await NotKeptAsync();
+        File.Delete(PathOf(draft));
+
+        _app.KeepDraft();
+        await result.NewTestCommand.RunAsync();
+
+        var kept = Drafts.ShouldHaveSingleItem();
+        (kept.What, kept.Steps.Count).ShouldBe((Text, 2));
+    }
+
+    // A virus scanner can hold its file for a moment.
+    [Fact]
+    public async Task A_draft_nobody_wants_goes_on_the_list_of_apps_too()
+    {
+        var write = await WritingAsync(Text);
+        _app.KeepDraft();
+        using (Holding.Of(SavedFolder, Drafts.ShouldHaveSingleItem().Id!))
+        {
+            var leaving = write.BackCommand.RunAsync();
+            _app.Question!.Close(Reply.No);
+            await leaving;
+            _app.Page.ShouldBeOfType<PickAppViewModel>();
+            Drafts.ShouldHaveSingleItem();
+        }
+
+        // The window calls it every second, and when it closes.
+        _app.CanCloseNow.ShouldBeTrue();
+        _app.KeepDraft();
+
+        Drafts.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task A_new_test_leaves_an_old_draft_alone()
     {
@@ -487,45 +702,205 @@ public sealed class DraftTests : IDisposable
         }
     });
 
-    // Its window goes on writing it, so this one must not delete it, or write over it.
+    // It would hide the draft of a VERA that crashed.
     [Fact]
-    public async Task A_draft_another_window_is_writing_is_opened_as_a_copy()
+    public async Task A_draft_another_window_is_writing_isnt_offered()
     {
         await WritingAsync(Text);
         _app.KeepDraft();
-        var theirs = Drafts.ShouldHaveSingleItem();
         using var otherVera = new FakeVera(_vera.FolderPath);
         var other = otherVera.NewApp();
         await other.StartAsync();
+        other.Page.ShouldBeOfType<HomeViewModel>().GoOnText.ShouldBeNull();
 
-        await ((HomeViewModel)other.Page!).GoOnCommand.RunAsync();
-        var copy = other.Page.ShouldBeOfType<WriteTestViewModel>();
-        copy.Text += " in red";
+        Keep("Insert a circle", daysAgo: 1);
+        await other.SettingsCommand.RunAsync();
+        await other.HomeCommand.RunAsync();
+
+        other.Page.ShouldBeOfType<HomeViewModel>().GoOnText.ShouldBe("Go on with “Insert a circle”");
+        Drafts[0].What.ShouldBe(Text);
+        using var third = new SavedTests(SavedFolder);
+        third.Take(Drafts[0].Id!).ShouldBeFalse();
+    }
+
+    // Its window goes on writing it, so this one must not delete it, or write over it.
+    [Fact]
+    public async Task A_draft_another_window_took_meanwhile_is_opened_as_a_copy()
+    {
+        var theirs = Keep(Text, daysAgo: 1);
+        using var otherVera = new FakeVera(_vera.FolderPath);
+        var (mine, copy, other) = await OpenTwiceAsync(otherVera);
+
+        ((WriteTestViewModel)copy).Text += " in red";
         other.KeepDraft();
         Drafts.Select(t => t.What).ShouldBe([Text + " in red", Text]);
 
-        var leaving = copy.BackCommand.RunAsync();
+        var leaving = ((WriteTestViewModel)copy).BackCommand.RunAsync();
         other.Question!.Close(Reply.No);
         await leaving;
         var left = Drafts.ShouldHaveSingleItem();
         (left.Id, left.What).ShouldBe((theirs.Id, Text));
 
         // The first window still writes in it.
-        ((WriteTestViewModel)_app.Page!).Text = "Insert a circle";
+        ((WriteTestViewModel)mine).Text = "Insert a circle";
         _app.KeepDraft();
         Drafts.ShouldHaveSingleItem().Id.ShouldBe(theirs.Id);
     }
 
-    [Fact]
-    public async Task A_draft_that_is_gone_meanwhile_is_kept_again()
+    [Theory]
+    [InlineData("Save", false)]
+    [InlineData("Save", true)]
+    [InlineData("Back", false)]
+    [InlineData("Back", true)]
+    public async Task A_copy_never_goes_over_what_the_other_window_saved(string way, bool isKeptFirst)
     {
-        var old = Keep(Text, daysAgo: 1);
+        var saved = KeepDraftOfSaved();
+        using var otherVera = new FakeVera(_vera.FolderPath);
+        var (mine, page, other) = await OpenTwiceAsync(otherVera);
+        ((WriteTestViewModel)mine).Text = "Insert a blue rectangle";
+        await ((WriteTestViewModel)mine).SaveCommand.RunAsync();
+        _app.HasQuestion.ShouldBeFalse();
+
+        var copy = (WriteTestViewModel)page;
+        copy.Text = "Insert a green rectangle";
+        if (isKeptFirst)
+        {
+            // Opened after a crash it must not go over it either.
+            other.KeepDraft();
+            Drafts.ShouldHaveSingleItem().DraftOf.ShouldBeNull();
+        }
+
+        var saving = (way == "Save" ? copy.SaveCommand : copy.BackCommand).RunAsync();
+        other.Question.ShouldNotBeNull().Name.ShouldBe("Rectangle");
+        other.Question.Close(Reply.Yes);
+        await FlowTests.Until(() => saving.IsCompleted);
+
+        _vera.Saved.List().Select(t => (t.Name, t.What)).ShouldBe([("Rectangle", "Insert a green rectangle"), ("Rectangle", "Insert a blue rectangle")]);
+        _vera.Saved.Find(saved.Id)!.What.ShouldBe("Insert a blue rectangle");
+    }
+
+    [Fact]
+    public async Task A_copy_saves_over_the_test_while_nobody_else_did()
+    {
+        var saved = KeepDraftOfSaved();
+        using var otherVera = new FakeVera(_vera.FolderPath);
+        var (mine, page, other) = await OpenTwiceAsync(otherVera);
+        var copy = (WriteTestViewModel)page;
+
+        // Its own save is no change by somebody else.
+        foreach (var text in new[] { "Insert a green rectangle", "Insert a red rectangle" })
+        {
+            copy.Text = text;
+            var over = copy.SaveCommand.RunAsync();
+            other.HasQuestion.ShouldBeFalse();
+            await over;
+            copy.SavedNote.ShouldBe("Saved.");
+            _vera.Saved.List().Single(t => !t.IsDraft).ShouldSatisfyAllConditions(t => t.Id.ShouldBe(saved.Id), t => t.What.ShouldBe(text));
+        }
+
+        // But the other window can still save its own.
+        ((WriteTestViewModel)mine).Text = "Insert a blue rectangle";
+        await ((WriteTestViewModel)mine).SaveCommand.RunAsync();
+        copy.Text = "Insert a line";
+        var saving = copy.SaveCommand.RunAsync();
+        other.Question.ShouldNotBeNull().Close(Reply.No);
+        await saving;
+        _vera.Saved.Find(saved.Id)!.What.ShouldBe("Insert a blue rectangle");
+    }
+
+    // The run of a copy, and the steps opened from it, are still of the copy.
+    [Theory]
+    [InlineData("before the run")]
+    [InlineData("before the result")]
+    [InlineData("after the run")]
+    public async Task A_copy_that_ran_never_goes_over_what_the_other_window_saved(string when)
+    {
+        var saved = KeepDraftOfSaved("click Insert", "expect the rectangle");
+        using var otherVera = new FakeVera(_vera.FolderPath);
+        var (mine, page, other) = await OpenTwiceAsync(otherVera);
+        async Task TheySaveAsync()
+        {
+            ((StepsViewModel)mine).Steps[0].Text = "click Shapes";
+            await ((StepsViewModel)mine).SaveCommand.RunAsync();
+        }
+
+        if (when == "before the run")
+        {
+            await TheySaveAsync();
+        }
+
+        await ((StepsViewModel)page).RunCommand.RunAsync();
+        await FlowTests.Until(() => other.Page is ResultViewModel);
+        if (when == "before the result")
+        {
+            await TheySaveAsync();
+        }
+
+        await ((ResultViewModel)other.Page!).ChangeStepsCommand.RunAsync();
+        if (when == "after the run")
+        {
+            await TheySaveAsync();
+        }
+
+        var steps = other.Page.ShouldBeOfType<StepsViewModel>();
+        steps.Steps[0].Text = "click File";
+        var saving = steps.SaveCommand.RunAsync();
+        other.Question.ShouldNotBeNull().Close(Reply.Yes);
+        await saving;
+
+        _vera.Saved.Find(saved.Id)!.Steps[0].ShouldBe("click Shapes");
+        _vera.Saved.List().Where(t => !t.IsDraft).Select(t => t.Steps[0]).ShouldBe(["click File", "click Shapes"]);
+    }
+
+    // Saved, run or deleted by another window: here it can't be told which.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_draft_that_is_gone_meanwhile_doesnt_come_back(bool isOpen)
+    {
+        Keep("Insert a circle", daysAgo: 2);
+        var gone = Keep(Text, daysAgo: 1);
         await _app.StartAsync();
-        _vera.Saved.Delete(old.Id!);
+        var home = (HomeViewModel)_app.Page!;
+        var told = new List<string?>();
+        home.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+        _vera.Saved.Delete(gone.Id!);
+        if (!isOpen)
+        {
+            _vera.Running.Clear();
+        }
 
-        await ((HomeViewModel)_app.Page!).GoOnCommand.RunAsync();
+        await home.GoOnCommand.RunAsync();
 
-        _app.Page.ShouldBeOfType<WriteTestViewModel>().Text.ShouldBe(Text);
+        (home.Notice, home.GoOnText, _app.Page == home, _vera.Opened).ShouldBe((Gone, "Go on with “Insert a circle”", true, 0));
+        told.ShouldBe([nameof(home.Notice), nameof(home.GoOnText)], ignoreOrder: true);
+        Drafts.ShouldHaveSingleItem().What.ShouldBe("Insert a circle");
+
+        // The last one.
+        _vera.Saved.Delete(Drafts[0].Id!);
+        await home.GoOnCommand.RunAsync();
+        (home.Notice, home.GoOnText, home.GoOnCommand.CanExecute()).ShouldBe((Gone, null, false));
+    }
+
+    [Fact]
+    public async Task A_draft_that_is_gone_under_the_question_doesnt_come_back()
+    {
+        var gone = Keep("Insert a circle", daysAgo: 1);
+        var write = await WritingAsync(Text);
+        await _app.HomeCommand.RunAsync();
+        var home = (HomeViewModel)_app.Page!;
+
+        var going = home.GoOnCommand.RunAsync();
+        _vera.Saved.Delete(gone.Id!);
+        _app.Question.ShouldNotBeNull().Close(Reply.No);
+        await going;
+
+        (home.Notice, home.GoOnText, _app.Page == home).ShouldBe((Gone, null, true));
+
+        // Nothing took the place of the test being made, so it is still there.
+        await _app.TestCommand.RunAsync();
+        _app.Page.ShouldBeSameAs(write);
+        _app.CanCloseNow.ShouldBeFalse();
         Drafts.ShouldHaveSingleItem().What.ShouldBe(Text);
     }
 
@@ -557,6 +932,71 @@ public sealed class DraftTests : IDisposable
 
     private void AskBack() => _vera.Session.Write = (_, _) =>
         Task.FromResult(new StepProposal("Which document?", []) { Sheet = new TaskSheet("", null, [], [], "Which document?") });
+
+    /// <summary>A draft from yesterday that ran and couldn't be written to the past tests. They can be written again now.</summary>
+    private async Task<(ResultViewModel Result, SavedTest Draft)> NotKeptAsync()
+    {
+        var draft = _vera.Saved.Save(new SavedTest("", "Word", Yesterday, Text) { Steps = ["click Insert", "expect the rectangle"], IsDraft = true });
+        await _app.StartAsync();
+        await ((HomeViewModel)_app.Page!).GoOnCommand.RunAsync();
+        var past = Path.Combine(_vera.FolderPath, "tests");
+        await File.WriteAllTextAsync(past, "", TestContext.Current.CancellationToken);
+        await _app.Page.ShouldBeOfType<StepsViewModel>().RunCommand.RunAsync();
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+        File.Delete(past);
+        Drafts.ShouldHaveSingleItem().Id.ShouldBe(draft.Id);
+        return ((ResultViewModel)_app.Page!, draft);
+    }
+
+    private async Task GoOnToAsync(ResultViewModel result, string way)
+    {
+        switch (way)
+        {
+            case "Test something else":
+                await result.NewTestCommand.RunAsync();
+                break;
+            case "another app":
+                await _app.OpenFromIconAsync(_vera.Running[1]);
+                _app.Page.ShouldBeOfType<WriteTestViewModel>();
+                break;
+            case "the menu":
+                await _app.TestCommand.RunAsync();
+                _app.Page.ShouldBeOfType<PickAppViewModel>();
+                break;
+            case "the front page":
+                await _app.HomeCommand.RunAsync();
+                await ((HomeViewModel)_app.Page!).StartCommand.RunAsync();
+                _app.Page.ShouldBeOfType<PickAppViewModel>();
+                break;
+            case "a saved test":
+                (await SavedOpener.OpenAsync(_app, _vera.Saved.Save(new SavedTest("Circle", "Word", Yesterday, "Insert a circle")))).ShouldBeNull();
+                break;
+            case "a past test":
+                var past = _vera.Past.Save(new PastTest("Insert a circle", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Shapes", "Done", null, null)], true));
+                (await PastTestsViewModel.RunAgainAsync(_app, past)).ShouldBeNull();
+                break;
+        }
+    }
+
+    /// <summary>A saved test from two days ago, and a draft that changes it.</summary>
+    private SavedTest KeepDraftOfSaved(params string[] steps)
+    {
+        var saved = _vera.Saved.Save(new SavedTest("Rectangle", "Word", Yesterday.AddDays(-1), Text) { Steps = steps });
+        _vera.Saved.Save(new SavedTest("", "Word", Yesterday, Text + " in red") { Steps = steps, IsDraft = true, DraftOf = saved.Id });
+        return saved;
+    }
+
+    /// <summary>Two windows offer the same draft, and it is pressed in both: the second one gets a copy.</summary>
+    private async Task<(object Mine, object Copy, AppViewModel Other)> OpenTwiceAsync(FakeVera otherVera)
+    {
+        var other = otherVera.NewApp();
+        await other.StartAsync();
+        await _app.StartAsync();
+        await ((HomeViewModel)_app.Page!).GoOnCommand.RunAsync();
+        await ((HomeViewModel)other.Page!).GoOnCommand.RunAsync();
+        other.CanCloseNow.ShouldBeFalse();
+        return (_app.Page!, other.Page!, other);
+    }
 
     /// <summary>A draft from an earlier start.</summary>
     private SavedTest Keep(string what, int daysAgo) => _vera.Saved.Save(new SavedTest("", "Word", DateTimeOffset.Now.AddDays(-daysAgo), what) { IsDraft = true });

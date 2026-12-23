@@ -49,6 +49,9 @@ public sealed class SavedTests(string folder) : IDisposable
     /// <summary>Beside the past tests.</summary>
     public const string DefaultFolder = "runs/saved";
 
+    // After the draft's own name.
+    private const string Mark = ".open";
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     // A file held open beside each draft taken. The system lets go of it when VERA ends, also when it crashes.
@@ -82,27 +85,26 @@ public sealed class SavedTests(string folder) : IDisposable
             File.Delete(path);
         }
 
-        if (_taken.Remove(id, out var mark))
-        {
-            mark.Dispose();
-        }
+        Release(id);
     }
 
     /// <summary>Makes a draft this window's, until it is deleted or VERA ends.</summary>
     /// <returns>False when it is another window's, or gone.</returns>
     public bool Take(string id)
     {
-        if (!Exists(id))
+        if (PathOf(id) is not { } path || !File.Exists(path))
         {
             return false;
         }
 
-        if (_taken.ContainsKey(id))
+        var mark = path + Mark;
+        if (_taken.ContainsKey(id) && File.Exists(mark))
         {
             return true;
         }
 
-        var mark = PathOf(id) + ".open";
+        // It was there and is gone, e.g. with the whole folder. First let go: that deletes the file of this name.
+        Release(id);
         try
         {
             _taken[id] = new FileStream(mark, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
@@ -112,6 +114,35 @@ public sealed class SavedTests(string folder) : IDisposable
         {
             // Without a mark, e.g. on a full disk, it is nobody else's.
             return !File.Exists(mark);
+        }
+    }
+
+    /// <summary>Another window of VERA is writing this draft. Only looks: the draft isn't taken.</summary>
+    public bool IsTakenElsewhere(string id)
+    {
+        if (PathOf(id) is not { } path || _taken.ContainsKey(id) || !File.Exists(path + Mark))
+        {
+            return false;
+        }
+
+        try
+        {
+            // Nobody holds the one that is left after a crash.
+            using var free = new FileStream(path + Mark, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return File.Exists(path + Mark);
+        }
+    }
+
+    /// <summary>Lets go of a draft it took; the draft stays.</summary>
+    public void Release(string id)
+    {
+        if (_taken.Remove(id, out var mark))
+        {
+            mark.Dispose();
         }
     }
 

@@ -6,17 +6,33 @@ namespace Vera.Desktop.ViewModels;
 /// <summary>Opens what is in the saved tests: a test, or the draft of one.</summary>
 internal static class SavedOpener
 {
+    private const string Gone = "That test was deleted meanwhile.";
+
     /// <summary>Opens a saved test or a draft where it was left; or says why that can't be done. Asks first when another test is being made.</summary>
     public static async Task<string?> OpenAsync(AppViewModel app, SavedTest test)
     {
+        if (!app.Vera.Saved.Exists(test.Id))
+        {
+            return Gone;
+        }
+
         var name = Words.AppName(test.App);
         if (app.Vera.Apps().FirstOrDefault(a => a.Name == test.App) is not { } running)
         {
             return $"{name} isn't open. Open {name} first, then try again.";
         }
 
+        string? problem = null;
         await app.LeaveTestAsync(async () =>
         {
+            // Again: the answer to the question can have saved this very test, and another window can have deleted it.
+            if (app.Vera.Saved.Find(test.Id) is not { } now)
+            {
+                problem = app.Vera.Saved.Exists(test.Id) ? "That test can't be read right now. Try again in a moment." : Gone;
+                return;
+            }
+
+            test = now;
             var session = await app.Vera.OpenAsync(running);
             var talk = new Conversation(test.Talk);
             var steps = test.Steps.Count > 0 ? new StepsViewModel(app, session, test) : null;
@@ -39,6 +55,6 @@ internal static class SavedOpener
             steps.ComeFrom(write, steps.Name);
             app.GoOn(test, talk, steps);
         });
-        return null;
+        return problem;
     }
 }

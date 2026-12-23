@@ -83,6 +83,9 @@ public sealed class StepsViewModel : SavablePage, ITestPage
 
     private readonly AppViewModel _app;
     private readonly TestPlan _plan;
+
+    // The steps as this page opened with them, as Now gives them.
+    private readonly List<(StepCommand? Step, string? Unread)> _opened;
     private readonly List<string> _leftOut = [];
     // With the place each had, the last one deleted on top.
     private readonly Stack<(StepRow Row, int At)> _deleted = new();
@@ -121,6 +124,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
             Steps.Add(new StepRow(step, this));
         }
 
+        _opened = Now();
         Number();
 
         Understand(plan.Sheet);
@@ -195,7 +199,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         Asked = asked,
         Steps = [.. Steps.Select(s => s.Text)],
         LookAgain = LooksAgain,
-        ProposedByVera = _plan.ProposedByVera && Steps.Select(s => Parse(s.Text)).SequenceEqual(_plan.Steps),
+        ProposedByVera = _plan.ProposedByVera && IsAsOpened,
         Sheet = _sheet,
         Note = Note,
         LeftOut = [.. _leftOut],
@@ -320,7 +324,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         }
 
         // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
-        var same = steps.SequenceEqual(_plan.Steps);
+        var same = IsAsOpened;
         var now = steps.OfType<StepCommand>().ToList();
         // Said, so the saved test tells which conditions it was run without.
         var without = _leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", _leftOut.Select(c => c.TrimEnd('.')))}.";
@@ -378,7 +382,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     {
         ClearSaved();
         var steps = Steps.Select(s => Parse(s.Text)).ToList();
-        Note = steps.Take(StepsToSite).SequenceEqual(_plan.Steps.Take(StepsToSite)) ? _plan.Note : null;
+        Note = Now().Take(StepsToSite).SequenceEqual(_opened.Take(StepsToSite)) ? _plan.Note : null;
         Understood?.IsNotOpenYet = Note is not null;
 
         var risky = steps.Select((s, i) => (s, before: steps.ElementAtOrDefault(i - 1), number: i + 1))
@@ -393,6 +397,12 @@ public sealed class StepsViewModel : SavablePage, ITestPage
             : $"Nothing checks: {string.Join("; ", open.Select(c => c.TrimEnd('.')))}. The test can't pass until a step checks it, or you leave it out.";
         Warning = about is null || missing is null ? about ?? missing : $"{about}\n{missing}";
     }
+
+    // Nobody changed the steps. Written another way they are still the same.
+    private bool IsAsOpened => Now().SequenceEqual(_opened);
+
+    // Every row: one this version of VERA can't read only has its text.
+    private List<(StepCommand? Step, string? Unread)> Now() => [.. Steps.Select(s => Parse(s.Text) is { } step ? (step, (string?)null) : ((StepCommand?)null, s.Text))];
 
     // Also marks them, so each can be left out. When VERA looks again, the steps written then may still check them.
     private IReadOnlyList<string> Unchecked(IReadOnlyList<StepCommand?> steps)

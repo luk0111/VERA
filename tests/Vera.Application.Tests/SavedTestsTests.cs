@@ -147,6 +147,58 @@ public sealed class SavedTestsTests : IDisposable
         Directory.GetFiles(Folder).ShouldBeEmpty();
     }
 
+    // The front page looks at every draft: one it took would be gone from the other window.
+    [Fact]
+    public void Another_window_can_tell_a_draft_is_taken_without_taking_it()
+    {
+        using var first = new SavedTests(Folder);
+        using var second = new SavedTests(Folder);
+        var id = first.Save(Test("", 9) with { IsDraft = true }).Id!;
+        first.IsTakenElsewhere(id).ShouldBeFalse();
+        second.IsTakenElsewhere(id).ShouldBeFalse();
+        Directory.GetFiles(Folder).ShouldHaveSingleItem();
+
+        first.Take(id).ShouldBeTrue();
+        second.IsTakenElsewhere(id).ShouldBeTrue();
+        first.IsTakenElsewhere(id).ShouldBeFalse();
+
+        first.Release(id);
+        second.IsTakenElsewhere(id).ShouldBeFalse();
+        second.Take(id).ShouldBeTrue();
+        first.IsTakenElsewhere(id).ShouldBeTrue();
+        first.List().ShouldHaveSingleItem().Id.ShouldBe(id);
+    }
+
+    [Fact]
+    public void A_draft_of_a_VERA_that_crashed_isnt_taken()
+    {
+        using var saved = new SavedTests(Folder);
+        var id = saved.Save(Test("", 9) with { IsDraft = true }).Id!;
+        File.WriteAllText(Path.Combine(Folder, id + ".json.open"), "");
+
+        saved.IsTakenElsewhere(id).ShouldBeFalse();
+        saved.IsTakenElsewhere("gone").ShouldBeFalse();
+        saved.IsTakenElsewhere("../x").ShouldBeFalse();
+    }
+
+    // Else another window could take a draft that this one goes on writing.
+    [Fact]
+    public void A_draft_whose_mark_is_gone_is_taken_again()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows doesn't delete a file that is open.");
+        using var first = new SavedTests(Folder);
+        using var second = new SavedTests(Folder);
+        var draft = first.Save(Test("", 9) with { IsDraft = true });
+        first.Take(draft.Id!).ShouldBeTrue();
+        Directory.Delete(Folder, recursive: true);
+        first.Take(draft.Id!).ShouldBeFalse();
+
+        first.Save(draft);
+        first.Take(draft.Id!).ShouldBeTrue();
+
+        second.Take(draft.Id!).ShouldBeFalse();
+    }
+
     [Fact]
     public void A_folder_that_cant_be_read_has_no_tests()
     {

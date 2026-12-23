@@ -30,6 +30,12 @@ internal sealed class TestKeeper(SavedTests saved)
     // Of the saved test that this one isn't any more.
     private string? _nameBefore;
 
+    // The saved test that another window is changing too, since its draft was opened here as a copy.
+    private string? _shared;
+
+    // When this test was opened or last saved.
+    private DateTimeOffset _seen;
+
     /// <summary>The saved test this one is; null for a new one.</summary>
     public string? SavedId { get; private set; }
 
@@ -59,7 +65,7 @@ internal sealed class TestKeeper(SavedTests saved)
     }
 
     /// <summary>For the test that takes this one's place. This one goes on knowing its own: a question about it can still be open.</summary>
-    public TestKeeper Next() => new(saved) { _draftId = _draftId, _undeleted = _undeleted };
+    public TestKeeper Next() => new(saved) { _draftId = _draftId, _undeleted = _undeleted, _shared = _shared };
 
     /// <summary>Starts with another test. The draft of the one before goes: nobody gets here without having asked about it.</summary>
     /// <param name="from">What it was opened from, whose file it goes on in; null for a new test. A draft goes on as the draft it is, or as a copy when another window is writing it.</param>
@@ -76,9 +82,10 @@ internal sealed class TestKeeper(SavedTests saved)
     }
 
     /// <summary>Goes on with a test that ran, in the file of the saved test it is of unless that changed since: see <see cref="LeaveNewer(PastTest)"/>.</summary>
+    /// <remarks>One that isn't in the past tests is the test before, and goes on in its draft: that is all there is of it.</remarks>
     public void Begin(PastTest ran)
     {
-        Begin(ran.SavedId, ran.Title);
+        Begin(ran.SavedId, ran.Title, keepsDraft: ran.File is null);
         LeaveNewer(ran);
     }
 
@@ -100,16 +107,18 @@ internal sealed class TestKeeper(SavedTests saved)
     }
 
     /// <summary>The saved test as it is now, when it was changed after a run of it started; null when that run is the newer one.</summary>
+    /// <param name="run">Null when it didn't run. Then only what another window saved over the test of its draft counts, when this one is a copy of that draft.</param>
     /// <exception cref="IOException">It is there but can't be read, so nobody knows.</exception>
-    public SavedTest? ChangedSince(DateTimeOffset run)
+    public SavedTest? ChangedSince(DateTimeOffset? run)
     {
-        if (SavedId is null)
+        var since = SavedId == _shared && (run is null || run > _seen) ? _seen : run;
+        if (SavedId is null || since is null)
         {
             return null;
         }
 
         var now = saved.Find(SavedId) ?? throw new IOException("The saved test can't be read right now. Try again in a moment.");
-        return now.When > run ? now : null;
+        return now.When > since ? now : null;
     }
 
     /// <summary>They test the same. What was said and the notes beside the steps can differ: a run doesn't have all of that.</summary>
@@ -128,6 +137,9 @@ internal sealed class TestKeeper(SavedTests saved)
     /// <summary>It is the draft of the test being made, or of one before that the tester didn't want and whose file couldn't be deleted yet.</summary>
     public bool Has(SavedTest draft) => draft.Id is { } id && (id == _draftId || _undeleted.Contains(id));
 
+    /// <summary>The draft of the test being made is there.</summary>
+    public bool HasDraft => saved.Exists(_draftId);
+
     /// <summary>Writes over the saved test this one is, else a new one. The draft goes.</summary>
     /// <param name="asNew">Leaves the saved test as it is: from now on this one is another.</param>
     /// <exception cref="IOException">The file couldn't be written.</exception>
@@ -139,7 +151,7 @@ internal sealed class TestKeeper(SavedTests saved)
         // Only the page where a condition was left out knows it. With the same sheet it is still left out.
         var leftOut = snapshot.LeftOut.Count == 0 && over is not null && Json(over.Sheet) == Json(snapshot.Sheet) ? over.LeftOut : snapshot.LeftOut;
         var kept = saved.Save(Unnamed(snapshot) with { Name = name, When = DateTimeOffset.Now, Id = asNew ? null : SavedId, LeftOut = leftOut });
-        (SavedId, SavedName) = (kept.Id, kept.Name);
+        (SavedId, SavedName, _seen) = (kept.Id, kept.Name, kept.When);
         Clean(snapshot);
         DeleteDraft();
         return kept;
@@ -154,13 +166,17 @@ internal sealed class TestKeeper(SavedTests saved)
             return;
         }
 
+        // Its file or its mark can be gone, e.g. with the whole folder.
         var now = Json(snapshot);
-        if (now == _drafted)
+        if (now == _drafted && (saved.Take(_draftId!) || saved.Exists(_draftId)))
         {
             return;
         }
 
         _undeleted.RemoveWhere(TryDelete);
+
+        // Else a copy opened again later would go over what the other window saved.
+        LeaveNewer(when: null, snapshot);
         try
         {
             var draft = saved.Save(Unnamed(snapshot) with { When = DateTimeOffset.Now, Id = _draftId, IsDraft = true, DraftOf = SavedId });
@@ -173,6 +189,17 @@ internal sealed class TestKeeper(SavedTests saved)
         }
     }
 
+    /// <summary>Lets go of the draft: it stays, as one nobody is writing.</summary>
+    public void LeaveDraft()
+    {
+        if (_draftId is not null)
+        {
+            saved.Release(_draftId);
+        }
+
+        (_draftId, _drafted) = (null, null);
+    }
+
     /// <summary>The tester doesn't want it: the draft goes, and nothing is unsaved until the next <see cref="Begin"/>.</summary>
     public void Drop()
     {
@@ -180,10 +207,10 @@ internal sealed class TestKeeper(SavedTests saved)
         DeleteDraft();
     }
 
-    private void Begin(string? savedId, string? name, SavedTest? draft = null)
+    private void Begin(string? savedId, string? name, SavedTest? draft = null, bool keepsDraft = false)
     {
         // Null too for one that isn't there to go on in: another window is writing it, or finished it meanwhile.
-        var opened = draft?.Id is { } id && saved.Take(id) ? id : null;
+        var opened = keepsDraft ? _draftId : draft?.Id is { } id && saved.Take(id) ? id : null;
         if (opened is not null)
         {
             _undeleted.Remove(opened);
@@ -198,12 +225,17 @@ internal sealed class TestKeeper(SavedTests saved)
             }
         }
 
-        (_clean, _isDropped, _draftId, _drafted) = (null, false, opened, opened is null ? null : Json(draft!));
-        (SavedId, SavedName, _nameBefore) = (savedId, name, null);
+        if (draft is not null && opened is null)
+        {
+            _shared = savedId ?? _shared;
+        }
+
+        (_clean, _isDropped, _draftId, _drafted) = (null, false, opened, opened is null || draft is null ? null : Json(draft));
+        (SavedId, SavedName, _nameBefore, _seen) = (savedId, name, null, DateTimeOffset.Now);
         Refresh();
     }
 
-    private void LeaveNewer(DateTimeOffset when, SavedTest old)
+    private void LeaveNewer(DateTimeOffset? when, SavedTest old)
     {
         try
         {

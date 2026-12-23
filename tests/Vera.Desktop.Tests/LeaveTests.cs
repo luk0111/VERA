@@ -330,7 +330,7 @@ public sealed class LeaveTests : IDisposable
         var closing = _app.MayLeaveTestAsync(Closing);
         var plan = new TestPlan(FakeSession.Steps("click Shapes"), LookAgain: false, ProposedByVera: true);
         _app.GoOn(
-            new PastTest("Insert a circle", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Shapes", "Done", null, null)], true) { SavedId = circle.Id, Title = "Circle" },
+            new PastTest("Insert a circle", "Word", DateTimeOffset.Now, "Passed", [new PastStep("click Shapes", "Done", null, null)], true) { SavedId = circle.Id, Title = "Circle", File = "circle.json" },
             new Conversation(), new StepsViewModel(_app, _vera.Session, "Insert a circle", plan));
         _app.Question!.Close(Reply.Yes);
         (await closing).ShouldBeTrue();
