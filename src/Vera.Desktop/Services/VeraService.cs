@@ -179,7 +179,7 @@ public sealed class VeraService : IVera
 
     public void Notify(string title, string text) => _notice.Show(title, text);
 
-    public void ClearNotice() => _notice.Clear();
+    public Task ClearNoticeAsync(CancellationToken ct) => _notice.ClearAsync(ct);
 
     public void Chime() => Notice.Chime();
 

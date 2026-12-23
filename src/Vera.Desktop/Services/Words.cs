@@ -25,8 +25,13 @@ internal static class Words
             return text;
         }
 
-        // An emoji is two characters, and half of one is none.
-        var end = char.IsHighSurrogate(text[longest - 1]) ? longest - 1 : longest;
+        // A flag or a joined emoji is many characters, and a part of one is another sign.
+        var end = 0;
+        while (end + StringInfo.GetNextTextElementLength(text, end) is var next && next <= longest)
+        {
+            end = next;
+        }
+
         return $"{text[..end].TrimEnd()}…";
     }
 

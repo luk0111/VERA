@@ -72,7 +72,8 @@ public interface IVera
     void Notify(string title, string text);
 
     /// <summary>Takes away the last notification, before VERA looks at an app again.</summary>
-    void ClearNotice();
+    /// <returns>Done when it is no longer on the screen, some seconds at most, and at once when there is none.</returns>
+    Task ClearNoticeAsync(CancellationToken ct);
 
     /// <summary>The computer's sound for something that needs an answer.</summary>
     void Chime();

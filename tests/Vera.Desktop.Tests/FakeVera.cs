@@ -146,8 +146,11 @@ internal sealed class FakeVera : IVera, IDisposable
     /// <summary>Called with each notification, to look at how things are then.</summary>
     public Action? Notifying { get; set; }
 
-    /// <summary>How often <see cref="ClearNotice"/> was called.</summary>
+    /// <summary>How often <see cref="ClearNoticeAsync"/> was called.</summary>
     public int Cleared { get; private set; }
+
+    /// <summary>Holds <see cref="ClearNoticeAsync"/> back, for a notification that is still on the screen.</summary>
+    public Task Gone { get; set; } = Task.CompletedTask;
 
     /// <summary>How often <see cref="Chime"/> was called.</summary>
     public int Chimed { get; private set; }
@@ -158,7 +161,11 @@ internal sealed class FakeVera : IVera, IDisposable
         Notifying?.Invoke();
     }
 
-    public void ClearNotice() => Cleared++;
+    public Task ClearNoticeAsync(CancellationToken ct)
+    {
+        Cleared++;
+        return Gone.WaitAsync(ct);
+    }
 
     public void Chime() => Chimed++;
 

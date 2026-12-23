@@ -15,32 +15,50 @@ public sealed class WindowsNotice
     private const int LongestTitle = 63;
     private const int LongestText = 255;
 
-    private Balloon? _shown;
+    // A taskbar that hangs must not hold a test back for longer.
+    private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(2);
+
+    private Balloon? _last;
 
     /// <summary>Shows it for ten seconds, in place of the last one.</summary>
     public void Show(string title, string text)
     {
         ArgumentNullException.ThrowIfNull(title);
         ArgumentNullException.ThrowIfNull(text);
-        Clear();
-        _shown = new Balloon(Cut(title, LongestTitle), Cut(text, LongestText));
+        _last?.Close();
+        _last = new Balloon(Cut(title, LongestTitle), Cut(text, LongestText));
 
         // Not a background thread: VERA would end before the icon is gone, and it would stay beside the clock.
-        new Thread(_shown.Run) { Name = "VERA notice" }.Start();
+        new Thread(_last.Run) { Name = "VERA notice" }.Start();
     }
 
-    public void Clear()
+    /// <summary>Takes the last one away.</summary>
+    /// <returns>Done when its icon is gone, after two seconds at most; at once when there is none.</returns>
+    public Task ClearAsync(CancellationToken ct)
     {
-        _shown?.Close();
-        _shown = null;
+        _last?.Close();
+        return _last is { Gone: { IsCompleted: false } gone } ? WaitAsync(gone, ct) : Task.CompletedTask;
     }
 
-    /// <summary>The sound Windows has for a question. Returns before it is over.</summary>
-    public static void Chime() => _ = PInvoke.MessageBeep(MESSAGEBOX_STYLE.MB_ICONQUESTION);
+    /// <summary>The sound Windows has for information. Returns before it is over.</summary>
+    // Not MB_ICONQUESTION: most likely Windows 10 and 11 have no sound set for a question.
+    public static void Chime() => _ = PInvoke.MessageBeep(MESSAGEBOX_STYLE.MB_ICONINFORMATION);
 
     // An emoji is two characters, and half of one is none.
     internal static string Cut(string text, int longest) =>
         text.Length <= longest ? text : text[..(char.IsHighSurrogate(text[longest - 1]) ? longest - 1 : longest)];
+
+    private static async Task WaitAsync(Task gone, CancellationToken ct)
+    {
+        try
+        {
+            await gone.WaitAsync(LongestWait, ct).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // Its thread still takes the icon away as soon as the taskbar answers.
+        }
+    }
 
     /// <summary>One icon with its notification. All of it is on a thread of its own, because the taskbar can take seconds to answer.</summary>
     private sealed class Balloon(string title, string text)
@@ -50,11 +68,15 @@ public sealed class WindowsNotice
         // HWND_MESSAGE, which CsWin32 has no name for: a window that is never on the screen.
         private static readonly HWND NoScreen = new(-3);
 
+        private readonly TaskCompletionSource _gone = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock _gate = new();
         private bool _isClosed;
 
         // 0 before the thread can be told to end, and once it has: Windows gives the number to another thread then.
         private uint _thread;
+
+        /// <summary>Done when the icon is taken away and its thread ends.</summary>
+        public Task Gone => _gone.Task;
 
         public void Close()
         {
@@ -97,6 +119,8 @@ public sealed class WindowsNotice
                 {
                     _thread = 0;
                 }
+
+                _gone.SetResult();
             }
         }
 

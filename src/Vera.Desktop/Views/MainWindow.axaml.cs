@@ -97,7 +97,9 @@ public partial class MainWindow : Window
             app.LeavePage();
             StopFloating();
             CloseIcon();
-            app.Vera.ClearNotice();
+
+            // Not waited for: with VERA gone nothing takes pictures.
+            _ = app.Vera.ClearNoticeAsync(CancellationToken.None);
         };
     }
 

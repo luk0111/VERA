@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using Microsoft.Extensions.Time.Testing;
+
 namespace Vera.Adapters.Mac.Tests;
 
 public sealed class MacNoticeTests : IDisposable
@@ -70,7 +72,7 @@ public sealed class MacNoticeTests : IDisposable
         var shown = notice.Start(Hanging(), Long);
         await UntilRunningAsync();
 
-        notice.Clear();
+        _ = notice.ClearAsync(Ct);
 
         await shown.WaitAsync(Long / 2, Ct);
         IsRunning().ShouldBeFalse();
@@ -96,8 +98,46 @@ public sealed class MacNoticeTests : IDisposable
 
         await notice.Start(Missing, Long);
 
-        notice.Clear();
-        notice.Clear();
+        _ = notice.ClearAsync(Ct);
+        _ = notice.ClearAsync(Ct);
+    }
+
+    // A banner stays for about five seconds, and nothing takes it away.
+    [Fact]
+    public async Task Cleared_is_done_when_the_banner_is_gone()
+    {
+        var time = new FakeTimeProvider();
+        var notice = new MacNotice(time);
+        await notice.Start(Missing, Long);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await notice.Start(Missing, Long);
+        time.Advance(TimeSpan.FromSeconds(2));
+
+        var gone = notice.ClearAsync(Ct);
+        time.Advance(TimeSpan.FromSeconds(3.9));
+        gone.IsCompleted.ShouldBeFalse();
+        time.Advance(TimeSpan.FromSeconds(0.1));
+
+        await gone.WaitAsync(Long / 2, Ct);
+        notice.ClearAsync(Ct).IsCompletedSuccessfully.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void With_nothing_shown_there_is_nothing_to_wait_for() => new MacNotice().ClearAsync(Ct).IsCompletedSuccessfully.ShouldBeTrue();
+
+    // Stop, and then Run again: the banner is still there.
+    [Fact]
+    public async Task Who_stops_waiting_waits_again_the_next_time()
+    {
+        var notice = new MacNotice(new FakeTimeProvider());
+        await notice.Start(Missing, Long);
+        using var stop = new CancellationTokenSource();
+        var gone = notice.ClearAsync(stop.Token);
+
+        await stop.CancelAsync();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => gone.WaitAsync(Long / 2, Ct));
+        notice.ClearAsync(Ct).IsCompleted.ShouldBeFalse();
     }
 
     private static ProcessStartInfo Missing => new(Path.Combine(Path.GetTempPath(), $"missing-{Guid.NewGuid():N}")) { UseShellExecute = false };

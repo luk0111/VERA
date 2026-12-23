@@ -363,14 +363,15 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     /// <summary>Runs the test to its end and opens the result.</summary>
     public async Task RunAsync()
     {
-        // Also when notifications are off: they may have been on a moment ago.
-        _app.Vera.ClearNotice();
         var started = DateTimeOffset.Now;
         TestResult result;
         try
         {
             using var esc = await _app.Vera.WatchEscAsync(() => _app.Post(Stop));
             CanPressEsc = esc is not null;
+
+            // Also when notifications are off: they may have been on a moment ago. After Esc works, because this can take some seconds.
+            await _app.Vera.ClearNoticeAsync(_stop.Token);
 
             // Away from the window's thread, so Stop and the details button always work.
             result = await Task.Run(() => _session.RunAsync(_plan, this, _app.Vera.Settings.AskBeforeRisky, _stop.Token));

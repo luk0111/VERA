@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Avalonia.Threading;
 
 using Vera.Application;
@@ -74,6 +76,8 @@ public sealed class NoticeTests : IDisposable
     [InlineData("🙂")]
     [InlineData("a🙂")]
     [InlineData("two words\n")]
+    [InlineData("ab🇷🇴")]
+    [InlineData("a👩‍👩‍👧")]
     public async Task What_is_told_is_short(string part)
     {
         await RunAsync(string.Concat(Enumerable.Repeat(part, 5000 / part.Length)));
@@ -82,8 +86,8 @@ public sealed class NoticeTests : IDisposable
         text.Length.ShouldBeInRange(115, 120);
         text.ShouldEndWith("…");
 
-        // Half an emoji is none.
-        text.EnumerateRunes().ShouldNotContain(System.Text.Rune.ReplacementChar);
+        // Half an emoji is none, and a part of a flag or of a family is another sign.
+        Signs(text["Word · ".Length..^1]).ShouldBeSubsetOf(Signs(part));
     }
 
     // The window that floats over the app is gone, and VERA's own is back: nothing takes pictures any more.
@@ -183,7 +187,9 @@ public sealed class NoticeTests : IDisposable
         await RunAsync();
         _vera.Notified.Count.ShouldBe(1);
         var before = _vera.Cleared;
+        _vera.Gone = Never;
 
+        // Without waiting for it.
         window.Close();
 
         _vera.Cleared.ShouldBe(before + 1);
@@ -295,6 +301,100 @@ public sealed class NoticeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_run_starts_when_the_notification_is_gone()
+    {
+        var gone = new TaskCompletionSource();
+        _vera.Gone = gone.Task;
+        var isGone = false;
+        _vera.Session.Run = (plan, _, _) =>
+        {
+            isGone = gone.Task.IsCompleted;
+            return Task.FromResult(FakeSession.Passed(plan));
+        };
+
+        _app.RunTest(_vera.Session, Text, Plan);
+        var run = _app.Page.ShouldBeOfType<RunViewModel>();
+        (run.Activity, run.CanPressEsc, run.IsStopping).ShouldBe(("Starting…", true, false));
+        gone.SetResult();
+        await run.Ended.WaitAsync(TestContext.Current.CancellationToken);
+
+        isGone.ShouldBeTrue();
+        _vera.Notified.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_that_waits_for_the_notification_stops_at_once(bool byEsc)
+    {
+        _vera.Gone = Never;
+        _app.RunTest(_vera.Session, Text, Plan);
+        var run = _app.Page.ShouldBeOfType<RunViewModel>();
+
+        if (byEsc)
+        {
+            _vera.Esc.ShouldNotBeNull()();
+        }
+        else
+        {
+            await run.StopCommand.RunAsync();
+        }
+
+        await run.Ended.WaitAsync(TestContext.Current.CancellationToken);
+        _vera.Session.Plans.ShouldBeEmpty();
+        _vera.Notified.ShouldBeEmpty();
+        var kept = _vera.Past.List().ShouldHaveSingleItem();
+        (kept.StoppedByTester, kept.Problem).ShouldBe((true, null));
+    }
+
+    [Fact]
+    public async Task Steps_are_written_when_the_notification_is_gone()
+    {
+        var gone = new TaskCompletionSource();
+        _vera.Gone = gone.Task;
+        var isGone = false;
+        _vera.Session.Write = (_, _) =>
+        {
+            isGone = gone.Task.IsCompleted;
+            return Task.FromResult(new StepProposal("", Plan.Steps));
+        };
+        var write = await WritingAsync();
+
+        var making = write.MakeStepsCommand.RunAsync();
+        (write.IsWorking, write.Working).ShouldBe((true, "VERA is looking at Word…"));
+        gone.SetResult();
+        await making;
+
+        isGone.ShouldBeTrue();
+        _app.Page.ShouldBeOfType<StepsViewModel>();
+    }
+
+    [Fact]
+    public async Task Steps_that_wait_for_the_notification_stop_at_once()
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", Plan.Steps, More: true));
+        var write = await WritingAsync();
+        await write.MakeStepsCommand.RunAsync();
+        await ((StepsViewModel)_app.Page!).BackCommand.RunAsync();
+        write = _app.Page.ShouldBeOfType<WriteTestViewModel>();
+        write.HasStepsBefore.ShouldBeTrue();
+        _vera.Gone = Never;
+        write.Text = "Insert a circle";
+
+        var making = write.MakeStepsCommand.RunAsync();
+        write.BackCommand.Execute();
+        await making.WaitAsync(TestContext.Current.CancellationToken);
+
+        (write.IsWorking, write.Error, _app.Page).ShouldBe((false, null, write));
+        _vera.Session.Asked.ShouldBe([Text]);
+        _vera.Chimed.ShouldBe(0);
+
+        // The model never heard of the circle, so the steps before still go on.
+        write.Text = Text;
+        write.HasStepsBefore.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task Off_means_nothing_but_still_cleared()
     {
         _vera.Settings = _vera.Settings with { Notify = false };
@@ -342,6 +442,20 @@ public sealed class NoticeTests : IDisposable
         var settings = await new UserSettingsStore(path).LoadAsync(TestContext.Current.CancellationToken);
 
         (settings.Notify, settings.AskBeforeRisky).ShouldBe((true, false));
+    }
+
+    private static Task Never => new TaskCompletionSource().Task;
+
+    // What a reader sees as one sign.
+    private static List<string> Signs(string text)
+    {
+        List<string> signs = [];
+        for (var all = StringInfo.GetTextElementEnumerator(text); all.MoveNext();)
+        {
+            signs.Add(all.GetTextElement());
+        }
+
+        return signs;
     }
 
     private Task RunAsync(string name = Text) => FlowTests.RunToEndAsync(_app, () => _app.RunTest(_vera.Session, name, Plan));

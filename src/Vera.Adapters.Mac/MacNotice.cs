@@ -16,7 +16,21 @@ public sealed class MacNotice
     // It is done in a moment; one that takes longer hangs.
     private static readonly TimeSpan Longest = TimeSpan.FromSeconds(10);
 
+    // How long macOS leaves a banner on the screen, about five seconds, and the moment it takes to come.
+    private static readonly TimeSpan OnScreen = TimeSpan.FromSeconds(6);
+
+    private readonly TimeProvider _time;
     private CancellationTokenSource? _stop;
+
+    // When the last one was shown; null before the first.
+    private long? _shown;
+
+    public MacNotice()
+        : this(TimeProvider.System)
+    {
+    }
+
+    internal MacNotice(TimeProvider time) => _time = time;
 
     public void Show(string title, string text)
     {
@@ -26,8 +40,14 @@ public sealed class MacNotice
         }
     }
 
-    /// <summary>The last notification doesn't come any more. One that is on the screen goes by itself after about five seconds: macOS lets no other program take it away.</summary>
-    public void Clear() => _stop?.Cancel();
+    /// <summary>The last notification doesn't come any more. One that is on the screen goes by itself: macOS lets no other program take it away.</summary>
+    /// <returns>Done when it must be gone, six seconds after it was shown; at once when none was shown since then.</returns>
+    public Task ClearAsync(CancellationToken ct)
+    {
+        _stop?.Cancel();
+        var left = _shown is { } shown ? OnScreen - _time.GetElapsedTime(shown) : TimeSpan.Zero;
+        return left > TimeSpan.Zero ? Task.Delay(left, _time, ct) : Task.CompletedTask;
+    }
 
     /// <summary>The Mac's alert sound. Returns before it is over.</summary>
     public static void Chime()
@@ -64,8 +84,9 @@ public sealed class MacNotice
     /// <returns>Done when the program is gone.</returns>
     internal Task Start(ProcessStartInfo program, TimeSpan longest)
     {
-        Clear();
+        _stop?.Cancel();
         _stop = new CancellationTokenSource(longest);
+        _shown = _time.GetTimestamp();
         var stop = _stop.Token;
         return Task.Run(() => RunAsync(program, stop), CancellationToken.None);
     }

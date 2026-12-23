@@ -311,16 +311,18 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
         Error = null;
         ClearSaved();
         IsChoosingCover = false;
-        _app.Vera.ClearNotice();
         var what = Text.Trim();
         _session = await _app.StillOpenAsync(_session);
         using var stop = new CancellationTokenSource();
         _stop = stop;
-        _told = _asked is [var first, ..] ? first : what;
         _app.Talk.Tester(what);
         IsWorking = true;
         try
         {
+            // Once the page says that VERA works and has a Stop button, because this can take some seconds.
+            await _app.Vera.ClearNoticeAsync(stop.Token);
+            _told = _asked is [var first, ..] ? first : what;
+
             // Away from the window's thread: reading the app and covering a picture take a while.
             var message = _session == _askedBy ? what : string.Join('\n', _asked.Append(what));
             var proposal = await Task.Run(() => _session.WriteStepsAsync(message, stop.Token), stop.Token);
