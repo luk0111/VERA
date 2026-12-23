@@ -46,6 +46,7 @@ internal interface ISearchPage
 public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action> post) : ObservableObject
 #pragma warning restore CA1001
 {
+    private readonly CancellationTokenSource _closing = new(); // It holds nothing to let go of: no timer, no wait handle.
     private ObservableObject? _page;
     private ObservableObject? _test;
     private (string?, bool) _testSettings;
@@ -91,6 +92,11 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal Func<string, Task>? OpenFile { get; set; }
 
     /// <summary>What of the test that is being made is saved.</summary>
+    /// <summary>Over once VERA closes: what is only being written for the tester stops then.</summary>
+    internal CancellationToken Closing => _closing.Token;
+
+    internal void StopReports() => _closing.Cancel();
+
     internal TestKeeper Keeper { get; private set; } = new(vera.Saved);
 
     public ObservableObject? Page

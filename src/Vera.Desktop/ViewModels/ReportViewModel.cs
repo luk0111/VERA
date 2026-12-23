@@ -12,9 +12,12 @@ public sealed class ReportViewModel(
 {
     private string? _path;
     private string? _problem;
+    private bool _isSaving;
 
-    /// <summary>That the report is saved; null before that.</summary>
-    public string? Notice => _path is null ? null : "The report is saved. Look at its pictures before you send it: they show what was on the screen.";
+    /// <summary>That the report is being saved, or is; null before that.</summary>
+    public string? Notice => _isSaving ? "Saving the report…"
+        : _path is null ? null
+        : "The report is saved. Look at its pictures before you send it: they show what was on the screen.";
 
     /// <summary>Why it couldn't be saved or opened; null when it could.</summary>
     public string? Problem => _problem;
@@ -39,13 +42,18 @@ public sealed class ReportViewModel(
                 return;
             }
 
-            Say(null, null);
+            Say(null, null, isSaving: true);
             await OnOwnThread(() =>
             {
                 var (ran, notRun) = read();
-                TestReport.Save(path, ran, notRun);
+                TestReport.Save(path, ran, notRun, app.Closing);
             });
             Say(path, null);
+        }
+        catch (OperationCanceledException) when (app.Closing.IsCancellationRequested)
+        {
+            // VERA closes: there is nobody to tell.
+            Say(null, null);
         }
 #pragma warning disable CA1031 // Whatever it is, the tester has to know that there is no report.
         catch (Exception e)
@@ -74,16 +82,16 @@ public sealed class ReportViewModel(
     }
 
     // The page can be left by now, and is on the screen again later.
-    private void Say(string? path, string? problem) => app.Post(() =>
+    private void Say(string? path, string? problem, bool isSaving = false) => app.Post(() =>
     {
-        (_path, _problem) = (path, problem);
+        (_path, _problem, _isSaving) = (path, problem, isSaving);
         Raise(nameof(Notice));
         Raise(nameof(Problem));
         Raise(nameof(HasNews));
         Raise(nameof(CanOpen));
     });
 
-    // VERA waits for this thread when it is closed; a pool's would end in the middle and leave half a file beside the real one.
+    // The process waits for this thread, which stops soon when VERA closes. A pool's would end in the middle and leave the temporary file.
     private static Task OnOwnThread(Action work)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

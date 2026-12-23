@@ -52,6 +52,32 @@ public sealed partial class TestReportTests : IDisposable
         page.Descendants("title").Single().Value.ShouldBe("VERA test report: Rectangle");
     }
 
+    // Messages as StepRunner writes them.
+    [Theory]
+    [InlineData("clicked button \"Search\" (element 3)", null, "Clicked button \"Search\"")]
+    [InlineData("typed into field \"Search\" (element 1)", null, "Typed into field \"Search\"")]
+    [InlineData("dragged link \"Results for cats\" (element 3) to field \"Search\" (element 1)", null, "Dragged link \"Results for cats\" to field \"Search\"")]
+    [InlineData("scrolled down 3 in link \"Results for cats\" (element 3)", null, "Scrolled down 3 in link \"Results for cats\"")]
+    [InlineData("found button \"Save\" after scrolling down twice (element 12)", null, "Found button \"Save\" after scrolling down twice")]
+    [InlineData("button \"Search\" is shown", null, "Button \"Search\" is shown")]
+    [InlineData("\"Saved\" is shown", null, "\"Saved\" is shown")]
+    [InlineData("clicked button \"Row \\\"A\\\" (element 7)\" (element 3)", null, "Clicked button \"Row \\\"A\\\" (element 7)\"")]
+    [InlineData(
+        "typed into field \"Filter products\" (element 5). Typing into field \"Search\" did nothing, so VERA used this place.",
+        "Typing into field \"Search\" did nothing, so VERA used field \"Filter products\".",
+        "Typed into field \"Filter products\"")]
+    [InlineData(
+        "pressed enter. The site didn't open from the field its address was typed into, so VERA typed it into the address bar.",
+        "The site didn't open from the first field, so VERA opened it from the address bar.",
+        "Pressed enter")]
+    [InlineData("clicked button \"Small\" (element 2)", "What VERA clicked looks greyed out, so the click may have done nothing.", "Clicked button \"Small\"")]
+    public void A_step_says_what_it_did_in_plain_words(string message, string? detour, string said)
+    {
+        var page = Page(Test(new PastStep("click it", "Done", message, null) { Detour = detour }));
+
+        page.Descendants("p").Where(p => Classes(p).Contains("said")).Select(p => p.Value).ShouldBe(detour is null ? [said] : [said, detour]);
+    }
+
     [Theory]
     [InlineData("Passed", false, "Passed", "Word did what you expected.", "done")]
     [InlineData("Failed", false, "Found a problem", "It closed.", "problem")]
@@ -195,9 +221,19 @@ public sealed partial class TestReportTests : IDisposable
     {
         Text(Page(Test())).Split("Insert a rectangle").Length.ShouldBe(3, "the title of the page and of the test");
 
-        // A long one is cut as a title, so all of it is below.
+        // A long one is hard to read as a title, so all of it is below too.
         var name = string.Join(' ', Enumerable.Repeat("Insert a rectangle", 100));
         Page(Test() with { Name = name }).Descendants("dd").Select(d => d.Value).ShouldContain(name);
+    }
+
+    [Fact]
+    public void A_long_name_is_cut_only_in_the_list()
+    {
+        var html = Html([Test(), Test()]);
+
+        html.ShouldContain("td .name { display: -webkit-box;");
+        html.ShouldNotContain("\n.name {");
+        Regex.Count(html, "line-clamp").ShouldBe(1);
     }
 
     [Fact]
@@ -217,7 +253,7 @@ public sealed partial class TestReportTests : IDisposable
         var path = Path.Combine(_folder, "report.html");
         File.WriteAllText(path, "old");
 
-        TestReport.Save(path, [Test()]);
+        TestReport.Save(path, [Test()], ct: TestContext.Current.CancellationToken);
 
         File.ReadAllText(path).ShouldBe(Html([Test()]));
         Directory.GetFiles(_folder).ShouldBe([path]);
@@ -233,10 +269,51 @@ public sealed partial class TestReportTests : IDisposable
         File.WriteAllText(path, "old");
 
         // Half way: the steps of the second test can't be written.
-        Should.Throw<NullReferenceException>(() => TestReport.Save(path, [Test(), Test() with { Steps = null! }]));
+        Should.Throw<NullReferenceException>(() => TestReport.Save(path, [Test(), Test() with { Steps = null! }], ct: TestContext.Current.CancellationToken));
 
         File.ReadAllText(path).ShouldBe("old");
         Directory.GetFiles(_folder).ShouldBe([path]);
+    }
+
+    [Fact]
+    public void Writing_stops_between_two_pictures()
+    {
+        using var closing = new CancellationTokenSource();
+        using var to = new CancelAtPicture(closing);
+        var test = Test(new PastStep("click 1", "Done", null, Picture()), new PastStep("click 2", "Done", null, Picture()));
+
+        Should.Throw<OperationCanceledException>(() => TestReport.Write(to, [test], null, closing.Token));
+
+        Regex.Count(to.ToString(), "<img").ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_report_that_is_stopped_leaves_no_file_of_its_own(bool wasThere)
+    {
+        var path = Path.Combine(_folder, "report.html");
+        if (wasThere)
+        {
+            File.WriteAllText(path, "old");
+        }
+
+        Should.Throw<OperationCanceledException>(() => TestReport.Save(path, [Test()], null, new CancellationToken(canceled: true)));
+
+        Directory.GetFiles(_folder).ShouldBe(wasThere ? [path] : []);
+        (wasThere ? File.ReadAllText(path) : "old").ShouldBe("old");
+    }
+
+    private sealed class CancelAtPicture(CancellationTokenSource closing) : StringWriter(CultureInfo.InvariantCulture)
+    {
+        public override void Write(string? value)
+        {
+            base.Write(value);
+            if (value?.Contains("<img", StringComparison.Ordinal) == true)
+            {
+                closing.Cancel();
+            }
+        }
     }
 
     private static PastTest Test(params PastStep[] steps) => new("Insert a rectangle", "word.exe", When, "Passed", steps, ProposedByVera: true);
@@ -247,7 +324,7 @@ public sealed partial class TestReportTests : IDisposable
     private static string Html(IReadOnlyList<PastTest> tests, IReadOnlyList<(string, string)>? notRun = null)
     {
         using var to = new StringWriter(CultureInfo.InvariantCulture);
-        TestReport.Write(to, tests, notRun);
+        TestReport.Write(to, tests, notRun, TestContext.Current.CancellationToken);
         return to.ToString();
     }
 

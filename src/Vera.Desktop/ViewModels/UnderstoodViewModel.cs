@@ -14,13 +14,7 @@ public sealed class ConditionLine(string text, ConditionState? state, Action<str
     public ConditionState? State { get; } = state;
 
     /// <summary>Empty before the test ran.</summary>
-    public string StateText => State switch
-    {
-        ConditionState.Met => "Met",
-        ConditionState.NotMet => "Not met",
-        ConditionState.NotChecked => "Not checked",
-        _ => "",
-    };
+    public string StateText => State is { } ran ? ResultOf.Condition(ran) : "";
 
     /// <summary>No step checks it, so the test can't pass with it.</summary>
     public bool CanLeaveOut
@@ -74,14 +68,11 @@ public sealed class UnderstoodViewModel(TaskSheet sheet, IReadOnlyList<PastStep>
 
     public IReadOnlyList<ConditionLine> Conditions { get; } = ran is null
         ? [.. sheet.PassesWhen.Select(c => new ConditionLine(c.Text, null, leaveOut))]
-        : [.. sheet.After(ran.Select(s => (s.Text, OutcomeOf(s)))).Select(c => new ConditionLine(c.Text, c.State, leaveOut))];
+        : [.. sheet.After(ran.Select(s => (s.Text, ResultOf.Step(s)))).Select(c => new ConditionLine(c.Text, c.State, leaveOut))];
 
     public bool HasConditions => Conditions.Count > 0;
 
     public IReadOnlyList<string> Assumed => sheet.Assumed;
 
     public bool HasAssumed => Assumed.Count > 0;
-
-    // The file may be from another version of VERA.
-    private static StepOutcome? OutcomeOf(PastStep step) => Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? outcome : null;
 }

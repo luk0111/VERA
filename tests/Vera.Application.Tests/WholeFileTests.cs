@@ -84,5 +84,27 @@ public sealed class WholeFileTests : IDisposable
         Should.Throw<IOException>(() => WholeFile.TryMoveInOneStep(Path.Combine(_folder, "gone.tmp"), Path.Combine(_folder, "to.json")));
     }
 
+    // 250 is near the most a name can be, so nothing can be added to it.
+    [Fact]
+    public void A_file_with_a_long_name_can_be_written()
+    {
+        var path = Path.Combine(_folder, new string('a', 245) + ".html");
+
+        WholeFile.Write(path, "new");
+
+        Directory.GetFiles(_folder).ShouldBe([path]);
+    }
+
+    [Fact]
+    public void A_problem_names_the_file_that_was_to_be_written()
+    {
+        var path = Path.Combine(_folder, "gone", "report.html");
+
+        var problem = Should.Throw<DirectoryNotFoundException>(() => WholeFile.Write(path, "new"));
+
+        problem.Message.ShouldContain(path);
+        problem.Message.ShouldNotContain(".tmp");
+    }
+
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 }

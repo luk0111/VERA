@@ -1,3 +1,5 @@
+using Avalonia.Threading;
+
 using Vera.Application;
 using Vera.Core;
 using Vera.Desktop.Services;
@@ -120,9 +122,58 @@ public sealed class ReportTests : IDisposable
         result.Report.Notice.ShouldBe(IsSaved);
     }
 
-    // The thread of a pool ends with VERA, in the middle of the file.
     [Fact]
-    public async Task It_is_written_to_its_end_also_when_VERA_closes()
+    public async Task The_page_says_that_it_is_being_saved()
+    {
+        string? meanwhile = null;
+        var canOpen = true;
+        ReportViewModel report = null!;
+        report = new ReportViewModel(_app, () => ("x", DateTimeOffset.Now), () =>
+        {
+            (meanwhile, canOpen) = (report.Notice, report.CanOpen);
+            return ([], []);
+        });
+
+        await report.SaveCommand.RunAsync();
+
+        (meanwhile, canOpen).ShouldBe(("Saving the report…", false));
+        report.Notice.ShouldBe(IsSaved);
+    }
+
+    [Fact]
+    public async Task Closing_VERA_stops_the_writing()
+    {
+        File.WriteAllText(_path, "old");
+        var report = new ReportViewModel(_app, () => ("x", DateTimeOffset.Now), () =>
+        {
+            _app.StopReports();
+            return ([], []);
+        });
+
+        await report.SaveCommand.RunAsync();
+
+        (report.Notice, report.Problem).ShouldBe((null, null));
+        File.ReadAllText(_path).ShouldBe("old");
+        Files().ShouldBe([_path]);
+    }
+
+    [Fact]
+    public Task The_window_stops_the_writing_when_it_closes() => Ui.RunAsync(async () =>
+    {
+        var window = new MainWindow(_app, _ => null);
+        await _app.StartAsync();
+        window.Show();
+        _app.Closing.IsCancellationRequested.ShouldBeFalse();
+
+        Ui.Close(window);
+        Dispatcher.UIThread.RunJobs();
+
+        _app.Closing.IsCancellationRequested.ShouldBeTrue();
+    });
+
+    // A pool's thread ends with VERA in the middle of the file, and leaves the temporary one behind.
+    [Fact]
+    public async Task It_is_written_on_a_thread_VERA_waits_for()
     {
         (int Id, bool IsPool, bool EndsWithVera)? writer = null;
         var report = new ReportViewModel(_app, () => ("x", DateTimeOffset.Now), () =>

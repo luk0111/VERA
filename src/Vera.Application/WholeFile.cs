@@ -122,8 +122,8 @@ internal static class WholeFile
 
     private static void Beside(string path, Action<Stream> write, Action<string> put)
     {
-        // A name of its own, so two programs never write into the same one.
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        // A name of its own, so two programs never write into the same one. A short one: the file's own can be as long as a name can be.
+        var temporary = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetRandomFileName() + ".tmp");
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
@@ -136,10 +136,25 @@ internal static class WholeFile
 
             put(temporary);
         }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException && e.Message.Contains(temporary, StringComparison.Ordinal))
+        {
+            // The tester never chose the temporary name.
+            throw Renamed(e, e.Message.Replace(temporary, path, StringComparison.Ordinal));
+        }
         finally
         {
-            // Gone already when it got its place.
-            File.Delete(temporary);
+            // Gone already when it got its place. When this fails too, the first error is the one to tell.
+            Try(() => File.Delete(temporary));
         }
     }
+
+    // The same kind of error, which callers tell apart.
+    private static Exception Renamed(Exception e, string message) => e switch
+    {
+        UnauthorizedAccessException => new UnauthorizedAccessException(message, e),
+        DirectoryNotFoundException => new DirectoryNotFoundException(message, e),
+        FileNotFoundException => new FileNotFoundException(message, e),
+        PathTooLongException => new PathTooLongException(message, e),
+        _ => new IOException(message, e.HResult),
+    };
 }

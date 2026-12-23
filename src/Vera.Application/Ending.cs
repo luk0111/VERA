@@ -52,3 +52,21 @@ public static class EndingOf
         };
     }
 }
+
+/// <summary>How a step and a condition of a test that ran turned out, for its result and for a report.</summary>
+public static class ResultOf
+{
+    /// <summary>Null when it didn't run. The file may be from another version of VERA.</summary>
+    public static StepOutcome? Step(PastStep step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        return Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? outcome : null;
+    }
+
+    public static string Condition(ConditionState state) => state switch
+    {
+        ConditionState.Met => "Met",
+        ConditionState.NotMet => "Not met",
+        _ => "Not checked",
+    };
+}

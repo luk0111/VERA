@@ -102,6 +102,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _isClosed = true;
             app.StopRunning();
+            app.StopReports();
             app.LeavePage();
             StopFloating();
             CloseIcon();

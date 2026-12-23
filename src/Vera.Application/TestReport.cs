@@ -1,13 +1,14 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 
 using SkiaSharp;
 
 namespace Vera.Application;
 
 /// <summary>Tests that ran, as one HTML page that opens anywhere.</summary>
-public static class TestReport
+public static partial class TestReport
 {
     private const int WidestPicture = 1400;
     private const int PictureQuality = 85;
@@ -15,7 +16,7 @@ public static class TestReport
     // A multiple of 3, so the parts of a picture fit together as base64.
     private const int PicturePart = 3 * 16 * 1024;
 
-    // A longer name is cut as a title, so all of it is said below too.
+    // A longer name is hard to read as a title, so all of it is said below too.
     private const int LongName = 100;
 
     // The app's light colors. Nothing in here may load anything.
@@ -28,7 +29,7 @@ public static class TestReport
         .brand { font-weight: 700; padding-bottom: 12px; border-bottom: 3px solid #fca311; margin-bottom: 24px; }
         .brand span { font-weight: 400; margin-left: 10px; }
         h1, h2.name { font-size: 26px; line-height: 1.25; font-weight: 700; }
-        .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+        td .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
         .part { font-size: 17px; font-weight: 700; margin: 28px 0 10px; }
         .ending { margin: 16px 0 20px; padding: 14px 16px; border: 1px solid #e5e5e5; border-left-width: 6px; }
         .ending .headline { font-size: 19px; font-weight: 700; }
@@ -75,7 +76,9 @@ public static class TestReport
         """;
 
     /// <param name="notRun">Tests of a row that didn't run, with the reason.</param>
-    public static void Write(TextWriter to, IReadOnlyList<PastTest> tests, IReadOnlyList<(string Name, string Why)>? notRun = null)
+    /// <param name="ct">Stops the writing between two pictures.</param>
+    /// <exception cref="OperationCanceledException">It was stopped.</exception>
+    public static void Write(TextWriter to, IReadOnlyList<PastTest> tests, IReadOnlyList<(string Name, string Why)>? notRun = null, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(to);
         ArgumentNullException.ThrowIfNull(tests);
@@ -107,19 +110,21 @@ public static class TestReport
 
         for (var i = 0; i < tests.Count; i++)
         {
-            WriteTest(to, tests[i], i + 1, isRow);
+            WriteTest(to, tests[i], i + 1, isRow, ct);
         }
 
+        // One that was stopped during its last picture must not take the place of a file either.
+        ct.ThrowIfCancellationRequested();
         to.Write("</main>\n</body>\n</html>\n");
     }
 
     /// <summary>The same as a file. One that is there is written over, and stays as it was when this fails.</summary>
     /// <exception cref="IOException">The file couldn't be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The file can't be written to.</exception>
-    public static void Save(string path, IReadOnlyList<PastTest> tests, IReadOnlyList<(string Name, string Why)>? notRun = null) => WholeFile.Write(path, stream =>
+    public static void Save(string path, IReadOnlyList<PastTest> tests, IReadOnlyList<(string Name, string Why)>? notRun = null, CancellationToken ct = default) => WholeFile.Write(path, stream =>
     {
         using var to = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), leaveOpen: true);
-        Write(to, tests, notRun);
+        Write(to, tests, notRun, ct);
     });
 
     private static void WriteList(TextWriter to, IReadOnlyList<PastTest> tests, IReadOnlyList<(string Name, string Why)> notRun)
@@ -142,7 +147,7 @@ public static class TestReport
             to.Write($"<tr><td>{name}<p class=\"quiet\">{Encoded(details)}</p></td><td>{label}</td></tr>\n");
     }
 
-    private static void WriteTest(TextWriter to, PastTest test, int number, bool isInRow)
+    private static void WriteTest(TextWriter to, PastTest test, int number, bool isInRow, CancellationToken ct)
     {
         var ending = EndingOf.Test(test);
         to.Write($"<section class=\"test\" id=\"test-{number}\">\n");
@@ -168,7 +173,7 @@ public static class TestReport
         if (test.Sheet is { PassesWhen.Count: > 0 } sheet)
         {
             to.Write($"<{part} class=\"part\">Passes when</{part}>\n<ol>\n");
-            foreach (var (text, state) in sheet.After(test.Steps.Select(s => (s.Text, OutcomeOf(s)))))
+            foreach (var (text, state) in sheet.After(test.Steps.Select(s => (s.Text, ResultOf.Step(s)))))
             {
                 to.Write($"<li class=\"row\"><p>{Encoded(text)}</p>{Label(state)}</li>\n");
             }
@@ -181,6 +186,7 @@ public static class TestReport
             to.Write($"<{part} class=\"part\">Steps</{part}>\n<ol class=\"steps\">\n");
             for (var i = 0; i < test.Steps.Count; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 WriteStep(to, test.Steps[i], i + 1);
             }
 
@@ -192,11 +198,11 @@ public static class TestReport
 
     private static void WriteStep(TextWriter to, PastStep step, int number)
     {
-        var outcome = OutcomeOf(step);
+        var outcome = ResultOf.Step(step);
         to.Write($"<li><div class=\"row\"><p class=\"text\">{number}. {Encoded(step.Text)}</p>{Label(outcome)}</div>\n");
         if (!string.IsNullOrWhiteSpace(step.Message))
         {
-            to.Write($"<p class=\"said\">{Encoded(step.Message)}</p>\n");
+            to.Write($"<p class=\"said\">{Encoded(Told(step.Message, step.Detour))}</p>\n");
         }
 
         if (!string.IsNullOrWhiteSpace(step.Detour))
@@ -212,6 +218,27 @@ public static class TestReport
 
         to.Write("</li>\n");
     }
+
+    // A message is written for the run: the reader has no use for VERA's numbers, and what the detour below says is said once.
+    // Messages of steps that are done stay, as nothing else says what a check found.
+    private static string Told(string message, string? detour)
+    {
+        if (!string.IsNullOrWhiteSpace(detour))
+        {
+            message = SaidByDetour().Replace(message, "");
+        }
+
+        message = ElementNumber().Replace(message, "$1");
+        return char.ToUpperInvariant(message[0]) + message[1..];
+    }
+
+    // What is quoted is from the tested app, and stays as it is.
+    [GeneratedRegex("""("(?:[^"\\]|\\.)*")| \(element \d+\)""")]
+    private static partial Regex ElementNumber();
+
+    // The sentences StepRunner adds to a message when it sets a detour that says the same.
+    [GeneratedRegex(@"\. (?:Typing into .+ did nothing, so VERA used this place|The site didn't open from the field its address was typed into, so VERA typed it into the address bar)\.$")]
+    private static partial Regex SaidByDetour();
 
     // One picture in memory at a time: a row can have hundreds.
     private static void WritePicture(TextWriter to, string? path, int number)
@@ -271,12 +298,12 @@ public static class TestReport
     }
 
     // As in the app: the words of a condition's and a step's result.
-    private static string Label(ConditionState state) => state switch
+    private static string Label(ConditionState state) => Label(ResultOf.Condition(state), state switch
     {
-        ConditionState.Met => Label("Met", "done"),
-        ConditionState.NotMet => Label("Not met", "problem"),
-        _ => Label("Not checked", "unfinished"),
-    };
+        ConditionState.Met => "done",
+        ConditionState.NotMet => "problem",
+        _ => "unfinished",
+    });
 
     private static string Label(StepOutcome? outcome) => outcome switch
     {
@@ -295,9 +322,6 @@ public static class TestReport
         Ending.Stopped => "stopped",
         _ => "unfinished",
     };
-
-    // The file may be from another version of VERA.
-    private static StepOutcome? OutcomeOf(PastStep step) => Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? outcome : null;
 
     // Every text goes through here. A control character has no place in a page; half a sign becomes the sign for one that is missing.
     private static string Encoded(string text) => WebUtility.HtmlEncode(string.Concat(text.Where(c => !char.IsControl(c) || c is '\n' or '\t')));
