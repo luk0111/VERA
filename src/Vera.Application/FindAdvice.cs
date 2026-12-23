@@ -68,22 +68,18 @@ internal static partial class FindAdvice
     /// <summary>The name with "a" or "an" before it, e.g. <c>an email app</c>.</summary>
     public static string WithArticle(string name) => $"{("aeiou".Contains(name[0], StringComparison.OrdinalIgnoreCase) ? "an" : "a")} {name}";
 
-    // The longest name in the step's own words that the screen shows at more than one place, written as the step writes it.
-    private static (string Name, int Times)? Repeated(string description, UiKnowledge knowledge, IReadOnlyList<UiElement> shown)
-    {
-        foreach (var group in shown
+    // The longest name in the step's own words that the screen shows at more than one place.
+    private static (string Name, int Times)? Repeated(string description, UiKnowledge knowledge, IReadOnlyList<UiElement> shown) =>
+        NamedIn(description, knowledge, shown).Select(n => (n.Name, Times: Places(n.Elements))).Where(n => n.Times > 1).Cast<(string, int)?>().FirstOrDefault();
+
+    /// <summary>The names on the screen that are in the step's own words too, the longest first, written as the step writes them, with the elements called that.</summary>
+    public static IEnumerable<(string Name, IReadOnlyList<UiElement> Elements)> NamedIn(string description, UiKnowledge knowledge, IReadOnlyList<UiElement> shown) =>
+        shown
             .Where(e => e.Id >= 1 && e.Name.Trim() is { Length: >= 3 } name && !SmallWords.Contains(name) && !knowledge.Objects.Any(o => o.TesterWords.Contains(name, StringComparer.OrdinalIgnoreCase)))
             .GroupBy(e => e.Name.Trim(), StringComparer.OrdinalIgnoreCase)
-            .OrderByDescending(g => g.Key.Length))
-        {
-            if (group.Skip(1).Any() && InWords(description, group.Key) is { } name && Places(group) is > 1 and var times)
-            {
-                return (name, times);
-            }
-        }
-
-        return null;
-    }
+            .OrderByDescending(g => g.Key.Length)
+            .Select(g => (Name: InWords(description, g.Key), Elements: (IReadOnlyList<UiElement>)[.. g]))
+            .Where(n => n.Name is not null)!;
 
     private static string? InWords(string description, string name) =>
         Regex.Match(description, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) is { Success: true } match
@@ -104,7 +100,8 @@ internal static partial class FindAdvice
         return places.Count;
     }
 
-    private static bool Holds(ScreenRect r, ScreenRect inner)
+    /// <summary>Whether the middle of <paramref name="inner"/> is in <paramref name="r"/>.</summary>
+    public static bool Holds(ScreenRect r, ScreenRect inner)
     {
         var (x, y) = (inner.X + (inner.Width / 2), inner.Y + (inner.Height / 2));
         return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;

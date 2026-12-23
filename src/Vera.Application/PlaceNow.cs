@@ -205,7 +205,7 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
     {
         var sites = atTop
             .Where(e => TextLines.Is(e) || (e.Source == ElementSource.Vision && e.Role == VisionRoles.ReadText))
-            .Select(e => (Host: SiteOf(e.Name), Line: e))
+            .Select(e => (Host: SiteOf(BeforeAddress().Replace(e.Name.Trim(), "")), Line: e))
             .Where(s => s.Host is not null)
             .DistinctBy(s => s.Host)
             .ToList();
@@ -221,6 +221,11 @@ public sealed partial record PlaceNow(string? Host, string Title, bool FromPage)
         var (x, y) = (element.X + (element.Width / 2.0), element.Y + (element.Height / 2.0));
         return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
     }
+
+    // What OCR reads in front of the address, on the same line: the icon there, as a sign or two, and the browser's warning. A tab has an icon before its title
+    // too, and a title such as "Node.js" looks like a site, so only an address with something after the site counts.
+    [GeneratedRegex(@"^(?:\S{1,2}\s+)?(?:(?:not secure|nesecurizat)\s+)?(?=\S+[:/?#]\S*$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex BeforeAddress();
 
     // chrome-error is IsErrorPage.
     [GeneratedRegex(@"^\s*(?!https?:|chrome-error:)[a-z][a-z0-9+.-]*://", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

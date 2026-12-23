@@ -2104,7 +2104,12 @@ public sealed partial class StepRunner(
             var fit = Check(first, description);
             if (fit.Doubt is null && recorded is null && _compared is { Sure: false, Other: not null })
             {
-                return await SureAsync(fit.Element).ConfigureAwait(false);
+                return await SureAsync(fit.Element, "another place seems to fit as well").ConfigureAwait(false);
+            }
+
+            if (fit.Doubt is null && recorded is null && LooksOff(fit.Element, description) && _found.LastOrDefault(f => f.Description == description)?.FromMemory != true)
+            {
+                return await SureAsync(fit.Element, "it looks greyed out, and another place with the same name doesn't").ConfigureAwait(false);
             }
 
             if (fit.Doubt is not { } doubt || recorded is not null || _found.LastOrDefault(f => f.Description == description)?.FromMemory == true)
@@ -2158,11 +2163,11 @@ public sealed partial class StepRunner(
             Settle(description, second.Element, reason);
             return second.Element;
 
-            // The model said itself that another place fits as well: it thinks once more. Whatever it says then counts, as long as it fits.
-            async Task<UiElement> SureAsync(UiElement chosen)
+            // The model said itself that another place fits as well, or the picture says so: it thinks once more. Whatever it says then counts, as long as it fits.
+            async Task<UiElement> SureAsync(UiElement chosen, string why)
             {
                 Settle(description, chosen);
-                return await OtherAsync(description, chosen, "another place seems to fit as well").ConfigureAwait(false) ?? chosen;
+                return await OtherAsync(description, chosen, why).ConfigureAwait(false) ?? chosen;
             }
 
             StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.") { HasNoPlace = true };
@@ -2171,6 +2176,25 @@ public sealed partial class StepRunner(
         private Fit Check(UiElement element, string description) => runner.Knowledge is { } knowledge
             ? ElementCheck.Check(element, description, Use, WindowOf(_screen!), App(knowledge, _screen!), knowledge)
             : new Fit(element);
+
+        // Whether a pick off the picture looks greyed out, while the screen shows the name the step gives at another place that doesn't. The system says itself
+        // which of its own elements can't be used, and the example text in an empty field is grey too.
+        private bool LooksOff(UiElement element, string description)
+        {
+            if (element.Source != ElementSource.Vision || runner.Knowledge is not { } knowledge || WindowOf(_screen!) is not { } window
+                || Use == StepUse.Type || knowledge.KindOf(element.Role)?.TakesText == true)
+            {
+                return false;
+            }
+
+            var named = FindAdvice.NamedIn(description, knowledge, _screen!.Elements).FirstOrDefault().Elements ?? [];
+            var inside = named.Where(e => e.Id != element.Id && FindAdvice.Holds(element.Bounds, e.Bounds)).ToList();
+            return named.Any(e => e.Id != element.Id && !inside.Contains(e)) && Off(inside is [var words, ..] ? words : element) == true
+                && named.Any(e => e.Id != element.Id && !inside.Contains(e) && Off(e) == false);
+
+            bool? Off(UiElement e) =>
+                GreyedOut.Looks(_screen!.ScreenshotPng, e.Bounds with { X = e.Bounds.X - window.X, Y = e.Bounds.Y - window.Y }, window.Width);
+        }
 
         // Asks once more where the element is, for a step that has one already. Null when there is no better answer: then everything is as it was before the question.
         private async Task<UiElement?> OtherAsync(string description, UiElement chosen, string doubt)

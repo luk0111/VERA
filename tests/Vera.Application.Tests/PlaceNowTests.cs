@@ -78,6 +78,24 @@ public class PlaceNowTests
     public void Two_addresses_at_the_top_of_a_picture_leave_the_site_unknown() =>
         Browser(Line(VisionRoles.ReadText, 10, "Node.js"), Line(VisionRoles.ReadText, 40, "emag.ro")).Host.ShouldBeNull();
 
+    // OCR reads the icon at the start of the bar as a letter or a sign. A tab has its icon there too, so only an address with something after the site counts.
+    [Theory]
+    [InlineData("® localhost:8252/other", "localhost")]
+    [InlineData("© en.wikipedia.org/wiki/Cat", "en.wikipedia.org")]
+    [InlineData("25 emag.ro/a", "emag.ro")]
+    [InlineData("Not secure 10.0.0.5:8080/login", "10.0.0.5")]
+    [InlineData("A Nesecurizat emag.ro/a", "emag.ro")]
+    [InlineData("@ Node.js", null)]
+    [InlineData("see emag.ro/a", null)]
+    [InlineData("® emag.ro/a and more", null)]
+    public void The_icon_before_the_address_doesnt_hide_it(string line, string? host) =>
+        Browser(Line(VisionRoles.ReadText, 40, line)).Host.ShouldBe(host);
+
+    // Google's own search box is so high on its page of results that it looks like the bar.
+    [Fact]
+    public void A_site_that_is_only_searched_for_isnt_the_open_one() =>
+        Browser(Line(VisionRoles.ReadText, 40, "E; google.com/search?q=https%3A%2F%2Fwww.wikipedia.org&sca_esv"), Line(VisionRoles.ReadText, 110, "https://www.wikipedia.org")).Host.ShouldBeNull();
+
     // One misread letter in a line makes another site of it; what a field says is what the browser says.
     [Fact]
     public void An_address_read_off_a_picture_says_so()

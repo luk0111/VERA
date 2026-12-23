@@ -2267,6 +2267,57 @@ public sealed class StepRunnerTests : IDisposable
         await ModelWasAsked(2);
     }
 
+    // Three buttons can say "Continue", and only one of them can be pressed: the model doesn't always see which.
+    [Theory]
+    [InlineData("click the Continue button", true)]
+    [InlineData("double click the Continue button", true)]
+    [InlineData("click the Continue button", false)]
+    public async Task A_greyed_out_pick_is_asked_about_when_its_name_is_somewhere_else_too(string line, bool secondFindsIt)
+    {
+        var (locating, grey, on) = TwoContinues("#b3b3b3", "#101010");
+        LocatorAnswers(locating, "the Continue button", grey, secondFindsIt ? on : grey);
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(2);
+        hints[1].ShouldNotBeNull().Advice.ShouldContain("Your last answer didn't fit: it looks greyed out, and another place with the same name doesn't.");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(secondFindsIt ? 4 : 3), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // The example text in an empty field is grey too, and its label often says the same.
+    [Theory]
+    [InlineData("type \"cats\" into the Continue box")]
+    [InlineData("click the Continue box")]
+    public async Task A_fields_grey_example_text_isnt_greyed_out(string line)
+    {
+        var (locating, grey, _) = TwoContinues("#b3b3b3", "#101010");
+        LocatorFinds(locating, "the Continue box", grey with { Role = "Edit" });
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("#101010", "#101010", "click the Continue button")] // neither looks off
+    [InlineData("#b3b3b3", "#b3b3b3", "click the Continue button")] // the other one looks off too
+    [InlineData("#b3b3b3", "#101010", "click the pale one")] // the step names neither
+    public async Task Without_a_better_place_of_that_name_nothing_more_is_asked(string first, string second, string line)
+    {
+        var (locating, picked, _) = TwoContinues(first, second);
+        LocatorFinds(locating, line["click ".Length..], picked);
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(1);
+    }
+
     [Theory]
     [InlineData("click the start area", "click button \"Delete account\"")]
     [InlineData("double click the start area", "double click button \"Delete account\"")]
@@ -3183,6 +3234,36 @@ public sealed class StepRunnerTests : IDisposable
     }
 
     // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
+    // Two buttons with the same words, read off a picture that shows them in these colours: the boxes the model draws around them are 3 and 4.
+    private (ILocatingAdapter Locating, UiElement First, UiElement Second) TwoContinues(string first, string second)
+    {
+        ScreenRect[] words = [new(120, 120, 60, 16), new(120, 220, 60, 16)];
+        using var bitmap = new SKBitmap(400, 300);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColor.Parse("#efefef"));
+            foreach (var (at, color) in words.Zip([first, second]))
+            {
+                using var ink = new SKPaint { Color = SKColor.Parse(color) };
+                for (var x = 0; x < at.Width; x += 6)
+                {
+                    canvas.DrawRect(at.X - Window.Bounds.X + x, at.Y - Window.Bounds.Y + 2, 1, 12, ink);
+                }
+            }
+        }
+
+        using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        var locating = Locating([.. words.Select((at, i) => Drawn(i + 1, VisionRoles.ReadText, "Continue", at))]);
+        var screen = locating.Latest! with { ScreenshotPng = png.ToArray() };
+        var latest = screen;
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => latest = screen);
+        locating.Latest.Returns(_ => latest);
+        _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
+        return (locating, Box(3, words[0]), Box(4, words[1]));
+
+        static UiElement Box(int id, ScreenRect at) => Drawn(id, "Button", "Continue", new ScreenRect(at.X - 12, at.Y - 7, at.Width + 24, at.Height + 14));
+    }
+
     private ILocatingAdapter Locating(params UiElement[] lines)
     {
         var locating = Substitute.For<ILocatingAdapter>();
