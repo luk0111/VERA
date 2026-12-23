@@ -57,11 +57,30 @@ The icon is drawn by `tools/make-icon.swift`; the front page has the same drawin
 
 ## Icon on the screen
 
-While `Vera.Desktop` runs, a faint icon sits over the other apps (`IconWindow`). A click opens VERA small beside it, ready to test the app that was in front; another click hides the window. It takes no picture and asks no model. Drag the icon to move it; its place is saved. Its menu (right click) also has the full window, hiding the icon and closing VERA. The X on the small window closes VERA completely, also the icon; to only hide the window, click the icon. While VERA writes steps or runs a test, the icon is gone, so it is never in this app's own pictures. `Vera.Cli` running at the same time doesn't know about it and can have it in its pictures.
+While `Vera.Desktop` runs, a faint icon sits over the other apps (`IconWindow`). A click opens VERA small beside it, ready to test the app that was in front; another click hides the window. It takes no picture and asks no model. Drag the icon to move it; its place is saved. Its menu (right click) also has the full window, hiding the icon and closing VERA. The X closes VERA completely, also the icon; to only hide the window, click the icon. Closing VERA asks first when a test is unsaved or running; a computer that shuts down isn't kept waiting. While VERA writes steps or runs a test, the icon is gone, so it is never in this app's own pictures. `Vera.Cli` running at the same time doesn't know about it and can have it in its pictures.
 
 Turn it off, or on again, in VERA's Settings under "Icon on the screen" (`FloatingIcon` in `settings.json`). Without the icon VERA is a normal window.
 
 On a Mac the icon doesn't show over an app in full screen: macOS allows that only for apps that aren't in the Dock.
+
+## Saved tests, drafts and shortcuts
+
+Saved tests and drafts are files in `runs/saved`. While a test has unsaved changes, VERA writes its draft there by itself (checked every second) and holds a `.open` file beside it, so that another window of VERA leaves that draft alone. The front page and the Saved tests page offer the drafts nobody is writing.
+
+Ctrl+Enter (Cmd on a Mac) makes the steps or runs them, Ctrl+S saves, Ctrl+N starts a new test and Ctrl+F searches. Alt+Up and Alt+Down move a step. Esc stops a running test, or a whole row. A held shortcut acts once.
+
+## Notifications
+
+VERA shows a notification when a test, or a row of tests, is done, and only plays a sound when it has a question (both can be turned off in Settings). Before VERA looks at the app again, it takes the last notification away or waits for it to go.
+
+- Windows: the notification belongs to an icon beside the clock, which is there only as long as the notification.
+- macOS: notifications come from Script Editor, which must be allowed to show them. With the "Alerts" style the banner stays until it is clicked, and can get into VERA's pictures.
+
+## Tests of the window
+
+A test that starts a run waits with `FlowTests.RunToEndAsync`: VERA still works on its files when the result shows.
+
+Try these by hand on a real Windows or Mac: dragging a step, the notification, the report's save dialog, and Cmd+Q.
 
 ## Local settings
 
