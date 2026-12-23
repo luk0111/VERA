@@ -524,14 +524,18 @@ public sealed class CloseTests : IDisposable
     [InlineData(Reply.No)]
     public Task Closing_while_VERA_writes_the_steps_asks_first(Reply reply) => WithVera(async (app, window) =>
     {
-        var (stopped, answer) = (false, new TaskCompletionSource<StepProposal>());
+        var (asked, stopped, answer) = (false, false, new TaskCompletionSource<StepProposal>());
         _vera.Session.Write = (_, ct) =>
         {
             ct.Register(() => stopped = true);
+            asked = true;
             return answer.Task.WaitAsync(ct);
         };
         var write = await WritingAsync(app, Text);
         var making = write.MakeStepsCommand.RunAsync();
+
+        // Asked on another thread: when that is busy, VERA can close before there is anything to stop.
+        await FlowTests.Until(() => asked);
 
         window.Close();
         (stopped, _screen.Window is FloatingWindow { IsVisible: true }).ShouldBe((false, true));

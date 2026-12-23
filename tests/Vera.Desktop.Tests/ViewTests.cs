@@ -2212,7 +2212,7 @@ public sealed class ViewTests : IDisposable
         });
 
         answer.ShouldBeTrue();
-        app.HasQuestion.ShouldBeFalse();
+        await FlowTests.Until(() => !app.HasQuestion);
         threads.Distinct().ShouldBe([Environment.CurrentManagedThreadId]);
     });
 
