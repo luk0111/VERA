@@ -6,6 +6,9 @@ using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
 
+using Vera.Core;
+using Vera.Input;
+
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -15,11 +18,13 @@ namespace Vera.Adapters.Desktop;
 /// <summary>
 /// Watches the tester's mouse and keyboard in one Windows app and tells what they did, so VERA can write it as steps (#48).
 /// Windows hooks only note the left button, the wheel, pointer moves and keys; UI Automation then reads the element under the mouse. The rules are in <see cref="StepRecording"/>.
+/// In Pure CV the names come from the text in pictures of the window instead (<see cref="PictureElements"/>, #160).
 /// Input sent by a program (such as VERA running steps) is ignored.
 /// </summary>
 public static class StepRecorder
 {
     private const uint WmQuit = 0x0012;
+    private const uint WmTimer = 0x0113;
     private const nuint WmMouseMove = 0x0200;
     private const nuint WmLButtonDown = 0x0201;
     private const nuint WmLButtonUp = 0x0202;
@@ -32,6 +37,18 @@ public static class StepRecorder
     private const uint MouseInjected = 0x01;
     private const uint KeyInjected = 0x10;
     private const uint KeyUp = 0x80;
+    private const uint VkShift = 0x10;
+    private const uint VkCtrl = 0x11;
+    private const uint VkAlt = 0x12;
+    private const uint VkCapsLock = 0x14;
+    private const uint VkLeftWin = 0x5B;
+    private const uint VkRightWin = 0x5C;
+
+    // How often the keyboard hook is set again in Pure CV, in milliseconds.
+    private const uint HookAgain = 200;
+
+    // For ToUnicodeEx: asking what a key types must not change what the app gets, e.g. after an accent key.
+    private const uint LeaveKeyboardAlone = 4;
 
     /// <summary>
     /// Records until <paramref name="ct"/> is cancelled, then still gives the text of the field the tester was typing in.
@@ -41,7 +58,7 @@ public static class StepRecorder
     public static async IAsyncEnumerable<RecordedAction> RecordAsync(int processId, [EnumeratorCancellation] CancellationToken ct)
     {
         var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
-        using var hooks = await Hooks.StartAsync(events.Writer, (uint)processId).ConfigureAwait(false);
+        using var hooks = await Hooks.StartAsync(events.Writer, (uint)processId, withText: false).ConfigureAwait(false);
         using var stop = ct.Register(hooks.Stop);
         using var automation = new UIA3Automation();
 
@@ -51,6 +68,31 @@ public static class StepRecorder
             yield return action;
         }
     }
+
+    /// <summary>
+    /// Records as <see cref="RecordAsync"/> does, in an app VERA can only see, e.g. inside Remote Desktop: clicks are named by the text on the screen,
+    /// and typing is taken from the keys and written only if it shows on the screen. No AI model is asked.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The app has no window, Windows refused to let VERA watch the mouse and keyboard, or it can't read text.</exception>
+    public static async IAsyncEnumerable<RecordedAction> RecordPictureAsync(AppTarget target, IScreen screen, ITextReader reader, [EnumeratorCancellation] CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(reader);
+        var window = new PictureWindow(ProcessWindows.Find(target), screen, reader);
+        var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        using var hooks = await Hooks.StartAsync(events.Writer, (uint)target.ProcessId.GetValueOrDefault(), withText: true).ConfigureAwait(false);
+        using var stop = ct.Register(hooks.Stop);
+        await foreach (var action in StepRecording.RecordAsync(
+            events.Reader, new PictureElements(window, () => Environment.TickCount64), PInvoke.GetDoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
+        {
+            yield return action;
+        }
+    }
+
+    /// <summary>The character a key gave, or null when it isn't typing: a combo (Ctrl and Alt together is AltGr, which types) or a control character such as Enter's.</summary>
+    internal static string? Typed(string? character, bool ctrl, bool alt) =>
+        string.IsNullOrEmpty(character) || ctrl != alt || character.Any(char.IsControl) ? null : character;
 
     /// <summary>VERA's name for a Windows virtual key, or null for one it has none for (modifiers included).</summary>
     internal static string? KeyName(uint vk) => vk switch
@@ -179,6 +221,7 @@ public static class StepRecorder
     {
         private readonly ChannelWriter<HookInput> _events;
         private readonly uint _processId;
+        private readonly bool _withText;
 
         // Kept in fields so the garbage collector doesn't free them while Windows still calls them.
         private readonly HOOKPROC _mouseProc;
@@ -189,17 +232,24 @@ public static class StepRecorder
         private bool _shift;
         private bool _alt;
 
-        private Hooks(ChannelWriter<HookInput> events, uint processId)
+        // Only for the typed characters: with the Windows key held, a letter is a shortcut.
+        private bool _win;
+        private bool _capsLock;
+        private bool _capsLockDown;
+
+        private Hooks(ChannelWriter<HookInput> events, uint processId, bool withText)
         {
             _events = events;
             _processId = processId;
+            _withText = withText;
             _mouseProc = OnMouse;
             _keyProc = OnKey;
         }
 
-        public static Task<Hooks> StartAsync(ChannelWriter<HookInput> events, uint processId)
+        /// <param name="withText">Whether keys also give the character they type, which may be part of a password. Only for an app read as a picture.</param>
+        public static Task<Hooks> StartAsync(ChannelWriter<HookInput> events, uint processId, bool withText)
         {
-            var hooks = new Hooks(events, processId);
+            var hooks = new Hooks(events, processId, withText);
             var started = new TaskCompletionSource<Hooks>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() => hooks.Run(started)) { IsBackground = true, Name = "VERA step recorder" };
             thread.Start();
@@ -212,11 +262,12 @@ public static class StepRecorder
 
         private void Run(TaskCompletionSource<Hooks> started)
         {
+            UnhookWindowsHookExSafeHandle? keyboard = null;
             try
             {
                 using var module = PInvoke.GetModuleHandle((string?)null);
                 using var mouse = PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_MOUSE_LL, _mouseProc, module, 0);
-                using var keyboard = PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, _keyProc, module, 0);
+                keyboard = PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, _keyProc, module, 0);
                 if (mouse.IsInvalid || keyboard.IsInvalid)
                 {
                     started.SetException(new InvalidOperationException("Windows did not let VERA watch the mouse and keyboard."));
@@ -226,10 +277,26 @@ public static class StepRecorder
                 // Makes the thread's message queue, so a stop posted right away isn't lost.
                 PInvoke.PeekMessage(out _, HWND.Null, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_NOREMOVE);
                 _threadId = PInvoke.GetCurrentThreadId();
+
+                // Read once and then followed: this thread gets no keys of its own, so Windows doesn't keep its Caps Lock current.
+                _capsLock = (PInvoke.GetKeyState((int)VkCapsLock) & 1) != 0;
+
+                // Remote Desktop sets a keyboard hook of its own each time it comes to the front, and passes nothing on: only a hook set after it
+                // sees the keys. The new one is there before the old one goes, and both get their events on this thread, so no key is missed or doubled.
+                if (_withText)
+                {
+                    PInvoke.SetTimer(HWND.Null, 0, HookAgain, null);
+                }
+
                 started.SetResult(this);
 
-                while (PInvoke.GetMessage(out _, HWND.Null, 0, 0) > 0)
+                while (PInvoke.GetMessage(out var message, HWND.Null, 0, 0) > 0)
                 {
+                    if (message.message == WmTimer && PInvoke.SetWindowsHookEx(WINDOWS_HOOK_ID.WH_KEYBOARD_LL, _keyProc, module, 0) is { IsInvalid: false } again)
+                    {
+                        keyboard.Dispose();
+                        keyboard = again;
+                    }
                 }
             }
             catch (Exception e)
@@ -238,6 +305,7 @@ public static class StepRecorder
             }
             finally
             {
+                keyboard?.Dispose();
                 _events.TryComplete();
             }
         }
@@ -282,18 +350,48 @@ public static class StepRecorder
                 if ((flags & KeyInjected) == 0)
                 {
                     var down = wParam.Value is WmKeyDown or WmSysKeyDown && (flags & KeyUp) == 0;
+                    TrackTextKeys(info->vkCode, down);
                     if (!TrackModifier(info->vkCode, down) && down)
                     {
-                        _ = PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow(), out var foreground);
+                        var thread = PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow(), out var foreground);
                         if (foreground == _processId)
                         {
-                            _events.TryWrite(new KeyInput(KeyName(info->vkCode), _ctrl, _shift, _alt));
+                            var text = _withText && !_win ? Typed(Character(info->vkCode, info->scanCode, thread), _ctrl, _alt) : null;
+                            _events.TryWrite(new KeyInput(KeyName(info->vkCode), _ctrl, _shift, _alt, text, Environment.TickCount64));
                         }
                     }
                 }
             }
 
             return PInvoke.CallNextHookEx(HHOOK.Null, code, wParam, lParam);
+        }
+
+        // What the key types with the app's keyboard layout and the modifiers held; null for none, or an accent that waits for its letter.
+        private unsafe string? Character(uint vk, uint scanCode, uint thread)
+        {
+            const byte Down = 0x80;
+            var keys = stackalloc byte[256];
+            keys[VkShift] = _shift ? Down : (byte)0;
+            keys[VkCtrl] = _ctrl ? Down : (byte)0;
+            keys[VkAlt] = _alt ? Down : (byte)0;
+            keys[VkCapsLock] = _capsLock ? (byte)1 : (byte)0;
+            var text = stackalloc char[8];
+            var length = PInvoke.ToUnicodeEx(vk, scanCode, keys, text, 8, LeaveKeyboardAlone, PInvoke.GetKeyboardLayout(thread));
+            return length > 0 ? new string(text, 0, length) : null;
+        }
+
+        private void TrackTextKeys(uint vk, bool down)
+        {
+            if (vk is VkLeftWin or VkRightWin)
+            {
+                _win = down;
+            }
+            else if (vk == VkCapsLock)
+            {
+                // Held down it repeats, but switches only once.
+                _capsLock ^= down && !_capsLockDown;
+                _capsLockDown = down;
+            }
         }
 
         // Modifiers are followed wherever they're pressed, so a combo started before switching to the app still reads right.

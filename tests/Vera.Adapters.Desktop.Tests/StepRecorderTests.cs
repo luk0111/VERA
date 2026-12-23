@@ -23,6 +23,18 @@ public sealed class StepRecorderTests
     public void Modifiers_and_unknown_windows_keys_have_no_name(uint vk) => StepRecorder.KeyName(vk).ShouldBeNull();
 
     [Theory]
+    [InlineData("a", false, false, "a")]
+    [InlineData(" ", false, false, " ")]
+    [InlineData("ă", true, true, "ă")]
+    [InlineData("s", true, false, null)]
+    [InlineData("f", false, true, null)]
+    [InlineData("\r", false, false, null)]
+    [InlineData("", false, false, null)]
+    [InlineData(null, false, false, null)]
+    public void Only_typing_gives_text(string? character, bool ctrl, bool alt, string? expected) =>
+        StepRecorder.Typed(character, ctrl, alt).ShouldBe(expected);
+
+    [Theory]
     [InlineData("enter")]
     [InlineData("tab")]
     [InlineData("esc")]

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 
 using SkiaSharp;
 
+using Vera.Adapters.Desktop;
 using Vera.Core;
 using Vera.Files;
 using Vera.Llm;
@@ -117,6 +118,16 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         return data.ToArray();
     }
+
+#if WINDOWS
+    [Fact]
+    public void Pure_cv_recording_is_registered_on_Windows()
+    {
+        using var provider = Build(ValidConfig);
+
+        provider.GetService<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>().ShouldNotBeNull();
+    }
+#endif
 
     [Fact]
     public void The_Files_section_sets_the_limits_of_the_file_reader()

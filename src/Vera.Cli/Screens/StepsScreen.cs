@@ -73,9 +73,11 @@ internal static class StepsScreen
 
     /// <param name="opened">The chat's steps to start with; none starts at the menu.</param>
     /// <param name="ran">Told about every run, with the steps that ran.</param>
+    /// <param name="recordPicture">Records steps in Pure CV; null where VERA can't (on a Mac).</param>
     /// <returns>The steps the chat keeps: those worked on here, or <paramref name="opened"/> when the tester left without saving.</returns>
     public static async Task<StepChain> ShowAsync(
-        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran, InteractionMode mode)
+        AppSettings settings, RunningApp app, FindElementService find, StepRunner runner, StepFileStore store, StepChain opened, Action<IReadOnlyList<StepCommand>, StepRunResult> ran, InteractionMode mode,
+        Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordPicture)
     {
         StepChain? chain = null;
         if (opened.Steps.Count > 0)
@@ -87,7 +89,7 @@ internal static class StepsScreen
 
         while (true)
         {
-            chain ??= await ChooseAsync(settings, app, find, store, mode);
+            chain ??= await ChooseAsync(settings, app, find, store, mode, recordPicture);
             if (chain is null)
             {
                 return opened;
@@ -188,14 +190,14 @@ internal static class StepsScreen
     }
 
     // Write new steps, record them or load saved ones, without running them yet; null to go back to the chat.
-    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store, InteractionMode mode)
+    private static async Task<StepChain?> ChooseAsync(AppSettings settings, RunningApp app, FindElementService find, StepFileStore store, InteractionMode mode,
+        Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordPicture)
     {
         while (true)
         {
             var saved = store.List();
             List<Start> choices = [Start.Write];
-            // Recording reads buttons and fields, which Pure CV does not use.
-            if (mode == InteractionMode.UiTree && (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+            if (mode == InteractionMode.Vision ? recordPicture is not null : OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
             {
                 choices.Add(Start.Record);
             }
@@ -237,7 +239,7 @@ internal static class StepsScreen
                 chain = start switch
                 {
                     Start.Load => Load(settings, app, store, saved),
-                    Start.Record => await RecordAsync(settings, app),
+                    Start.Record => await RecordAsync(settings, app, mode == InteractionMode.Vision ? recordPicture : null),
                     _ => new StepChain(),
                 };
                 if (chain is null)
@@ -571,11 +573,17 @@ internal static class StepsScreen
     }
 
     // Watches the tester do the steps in the app until they press Enter here, showing each step as it's written. Null when nothing was recorded.
-    private static async Task<StepChain?> RecordAsync(AppSettings settings, RunningApp app)
+    private static async Task<StepChain?> RecordAsync(
+        AppSettings settings, RunningApp app, Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordPicture)
     {
         ShowTop(settings, app);
         AnsiConsole.MarkupLine($"Do the steps in [teal]{Markup.Escape(app.Name)}[/]: click, type and press keys as usual.");
         AnsiConsole.MarkupLine("[grey]Then come back to this window and press Enter to stop.[/]");
+        if (recordPicture is not null)
+        {
+            AnsiConsole.MarkupLine("[grey]Typed text is written only if VERA sees it on the screen. Passwords become {{secret:name}}.[/]");
+        }
+
         AnsiConsole.WriteLine();
 
         var steps = new List<StepCommand>();
@@ -588,10 +596,13 @@ internal static class StepsScreen
 
         try
         {
+            var recording = recordPicture is not null
+                ? recordPicture(
+                    new AppTarget(app.WindowTitle, AppPlatform.Desktop, "", ProcessId: app.Id, Window: app.Window, Mode: InteractionMode.Vision), stop.Token)
 #if WINDOWS
-            var recording = StepRecorder.RecordAsync(app.Id, stop.Token);
+                : StepRecorder.RecordAsync(app.Id, stop.Token);
 #else
-            var recording = MacStepRecorder.RecordAsync(app.Id, stop.Token);
+                : MacStepRecorder.RecordAsync(app.Id, stop.Token);
 #endif
             await foreach (var action in recording)
             {
