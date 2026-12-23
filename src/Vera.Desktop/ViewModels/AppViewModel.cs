@@ -747,6 +747,24 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void Post(Action action) => post(action);
 
+    /// <summary>The computer says that a test, or a row of them, is over. Only once the result is shown: before that it could get into VERA's pictures.</summary>
+    internal void TellDone(string headline, string what)
+    {
+        if (Vera.Settings.Notify)
+        {
+            Vera.Notify(headline, Words.Notice(what));
+        }
+    }
+
+    /// <summary>A sound, because VERA can't go on without the tester. Never a notification, which could cover the app or get into VERA's pictures.</summary>
+    internal void CallTester()
+    {
+        if (Vera.Settings.Notify)
+        {
+            Vera.Chime();
+        }
+    }
+
     /// <summary>Asks over whatever screen is open, after the questions asked before. Can be called from any thread.</summary>
     /// <param name="ct">Takes the question away; the answer is then no.</param>
     public async Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default) =>

@@ -363,6 +363,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     /// <summary>Runs the test to its end and opens the result.</summary>
     public async Task RunAsync()
     {
+        // Also when notifications are off: they may have been on a moment ago.
+        _app.Vera.ClearNotice();
         var started = DateTimeOffset.Now;
         TestResult result;
         try
@@ -411,6 +413,13 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         }
 
         _app.Show(new ResultViewModel(_app, test, _session, notSaved, _plan.Note));
+
+        // Only now: the window that floated over the app is gone. A tester who stopped the test, or closes VERA, knows.
+        if (!IsStopping)
+        {
+            _app.TellDone(ended.Headline, $"{ended.AppName} · {test.Shown}");
+        }
+
         await _over.CancelAsync();
         _ended.SetResult();
     }
@@ -476,6 +485,11 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     async Task<bool> ITestScreen.AskAsync(string question, CancellationToken ct)
     {
         _app.Talk.Vera(question);
+        if (!ct.IsCancellationRequested)
+        {
+            _app.Post(_app.CallTester);
+        }
+
         var yes = await _app.AskAsync(question, ct: ct);
         if (!ct.IsCancellationRequested)
         {

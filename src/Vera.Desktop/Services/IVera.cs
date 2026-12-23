@@ -67,4 +67,13 @@ public interface IVera
 
     /// <summary>Calls <paramref name="pressed"/> on Esc, wherever it is pressed, until the result is disposed. Null when the system doesn't allow it.</summary>
     Task<IDisposable?> WatchEscAsync(Action pressed);
+
+    /// <summary>Shows a notification of the computer's own. Never while a test runs or VERA writes steps: it could get into the app's pictures.</summary>
+    void Notify(string title, string text);
+
+    /// <summary>Takes away the last notification, before VERA looks at an app again.</summary>
+    void ClearNotice();
+
+    /// <summary>The computer's sound for something that needs an answer.</summary>
+    void Chime();
 }

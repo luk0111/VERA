@@ -37,6 +37,20 @@ public sealed class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>The computer says when a test is done, and makes a sound when VERA has a question.</summary>
+    public bool TellWhenDone
+    {
+        get => Settings.Notify;
+        set
+        {
+            if (value != TellWhenDone)
+            {
+                Save(Settings with { Notify = value });
+                Raise();
+            }
+        }
+    }
+
     private UserSettings Settings => _app.Vera.Settings;
 
     private void Save(UserSettings settings) => _ = _app.Vera.SaveAsync(settings);

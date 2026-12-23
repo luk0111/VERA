@@ -9,8 +9,10 @@ using Vera.Core;
 using Vera.Llm;
 #if WINDOWS
 using Vera.Adapters.Desktop;
+using Notice = Vera.Adapters.Desktop.WindowsNotice;
 #else
 using Vera.Adapters.Mac;
+using Notice = Vera.Adapters.Mac.MacNotice;
 #endif
 
 namespace Vera.Desktop.Services;
@@ -23,6 +25,7 @@ public sealed class VeraService : IVera
     private readonly PrivacyChoices _choices;
     private readonly PrivacyChoice _covered;
     private readonly IApiKeyStore _keys;
+    private readonly Notice _notice = new();
 
     private VeraService(IServiceProvider services, UserSettingsStore store, UserSettings settings)
     {
@@ -173,6 +176,12 @@ public sealed class VeraService : IVera
             return null;
         }
     }
+
+    public void Notify(string title, string text) => _notice.Show(title, text);
+
+    public void ClearNotice() => _notice.Clear();
+
+    public void Chime() => Notice.Chime();
 
 #if !WINDOWS
     private static void OpenPrivacySettings(string page)

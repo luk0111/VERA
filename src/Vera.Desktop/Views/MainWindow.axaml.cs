@@ -97,6 +97,7 @@ public partial class MainWindow : Window
             app.LeavePage();
             StopFloating();
             CloseIcon();
+            app.Vera.ClearNotice();
         };
     }
 

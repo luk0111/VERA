@@ -16,6 +16,7 @@ internal static partial class MacNative
     private const string CoreFoundationLibrary = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string ApplicationServicesLibrary = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
     private const string CoreGraphicsLibrary = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    private const string AppKitLibrary = "/System/Library/Frameworks/AppKit.framework/AppKit";
     private const string ImageIoLibrary = "/System/Library/Frameworks/ImageIO.framework/ImageIO";
     private const int NumberSInt64 = 4;
     private const int NumberDouble = 13;
@@ -131,6 +132,9 @@ internal static partial class MacNative
             CFRelease(options);
         }
     }
+
+    [LibraryImport(AppKitLibrary)]
+    public static partial void NSBeep();
 
     [LibraryImport(CoreFoundationLibrary)]
     public static partial void CFRelease(IntPtr value);

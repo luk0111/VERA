@@ -140,6 +140,28 @@ internal sealed class FakeVera : IVera, IDisposable
         return Task.FromResult<IDisposable?>(EscAllowed ? new Nothing() : null);
     }
 
+    /// <summary>The notifications shown, also those taken away since.</summary>
+    public List<(string Title, string Text)> Notified { get; } = [];
+
+    /// <summary>Called with each notification, to look at how things are then.</summary>
+    public Action? Notifying { get; set; }
+
+    /// <summary>How often <see cref="ClearNotice"/> was called.</summary>
+    public int Cleared { get; private set; }
+
+    /// <summary>How often <see cref="Chime"/> was called.</summary>
+    public int Chimed { get; private set; }
+
+    public void Notify(string title, string text)
+    {
+        Notified.Add((title, text));
+        Notifying?.Invoke();
+    }
+
+    public void ClearNotice() => Cleared++;
+
+    public void Chime() => Chimed++;
+
     /// <summary>Nothing can be written to the saved tests, as on a full disk, until the file "saved" is deleted.</summary>
     public void BlockSaving()
     {

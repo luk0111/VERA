@@ -35,6 +35,13 @@
         </StackPanel>
       </Border>
 
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="When a test is done" />
+          <CheckBox Content="Tell me when a test is done or VERA has a question" IsChecked="{Binding TellWhenDone}" />
+        </StackPanel>
+      </Border>
+
       <views:PermissionsView DataContext="{Binding Setup}" />
 
       <Border Classes="card" Padding="16">

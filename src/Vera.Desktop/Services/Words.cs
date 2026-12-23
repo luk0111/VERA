@@ -9,6 +9,7 @@ namespace Vera.Desktop.Services;
 internal static class Words
 {
     private const int Longest = 80;
+    private const int LongestNotice = 120;
 
     /// <inheritdoc cref="AppNames.Shown"/>
     public static string AppName(string name) => AppNames.Shown(name);
@@ -16,18 +17,22 @@ internal static class Words
     /// <summary>A shortcut as a tip shows it, e.g. <c>Ctrl+S</c>, or <c>⌘S</c> on a Mac.</summary>
     public static string Keys(string key) => !OperatingSystem.IsMacOS() ? $"Ctrl+{key}" : $"⌘{(key == "Enter" ? "↩" : key)}";
 
-    /// <summary>At most 80 characters, then <c>…</c>.</summary>
-    public static string Short(string text)
+    /// <summary>At most 80 characters, or <paramref name="longest"/>, then <c>…</c>.</summary>
+    public static string Short(string text, int longest = Longest)
     {
-        if (text.Length <= Longest)
+        if (text.Length <= longest)
         {
             return text;
         }
 
         // An emoji is two characters, and half of one is none.
-        var end = char.IsHighSurrogate(text[Longest - 1]) ? Longest - 1 : Longest;
+        var end = char.IsHighSurrogate(text[longest - 1]) ? longest - 1 : longest;
         return $"{text[..end].TrimEnd()}…";
     }
+
+    /// <summary>As a notification shows it: one line of at most 120 characters.</summary>
+    public static string Notice(string text) =>
+        Short(string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)), LongestNotice - 1);
 
     /// <summary>e.g. <c>today 12:00</c>, or <c>22 Dec 18:40</c>.</summary>
     public static string When(DateTimeOffset when)

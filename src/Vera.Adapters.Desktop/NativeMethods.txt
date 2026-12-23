@@ -47,3 +47,16 @@ GetWindowLong
 SetWindowLong
 SetWindowPos
 WINDOW_EX_STYLE
+
+// A notification when a test is done, and the sound for a question
+Shell_NotifyIcon
+ExtractIcon
+LoadIcon
+IDI_INFORMATION
+CreateWindowEx
+DestroyWindow
+DispatchMessage
+SetTimer
+WM_QUIT
+WM_TIMER
+MessageBeep

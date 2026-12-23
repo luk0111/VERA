@@ -10,9 +10,10 @@ namespace Vera.Application;
 /// <param name="FloatingIcon">VERA's icon shows on the screen, over other apps.</param>
 /// <param name="IconX">Where the tester left the icon, across the screens; null until it is moved.</param>
 /// <param name="IconY">Where the tester left the icon, down the screens; null until it is moved.</param>
+/// <param name="Notify">The computer tells the tester when a test is done, and makes a sound when VERA has a question.</param>
 public sealed record UserSettings(
     string? SelectedProfile = null, bool ShowDetails = false, bool PictureOnly = false, bool AskBeforeRisky = true,
-    bool FloatingIcon = true, int? IconX = null, int? IconY = null);
+    bool FloatingIcon = true, int? IconX = null, int? IconY = null, bool Notify = true);
 
 /// <summary>Keeps <see cref="UserSettings"/> in one file, shared by the terminal and the window.</summary>
 public sealed class UserSettingsStore(string path)

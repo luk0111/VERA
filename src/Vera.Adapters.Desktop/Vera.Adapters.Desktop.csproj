@@ -4,6 +4,8 @@
     <TargetFramework>$(VeraWindowsTfm)</TargetFramework>
     <!-- Required by CsWin32-generated interop. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Shell_NotifyIcon's data is laid out another way on 32-bit Windows, so CsWin32 wants one system named. x64 and Arm64 are the same. The build stays AnyCPU. -->
+    <CsWin32PlatformTarget>x64</CsWin32PlatformTarget>
   </PropertyGroup>
 
   <ItemGroup>

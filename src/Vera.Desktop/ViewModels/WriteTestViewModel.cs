@@ -311,6 +311,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
         Error = null;
         ClearSaved();
         IsChoosingCover = false;
+        _app.Vera.ClearNotice();
         var what = Text.Trim();
         _session = await _app.StillOpenAsync(_session);
         using var stop = new CancellationTokenSource();
@@ -333,12 +334,14 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
             {
                 Error = $"VERA couldn't turn that into steps. Say it another way, with what to do and what should happen.\nWhat went wrong: {problem}";
                 _app.Talk.Vera(Error);
+                _app.CallTester();
             }
             else if (proposal.Steps.Count == 0)
             {
                 Remember(proposal, what);
                 Answer = proposal.Text.Length > 0 ? proposal.Text : "VERA had no steps for that. Say what to do and what should happen.";
                 _app.Talk.Vera(Answer);
+                _app.CallTester();
             }
             else
             {
@@ -354,6 +357,7 @@ public sealed class WriteTestViewModel : SavablePage, ITestPage
             {
                 Error = ModelErrors.Describe(e, _app.Vera.Model);
                 _app.Talk.Vera(Error);
+                _app.CallTester();
             }
             else
             {

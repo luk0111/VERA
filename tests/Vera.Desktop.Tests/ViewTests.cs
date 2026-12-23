@@ -2215,6 +2215,27 @@ public sealed class ViewTests : IDisposable
         return app.SettingsCommand.RunAsync();
     });
 
+    [Theory]
+    [InlineData(1040, false)]
+    [InlineData(1040, true)]
+    [InlineData(420, false)]
+    [InlineData(420, true)]
+    public Task Settings_when_a_test_is_done(int width, bool dark) => ShowAsync($"8-settings-done-{width}", dark, app =>
+    {
+        app.PickApp();
+        return app.SettingsCommand.RunAsync();
+    }, width, 1300, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var tell = Find<CheckBox>(window, b => Texts(b) is ["Tell me when a test is done or VERA has a question"]);
+        tell.IsChecked.ShouldBe(true);
+
+        Click(window, tell);
+
+        _vera.Settings.Notify.ShouldBeFalse();
+    });
+
     // The whole way with the mouse and the keyboard, as a tester does it.
     [Fact]
     public Task The_buttons_lead_from_the_app_to_the_result() => Ui.RunAsync(async () =>
