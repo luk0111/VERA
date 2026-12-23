@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "name": "web browser",
-  "programs": ["chrome", "google chrome", "msedge", "microsoft edge", "firefox", "safari", "opera", "brave", "brave browser", "arc"],
+  "programs": ["chrome", "google chrome", "msedge", "microsoft edge", "firefox", "safari", "opera", "brave", "brave browser", "arc", "vivaldi", "chromium", "zen", "librewolf", "waterfox", "iexplore"],
   "sites": [],
   "isBrowser": true
 }

@@ -34,8 +34,10 @@ public sealed partial record TestSite(string Host)
             ? new TestSite(host)
             : null;
 
-    /// <summary>The site that opens when this text is typed into the address bar; null when it isn't an address. More is allowed than in <see cref="Read"/>, such as a port.</summary>
-    internal static TestSite? Typed(string text) => Read(text) ?? Read(PageAddresses.HostOf(text));
+    /// <summary>The site that opens when this text is typed into the address bar; null when it isn't an address. More is allowed than in <see cref="Read"/>, such as a port or
+    /// <c>localhost</c>, where a site that is still being built runs: a tester types those, and a model may not.</summary>
+    internal static TestSite? Typed(string text) =>
+        Read(text) ?? (PageAddresses.HostOf(text) is { } host ? Read(host) ?? (host == "localhost" ? new TestSite(host) : null) : null);
 
     /// <summary>The site whose address this step types, wherever it types it; null when it types something else, or a secret.</summary>
     internal static TestSite? TypedBy(TypeStep step) => SecretPlaceholder.FindNames(step.Text).Count == 0 ? Typed(step.Text) : null;

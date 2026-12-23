@@ -10,10 +10,6 @@ namespace Vera.Replay;
 /// </summary>
 public sealed partial class AppMemory
 {
-    // App names as Mac and Windows give them, lowercased.
-    private static readonly HashSet<string> Browsers =
-        ["safari", "google chrome", "chrome", "opera", "microsoft edge", "msedge", "edge", "firefox", "mozilla firefox", "arc", "brave browser", "brave"];
-
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -36,21 +32,22 @@ public sealed partial class AppMemory
 
     /// <summary>
     /// What memory is kept under: the app's name, and in a browser also the site, read from the window title
-    /// (the last part once the browser's name is dropped, without digits: <c>Inbox (3) - Gmail - Opera</c> is <c>Opera - Gmail</c>).
+    /// (its last part, without digits: <c>Inbox (3) - Gmail</c> in Opera is <c>Opera - Gmail</c>).
     /// </summary>
+    /// <param name="windowTitle">In a browser, without the browser's own name.</param>
     /// <returns>Null for a browser window whose title names no site: nothing is remembered for it.</returns>
-    public static string? Key(string app, string windowTitle)
+    public static string? Key(string app, string windowTitle, bool isBrowser)
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(windowTitle);
-        if (!Browsers.Contains(Plain(app).ToLowerInvariant().Replace(".exe", "", StringComparison.Ordinal)))
+        if (!isBrowser)
         {
             return app;
         }
 
         var site = TitleParts().Split(Plain(windowTitle))
             .Select(p => p.Trim())
-            .Where(p => p.Length > 0 && !Browsers.Contains(p.ToLowerInvariant()))
+            .Where(p => p.Length > 0)
             .LastOrDefault() is { } last
             ? Spaces().Replace(Digits().Replace(last, ""), " ").Trim()
             : "";
@@ -58,10 +55,11 @@ public sealed partial class AppMemory
     }
 
     /// <summary>The memory for the app and window, read from <paramref name="directory"/>; empty when there is none yet or it can't be read.</summary>
+    /// <inheritdoc cref="Key" path="/param"/>
     /// <returns>Null when nothing may be remembered for that window (<see cref="Key"/>).</returns>
-    public static AppMemory? Open(string directory, string app, string windowTitle)
+    public static AppMemory? Open(string directory, string app, string windowTitle, bool isBrowser)
     {
-        if (Key(app, windowTitle) is not { } key)
+        if (Key(app, windowTitle, isBrowser) is not { } key)
         {
             return null;
         }

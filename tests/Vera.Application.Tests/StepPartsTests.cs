@@ -1607,7 +1607,7 @@ public sealed class StepPartsTests : IDisposable
     public async Task What_is_remembered_doesnt_say_where_the_address_bar_is()
     {
         var folder = Path.Combine(_output, "memory");
-        var memory = AppMemory.Open(folder, "Google Chrome", "Shop").ShouldNotBeNull();
+        var memory = AppMemory.Open(folder, "Google Chrome", "Shop", isBrowser: true).ShouldNotBeNull();
         memory.Remember("the address bar", new ElementRecord("Edit", "Find", "find", 0, 150, 200, 200, 20));
         memory.Save();
         Tabs(Site("google.com", title: "Shop"), EmptyTab);
@@ -1719,7 +1719,7 @@ public sealed class StepPartsTests : IDisposable
 
         (await RunAsync(["type \"cats\" into the search box"], memory: folder)).Verdict.ShouldBe(Verdict.Passed);
 
-        (AppMemory.Open(folder, "Shop", "Shop")!.Find("the search box") is not null).ShouldBe(remembered);
+        (AppMemory.Open(folder, "Shop", "Shop", isBrowser: false)!.Find("the search box") is not null).ShouldBe(remembered);
     }
 
     // The run passed, but nothing shows that this was the right button.
@@ -1733,7 +1733,7 @@ public sealed class StepPartsTests : IDisposable
 
         (await RunAsync(["click the search button"], memory: folder)).Verdict.ShouldBe(Verdict.Passed);
 
-        (AppMemory.Open(folder, "Shop", "Shop")!.Find("the search button") is not null).ShouldBe(changes);
+        (AppMemory.Open(folder, "Shop", "Shop", isBrowser: false)!.Find("the search button") is not null).ShouldBe(changes);
     }
 
     // It worked once, and the app is another one now. The run may pass or not.
@@ -1747,7 +1747,7 @@ public sealed class StepPartsTests : IDisposable
 
         (await RunAsync(["click the search button", next], memory: folder)).Verdict.ShouldBe(verdict);
 
-        AppMemory.Open(folder, "Shop", "Shop")!.Find("the search button").ShouldBeNull();
+        AppMemory.Open(folder, "Shop", "Shop", isBrowser: false)!.Find("the search button").ShouldBeNull();
     }
 
     [Fact]
@@ -1763,12 +1763,12 @@ public sealed class StepPartsTests : IDisposable
         step.Message.ShouldBe("typed into field \"Filter products\" (element 5). Typing into field \"Search\" did nothing, so VERA used this place.");
         CheckOf(step).State.ShouldBe(PartState.Done);
         await ModelWasAskedAsync(1);
-        AppMemory.Open(folder, "Shop", "Shop")!.Find("the box")!.Name.ShouldBe("Filter products");
+        AppMemory.Open(folder, "Shop", "Shop", isBrowser: false)!.Find("the box")!.Name.ShouldBe("Filter products");
     }
 
     private static void Remembers(string folder, string description, UiElement element)
     {
-        var memory = AppMemory.Open(folder, "Shop", "Shop").ShouldNotBeNull();
+        var memory = AppMemory.Open(folder, "Shop", "Shop", isBrowser: false).ShouldNotBeNull();
         var b = element.Bounds;
         memory.Remember(description, new ElementRecord(element.Role, element.Name, element.Locator, 0, b.X, b.Y, b.Width, b.Height));
         memory.Save();
@@ -2271,6 +2271,18 @@ public sealed class StepPartsTests : IDisposable
         elements.AddRange((onPage is [] ? ["Images"] : onPage).Select((text, i) => new UiElement(
             elements.Count + i, picture ? VisionRoles.ReadText : "Hyperlink", text, new ScreenRect(150, 240 + (30 * i), 120, 16), true, text, text, source)));
         return State(title, [.. elements]);
+    }
+
+    // A site that is being built runs on the tester's own computer.
+    [Theory]
+    [InlineData("localhost:3000/deep/page", "The page didn't change")]
+    [InlineData("google.com", "Opened localhost")]
+    public async Task A_site_on_this_computer_is_a_site_too(string from, string check)
+    {
+        ScreenState At(string address, string bar) => State(address == "google.com" ? "Google" : "Shop", Browsers($"http://{address}", bar));
+        Goes(from: At(from, from), At(from, "localhost:3000"), At("localhost:3000/deep/page", "localhost:3000/deep/page"));
+
+        CheckOf(await EnterAsync(Quick, "localhost:3000")).Text.ShouldBe(check);
     }
 
     private static UiElement Bar(string address) => new(1, "Edit", "Address", new ScreenRect(150, 110, 200, 20), true, "bar", address);

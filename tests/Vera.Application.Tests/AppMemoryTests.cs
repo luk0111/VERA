@@ -1,6 +1,7 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Replay;
 using Vera.Vision.Detection;
 
@@ -38,10 +39,12 @@ public sealed class AppMemoryTests : IDisposable
     [InlineData("Google Chrome", "Pull requests · luk0111/VERA · GitHub - Google Chrome", "Google Chrome - GitHub")]
     [InlineData("msedge", "Inbox (3) - Gmail - Microsoft\u200b Edge", "msedge - Gmail")]
     [InlineData("Safari", "Wikipedia, the free encyclopedia", "Safari - Wikipedia, the free encyclopedia")]
+    [InlineData("vivaldi.exe", "Inbox - Gmail - Vivaldi", "vivaldi.exe - Gmail")]
+    [InlineData("vivaldi.exe", "Vivaldi", null)]
     [InlineData("Firefox", "Mozilla Firefox", null)]
     [InlineData("Safari", "", null)]
     public void Memory_is_kept_per_app_and_per_site_in_browsers(string app, string title, string? key) =>
-        AppMemory.Key(app, title).ShouldBe(key);
+        AppMemory.Key(app, UiKnowledge.Default.WithoutBrowser(title), UiKnowledge.Default.IsBrowser(app)).ShouldBe(key);
 
     [Fact]
     public async Task A_passed_run_is_remembered_and_the_next_run_does_not_ask_the_AI()
@@ -162,21 +165,21 @@ public sealed class AppMemoryTests : IDisposable
     public void A_file_from_an_earlier_version_opens_empty()
     {
         var button = new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20);
-        var memory = AppMemory.Open(Memory, "Shop", "Shop").ShouldNotBeNull();
+        var memory = AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false).ShouldNotBeNull();
         memory.Remember("the search button", button);
         memory.Save();
         var file = Path.Combine(Memory, "Shop.json");
-        AppMemory.Open(Memory, "Shop", "Shop")!.Find("the search button").ShouldBe(button);
+        AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false)!.Find("the search button").ShouldBe(button);
 
         File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file), "\\s*\"version\": \\d+,?", ""));
 
-        AppMemory.Open(Memory, "Shop", "Shop")!.Find("the search button").ShouldBeNull();
+        AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false)!.Find("the search button").ShouldBeNull();
     }
 
     [Fact]
     public void What_was_forgotten_is_asked_about_again()
     {
-        var memory = AppMemory.Open(Memory, "Shop", "Shop").ShouldNotBeNull();
+        var memory = AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false).ShouldNotBeNull();
         memory.Remember("the search button", new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20));
 
         memory.Forget("The  search button").ShouldBeTrue();

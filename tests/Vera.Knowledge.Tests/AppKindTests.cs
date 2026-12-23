@@ -46,6 +46,8 @@ public class AppKindTests
     [Theory]
     [InlineData("chrome.exe", true)]
     [InlineData("Safari", true)]
+    [InlineData("vivaldi.exe", true)]
+    [InlineData("Chromium", true)]
     [InlineData("Notepad.exe", false)]
     [InlineData("Slack", false)]
     [InlineData("", false)]
@@ -157,7 +159,7 @@ public class AppKindTests
         "whatsapp,slack,discord,telegram,telegram web,microsoft teams")]
     [InlineData("email", "outlook,olk,microsoft outlook,thunderbird,mail", "gmail,outlook")]
     [InlineData("spreadsheet", "excel,microsoft excel,numbers", "google sheets")]
-    [InlineData("browser", "chrome,google chrome,msedge,microsoft edge,firefox,safari,opera,brave,brave browser,arc", "")]
+    [InlineData("browser", "chrome,google chrome,msedge,microsoft edge,firefox,safari,opera,brave,brave browser,arc,vivaldi,chromium,zen,librewolf,waterfox,iexplore", "")]
     [InlineData("file-manager", "explorer,finder", "")]
     public void The_apps_that_come_with_VERA_have_their_programs_and_sites(string id, string programs, string sites)
     {

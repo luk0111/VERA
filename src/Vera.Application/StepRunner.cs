@@ -119,7 +119,7 @@ public sealed partial class StepRunner(
         var started = DateTimeOffset.Now;
 
         // A replay goes by its record alone, and nothing it does is learned (#37).
-        var memory = replay is null && memoryDirectory is not null && appName is not null ? new Memories(memoryDirectory, appName) : null;
+        var memory = replay is null && memoryDirectory is not null && appName is not null ? new Memories(memoryDirectory, appName, knowledge ?? UiKnowledge.Default) : null;
         var target = new AppTarget(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);
         var results = new List<StepResult>();
         Exception? stoppedBy = null;
@@ -2235,20 +2235,22 @@ public sealed partial class StepRunner(
 
     // What a run remembers, by the window's title when each element is looked for: in a browser every site has its own memory,
     // whichever page the tester picked the browser on (#37). Titles that come to the same memory ("Inbox (3)", "Inbox (4)") share one.
-    private sealed class Memories(string directory, string app)
+    private sealed class Memories(string directory, string app, UiKnowledge knowledge)
     {
+        private readonly bool _isBrowser = knowledge.IsBrowser(app);
         private readonly Dictionary<string, AppMemory> _open = new(StringComparer.Ordinal);
 
         public AppMemory? For(string windowTitle)
         {
-            if (AppMemory.Key(app, windowTitle) is not { } key)
+            var title = _isBrowser ? knowledge.WithoutBrowser(windowTitle) : windowTitle;
+            if (AppMemory.Key(app, title, _isBrowser) is not { } key)
             {
                 return null;
             }
 
             if (!_open.TryGetValue(key, out var memory))
             {
-                _open[key] = memory = AppMemory.Open(directory, app, windowTitle)!;
+                _open[key] = memory = AppMemory.Open(directory, app, title, _isBrowser)!;
             }
 
             return memory;
