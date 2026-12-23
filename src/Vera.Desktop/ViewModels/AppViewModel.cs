@@ -182,6 +182,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // Settings with a model that doesn't answer can't be left for a test: the setup comes first.
     private SetupViewModel? NeededSetup => Page is SettingsViewModel { Setup: { IsReady: false, Model.IsChecking: false } setup } ? setup : null;
 
+    // The test being made, when leaving it would lose something. One that ran is in the past tests.
+    private SavedTest? Unsaved =>
+        _test is ISavablePage page and not ResultViewModel && page.Snapshot() is { } snapshot && Keeper.IsUnsaved(snapshot) ? snapshot : null;
+
     // What a test was opened with.
     private (string?, bool) ModelSettings => (Vera.Settings.SelectedProfile, Vera.Settings.PictureOnly);
 
@@ -279,9 +283,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // In line: the question before this one can have saved the test, or another test has taken its place.
     private async Task<bool> AskToSaveAsync(string question)
     {
-        // Both of the test that is asked about, whatever opens meanwhile. One that ran is in the past tests.
-        var (keeper, snapshot) = (Keeper, _test is ISavablePage page and not ResultViewModel ? page.Snapshot() : null);
-        if (snapshot is null || !keeper.IsUnsaved(snapshot))
+        // Both of the test that is asked about, whatever opens meanwhile.
+        var (keeper, snapshot) = (Keeper, Unsaved);
+        if (snapshot is null)
         {
             return true;
         }
@@ -305,6 +309,53 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         // After a change in Settings the test is on a new page.
         (_test as SavablePage)?.SaveProblem = problem;
         return problem is null;
+    }
+
+    /// <summary>How long VERA waits for a stopped test before it closes: a model that doesn't answer must not keep it open.</summary>
+    internal TimeSpan TimeToStop { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>False when closing now would lose something or cut a test off.</summary>
+    internal bool CanCloseNow => Page is not RunViewModel && Unsaved is null;
+
+    /// <summary>Asks what there is to ask before VERA closes. True when it may.</summary>
+    internal async Task<bool> MayCloseAsync()
+    {
+        do
+        {
+            // First: one that ran is in the past tests, so there is nothing more to ask about it.
+            if (Page is RunViewModel run)
+            {
+                if (!await run.AskToStopAsync("A test is running. Stop it and close VERA?", "Stop and close"))
+                {
+                    return false;
+                }
+
+                await Task.WhenAny(run.Ended, Task.Delay(TimeToStop));
+            }
+
+            if (!await MayLeaveTestAsync("Save this test before VERA closes?"))
+            {
+                return false;
+            }
+        }
+        while (Page is RunViewModel { IsStopping: false }); // It started while VERA asked.
+
+        if (Page is WriteTestViewModel { IsWorking: true } write)
+        {
+            write.BackCommand.Execute();
+        }
+
+        return true;
+    }
+
+    /// <summary>For right before VERA closes, when it asked: no draft is left of a test that the tester didn't want.</summary>
+    /// <remarks>Not of one that ran and couldn't be kept: nobody asked about that.</remarks>
+    internal void DropUnsaved()
+    {
+        if (Unsaved is not null)
+        {
+            Keeper.Drop();
+        }
     }
 
     /// <summary>Leaves the test being made, after asking, for the page that <paramref name="open"/> shows. Does nothing while it is being left already.</summary>

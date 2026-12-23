@@ -19,6 +19,7 @@ public partial class FloatingWindow : Window, IFloatingWindow
     private static readonly TimeSpan UntilApplied = TimeSpan.FromMilliseconds(30);
 
     private readonly AppViewModel? _app;
+    private bool _isAsking;
 
     // For the XAML loader and the IDE previewer.
     public FloatingWindow() => InitializeComponent();
@@ -43,20 +44,6 @@ public partial class FloatingWindow : Window, IFloatingWindow
     /// <summary>Closed by the tester, not by VERA or the computer.</summary>
     internal static bool IsTestersClose(WindowCloseReason reason, bool isProgrammatic) => reason == WindowCloseReason.WindowClosing && !isProgrammatic;
 
-    /// <summary>What VERA is doing ends; then this window closes by itself.</summary>
-    internal void AskToStop()
-    {
-        switch (_app?.Page)
-        {
-            case RunViewModel run:
-                run.StopCommand.Execute();
-                break;
-            case WriteTestViewModel { IsWorking: true } write:
-                write.BackCommand.Execute();
-                break;
-        }
-    }
-
     // E.g. Alt+F4: without this window nothing could stop the test any more.
     protected override void OnClosing(WindowClosingEventArgs e)
     {
@@ -65,10 +52,26 @@ public partial class FloatingWindow : Window, IFloatingWindow
         if (IsTestersClose(e.CloseReason, e.IsProgrammatic))
         {
             e.Cancel = true;
-            AskToStop();
+            _ = StopAsync();
         }
     }
 
+    // What VERA is doing ends; then this window closes by itself.
+    private async Task StopAsync()
+    {
+        switch (_app?.Page)
+        {
+            case RunViewModel run when !_isAsking:
+                _isAsking = true;
+                await run.AskToStopAsync("Stop the test?", "Stop");
+                _isAsking = false;
+                break;
+            case WriteTestViewModel { IsWorking: true } write:
+                // Nothing is lost: the text stays.
+                write.BackCommand.Execute();
+                break;
+        }
+    }
 
     private nint Native => TryGetPlatformHandle()?.Handle ?? 0;
 

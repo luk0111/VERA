@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.CompilerServices;
 
 using Avalonia;
 using Avalonia.Controls;
@@ -651,7 +650,7 @@ public sealed class IconTests : IDisposable
         await window.ToggleFromIconAsync();
         await window.ToggleFromIconAsync();
 
-        CloseCore(window.IconShown!, WindowCloseReason.OSShutdown, isProgrammatic: false, ignoreCancel: false);
+        Ui.Close(window.IconShown!);
 
         window.IconShown.ShouldBeNull();
         window.IsVisible.ShouldBeFalse();
@@ -772,6 +771,7 @@ public sealed class IconTests : IDisposable
         window.IconShown.ShouldBeNull();
     });
 
+    // As when the computer shuts down. Else VERA asks first: see CloseTests.
     [Fact]
     public Task Closing_VERA_during_a_test_stops_it_and_leaves_no_icon() => WithVera(async (app, window) =>
     {
@@ -784,7 +784,7 @@ public sealed class IconTests : IDisposable
         await window.ToggleFromIconAsync();
         app.RunTest(_vera.Session, "insert", Plan);
 
-        window.Close();
+        Ui.Close(window);
 
         await stopped.Task;
         await FlowTests.Until(() => app.Page is ResultViewModel);
@@ -854,9 +854,6 @@ public sealed class IconTests : IDisposable
     private static object Native(Window window) =>
         typeof(TopLevel).GetProperty("PlatformImpl", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!.GetValue(window)!;
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void CloseCore(Window window, WindowCloseReason reason, bool isProgrammatic, bool ignoreCancel);
-
     private Task WithVera(Func<AppViewModel, MainWindow, Task> test) => Ui.RunAsync(async () =>
     {
         var app = _vera.NewApp();
@@ -870,12 +867,12 @@ public sealed class IconTests : IDisposable
         }
         finally
         {
-            window.Close();
+            Ui.Close(window);
         }
     });
 
     // Really opened, as VERA may close the icon under its own menu.
-    private static void Choose(MainWindow window, string item)
+    internal static void Choose(MainWindow window, string item)
     {
         var icon = window.IconShown!;
         var menu = icon.Face.ContextMenu!;

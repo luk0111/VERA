@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
@@ -43,6 +45,13 @@ internal static class Ui
             return true;
         },
         CancellationToken.None);
+
+    /// <summary>For the end of a test: closes the window as when the computer shuts down, so VERA doesn't ask about what the test left. One that stays open breaks the tests after it.</summary>
+    public static void Close(Window window) => CloseCore(window, WindowCloseReason.OSShutdown, isProgrammatic: false, ignoreCancel: false);
+
+    /// <summary>Closes the window for a reason that Avalonia only gives itself.</summary>
+    [UnsafeAccessor(UnsafeAccessorKind.Method)]
+    public static extern void CloseCore(Window window, WindowCloseReason reason, bool isProgrammatic, bool ignoreCancel);
 }
 
 [CollectionDefinition(Ui.Collection, DisableParallelization = true)]

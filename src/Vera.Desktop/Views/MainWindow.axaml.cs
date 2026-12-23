@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 
 using Vera.Core;
@@ -43,6 +45,8 @@ public partial class MainWindow : Window
     private bool _isOpening;
     private ObservableObject? _followed;
     private bool _isClosed;
+    private bool _isAsking;
+    private bool _mayClose;
 
     // For the XAML loader and the IDE previewer.
     public MainWindow()
@@ -85,6 +89,14 @@ public partial class MainWindow : Window
     /// <summary>VERA's icon; null while there is none.</summary>
     internal IconWindow? IconShown => _icon;
 
+    /// <summary>Not when the computer shuts down, which must not wait for VERA. Nor when the app itself ends: that is a forced restart, or <see cref="OnShutdownRequested"/> has asked.</summary>
+    internal static bool AsksFirst(WindowCloseReason reason, bool canCloseNow) =>
+        !canCloseNow && reason is not (WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown);
+
+    /// <summary>Cmd+Q on a Mac, or Quit in the Dock. Asked here, because after this the icon and the floating window close whatever this window says.</summary>
+    internal void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e) =>
+        e.Cancel |= StaysToAsk(IsOSShutdown(e) ? WindowCloseReason.OSShutdown : WindowCloseReason.WindowClosing);
+
     private bool IsOnScreen => IsVisible && WindowState != WindowState.Minimized;
 
     /// <summary>A click on the icon opens VERA small beside it, or hides it when it already is.</summary>
@@ -106,6 +118,62 @@ public partial class MainWindow : Window
         if (change.Property == WindowStateProperty && WindowState != WindowState.Minimized)
         {
             _unminimized = WindowState;
+        }
+    }
+
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        base.OnClosing(e);
+        e.Cancel |= StaysToAsk(e.CloseReason);
+    }
+
+    // The only thing that tells Cmd+Q from the Mac's own shutdown, and Avalonia keeps it to itself.
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_IsOSShutdown")]
+    private static extern bool IsOSShutdown(ShutdownRequestedEventArgs e);
+
+    // True when VERA stays open for now, because it asks first.
+    private bool StaysToAsk(WindowCloseReason reason)
+    {
+        // Without an app it is the IDE's preview.
+        if (_mayClose || _app is null || !AsksFirst(reason, _app.CanCloseNow))
+        {
+            return false;
+        }
+
+        _ = AskToCloseAsync();
+        return true;
+    }
+
+    private async Task AskToCloseAsync()
+    {
+        if (_floating is null && !IsOnScreen)
+        {
+            // Else nobody would see the question.
+            (_full is null ? (Action)ShowFull : ShowSmall)();
+        }
+
+        if (_isAsking)
+        {
+            return;
+        }
+
+        _isAsking = true;
+        try
+        {
+            // The computer can have shut down meanwhile: that leaves the draft.
+            if (await _app.MayCloseAsync() && !_isClosed)
+            {
+                _app.DropUnsaved();
+                _mayClose = true;
+
+                // Not right here: when there was nothing to wait for, VERA is still in the middle of saying that it stays open.
+                Dispatcher.UIThread.Post(Close);
+            }
+        }
+        finally
+        {
+            _isAsking = false;
         }
     }
 

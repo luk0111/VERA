@@ -211,7 +211,7 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
 }
 
 /// <summary>The test while it runs. What VERA is doing can be shown or hidden; the test doesn't care.</summary>
-#pragma warning disable CA1001 // The stop holds nothing to let go of: no timer, and the test is over before the screen goes.
+#pragma warning disable CA1001 // The two sources hold nothing to let go of: no timer, and the test is over before the screen goes.
 public sealed class RunViewModel : ObservableObject, ITestScreen
 #pragma warning restore CA1001
 {
@@ -219,6 +219,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     private readonly ITestSession _session;
     private readonly TestPlan _plan;
     private readonly CancellationTokenSource _stop = new();
+    private readonly CancellationTokenSource _over = new(); // Takes a question about the test away.
+    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private StepLine? _current;
     private string? _activity = "Starting…";
     private string? _picture;
@@ -304,6 +306,9 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     public bool IsStopping => _stop.IsCancellationRequested;
 
+    /// <summary>Done when the test is over and in the past tests, and its result is shown.</summary>
+    public Task Ended => _ended.Task;
+
     public Command DetailsCommand => field ??= new Command(async () =>
     {
         ShowsDetails = !ShowsDetails;
@@ -323,6 +328,28 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         Raise(nameof(IsStopping));
         Raise(nameof(Activity));
         StopCommand.Refresh();
+    }
+
+    /// <summary>Stops the test when the tester says so. The question goes away when the test ends first.</summary>
+    /// <returns>True when it stops, also when it was stopping already.</returns>
+    internal async Task<bool> AskToStopAsync(string question, string yes)
+    {
+        if (IsStopping)
+        {
+            return true;
+        }
+
+        if (!await _app.AskAsync(question, yes, "Keep going", _over.Token))
+        {
+            return false;
+        }
+
+        if (!_over.IsCancellationRequested)
+        {
+            Stop();
+        }
+
+        return true;
     }
 
     /// <summary>Says again what VERA waits for; the window calls it every second.</summary>
@@ -378,6 +405,8 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         }
 
         _app.Show(new ResultViewModel(_app, test, _session, notSaved, _plan.Note));
+        await _over.CancelAsync();
+        _ended.SetResult();
     }
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>

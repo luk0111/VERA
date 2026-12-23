@@ -202,7 +202,7 @@ public sealed class ViewTests : IDisposable
         ((WriteTestViewModel)app.Page!).Text = Name;
         Press(window, "Make the steps");
         await FlowTests.Until(() => app.Page is StepsViewModel);
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -377,7 +377,7 @@ public sealed class ViewTests : IDisposable
 
         steps.Understood!.Conditions.Select(c => c.Text).ShouldBe(["A rectangle is shown in the document", "The rectangle is big"]);
         await Task.CompletedTask;
-        window.Close();
+        Ui.Close(window);
     });
 
     // Only the page with what VERA understood above the steps stays where it is when the list shows a step.
@@ -413,7 +413,7 @@ public sealed class ViewTests : IDisposable
             page.Offset.Y.ShouldBeLessThan(end);
         }
 
-        window.Close();
+        Ui.Close(window);
         return Task.CompletedTask;
     });
 
@@ -934,7 +934,7 @@ public sealed class ViewTests : IDisposable
 
         (await answer).ShouldBe(reply);
         question.Name.ShouldBe("A box");
-        window.Close();
+        Ui.Close(window);
     });
 
     // The name box and the third answer of one question must not stay on for the next.
@@ -958,7 +958,7 @@ public sealed class ViewTests : IDisposable
         window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
         await FlowTests.Until(() => second.IsCompleted);
         (await second).ShouldBeFalse();
-        window.Close();
+        Ui.Close(window);
     });
 
     private static QuestionViewModel Leaving(string name) => new("Save this test before you leave it?", "Save", "Don't save", "Stay here", name);
@@ -1191,7 +1191,7 @@ public sealed class ViewTests : IDisposable
         app.Page.ShouldBeOfType<HomeViewModel>();
         Press(window, "Start testing");
         app.Page.ShouldBeOfType<PickAppViewModel>();
-        window.Close();
+        Ui.Close(window);
     });
 
     [Fact]
@@ -1215,7 +1215,7 @@ public sealed class ViewTests : IDisposable
         await FlowTests.Until(() => !app.IsOpening);
         Dispatcher.UIThread.RunJobs();
         Find<TextBox>(window, b => b.Name == "What").IsEffectivelyEnabled.ShouldBeTrue();
-        window.Close();
+        Ui.Close(window);
     });
 
     // Enter is pressed by habit: it must never mean yes to a risky step.
@@ -1235,7 +1235,7 @@ public sealed class ViewTests : IDisposable
         await FlowTests.Until(() => answer.IsCompleted);
 
         (await answer).ShouldBeFalse();
-        window.Close();
+        Ui.Close(window);
     });
 
     [Fact]
@@ -1266,7 +1266,7 @@ public sealed class ViewTests : IDisposable
         goOn.SetResult();
         await FlowTests.Until(() => app.Page is ResultViewModel);
         window.IsVisible.ShouldBeTrue();
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -1316,7 +1316,7 @@ public sealed class ViewTests : IDisposable
         guard.Window.ShouldBeNull();
         window.IsVisible.ShouldBeTrue();
         app.Page.ShouldBeOfType(works ? typeof(StepsViewModel) : typeof(WriteTestViewModel));
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -1366,7 +1366,7 @@ public sealed class ViewTests : IDisposable
 
         guard.Window.ShouldBeNull();
         window.IsVisible.ShouldBeTrue();
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -1383,7 +1383,7 @@ public sealed class ViewTests : IDisposable
         window.MouseMove(new Point(24, 24));
         await FlowTests.Until(() => window.Face.Opacity > 0.999);
         Save(window, $"10-icon-over-{(dark ? "dark" : "light")}");
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -1422,7 +1422,7 @@ public sealed class ViewTests : IDisposable
         Find<RadioButton>(window, b => b.Content as string == "Dark").BringIntoView();
         Dispatcher.UIThread.RunJobs();
         Save(window, $"11-small-settings-{theme}");
-        window.Close();
+        Ui.Close(window);
     });
 
     [Theory]
@@ -1607,7 +1607,7 @@ public sealed class ViewTests : IDisposable
 
             Save(window, $"{name}-{(dark ? "dark" : "light")}");
             check?.Invoke(window);
-            window.Close();
+            Ui.Close(window);
         }
         finally
         {
@@ -1649,7 +1649,7 @@ public sealed class ViewTests : IDisposable
 
             Save(floating, $"{name}-{(dark ? "dark" : "light")}");
             await check(floating, (RunViewModel)app.Page!);
-            window.Close();
+            Ui.Close(window);
         }
         finally
         {
@@ -1684,15 +1684,105 @@ public sealed class ViewTests : IDisposable
         app.RunTest(_vera.Session, Name, Plan);
         Dispatcher.UIThread.RunJobs();
         var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        var asked = 0;
+        app.PropertyChanged += (_, e) => asked += e.PropertyName == nameof(app.HasQuestion) && app.HasQuestion ? 1 : 0;
 
-        FloatingWindow.IsTestersClose(WindowCloseReason.WindowClosing, isProgrammatic: false).ShouldBeTrue();
-        floating.AskToStop();
+        // Twice, as when nothing seems to happen.
+        AltF4();
+        AltF4();
+        app.Question.ShouldNotBeNull().Text.ShouldBe("Stop the test?");
+        await PressAsync("Keep going");
+        (asked, stopped, floating.IsVisible, window.IsVisible).ShouldBe((1, false, true, false));
 
+        AltF4();
+        await PressAsync("Stop");
         await FlowTests.Until(() => app.Page is ResultViewModel);
         Dispatcher.UIThread.RunJobs();
-        stopped.ShouldBeTrue();
-        window.IsVisible.ShouldBeTrue();
+        (asked, stopped, window.IsVisible, app.HasQuestion).ShouldBe((2, true, true, false));
+        Ui.Close(window);
+
+        void AltF4() => Ui.CloseCore(floating, WindowCloseReason.WindowClosing, isProgrammatic: false, ignoreCancel: false);
+
+        async Task PressAsync(string text)
+        {
+            var question = app.Question;
+            Dispatcher.UIThread.RunJobs();
+            Click(floating, Find<Button>(floating, b => b.Content as string == text && b.IsEffectivelyEnabled));
+            await FlowTests.Until(() => app.Question != question);
+        }
+    });
+
+    // It has nothing to lose there: the text stays.
+    [Fact]
+    public Task Closing_the_floating_window_stops_the_writing_at_once() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        _vera.Session.Write = (_, ct) => new TaskCompletionSource<StepProposal>().Task.WaitAsync(ct);
+        await app.WriteTestAsync(FakeVera.Word);
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => null, guard);
+        window.Show();
+        var write = (WriteTestViewModel)app.Page!;
+        write.Text = Name;
+        app.PickApp();
+        app.Show(write);
+        var making = write.MakeStepsCommand.RunAsync();
+
+        Ui.CloseCore(guard.Window.ShouldBeOfType<FloatingWindow>(), WindowCloseReason.WindowClosing, isProgrammatic: false, ignoreCancel: false);
+        app.HasQuestion.ShouldBeFalse();
+        await making;
+        Dispatcher.UIThread.RunJobs();
+
+        (app.Page == write, write.Text, window.IsVisible, guard.Window is null).ShouldBe((true, Name, true, true));
+        Ui.Close(window);
+    });
+
+    // The window over the app is small, and all of the question has to be in it.
+    [Theory]
+    [InlineData("run", false)]
+    [InlineData("run", true)]
+    [InlineData("writing", false)]
+    [InlineData("writing", true)]
+    [InlineData("small", false)]
+    [InlineData("small", true)]
+    public Task The_questions_before_VERA_closes(string where, bool dark) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var app = _vera.NewApp();
+        _vera.Session.Write = (_, ct) => new TaskCompletionSource<StepProposal>().Task.WaitAsync(ct);
+        _vera.Session.Run = (_, _, _) => new TaskCompletionSource<TestResult>().Task;
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 5000, 5000), guard);
+        window.Show();
+        (window.Width, window.Height) = (420, 640);
+        await app.WriteTestAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = Name;
+        if (where == "run")
+        {
+            app.RunTest(_vera.Session, Name, Plan);
+        }
+        else if (where == "writing")
+        {
+            _ = ((WriteTestViewModel)app.Page!).MakeStepsCommand.RunAsync();
+        }
+
         window.Close();
+        Dispatcher.UIThread.RunJobs();
+
+        app.HasQuestion.ShouldBeTrue();
+        var shown = (Window?)(guard.Window as FloatingWindow) ?? window;
+        Save(shown, $"12-close-{where}-{(dark ? "dark" : "light")}");
+        NothingIsCutOff(shown);
+        var question = Find<QuestionView>(shown, _ => true);
+        foreach (var part in question.GetVisualDescendants().OfType<Control>().Where(c => c is TextBlock or Button or TextBox && c.IsEffectivelyVisible))
+        {
+            var top = part.TranslatePoint(default, shown)!.Value.Y;
+            top.ShouldBeGreaterThan(0);
+            (top + part.Bounds.Height).ShouldBeLessThan(shown.ClientSize.Height);
+        }
+
+        Ui.Close(window);
     });
 
     [Fact]
@@ -1709,7 +1799,7 @@ public sealed class ViewTests : IDisposable
 
         window.IsVisible.ShouldBeTrue();
         window.Position.ShouldBe(new PixelPoint(37, 51));
-        window.Close();
+        Ui.Close(window);
     });
 
     private static MainWindow Open(AppViewModel app, ScreenRect? place = null)

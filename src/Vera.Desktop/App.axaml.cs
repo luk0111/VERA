@@ -32,10 +32,17 @@ public partial class App : Avalonia.Application
             if (Vera is { } vera)
             {
                 var app = new AppViewModel(vera, theme, action => Dispatcher.UIThread.Post(action));
-                desktop.MainWindow = new MainWindow(app, vera.PlaceOf, vera.Screen);
+                var window = new MainWindow(app, vera.PlaceOf, vera.Screen);
+                desktop.MainWindow = window;
 
                 // The window is hidden while VERA works in an app, and by a click on the icon; that must not end VERA. Closing it does, also with the icon still there.
                 desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+                if (OperatingSystem.IsMacOS())
+                {
+                    // Only there the tester can quit without closing the window. On Windows this comes when the computer shuts down or the user signs out.
+                    desktop.ShutdownRequested += window.OnShutdownRequested;
+                }
+
                 _ = app.StartAsync();
             }
             else
