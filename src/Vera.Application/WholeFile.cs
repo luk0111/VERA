@@ -12,7 +12,7 @@ internal static class WholeFile
     /// <summary>Writes over a file that is there.</summary>
     /// <remarks>On macOS and Linux .NET looks and then moves, so a delete exactly in between isn't seen.</remarks>
     /// <exception cref="FileNotFoundException">It is gone, and stays gone.</exception>
-    public static void Replace(string path, string text) => Beside(path, text, temporary => File.Replace(temporary, path, destinationBackupFileName: null));
+    public static void Replace(string path, string text) => Beside(path, text, temporary => Swap(temporary, path));
 
     /// <summary>Writes a new .json file named after the time, with -2, -3… when that is taken. Returns its path.</summary>
     public static string WriteNew(string folder, DateTimeOffset when, string text)
@@ -27,6 +27,49 @@ internal static class WholeFile
             }
         });
         return path;
+    }
+
+    /// <summary>Gives the old file its name back, when a failed replace left it under the backup's.</summary>
+    internal static void Restore(string path, string backup)
+    {
+        if (!File.Exists(path) && File.Exists(backup))
+        {
+            File.Move(backup, path);
+        }
+    }
+
+    private static void Swap(string temporary, string path)
+    {
+        // Windows can fail half way, and without a backup the old file is then lost. Elsewhere a backup is a
+        // hard link, which not every disk can make.
+        var backup = OperatingSystem.IsWindows() ? $"{path}.{Guid.NewGuid():N}.bak" : null;
+        try
+        {
+            File.Replace(temporary, path, backup);
+        }
+        catch when (backup is not null)
+        {
+            // When this fails too, the old file stays in the backup and the first error is the one to tell.
+            Try(() => Restore(path, backup));
+            throw;
+        }
+
+        // The test is saved by now, so a backup that is held open must not say otherwise.
+        if (backup is not null)
+        {
+            Try(() => File.Delete(backup));
+        }
+    }
+
+    private static void Try(Action tidy)
+    {
+        try
+        {
+            tidy();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     // False when the name is taken. File.Move looks first and moves then on macOS and Linux, so two programs

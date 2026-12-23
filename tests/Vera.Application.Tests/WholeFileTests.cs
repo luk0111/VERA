@@ -13,5 +13,42 @@ public sealed class WholeFileTests : IDisposable
         Directory.GetFiles(_folder).ShouldBeEmpty();
     }
 
+    [Fact]
+    public void Replacing_a_file_leaves_only_the_new_one()
+    {
+        var path = Path.Combine(_folder, "test.json");
+        File.WriteAllText(path, "old");
+
+        WholeFile.Replace(path, "new");
+
+        Directory.GetFiles(_folder).ShouldBe([path]);
+        File.ReadAllText(path).ShouldBe("new");
+    }
+
+    // Windows can fail with the old file already under the backup's name.
+    [Fact]
+    public void A_replace_that_failed_half_way_gets_the_old_file_back()
+    {
+        var path = Path.Combine(_folder, "test.json");
+        File.WriteAllText(path + ".bak", "old");
+
+        WholeFile.Restore(path, path + ".bak");
+
+        Directory.GetFiles(_folder).ShouldBe([path]);
+        File.ReadAllText(path).ShouldBe("old");
+    }
+
+    [Fact]
+    public void A_file_that_kept_its_name_is_left_as_it_is()
+    {
+        var path = Path.Combine(_folder, "test.json");
+        File.WriteAllText(path, "new");
+        File.WriteAllText(path + ".bak", "old");
+
+        WholeFile.Restore(path, path + ".bak");
+
+        File.ReadAllText(path).ShouldBe("new");
+    }
+
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 }
