@@ -51,7 +51,7 @@ public partial class MainWindow : Window
     private bool _isAsking;
     private bool _mayClose;
 
-    // The key of a shortcut that was done and is still held down.
+    // The key of a shortcut that is held down.
     private Key? _held;
 
     // For the XAML loader and the IDE previewer.
@@ -79,7 +79,7 @@ public partial class MainWindow : Window
 
         // Before the text box or the button that has the keyboard, which would take the key for itself.
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
-        AddHandler(KeyUpEvent, (_, e) => _held = e.Key == _held ? null : _held, RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnKeyLetGo, RoutingStrategies.Tunnel);
 
         // A window that is left or put away doesn't hear that the key came up.
         Deactivated += (_, _) => _held = null;
@@ -179,35 +179,45 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private KeyModifiers CommandKey => this.GetPlatformSettings()?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+
     private void OnShortcut(object? sender, KeyEventArgs e)
     {
-        var command = this.GetPlatformSettings()?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
-        if (Shortcuts.Find(e.Key, e.KeyModifiers, command) is not { } shortcut)
+        if (Shortcuts.Find(e.Key, e.KeyModifiers, CommandKey) is not { } shortcut)
         {
             return;
         }
 
-        // Held down it says the same again and again: that is one press.
+        // Held down it says the same again and again: that is one press, whatever the first one did.
         if (e.Key == _held)
         {
             e.Handled = true;
             return;
         }
 
-        // The page is about to be in another order than it shows.
-        if (shortcut is Shortcut.Go or Shortcut.Save && this.GetVisualDescendants().OfType<StepsView>().Any(v => v.IsDragging))
-        {
-            return;
-        }
+        _held = e.Key;
 
-        // Only then, so a key that did nothing is left to what has the keyboard.
-        if (_app.Do(shortcut))
+        // The keys of a page's Go button never put a new line in its box. Under a question they press the answer that has the keyboard.
+        var isGoButtons = shortcut is Shortcut.Go && _app is { Page: WriteTestViewModel or StepsViewModel, HasQuestion: false };
+
+        // While a step is dragged, the page is about to be in another order than it shows.
+        var done = !this.GetVisualDescendants().OfType<StepsView>().Any(v => v.IsDragging) && _app.Do(shortcut);
+
+        // Else a key that did nothing is left to what has the keyboard.
+        e.Handled = done || isGoButtons;
+        if (done && shortcut is Shortcut.Search)
         {
-            (_held, e.Handled) = (e.Key, true);
-            if (shortcut == Shortcut.Search)
-            {
-                GoToSearch();
-            }
+            GoToSearch();
+        }
+    }
+
+    // A Mac may not say that a letter came up while Cmd was held, so letting go of Cmd ends the press too.
+    private void OnKeyLetGo(object? sender, KeyEventArgs e)
+    {
+        var isCommand = CommandKey is KeyModifiers.Meta ? e.Key is Key.LWin or Key.RWin : e.Key is Key.LeftCtrl or Key.RightCtrl;
+        if (e.Key == _held || isCommand)
+        {
+            _held = null;
         }
     }
 

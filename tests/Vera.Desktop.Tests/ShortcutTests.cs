@@ -272,21 +272,75 @@ public sealed class ShortcutTests : IDisposable
         _app.Page.ShouldBeOfType<PickAppViewModel>().ShouldNotBeSameAs(first);
     });
 
+    // A repeat is never acted on, also when the first press went to the button that had the keyboard.
     [Fact]
-    public Task Go_and_Save_do_nothing_while_a_step_is_dragged() => ShowAsync(window =>
+    public Task A_key_held_after_answering_a_question_does_nothing() => ShowAsync(async window =>
     {
         ShowSteps();
+        var asking = _app.AskAsync("Sure?");
+        Dispatcher.UIThread.RunJobs();
+
+        Down(window, PhysicalKey.Enter);
+        _app.HasQuestion.ShouldBeFalse();
+        await asking;
+        Down(window, PhysicalKey.Enter);
+
+        (_taken, _vera.Session.Plans.Count, _app.Page is StepsViewModel).ShouldBe((true, 0, true));
+    });
+
+    // A Mac may not say that a letter came up while Cmd was held.
+    [Theory]
+    [InlineData(PhysicalKey.ControlLeft)]
+    [InlineData(PhysicalKey.ControlRight)]
+    public Task Letting_go_of_the_modifier_lets_the_key_work_again(PhysicalKey modifier) => ShowAsync(async window =>
+    {
+        await _app.StartAsync();
+        Down(window, PhysicalKey.N);
+        var first = _app.Page.ShouldBeOfType<PickAppViewModel>();
+
+        window.KeyReleaseQwerty(modifier, RawInputModifiers.None);
+        Down(window, PhysicalKey.N);
+
+        _app.Page.ShouldBeOfType<PickAppViewModel>().ShouldNotBeSameAs(first);
+    });
+
+    // Else the box would get a new line from the keys that press its button.
+    [Fact]
+    public Task Ctrl_Enter_never_types_in_the_box() => ShowAsync(async window =>
+    {
+        var write = await WritingAsync(Text);
+
+        // The app was closed and opened again: while VERA opens it, the button is off and the box still takes what is typed.
+        var opens = new TaskCompletionSource();
+        _vera.Opening = () => opens.Task;
+        _vera.Running[0] = FakeVera.Word with { ProcessId = 9 };
+        var making = write.MakeStepsCommand.RunAsync();
+        CursorIn(window, "What");
+
+        Press(window, PhysicalKey.Enter);
+
+        (_taken, write.Text, _vera.Session.Asked.Count).ShouldBe((true, Text, 0));
+        opens.SetResult();
+        await making;
+    });
+
+    [Fact]
+    public Task No_shortcut_does_anything_while_a_step_is_dragged() => ShowAsync(window =>
+    {
+        ShowSteps();
+        var steps = _app.Page;
         var number = window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "1.");
         var at = number.TranslatePoint(new Point(number.Bounds.Width / 2, number.Bounds.Height / 2), window)!.Value;
         window.MouseDown(at, MouseButton.Left);
 
-        foreach (var key in new[] { PhysicalKey.Enter, PhysicalKey.S })
+        foreach (var key in new[] { PhysicalKey.Enter, PhysicalKey.S, PhysicalKey.N, PhysicalKey.F })
         {
             Press(window, key);
-            _taken.ShouldBeFalse();
+            // The page has a Go button, so its keys are never left to anything else.
+            _taken.ShouldBe(key == PhysicalKey.Enter);
         }
 
-        (_app.HasQuestion, _app.Page is StepsViewModel, _vera.Session.Plans.Count).ShouldBe((false, true, 0));
+        (_app.HasQuestion, _app.Page, _vera.Session.Plans.Count).ShouldBe((false, steps, 0));
 
         window.MouseUp(at, MouseButton.Left);
         Press(window, PhysicalKey.S);
