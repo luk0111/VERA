@@ -168,6 +168,132 @@ public sealed class ViewTests : IDisposable
     }, width);
 
     [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 620)]
+    [InlineData(true, 620)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task Saved_tests(bool dark, int width) => ShowAsync($"2-saved-{width}", dark, async app =>
+    {
+        KeepSaved();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, width, check: window =>
+    {
+        NothingIsTooWide(window);
+        Shows(window).ShouldBe(["Insert a circle", LongName, Name, "Insert a line"]);
+        Find<Button>(window, b => b.Name == "SavedtestsItem").Classes.ShouldContain("selected");
+        window.GetVisualDescendants().OfType<TextBox>().ShouldNotContain(b => b.IsEffectivelyVisible);
+
+        // Only the long name, and only where it has one line.
+        var name = Find<TextBlock>(window, t => t.Text == Name);
+        name.TextLayout.TextLines.ShouldNotContain(l => l.HasCollapsed);
+        var delete = Find<Button>(window, b => b.Content as string == "Delete");
+        (Top(delete) > Top(Find<TextBlock>(window, t => t.Text == "Insert a circle")) + 20).ShouldBe(width < 700);
+        if (width < 700)
+        {
+            NothingIsCutOff(window);
+        }
+
+        ((SavedTestsViewModel)((AppViewModel)window.DataContext!).Page!).Rows[0].DeleteCommand.Execute();
+        Press(window, "Delete");
+        NothingIsTooWide(window);
+        Shows(window).ShouldBe([Name, "Insert a line"]);
+        var said = Find<TextBlock>(window, t => t.Text == $"“{LongName[..80].TrimEnd()}…” deleted.");
+        IsInView(said, window).ShouldBeTrue();
+        said.TextLayout.TextLines.ShouldNotContain(l => l.HasCollapsed);
+        Save(window, $"2-saved-{width}-deleted-{(dark ? "dark" : "light")}");
+
+        Press(window, "Undo");
+        Shows(window).ShouldBe([LongName, Name, "Insert a line"]);
+        Find<TextBlock>(window, t => t.Text == "“Insert a circle” deleted.");
+        Press(window, "Undo");
+        window.GetVisualDescendants().OfType<Button>().ShouldNotContain(b => b.IsEffectivelyVisible && Says(b, "Undo"));
+
+        _vera.Running.Clear();
+        Press(window, "Insert a line");
+        Texts(window).ShouldContain("Word isn't open. Open Word first, then try again.");
+        NothingIsTooWide(window);
+        Save(window, $"2-saved-{width}-not-open-{(dark ? "dark" : "light")}");
+    });
+
+    // The next test is under the pointer then, and what is said names only the last one.
+    [Fact]
+    public Task A_double_click_deletes_one_saved_test() => ShowAsync("2-saved-double", dark: true, async app =>
+    {
+        KeepSaved();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        Press(window, "Delete");
+        Press(window, "Delete");
+
+        Shows(window).ShouldBe([LongName, Name, "Insert a line"]);
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task No_saved_tests(bool dark, int width) => ShowAsync($"2-saved-empty-{width}", dark, async app =>
+    {
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, width, 640, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        Texts(window).ShouldContain("No saved tests yet. Press Save while you write a test, or on its result.");
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task Searching_the_saved_tests(bool dark, int width) => ShowAsync($"2-saved-search-{width}", dark, async app =>
+    {
+        KeepSaved();
+        for (var i = 1; i < 30; i++)
+        {
+            _vera.Saved.Save(new SavedTest($"Test {i}", "Word", DateTimeOffset.Now.AddDays(-i - 9), "Insert a table"));
+        }
+
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, width, 640, window =>
+    {
+        NothingIsTooWide(window);
+        var box = Find<TextBox>(window, b => b.Name == "SearchBox");
+        AutomationProperties.GetName(box).ShouldBe("Search");
+        box.Focus();
+        window.KeyTextInput("line");
+        Dispatcher.UIThread.RunJobs();
+        Shows(window).ShouldBe(["Insert a line"]);
+        box.IsFocused.ShouldBeTrue();
+
+        window.KeyTextInput("s in Excel");
+        Dispatcher.UIThread.RunJobs();
+        Texts(window).ShouldContain("No saved test has “lines in Excel”.");
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        Save(window, $"2-saved-search-{width}-nothing-{(dark ? "dark" : "light")}");
+
+        // From the end of a long list what happened can still be seen.
+        box.Text = "";
+        Dispatcher.UIThread.RunJobs();
+        Click(window, window.GetVisualDescendants().OfType<Button>().Last(b => b.IsEffectivelyVisible && b.Content as string == "Delete"));
+        IsInView(Find<TextBlock>(window, t => t.Text == "“Test 29” deleted."), window).ShouldBeTrue();
+        _vera.Running.Clear();
+        Click(window, window.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("tile")));
+        IsInView(Find<TextBlock>(window, t => t.Text == "Word isn't open. Open Word first, then try again."), window).ShouldBeTrue();
+        Save(window, $"2-saved-search-{width}-end-{(dark ? "dark" : "light")}");
+    });
+
+    [Theory]
     [MemberData(nameof(Themes))]
     public Task Write(bool dark) => ShowAsync("3-write", dark, async app =>
     {
@@ -2362,6 +2488,24 @@ public sealed class ViewTests : IDisposable
         window.MouseUp(middle, MouseButton.Left);
         Dispatcher.UIThread.RunJobs();
     }
+
+    private static readonly string LongName = string.Join(' ', Enumerable.Repeat("rectangle", 20)) + "s";
+
+    /// <summary>A draft, one with a very long name, one that ran, and one with nothing but its text.</summary>
+    private void KeepSaved()
+    {
+        var now = DateTimeOffset.Now;
+        LongName.Length.ShouldBe(200);
+        _vera.Saved.Save(new SavedTest("", "Word", now.AddDays(-3), "Insert a circle") { IsDraft = true });
+        _vera.Saved.Save(new SavedTest(LongName, "opera.exe", now.AddHours(-1), "Look for cats") { Steps = ["click the search field"] });
+        var ran = _vera.Saved.Save(new SavedTest(Name, "Word", now.AddDays(-1), Name) { Steps = ["click the Insert tab", "click Shapes", "expect the rectangle"] });
+        _vera.Saved.Save(new SavedTest("Insert a line", "Word", now.AddDays(-2), "Insert a line"));
+        _vera.Past.Save(new PastTest(Name, "Word", now, nameof(Verdict.Passed), [new PastStep("click the Insert tab", "Done", null, null)], true) { SavedId = ran.Id });
+    }
+
+    // The names on the page with the saved tests.
+    private static List<string> Shows(Window window) =>
+        [.. window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Classes.Contains("name")).Select(TextOf)];
 
     private void Past(Verdict verdict, int hoursAgo, bool stopped = false) => _vera.Past.Save(new PastTest(
         $"{Name} ({hoursAgo})", "Word", DateTimeOffset.Now.AddHours(-hoursAgo), verdict.ToString(), [new PastStep("click Insert", "Done", "done", null)], true, stopped));

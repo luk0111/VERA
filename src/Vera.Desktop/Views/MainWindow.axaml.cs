@@ -81,6 +81,7 @@ public partial class MainWindow : Window
             _timer.Stop();
             _isClosed = true;
             (_followed as RunViewModel)?.Stop();
+            app.LeavePage();
             StopFloating();
             CloseIcon();
         };

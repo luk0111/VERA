@@ -19,6 +19,7 @@
       <TextBlock Classes="body" Text="{Binding Notice}" />
     </Border>
     <StackPanel Orientation="Horizontal" Spacing="14" Margin="0,18,0,0" HorizontalAlignment="Center">
+      <Button Classes="link" Command="{Binding SavedCommand}"><TextBlock Text="Saved tests" /></Button>
       <Button Classes="link" Command="{Binding PastCommand}"><TextBlock Text="Past tests" /></Button>
       <Button Classes="link" Command="{Binding SettingsCommand}"><TextBlock Text="Settings" /></Button>
     </StackPanel>

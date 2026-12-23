@@ -39,8 +39,8 @@ public abstract class SavablePage(AppViewModel app) : ObservableObject, ISavable
     {
     }
 
-    /// <summary>The test changed, so what was said about saving it isn't true any more.</summary>
-    private protected void ClearSaved() => (SavedNote, SaveProblem) = (null, null);
+    /// <summary>The test or its saved one changed, so what was said about saving it isn't true any more.</summary>
+    internal void ClearSaved() => (SavedNote, SaveProblem) = (null, null);
 
     private async Task SaveAsync()
     {

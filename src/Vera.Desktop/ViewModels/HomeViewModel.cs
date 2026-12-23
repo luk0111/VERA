@@ -23,13 +23,14 @@ public sealed class HomeViewModel(AppViewModel app) : ObservableObject
 
     public Command GoOnCommand => field ??= new Command(GoOnAsync, () => _draft is not null);
 
+    public Command SavedCommand => app.SavedCommand;
+
     public Command PastCommand => app.PastCommand;
 
     public Command SettingsCommand => app.SettingsCommand;
 
-    // The others are among the saved tests, and one that another window is writing would hide an older one nobody has.
-    private static SavedTest? NewestDraft(AppViewModel app) =>
-        app.Vera.Saved.List().FirstOrDefault(t => t.IsDraft && !app.Keeper.Has(t) && !app.Vera.Saved.IsTakenElsewhere(t.Id!));
+    // The others are among the saved tests.
+    private static SavedTest? NewestDraft(AppViewModel app) => SavedOpener.List(app).FirstOrDefault(t => t.IsDraft);
 
     private async Task GoOnAsync()
     {

@@ -74,6 +74,23 @@ public sealed class SavedTests(string folder) : IDisposable
         return test;
     }
 
+    /// <summary>Gives a saved test another name. Its <see cref="SavedTest.When"/> stays: a draft of it tells by that whether the test was changed since.</summary>
+    /// <exception cref="FileNotFoundException">The file is gone: a deleted test must not come back.</exception>
+    /// <exception cref="IOException">The file can't be read right now, or couldn't be written.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file can't be written to.</exception>
+    public void Rename(string id, string name)
+    {
+        if (!Exists(id))
+        {
+            throw new FileNotFoundException("The saved test was deleted.", id);
+        }
+
+        var test = Find(id) ?? throw new IOException("The saved test can't be read right now. Try again in a moment.");
+
+        // Another window can delete it right now, and it must not come back then either.
+        WholeFile.Replace(PathOf(id)!, JsonSerializer.Serialize(test with { Name = name }, Options));
+    }
+
     /// <summary>Deletes the file for good. Nothing happens when it is gone.</summary>
     /// <exception cref="IOException">The file couldn't be deleted.</exception>
     /// <exception cref="UnauthorizedAccessException">The file can't be deleted by this user.</exception>

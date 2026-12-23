@@ -10,6 +10,7 @@ public enum Section
 {
     Home,
     Test,
+    Saved,
     Past,
     Settings,
 }
@@ -71,8 +72,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         get => _page;
         private set
         {
+            var before = _page;
             if (Set(ref _page, value))
             {
+                (before as ILeavablePage)?.Left();
                 Offer = null;
                 if (value is PickAppViewModel or WriteTestViewModel or StepsViewModel or ResultViewModel { IsPast: false })
                 {
@@ -82,6 +85,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 Raise(nameof(HasMenu));
                 Raise(nameof(HasTopBar));
                 Raise(nameof(IsTest));
+                Raise(nameof(IsSaved));
                 Raise(nameof(IsPast));
                 Raise(nameof(IsSettings));
                 RefreshMenu();
@@ -145,6 +149,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public bool IsTest => Section == Section.Test;
 
+    public bool IsSaved => Section == Section.Saved;
+
     public bool IsPast => Section == Section.Past;
 
     public bool IsSettings => Section == Section.Settings;
@@ -154,6 +160,17 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>VERA's name in the menu leads back to the front page.</summary>
     public Command HomeCommand => field ??= new Command(() => Leave(() => new HomeViewModel(this)), () => CanUseMenu);
+
+    public Command SavedCommand => field ??= new Command(
+        () =>
+        {
+            // Else a second click would delete for good what Undo can still bring back.
+            if (!IsSaved)
+            {
+                Leave(() => new SavedTestsViewModel(this));
+            }
+        },
+        () => CanUseMenu);
 
     public Command PastCommand => field ??= new Command(() => Leave(() => new PastTestsViewModel(this)), () => CanUseMenu);
 
@@ -174,6 +191,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         HomeViewModel or SetupViewModel => Section.Home,
         SettingsViewModel => Section.Settings,
+        SavedTestsViewModel => Section.Saved,
         PastTestsViewModel or ResultViewModel { IsPast: true } => Section.Past,
         _ => Section.Test,
     };
@@ -573,6 +591,26 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         }
     }
 
+    /// <summary>A saved test has another name now: the test being made can be of it.</summary>
+    internal void AfterRename(SavedTest test)
+    {
+        if (test.Id == Keeper.SavedId)
+        {
+            Keeper.Refresh();
+            (_test as SavablePage)?.ClearSaved();
+        }
+    }
+
+    /// <summary>A saved test is deleted: when the test being made is of it, nothing of that one is saved any more.</summary>
+    internal void AfterDelete(SavedTest test)
+    {
+        if (test.Id == Keeper.SavedId)
+        {
+            Keeper.Forget();
+            (_test as SavablePage)?.ClearSaved();
+        }
+    }
+
     /// <summary>What a test is called until the tester names it: the first line of what was asked, at most 80 characters.</summary>
     internal static string NameFor(SavedTest snapshot)
     {
@@ -584,6 +622,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         HomeCommand.Refresh();
         TestCommand.Refresh();
+        SavedCommand.Refresh();
         PastCommand.Refresh();
         SettingsCommand.Refresh();
         TakeOfferCommand.Refresh();
@@ -619,9 +658,15 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     private void Leave(Func<ObservableObject> open)
     {
+        // First: the next page must not list what goes now.
+        LeavePage();
+
         // A model that doesn't answer can't test anything.
         Page = (ObservableObject?)NeededSetup ?? open();
     }
+
+    /// <summary>Finishes what the open page still has to do. For right before another page is made, and when VERA closes for good.</summary>
+    internal void LeavePage() => (Page as ILeavablePage)?.Left();
 
     internal void Post(Action action) => post(action);
 

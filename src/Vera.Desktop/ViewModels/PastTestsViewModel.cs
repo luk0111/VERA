@@ -1,5 +1,3 @@
-using System.Globalization;
-
 using Vera.Application;
 using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
@@ -15,21 +13,13 @@ public sealed class PastRow(PastTest test, Action<PastTest> open, Func<PastTest,
 
     public Ending Ending { get; } = EndingOf.Test(test);
 
-    public string Details { get; } = $"{Words.AppName(test.App)} · {EndingOf.Headline(EndingOf.Test(test))} · {When(test.When)}";
+    public string Details { get; } = $"{Words.AppName(test.App)} · {EndingOf.Headline(EndingOf.Test(test))} · {Words.When(test.When)}";
 
     public Command OpenCommand => field ??= new Command(() => open(Test));
 
     public Command AgainCommand => field ??= new Command(() => again(Test));
 
     public Command DeleteCommand => field ??= new Command(() => delete(Test));
-
-    private static string When(DateTimeOffset when)
-    {
-        var local = when.ToLocalTime();
-        return local.Date == DateTime.Today
-            ? local.ToString("'today' HH:mm", CultureInfo.InvariantCulture)
-            : local.ToString("d MMM HH:mm", CultureInfo.InvariantCulture);
-    }
 }
 
 /// <summary>The tests that ran before, newest first.</summary>

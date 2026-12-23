@@ -3,32 +3,6 @@
              xmlns:vm="using:Vera.Desktop.ViewModels"
              x:Class="Vera.Desktop.Views.PastTestsView"
              x:DataType="vm:PastTestsViewModel">
-  <UserControl.Styles>
-    <Style Selector="TextBlock.name">
-      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
-      <Setter Property="MaxLines" Value="1" />
-    </Style>
-    <!-- In a narrow window the buttons go under the test, which gets the whole width and as many lines as tell it from the others. -->
-    <Style Selector=":is(UserControl).narrow TextBlock.name">
-      <Setter Property="TextWrapping" Value="Wrap" />
-      <Setter Property="MaxLines" Value="5" />
-    </Style>
-    <Style Selector=":is(UserControl).narrow TextBlock.dim">
-      <Setter Property="TextWrapping" Value="Wrap" />
-    </Style>
-    <Style Selector=":is(UserControl).narrow Button.tile">
-      <Setter Property="Grid.ColumnSpan" Value="2" />
-    </Style>
-    <Style Selector="StackPanel.buttons">
-      <Setter Property="Grid.Column" Value="1" />
-      <Setter Property="Margin" Value="8,0,0,0" />
-    </Style>
-    <Style Selector=":is(UserControl).narrow StackPanel.buttons">
-      <Setter Property="Grid.Column" Value="0" />
-      <Setter Property="Grid.Row" Value="1" />
-      <Setter Property="Margin" Value="0,6,0,8" />
-    </Style>
-  </UserControl.Styles>
   <ScrollViewer>
     <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
       <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
@@ -39,7 +13,7 @@
         <Button Grid.Column="1" Classes="plain" Padding="12,6" Content="Delete all" Command="{Binding DeleteAllCommand}" IsVisible="{Binding !IsEmpty}" />
       </Grid>
       <TextBlock Classes="quiet" Text="No tests yet. Every test you run is kept here." IsVisible="{Binding IsEmpty}" />
-      <ItemsControl ItemsSource="{Binding Past}">
+      <ItemsControl Classes="tests" ItemsSource="{Binding Past}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="vm:PastRow">
             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8">

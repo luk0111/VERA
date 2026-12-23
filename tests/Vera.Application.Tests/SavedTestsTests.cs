@@ -330,6 +330,45 @@ public sealed class SavedTestsTests : IDisposable
         saved.Exists(null).ShouldBeFalse();
     }
 
+    // A draft of it compares the time to know whether the test was changed since.
+    [Fact]
+    public void A_new_name_changes_nothing_else()
+    {
+        var saved = new SavedTests(Folder);
+        var when = DateTimeOffset.Now;
+        var test = saved.Save(Test("One", 9) with { When = when, Steps = ["click Insert"], Note = "A note" });
+
+        saved.Rename(test.Id!, "Two");
+
+        var now = saved.List().ShouldHaveSingleItem();
+        (now.Id, now.Name, now.When, now.What, now.Note).ShouldBe((test.Id, "Two", when, "Insert a rectangle", "A note"));
+        now.Steps.ShouldBe(["click Insert"]);
+    }
+
+    [Fact]
+    public void A_new_name_never_brings_a_deleted_one_back()
+    {
+        var saved = new SavedTests(Folder);
+        var test = saved.Save(Test("One", 9));
+        saved.Delete(test.Id!);
+
+        Should.Throw<FileNotFoundException>(() => saved.Rename(test.Id!, "Two"));
+
+        saved.List().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void One_that_cant_be_read_right_now_isnt_said_to_be_deleted()
+    {
+        var saved = new SavedTests(Folder);
+        var test = saved.Save(Test("One", 9));
+        Put(Path.Combine(Folder, test.Id + ".json"), "{");
+
+        Should.Throw<IOException>(() => saved.Rename(test.Id!, "Two")).ShouldNotBeOfType<FileNotFoundException>();
+
+        File.ReadAllText(Path.Combine(Folder, test.Id + ".json")).ShouldBe("{");
+    }
+
     [Fact]
     public void Without_a_folder_there_is_nothing_to_find_or_delete()
     {

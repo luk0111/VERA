@@ -30,6 +30,9 @@ internal sealed class TestKeeper(SavedTests saved)
     // Of the saved test that this one isn't any more.
     private string? _nameBefore;
 
+    // The saved test that was deleted under this one and can still come back, and what counted as saved then.
+    private (string Id, string? Name, string? Clean)? _forgotten;
+
     // The saved test that another window is changing too, since its draft was opened here as a copy.
     private string? _shared;
 
@@ -119,6 +122,25 @@ internal sealed class TestKeeper(SavedTests saved)
 
         var now = saved.Find(SavedId) ?? throw new IOException("The saved test can't be read right now. Try again in a moment.");
         return now.When > since ? now : null;
+    }
+
+    /// <summary>Its saved test is deleted: from now on this is a new one, and nothing of it is saved.</summary>
+    public void Forget()
+    {
+        if (SavedId is not null)
+        {
+            _forgotten = (SavedId, SavedName, _clean);
+            (SavedId, SavedName, _nameBefore, _clean) = (null, null, SavedName, null);
+        }
+    }
+
+    /// <summary>The saved test with this Id is back: when it is the one this test forgot, this one is it again, unless it was saved as another meanwhile.</summary>
+    public void Remember(string id)
+    {
+        if (SavedId is null && _forgotten is { } was && was.Id == id)
+        {
+            (SavedId, SavedName, _nameBefore, _clean, _forgotten) = (was.Id, was.Name, null, was.Clean, null);
+        }
     }
 
     /// <summary>They test the same. What was said and the notes beside the steps can differ: a run doesn't have all of that.</summary>

@@ -6,7 +6,11 @@ namespace Vera.Desktop.ViewModels;
 /// <summary>Opens what is in the saved tests: a test, or the draft of one.</summary>
 internal static class SavedOpener
 {
-    private const string Gone = "That test was deleted meanwhile.";
+    internal const string Gone = "That test was deleted meanwhile.";
+
+    /// <summary>What can be opened here: drafts first, then newest first. Not the draft of the test being made, nor one that another window is writing.</summary>
+    public static IReadOnlyList<SavedTest> List(AppViewModel app) =>
+        [.. app.Vera.Saved.List().Where(t => !t.IsDraft || (!app.Keeper.Has(t) && !app.Vera.Saved.IsTakenElsewhere(t.Id!))).OrderByDescending(t => t.IsDraft)];
 
     /// <summary>Opens a saved test or a draft where it was left; or says why that can't be done. Asks first when another test is being made.</summary>
     public static async Task<string?> OpenAsync(AppViewModel app, SavedTest test)

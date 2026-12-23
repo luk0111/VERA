@@ -1,3 +1,5 @@
+using System.Globalization;
+
 using Vera.Application;
 using Vera.Llm;
 
@@ -22,6 +24,23 @@ internal static class Words
         // An emoji is two characters, and half of one is none.
         var end = char.IsHighSurrogate(text[Longest - 1]) ? Longest - 1 : Longest;
         return $"{text[..end].TrimEnd()}…";
+    }
+
+    /// <summary>e.g. <c>today 12:00</c>, or <c>22 Dec 18:40</c>.</summary>
+    public static string When(DateTimeOffset when)
+    {
+        var local = when.ToLocalTime();
+        return local.Date == DateTime.Today
+            ? local.ToString("'today' HH:mm", CultureInfo.InvariantCulture)
+            : local.ToString("d MMM HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Every word of the search is in one of the texts. Case and marks, as in <c>ș</c> or <c>ă</c>, don't matter.</summary>
+    public static bool Matches(string search, params string[] texts)
+    {
+        var compare = CultureInfo.InvariantCulture.CompareInfo;
+        return search.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .All(word => texts.Any(text => compare.IndexOf(text, word, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0));
     }
 
     /// <summary>What a reader of the steps can fix, without the list of every command.</summary>

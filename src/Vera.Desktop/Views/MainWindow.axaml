@@ -13,6 +13,7 @@
     <DataTemplate DataType="vm:SetupViewModel"><views:SetupView /></DataTemplate>
     <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
     <DataTemplate DataType="vm:PickAppViewModel"><views:PickAppView /></DataTemplate>
+    <DataTemplate DataType="vm:SavedTestsViewModel"><views:SavedTestsView /></DataTemplate>
     <DataTemplate DataType="vm:PastTestsViewModel"><views:PastTestsView /></DataTemplate>
     <DataTemplate DataType="vm:WriteTestViewModel"><views:WriteTestView /></DataTemplate>
     <DataTemplate DataType="vm:StepsViewModel"><views:StepsView /></DataTemplate>
@@ -35,6 +36,12 @@
             <StackPanel Orientation="Horizontal" Spacing="12">
               <PathIcon Data="{StaticResource IconRunning}" Width="15" Height="15" />
               <TextBlock Classes="menu" Text="Test" />
+            </StackPanel>
+          </Button>
+          <Button DockPanel.Dock="Top" Name="SavedtestsItem" Classes="menu" Classes.selected="{Binding IsSaved}" Command="{Binding SavedCommand}" ToolTip.Tip="Saved tests" AutomationProperties.Name="Saved tests">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <PathIcon Data="{StaticResource IconSaved}" Width="15" Height="15" />
+              <TextBlock Classes="menu" Text="Saved tests" />
             </StackPanel>
           </Button>
           <Button DockPanel.Dock="Top" Name="PasttestsItem" Classes="menu" Classes.selected="{Binding IsPast}" Command="{Binding PastCommand}" ToolTip.Tip="Past tests" AutomationProperties.Name="Past tests">
