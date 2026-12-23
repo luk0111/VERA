@@ -587,6 +587,27 @@ public sealed class SaveTests : IDisposable
         (result.SavedNote, _vera.Saved.List().Count).ShouldBe(("Saved.", 2));
     }
 
+    // The draft is all there is of that run, and it has fewer steps than the saved test.
+    [Fact]
+    public async Task A_run_again_with_another_way_that_couldnt_be_kept_leaves_a_draft_of_no_saved_test()
+    {
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "click Shapes")));
+        var id = await RanSavedAsync();
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(new TestResult(Verdict.Passed, false,
+            [new TestStep(plan.Steps[0], null), new TestStep(plan.Steps[1], null) { Replaced = true }], null));
+        var past = Path.Combine(_vera.FolderPath, "tests");
+        Directory.Delete(past, recursive: true);
+        await File.WriteAllTextAsync(past, "", TestContext.Current.CancellationToken);
+
+        await FlowTests.RunToEndAsync(_app, ((ResultViewModel)_app.Page!).RunAgainCommand.RunAsync);
+        _app.KeepDraft();
+
+        var draft = _vera.Saved.List().Where(t => t.IsDraft).ShouldHaveSingleItem();
+        draft.Steps.ShouldBe(["click Insert"]);
+        draft.DraftOf.ShouldBeNull();
+        _vera.Saved.Find(id)!.Steps.Count.ShouldBe(2);
+    }
+
     [Theory]
     [InlineData("Run again on the result")]
     [InlineData("Run again on the past result")]

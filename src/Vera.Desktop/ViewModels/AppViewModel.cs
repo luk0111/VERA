@@ -520,6 +520,8 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 // The run is nowhere else, so its draft stays as it was: the page before knew more. Without one the result is all there is.
                 if (!Keeper.HasDraft)
                 {
+                    // A shortened one must not be tied to the saved test: Save there would go over it.
+                    Keeper.LeaveNewer(result.Run);
                     Keeper.KeepDraft(result.Snapshot());
                 }
 

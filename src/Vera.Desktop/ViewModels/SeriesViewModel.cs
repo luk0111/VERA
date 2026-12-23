@@ -83,7 +83,9 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
 
         // Read again: a name given in the past tests meanwhile shows.
         () => ([.. Rows.Select(r => r.Ran).OfType<PastTest>().Select(t => app.Vera.Past.Find(t.File) ?? t)],
-            [.. Rows.Where(r => r.NotRun is not null).Select(r => (r.Name, r.NotRun!))]));
+            [.. Rows.Where(r => r.NotRun is not null).Select(r => (r.Name, r.NotRun!)),
+                // An error can end the row early: the rest have no line.
+                .. tests.Skip(Rows.Count).Select(t => (SavedRow.NameOf(t), "VERA stopped before this test."))]));
 
     internal Running Running { get; } = new(app);
 
@@ -160,7 +162,11 @@ public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> t
             var (ran, notSaved) = await run.RunToEndAsync();
 
             // Read again: a star or a name given in the past tests meanwhile shows.
-            return new SeriesRow(now, ran, notSaved, () => app.Show(new ResultViewModel(app, app.Vera.Past.Find(ran.File) ?? ran, session: null, notSaved)));
+            ResultViewModel Open() => new(app, app.Vera.Past.Find(ran.File) ?? ran, session: null, notSaved);
+
+            // One that isn't in the past tests keeps its page: only that knows what its Save changed.
+            ResultViewModel? kept = null;
+            return new SeriesRow(now, ran, notSaved, () => app.Show(ran.File is null ? kept ??= Open() : Open()));
         }
 #pragma warning disable CA1031 // Whatever it is, the tests after this one can still run.
         catch (Exception e)

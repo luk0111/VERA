@@ -392,6 +392,49 @@ public sealed class SeriesTests : IDisposable
         (row.Headline, row.Ending).ShouldBe(("1 of 3 passed", Ending.Unfinished));
     }
 
+    [Fact]
+    public async Task The_report_of_a_row_that_an_error_ended_early_names_the_rest_as_not_run()
+    {
+        // An Id no file can have: the row ends at this test.
+        SavedTest[] tests = [Keep("One", "click 1"), Keep("Two", "click 2") with { Id = "\0" }, Keep("Three", "click 3")];
+        await Should.ThrowAsync<ArgumentException>(() => _app.RunRowAsync(tests));
+        var path = Path.Combine(Directory.CreateDirectory(_vera.FolderPath).FullName, "row.html");
+        _app.PickReportFile = _ => Task.FromResult<string?>(path);
+
+        await _app.Page.ShouldBeOfType<SeriesViewModel>().Report.SaveCommand.RunAsync();
+
+        var report = await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken);
+        report.ShouldContain("1 of 3 passed");
+        report.Split("VERA stopped before this test.").Length.ShouldBe(3);
+    }
+
+    // Else every Save after opening it from the row makes one more copy.
+    [Fact]
+    public async Task A_run_that_couldnt_be_kept_and_was_saved_from_its_page_stays_saved()
+    {
+        var one = Keep("One", "click 1", "click 2");
+        _run = (_, plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with
+        {
+            Steps = [new TestStep(plan.Steps[0], null) { Replaced = true }, new TestStep(plan.Steps[1], null)],
+        });
+        await BlockPastAsync();
+        var row = await RunAsync(one);
+        await row.Rows[0].OpenCommand.RunAsync();
+        var saving = _app.Page.ShouldBeOfType<ResultViewModel>().SaveCommand.RunAsync();
+        _app.Question.ShouldNotBeNull().Name = "Shorter";
+        _app.Question.Close(Reply.Yes);
+        await saving;
+
+        await _app.TestCommand.RunAsync();
+        await row.Rows[0].OpenCommand.RunAsync();
+        var again = _app.Page.ShouldBeOfType<ResultViewModel>();
+        var second = again.SaveCommand.RunAsync();
+
+        _app.HasQuestion.ShouldBeFalse();
+        await second;
+        (again.SavedNote, _vera.Saved.List().Count(t => !t.IsDraft)).ShouldBe(("Saved.", 2));
+    }
+
     // Else a long row keeps every page, and they all hear of a stop.
     [Fact]
     public async Task A_test_that_is_over_doesnt_hear_of_a_stop()

@@ -46,6 +46,9 @@ public sealed class ResultViewModel : SavablePage, ITestPage
 
     public Ending Ending { get; }
 
+    /// <summary>The run that this page shows.</summary>
+    internal PastTest Run => _test;
+
     public string Name => _test.Name;
 
     public string AppName => Words.AppName(_test.App);
