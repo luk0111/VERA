@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 
@@ -18,18 +17,7 @@ public partial class SavedTestsView : UserControl
     {
         InitializeComponent();
         DoubleClick.PressesOnceIn(List);
-        List.ContainerPrepared += (_, e) => TabAt(e.Container, e.Index);
-        List.ContainerIndexChanged += (_, e) => TabAt(e.Container, e.NewIndex);
-        // The panel keeps this row when it makes the others anew, so the keyboard isn't lost on the way up a long list.
-        List.AddHandler(GotFocusEvent, (_, e) => KeyboardNavigation.SetTabOnceActiveElement(List, List.ContainerFromItem((e.Source as Control)?.DataContext!)));
         SizeChanged += (_, e) => Classes.Set("narrow", e.NewSize.Width < Wide);
-    }
-
-    // Tab goes by when a row was made, which is not by where it is once rows are made as they come into view.
-    private static void TabAt(Control row, int index)
-    {
-        KeyboardNavigation.SetTabNavigation(row, KeyboardNavigationMode.Local);
-        KeyboardNavigation.SetTabIndex(row, index);
     }
 
     // The page and its view are made together, and go together.
@@ -38,7 +26,7 @@ public partial class SavedTestsView : UserControl
         base.OnDataContextChanged(e);
         if (DataContext is SavedTestsViewModel page)
         {
-            page.CameBack += (_, row) => GoTo(row, b => b.Classes.Contains("tile"));
+            page.CameBack += (_, row) => GoTo(row, IsTile);
             page.NameAsked += (_, row) => GoTo(row, b => b.Name == "Rename");
         }
     }
@@ -53,20 +41,30 @@ public partial class SavedTestsView : UserControl
         }
     }
 
-    // To a button of the row, and to the search when the row isn't found any more.
+    private void AfterMore(object? sender, RoutedEventArgs e)
+    {
+        // Runs before the command: the first new row is the one after those shown now.
+        if (Keyboard.Pressed(sender) && DataContext is SavedTestsViewModel page)
+        {
+            var first = page.Rows.Count;
+            Keyboard.GoesTo(this, () => ButtonOf(page.Rows[first], IsTile));
+        }
+    }
+
+    // To a button of the row; without one to the search, and without that to the first row or the menu.
     private void GoTo(SavedRow? row, Func<Button, bool> which)
     {
         if (_keys)
         {
-            Keyboard.GoesTo(this, () => row is null ? SearchBox : ButtonOf(row, which));
+            Keyboard.GoesTo(this, () => row is not null ? ButtonOf(row, which) : SearchBox.IsVisible ? SearchBox : FirstRowOrMenu());
         }
     }
 
-    // Its row may not be made yet.
-    private Button? ButtonOf(SavedRow row, Func<Button, bool> which)
-    {
-        List.ScrollIntoView(row);
-        UpdateLayout();
-        return List.ContainerFromItem(row)?.GetVisualDescendants().OfType<Button>().FirstOrDefault(which);
-    }
+    private Button? FirstRowOrMenu() => DataContext is SavedTestsViewModel { Rows: [var first, ..] }
+        ? ButtonOf(first, IsTile)
+        : TopLevel.GetTopLevel(this)?.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.Name == "SavedtestsItem");
+
+    private static bool IsTile(Button button) => button.Classes.Contains("tile");
+
+    private Button? ButtonOf(SavedRow row, Func<Button, bool> which) => List.ContainerFromItem(row)?.GetVisualDescendants().OfType<Button>().FirstOrDefault(which);
 }

@@ -63,6 +63,9 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     /// <summary>As many as are found without a search.</summary>
     private const int Few = 5;
 
+    /// <summary>Rows are made this many at a time: hundreds at once hold up the window.</summary>
+    private const int Some = 50;
+
     private readonly AppViewModel _app;
     private readonly Deleted<SavedTest> _deleted;
 
@@ -70,6 +73,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     private IReadOnlyList<SavedRow> _all = [];
     private ObservableCollection<SavedRow> _rows = [];
     private string _search = "";
+    private int _limit = Some;
     private bool _isSearchAsked;
     private string? _notice;
 
@@ -81,13 +85,13 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Load();
     }
 
-    /// <summary>Undo brought this test back.</summary>
-    public event EventHandler<SavedRow>? CameBack;
+    /// <summary>Undo is done. Null when no row of the page came back.</summary>
+    public event EventHandler<SavedRow?>? CameBack;
 
     /// <summary>The question for a new name is answered. Null when the test's row isn't on the page any more.</summary>
     public event EventHandler<SavedRow?>? NameAsked;
 
-    /// <summary>What the search finds.</summary>
+    /// <summary>The first of what the search finds.</summary>
     public IReadOnlyList<SavedRow> Rows => _rows;
 
     /// <summary>There is no saved test, whatever the search says.</summary>
@@ -101,6 +105,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         {
             if (Set(ref _search, value))
             {
+                _limit = Some;
                 ShowRows();
             }
         }
@@ -123,6 +128,16 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
 
     public Command UndoCommand => _deleted.UndoCommand;
 
+    /// <summary>The search finds more than are shown.</summary>
+    public bool HasMore => Found.Skip(Rows.Count).Any();
+
+    public Command MoreCommand => field ??= new Command(() =>
+    {
+        _limit += Some;
+        Fill();
+        TellRows();
+    });
+
     private IEnumerable<SavedRow> Kept => _all.Where(r => !_deleted.Has(r.Test.Id!));
 
     void ILeavablePage.Left() => _deleted.Finish();
@@ -144,13 +159,23 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
 
     private void ShowRows()
     {
-        _rows = [.. Found];
+        _rows = [.. Found.Take(_limit)];
         TellRows();
+    }
+
+    // Row by row, not the list anew: the others stay where they are.
+    private void Fill()
+    {
+        foreach (var row in Found.Skip(_rows.Count).Take(_limit - _rows.Count))
+        {
+            _rows.Add(row);
+        }
     }
 
     private void TellRows()
     {
         Raise(nameof(Rows));
+        Raise(nameof(HasMore));
         Raise(nameof(IsEmpty));
         Raise(nameof(ShowsSearch));
         Raise(nameof(NothingFound));
@@ -207,27 +232,35 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Notice = null;
         _deleted.Add(row.Test, row.Test.Id!, row.Name);
         _app.AfterDelete(row.Test);
-        // The one row, not the list anew: the others stay where they are on the screen.
         _rows.Remove(row);
+        Fill();
         TellRows();
     }
 
     private void Back(SavedTest test)
     {
         Notice = null;
-        _app.Keeper.Remember(test.Id!);
-        var row = _all.First(r => r.Test.Id == test.Id);
-        var at = Found.ToList().IndexOf(row);
-        if (at >= 0)
+        // Its file may have gone, and the list been read again.
+        var row = _all.FirstOrDefault(r => r.Test.Id == test.Id);
+        var at = -1;
+        if (row is not null)
         {
-            _rows.Insert(at, row);
+            _app.Keeper.Remember(test.Id!);
+            at = Found.ToList().IndexOf(row);
+        }
+
+        var isShown = at >= 0 && at < _limit;
+        if (isShown)
+        {
+            _rows.Insert(at, row!);
+            if (_rows.Count > _limit)
+            {
+                _rows.RemoveAt(_limit);
+            }
         }
 
         TellRows();
-        if (at >= 0)
-        {
-            CameBack?.Invoke(this, row);
-        }
+        CameBack?.Invoke(this, isShown ? row : null);
     }
 
     private void DeleteForGood(SavedTest test)

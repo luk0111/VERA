@@ -215,7 +215,7 @@ public sealed class SavedPageTests : IDisposable
         await page.Rows[0].DeleteCommand.RunAsync();
 
         (page.IsEmpty, page.DeletedText).ShouldBe((true, "“One” deleted."));
-        told.ShouldBeSubsetOf([nameof(page.Rows), nameof(page.IsEmpty), nameof(page.NothingFound), nameof(page.ShowsSearch), nameof(page.DeletedText)]);
+        told.ShouldBeSubsetOf([nameof(page.Rows), nameof(page.HasMore), nameof(page.IsEmpty), nameof(page.NothingFound), nameof(page.ShowsSearch), nameof(page.DeletedText)]);
         new[] { nameof(page.Rows), nameof(page.IsEmpty), nameof(page.DeletedText) }.ShouldBeSubsetOf(told);
     }
 
@@ -615,6 +615,59 @@ public sealed class SavedPageTests : IDisposable
         write.Text = Text + " in red";
         await SaveWithoutAQuestionAsync(write);
         _vera.Saved.Find(test.Id)!.What.ShouldBe(Text + " in red");
+    }
+
+    [Fact]
+    public async Task Fifty_are_shown_and_more_on_request()
+    {
+        KeepNumbered(120);
+        var page = await OpenAsync();
+        (page.Rows.Count, page.HasMore).ShouldBe((50, true));
+
+        await page.MoreCommand.RunAsync();
+        (page.Rows.Count, page.HasMore).ShouldBe((100, true));
+
+        // The next one moves up into the place of the deleted one.
+        await page.Rows[0].DeleteCommand.RunAsync();
+        (page.Rows.Count, page.Rows[^1].Name).ShouldBe((100, "Test 101"));
+        await page.UndoCommand.RunAsync();
+        (page.Rows.Count, page.Rows[0].Name, page.Rows[^1].Name).ShouldBe((100, "Test 1", "Test 100"));
+        await RenameAsync(page.Rows[0], "Box");
+        (page.Rows.Count, page.Rows[0].Name).ShouldBe((100, "Box"));
+
+        await page.MoreCommand.RunAsync();
+        (page.Rows.Count, page.HasMore).ShouldBe((120, false));
+
+        // All tests are looked through, and a new search starts with fifty.
+        page.Search = "test 115";
+        page.Rows.ShouldHaveSingleItem().Name.ShouldBe("Test 115");
+        page.Search = "test";
+        (page.Rows.Count, page.HasMore).ShouldBe((50, true));
+    }
+
+    // Its file went away, and the list was read again.
+    [Fact]
+    public async Task Undo_of_a_test_that_is_gone_brings_nothing_back()
+    {
+        var one = Keep("One", Yesterday);
+        var two = Keep("Two", Yesterday.AddHours(-1));
+        var page = await OpenAsync();
+        await page.Rows[0].DeleteCommand.RunAsync();
+        _vera.Saved.Delete(one.Id!);
+        _vera.Saved.Delete(two.Id!);
+        await page.Rows[0].OpenCommand.RunAsync();
+
+        await page.UndoCommand.RunAsync();
+
+        (page.DeletedText, page.Rows.Count, page.IsEmpty).ShouldBe((null, 0, true));
+    }
+
+    private void KeepNumbered(int count)
+    {
+        for (var i = 1; i <= count; i++)
+        {
+            Keep($"Test {i}", Yesterday.AddMinutes(-i), "click Insert");
+        }
     }
 
     private async Task LeaveAsync(SavedTestsViewModel page, string way)

@@ -305,57 +305,61 @@ public sealed class ViewTests : IDisposable
             window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && which(b)).MaxBy(b => Top(b))!;
     });
 
-    // Made all at once they hold up the window's thread, on every letter of a search.
+    // Made all at once they hold up the window's thread.
     [Theory]
-    [InlineData(1040)]
-    [InlineData(420)]
-    public Task Many_saved_tests_are_made_as_they_come_into_view(int width) => ShowAsync($"2-saved-many-{width}", dark: true, async app =>
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    public Task Many_saved_tests_are_shown_fifty_at_a_time(bool dark, int width) => ShowAsync($"2-saved-more-{width}", dark, async app =>
     {
         KeepMany();
         app.PickApp();
         await app.SavedCommand.RunAsync();
     }, width, 640, window =>
     {
-        Rows().ShouldBeInRange(1, 60);
+        TileCount(window).ShouldBe(50);
         var scroller = Find<SavedTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First();
-        for (var i = 0; i < 6; i++)
-        {
-            scroller.Offset = scroller.Offset.WithY(scroller.Offset.Y + 600);
-            Dispatcher.UIThread.RunJobs();
-        }
+        scroller.ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        NothingIsTooWide(window);
+        Save(window, $"2-saved-more-{width}-end");
 
         var at = scroller.Offset.Y;
-        at.ShouldBeGreaterThan(3000);
-        var shown = InView();
-        Click(window, window.GetVisualDescendants().OfType<Button>().Where(b => b.Content as string == "Delete" && IsInView(b, window)).ElementAt(1));
+        Press(window, "Show more");
+        TileCount(window).ShouldBe(100);
         scroller.Offset.Y.ShouldBe(at, 1);
-        InView().ShouldNotBe(shown);
+
+        Click(window, window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Delete" && IsInView(b, window)));
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
         Press(window, "Undo");
-        scroller.Offset.Y.ShouldBe(at, 1);
-        InView().ShouldBe(shown);
-        Rows().ShouldBeInRange(1, 60);
-        Save(window, $"2-saved-many-{width}-scrolled");
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
 
-        // To the very end.
-        for (var i = 0; i < 20; i++)
-        {
-            scroller.ScrollToEnd();
-            Dispatcher.UIThread.RunJobs();
-        }
-
-        InView()[^1].ShouldBe("Test 300");
-        Save(window, $"2-saved-many-{width}-end");
-
-        int Rows() => window.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("tile"));
-
-        List<string> InView() => [.. window.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => t.IsEffectivelyVisible && t.Classes.Contains("name") && IsInView(t, window))
-            .OrderBy(t => Top(t)).Select(TextOf)];
+        var app = (AppViewModel)window.DataContext!;
+        Click(window, window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Rename" && IsInView(b, window)));
+        app.Question.ShouldNotBeNull().Name = "Box";
+        app.Question.Close(Reply.Yes);
+        Dispatcher.UIThread.RunJobs();
+        (TileCount(window), scroller.Offset.Y).ShouldBe((100, at));
     });
 
-    // Rows are made as they come, so Tab has to find the next one in the list's order, not in that of their making.
     [Fact]
-    public Task Tab_goes_down_a_long_list_of_saved_tests_in_order() => ShowAsync("2-saved-tab", dark: true, async app =>
+    public Task A_search_of_many_saved_tests_makes_fifty_rows_at_most() => ShowAsync("2-saved-many-search", dark: true, async app =>
+    {
+        KeepMany();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        Find<TextBox>(window, b => b.Name == "SearchBox").Focus();
+        foreach (var letter in "test 1")
+        {
+            window.KeyTextInput(letter.ToString());
+            Dispatcher.UIThread.RunJobs();
+            TileCount(window).ShouldBeInRange(1, 50);
+        }
+    });
+
+    [Fact]
+    public Task Tab_goes_down_the_saved_tests_and_on_after_Show_more() => ShowAsync("2-saved-tab", dark: true, async app =>
     {
         KeepMany();
         app.PickApp();
@@ -363,7 +367,7 @@ public sealed class ViewTests : IDisposable
     }, 1040, 640, window =>
     {
         Find<Button>(window, b => b.Classes.Contains("tile")).Focus(NavigationMethod.Tab);
-        for (var i = 1; i <= 60; i++)
+        for (var i = 1; i <= 50; i++)
         {
             Number(Focused(window)).ShouldBe(i);
             // The tile, Rename and Delete.
@@ -372,14 +376,110 @@ public sealed class ViewTests : IDisposable
             Type(window, PhysicalKey.Tab);
         }
 
-        for (var i = 60; i > 0; i--)
+        (Focused(window) as Button)?.Content.ShouldBe("Show more");
+        Type(window, PhysicalKey.Enter);
+        TileCount(window).ShouldBe(100);
+        Focused(window).Classes.ShouldContain("tile");
+        Number(Focused(window)).ShouldBe(51);
+        IsInView(Focused(window), window).ShouldBeTrue();
+    });
+
+    [Fact]
+    public Task Tab_reaches_every_saved_test_after_a_delete_a_search_and_a_scroll() => ShowAsync("2-saved-reach", dark: true, async app =>
+    {
+        for (var i = 1; i <= 30; i++)
         {
-            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
-            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
-            Type(window, PhysicalKey.Tab, RawInputModifiers.Shift);
-            Number(Focused(window)).ShouldBe(i);
+            _vera.Saved.Save(new SavedTest($"Test {i}", "Word", DateTimeOffset.Now.AddMinutes(-i), "Insert a table"));
+        }
+
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, 1040, 640, window =>
+    {
+        var page = (SavedTestsViewModel)((AppViewModel)window.DataContext!).Page!;
+
+        // Far away with the wheel, then on from where the keyboard was.
+        Find<Button>(window, b => b.Classes.Contains("tile")).Focus(NavigationMethod.Tab);
+        for (var i = 0; i < 40; i++)
+        {
+            window.MouseWheel(new Point(500, 300), new Vector(0, -5));
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        Type(window, PhysicalKey.Tab);
+        (Focused(window) as Button)?.Content.ShouldBe("Rename");
+        Number(Focused(window)).ShouldBe(1);
+
+        // Searched from a row.
+        Find<TextBox>(window, b => b.Name == "SearchBox").Focus(NavigationMethod.Tab);
+        window.KeyTextInput("test 3");
+        Dispatcher.UIThread.RunJobs();
+        Type(window, PhysicalKey.Tab);
+        Number(Focused(window)).ShouldBe(3);
+
+        page.Search = "";
+        Dispatcher.UIThread.RunJobs();
+        while (page.Rows.Count > 3)
+        {
+            page.Rows[^1].DeleteCommand.Execute();
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        window.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Delete").Focus(NavigationMethod.Tab);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("UndoButton");
+        var reached = new List<int>();
+        for (var i = 0; i < 6; i++)
+        {
+            Type(window, PhysicalKey.Tab);
+            if (Focused(window).Classes.Contains("tile"))
+            {
+                reached.Add(Number(Focused(window)));
+            }
+        }
+
+        reached.ShouldBe([2, 3]);
+    });
+
+    // Nothing came back to go to, or the row is gone and there is no search box.
+    [Fact]
+    public Task The_keyboard_goes_on_when_there_is_no_row_to_go_to() => ShowAsync("2-saved-no-row", dark: true, async app =>
+    {
+        _vera.Saved.Save(new SavedTest("Rectangle", "Word", DateTimeOffset.Now, "Insert a rectangle"));
+        _vera.Saved.Save(new SavedTest("Circle", "Word", DateTimeOffset.Now.AddDays(-1), "Insert a circle"));
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        var app = (AppViewModel)window.DataContext!;
+        var page = (SavedTestsViewModel)app.Page!;
+
+        page.Rows[0].DeleteCommand.Execute();
+        page.Search = "nothing";
+        Dispatcher.UIThread.RunJobs();
+        Find<Button>(window, b => b.Name == "UndoButton").Focus(NavigationMethod.Tab);
+        Type(window, PhysicalKey.Enter);
+        Focused(window).Name.ShouldBe("SearchBox");
+
+        page.Search = "";
+        RenameGone();
+        Focused(window).Classes.ShouldContain("tile");
+
+        RenameGone();
+        Focused(window).Name.ShouldBe("SavedtestsItem");
+
+        void RenameGone()
+        {
+            Dispatcher.UIThread.RunJobs();
+            window.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible && b.Content as string == "Rename").Focus(NavigationMethod.Tab);
+            Type(window, PhysicalKey.Enter);
+            _vera.Saved.Delete(page.Rows[0].Test.Id!);
+            Type(window, PhysicalKey.Enter);
+            app.HasQuestion.ShouldBeFalse();
         }
     });
+
+    private static int TileCount(MainWindow window) => window.GetVisualDescendants().OfType<Button>().Count(b => b.Classes.Contains("tile"));
 
     // The row a button was on is gone or made anew, so the keyboard would be nowhere.
     [Fact]
