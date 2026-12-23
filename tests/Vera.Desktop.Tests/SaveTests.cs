@@ -99,8 +99,7 @@ public sealed class SaveTests : IDisposable
     [InlineData(true)]
     public async Task Steps_are_saved_as_they_are_written(bool changed)
     {
-        var sheet = new TaskSheet("A rectangle is inserted", null, [new PassCondition("A rectangle is shown", ["expect the rectangle"]), new PassCondition("It is red", [])], []);
-        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle"), More: false) { Sheet = sheet, Note = "First the way there." });
+        ProposeWithSheet();
         var steps = await StepsAsync();
         await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
         if (changed)
@@ -250,6 +249,205 @@ public sealed class SaveTests : IDisposable
 
         result.SavedNote.ShouldBe(SavedAsRectangle);
         _vera.Saved.List().ShouldHaveSingleItem().Id.ShouldBe(_vera.Past.List()[0].SavedId);
+    }
+
+    // The steps were changed and saved after that run: they are the ones the tester wants.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_old_result_never_goes_over_newer_steps(bool fromThePast)
+    {
+        var id = await RanSavedAsync();
+        var result = (ResultViewModel)_app.Page!;
+        if (fromThePast)
+        {
+            await result.ChangeStepsCommand.RunAsync();
+            var steps = (StepsViewModel)_app.Page!;
+            steps.Steps[0].Text = "click File";
+            await SaveOverAsync(steps);
+            result = await OpenPastAsync();
+        }
+        else
+        {
+            // By another window, while the result is open.
+            _vera.Saved.Save(_vera.Saved.Find(id)! with { Steps = ["click File", "expect the rectangle"], When = DateTimeOffset.Now });
+        }
+
+        var saving = result.SaveCommand.RunAsync();
+        _app.Question.ShouldNotBeNull().Name.ShouldBe("Rectangle");
+        _app.Question.Close(Reply.No);
+        await saving;
+        (result.SavedNote, result.SaveProblem).ShouldBe((null, null));
+        _vera.Saved.List().ShouldHaveSingleItem().Steps[0].ShouldBe("click File");
+        _vera.Past.List().ShouldHaveSingleItem().SavedId.ShouldBe(id);
+
+        await SaveAsync(result, starts: "Rectangle", name: "Old rectangle");
+
+        result.SavedNote.ShouldBe("Saved as “Old rectangle”. You find it under Saved tests.");
+        var added = _vera.Saved.List().Single(t => t.Id != id);
+        (added.Name, added.Steps[0]).ShouldBe(("Old rectangle", "click Insert"));
+        (_vera.Saved.Find(id)!.Name, _vera.Saved.Find(id)!.Steps[0]).ShouldBe(("Rectangle", "click File"));
+        var run = _vera.Past.List().ShouldHaveSingleItem();
+        (run.SavedId, run.Title).ShouldBe((added.Id, "Old rectangle"));
+        _app.Keeper.SavedId.ShouldBe(fromThePast ? id : added.Id);
+
+        await SaveOverAsync(result);
+        (result.SavedNote, _vera.Saved.List().Count).ShouldBe(("Saved.", 2));
+    }
+
+    [Fact]
+    public async Task An_old_result_with_the_same_steps_is_saved_already()
+    {
+        ProposeWithSheet();
+        var steps = await StepsAsync();
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        await SaveAsync(steps);
+        await RunAsync(steps);
+        var first = (ResultViewModel)_app.Page!;
+        await first.RunAgainCommand.RunAsync();
+        await FlowTests.Until(() => _app.Page is ResultViewModel && _app.Page != first);
+        await SaveOverAsync((ResultViewModel)_app.Page!);
+        var newer = _vera.Saved.List().ShouldHaveSingleItem();
+
+        var old = await OpenPastAsync(1);
+        await SaveOverAsync(old);
+
+        old.SavedNote.ShouldBe("Saved.");
+        var kept = _vera.Saved.List().ShouldHaveSingleItem();
+        (kept.Id, kept.Name, kept.Note).ShouldBe((newer.Id, "Rectangle", "First the way there."));
+        kept.LeftOut.ShouldBe(["It is red"]);
+
+        // What was said in the second run stays.
+        kept.Talk!.Count.ShouldBe(newer.Talk!.Count);
+        kept.Talk.Count.ShouldBeGreaterThan(old.Talk.Count);
+    }
+
+    [Fact]
+    public async Task A_draft_goes_also_when_the_result_was_saved_already()
+    {
+        await RanSavedAsync();
+        var result = (ResultViewModel)_app.Page!;
+        await SaveOverAsync(result);
+        _app.Keeper.KeepDraft(result.Snapshot() with { Steps = ["click File"] });
+        _vera.Saved.List().Count.ShouldBe(2);
+
+        await SaveOverAsync(result);
+
+        result.SavedNote.ShouldBe("Saved.");
+        _vera.Saved.List().ShouldHaveSingleItem().IsDraft.ShouldBeFalse();
+        _app.Keeper.IsUnsaved(result.Snapshot()).ShouldBeFalse();
+    }
+
+    // The rules for VERA's own steps end where the tester changed them, and only there.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_saved_result_says_whose_the_steps_are(bool changed)
+    {
+        var steps = await StepsAsync();
+        if (changed)
+        {
+            steps.Steps[0].Text = "click File";
+        }
+
+        await RunAsync(steps);
+        await SaveAsync((ResultViewModel)_app.Page!);
+
+        _vera.Saved.List().ShouldHaveSingleItem().ProposedByVera.ShouldBe(!changed);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Steps_of_a_past_test_stay_whose_they_are(bool proposed)
+    {
+        _vera.Past.Save(new PastTest("Insert a rectangle", "Word", Earlier, "Passed", [new PastStep("click Insert", "Done", null, null)], proposed));
+        _app.PickApp();
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[0].AgainCommand.RunAsync();
+
+        await SaveAsync((StepsViewModel)_app.Page!);
+
+        _vera.Saved.List().ShouldHaveSingleItem().ProposedByVera.ShouldBe(proposed);
+    }
+
+    [Fact]
+    public async Task A_result_is_saved_with_what_was_understood_and_the_note()
+    {
+        ProposeWithSheet();
+        await RunAsync(await StepsAsync());
+
+        await SaveAsync((ResultViewModel)_app.Page!);
+
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        saved.Note.ShouldBe("First the way there.");
+        saved.Sheet!.PassesWhen.Select(c => c.Text).ShouldBe(["A rectangle is shown", "It is red"]);
+    }
+
+    // The past tests don't know them, and the saved test still does.
+    [Fact]
+    public async Task What_was_left_out_stays_when_the_result_is_saved()
+    {
+        ProposeWithSheet();
+        var steps = await StepsAsync();
+        await steps.Understood!.Conditions[1].LeaveOutCommand.RunAsync();
+        await SaveAsync(steps);
+        await RunAsync(steps);
+
+        await SaveOverAsync((ResultViewModel)_app.Page!);
+
+        _vera.Saved.List().ShouldHaveSingleItem().LeftOut.ShouldBe(["It is red"]);
+    }
+
+    // A virus scanner holds the file for a moment: the test isn't gone, and a second file would be one too many.
+    [Theory]
+    [InlineData("the steps")]
+    [InlineData("the past result")]
+    [InlineData("the past result's steps")]
+    public async Task A_saved_test_that_cant_be_read_for_a_moment_isnt_a_new_one(string page)
+    {
+        var id = await RanSavedAsync();
+        if (page == "the steps")
+        {
+            await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+        }
+        else
+        {
+            await OpenPastAsync();
+        }
+
+        using (Lock(id))
+        {
+            if (page == "the past result's steps")
+            {
+                await ((ResultViewModel)_app.Page!).ChangeStepsCommand.RunAsync();
+            }
+
+            // Windows doesn't let anyone write it now either, and then the page says so.
+            await SaveOverAsync((ISavablePage)_app.Page!);
+        }
+
+        await SaveOverAsync((ISavablePage)_app.Page!);
+
+        ((SavablePage)_app.Page!).SavedNote.ShouldBe("Saved.");
+        var saved = _vera.Saved.List().ShouldHaveSingleItem();
+        (saved.Id, saved.Name).ShouldBe((id, "Rectangle"));
+    }
+
+    // Nobody knows if its steps are newer.
+    [Fact]
+    public async Task A_result_never_goes_over_a_saved_test_that_cant_be_read()
+    {
+        var id = await RanSavedAsync();
+        var result = (ResultViewModel)_app.Page!;
+
+        using (Lock(id))
+        {
+            await SaveOverAsync(result);
+        }
+
+        result.SavedNote.ShouldBeNull();
+        result.SaveProblem.ShouldBe("VERA couldn't save the test: The saved test can't be read right now. Try again in a moment.");
     }
 
     [Fact]
@@ -412,12 +610,39 @@ public sealed class SaveTests : IDisposable
         return _vera.Saved.List().ShouldHaveSingleItem().Id!;
     }
 
-    private async Task SaveAsync(ISavablePage page, string? starts = null)
+    /// <param name="number">Counted from the newest, which is 0.</param>
+    private async Task<ResultViewModel> OpenPastAsync(int number = 0)
+    {
+        await _app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)_app.Page!).Past[number].OpenCommand.RunAsync();
+        return _app.Page.ShouldBeOfType<ResultViewModel>();
+    }
+
+    /// <summary>VERA understands two conditions, and says why the first steps are there. A run keeps what was understood.</summary>
+    private void ProposeWithSheet()
+    {
+        var sheet = new TaskSheet("A rectangle is inserted", null, [new PassCondition("A rectangle is shown", ["expect the rectangle"]), new PassCondition("It is red", [])], []);
+        _vera.Session.Write = (_, _) => Task.FromResult(new StepProposal("", FakeSession.Steps("click Insert", "expect the rectangle")) { Sheet = sheet, Note = "First the way there." });
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Sheet = plan.Sheet });
+    }
+
+    /// <summary>As another program that has the file open.</summary>
+    private FileStream Lock(string id) => new(Path.Combine(_vera.FolderPath, "saved", id + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>Where no name is asked for: a question nobody answers would wait for ever.</summary>
+    private async Task SaveOverAsync(ISavablePage page)
+    {
+        var saving = page.SaveCommand.RunAsync();
+        _app.HasQuestion.ShouldBeFalse();
+        await saving;
+    }
+
+    private async Task SaveAsync(ISavablePage page, string? starts = null, string name = "Rectangle")
     {
         var saving = page.SaveCommand.RunAsync();
         var question = _app.Question.ShouldNotBeNull();
         question.Name.ShouldBe(starts ?? question.Name);
-        question.Name = "Rectangle";
+        question.Name = name;
         question.Close(Reply.Yes);
         await saving;
     }

@@ -230,6 +230,35 @@ public sealed class RunTests : IDisposable
         _vera.Past.List().Count.ShouldBe(2);
     }
 
+    // VERA's own steps never do what it must not, also when the test runs again: one of them is enough.
+    [Theory]
+    [InlineData("the tester's own", false, "click Insert", "expect the rectangle")]
+    [InlineData("stopped before another way", false, "click Insert")]
+    [InlineData("looked again", true, "click Insert", "expect the rectangle", "click Delete")]
+    [InlineData("another way", true, "click Insert", "click Delete")]
+    public async Task Steps_VERA_wrote_on_the_way_stay_its_own(string how, bool proposed, params string[] ran)
+    {
+        _vera.Session.Run = (_, _, _) => Task.FromResult(new TestResult(Verdict.Passed, false,
+            [.. FakeSession.Steps(ran).Select((s, i) => new TestStep(s, FakeSession.Done(i + 1, s)) { Replaced = how.Contains("way", StringComparison.Ordinal) && i == 0 })], null));
+
+        // Changed by the tester before the run.
+        _app.RunTest(_vera.Session, "Insert a rectangle", new TestPlan(FakeSession.Steps("click Insert", "expect the rectangle"), LookAgain: false, ProposedByVera: false));
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        _vera.Past.List().ShouldHaveSingleItem().ProposedByVera.ShouldBe(proposed);
+        var result = (ResultViewModel)_app.Page!;
+        result.Snapshot().ProposedByVera.ShouldBe(proposed);
+        if (how == "stopped before another way")
+        {
+            // Nothing is left to run.
+            return;
+        }
+
+        await result.RunAgainCommand.RunAsync();
+        await FlowTests.Until(() => _app.Page is ResultViewModel next && next != result);
+        _vera.Session.Plans[1].ProposedByVera.ShouldBe(proposed);
+    }
+
     [Fact]
     public async Task The_parts_are_saved_with_the_test()
     {

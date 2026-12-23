@@ -34,17 +34,45 @@ internal sealed class TestKeeper(SavedTests saved)
     public void Begin(SavedTest? from = null)
     {
         var draft = from is { IsDraft: true } ? from : null;
-        (_clean, _isDropped) = (null, false);
+        Begin(draft is null ? from?.Id : draft.DraftOf, draft is null ? from?.Name : null);
         (_draftId, _drafted) = (draft?.Id, draft is null ? null : Json(draft));
-        SavedId = draft is null ? from?.Id : draft.DraftOf;
-        Refresh();
     }
+
+    /// <summary>Goes on with a test that ran, in the file of the saved test it is of.</summary>
+    public void Begin(PastTest ran) => Begin(ran.SavedId, ran.Title);
 
     /// <summary>Looks at the saved test's file again: it can be renamed meanwhile, or deleted, and then this is a new test.</summary>
     public void Refresh()
     {
-        var now = saved.Find(SavedId);
-        (SavedId, SavedName) = (now?.Id, now?.Name);
+        if (saved.Find(SavedId) is { } now)
+        {
+            SavedName = now.Name;
+        }
+        else if (!saved.Exists(SavedId))
+        {
+            // Only then: one that is there can be held by a virus scanner for a moment.
+            (SavedId, SavedName) = (null, null);
+        }
+    }
+
+    /// <summary>The saved test as it is now, when it was changed after a run of it started; null when that run is the newer one.</summary>
+    /// <exception cref="IOException">It is there but can't be read, so nobody knows.</exception>
+    public SavedTest? ChangedSince(DateTimeOffset run)
+    {
+        if (SavedId is null)
+        {
+            return null;
+        }
+
+        var now = saved.Find(SavedId) ?? throw new IOException("The saved test can't be read right now. Try again in a moment.");
+        return now.When > run ? now : null;
+    }
+
+    /// <summary>They test the same. What was said and the notes beside the steps can differ: a run doesn't have all of that.</summary>
+    public static bool IsSame(SavedTest one, SavedTest other)
+    {
+        static SavedTest Bare(SavedTest test) => test with { Note = null, LeftOut = [], Talk = null };
+        return Json(Bare(one)) == Json(Bare(other));
     }
 
     /// <summary>As it is now it counts as saved.</summary>
@@ -54,11 +82,16 @@ internal sealed class TestKeeper(SavedTests saved)
     public bool IsUnsaved(SavedTest? snapshot) => snapshot is not null && !_isDropped && Json(snapshot) != _clean;
 
     /// <summary>Writes over the saved test this one is, else a new one. The draft goes.</summary>
+    /// <param name="asNew">Leaves the saved test as it is: from now on this one is another.</param>
     /// <exception cref="IOException">The file couldn't be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The folder can't be written to.</exception>
-    public SavedTest Save(SavedTest snapshot, string name)
+    public SavedTest Save(SavedTest snapshot, string name, bool asNew = false)
     {
-        var kept = saved.Save(Unnamed(snapshot) with { Name = name, When = DateTimeOffset.Now, Id = SavedId });
+        var over = asNew ? null : saved.Find(SavedId);
+
+        // Only the page where a condition was left out knows it. With the same sheet it is still left out.
+        var leftOut = snapshot.LeftOut.Count == 0 && over is not null && Json(over.Sheet) == Json(snapshot.Sheet) ? over.LeftOut : snapshot.LeftOut;
+        var kept = saved.Save(Unnamed(snapshot) with { Name = name, When = DateTimeOffset.Now, Id = asNew ? null : SavedId, LeftOut = leftOut });
         (SavedId, SavedName) = (kept.Id, kept.Name);
         Clean(snapshot);
         DeleteDraft();
@@ -98,6 +131,13 @@ internal sealed class TestKeeper(SavedTests saved)
         DeleteDraft();
     }
 
+    private void Begin(string? savedId, string? name)
+    {
+        (_clean, _isDropped, _draftId, _drafted) = (null, false, null, null);
+        (SavedId, SavedName) = (savedId, name);
+        Refresh();
+    }
+
     private void DeleteDraft()
     {
         if (_draftId is null)
@@ -120,4 +160,6 @@ internal sealed class TestKeeper(SavedTests saved)
     private static SavedTest Unnamed(SavedTest test) => test with { Name = "", When = default, Id = null, IsDraft = false, DraftOf = null };
 
     private static string Json(SavedTest test) => JsonSerializer.Serialize(Unnamed(test));
+
+    private static string Json(TaskSheet? sheet) => JsonSerializer.Serialize(sheet);
 }

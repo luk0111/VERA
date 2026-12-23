@@ -151,6 +151,8 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     // One from the past isn't the test being made, which has its own.
     private protected override TestKeeper Keeper => IsPast ? (field ??= OwnKeeper()) : base.Keeper;
 
+    private protected override DateTimeOffset? Ran => _test.When;
+
     public override SavedTest Snapshot() => new("", _test.App, default, Name)
     {
         Steps = [.. _test.Steps.Where(s => !s.Replaced).Select(s => s.Text)],
@@ -164,7 +166,7 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     private TestKeeper OwnKeeper()
     {
         var keeper = new TestKeeper(_app.Vera.Saved);
-        keeper.Begin(_app.Vera.Saved.Find(_test.SavedId));
+        keeper.Begin(_test);
         return keeper;
     }
 

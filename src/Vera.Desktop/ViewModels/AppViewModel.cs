@@ -338,32 +338,42 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal void GoOn(PastTest test, Conversation talk, SavablePage page)
     {
         Talk = talk;
-        Keeper.Begin(Vera.Saved.Find(test.SavedId));
+        Keeper.Begin(test);
         Keeper.Clean(page.Snapshot());
         Page = page;
     }
 
     /// <summary>Saves over the saved test it is, else asks for a name first.</summary>
     /// <param name="keeper">Of a test that isn't the one being made; null for that one.</param>
+    /// <param name="run">When the run started that the snapshot is of: a saved test changed after that is never written over. Null when it isn't of a run.</param>
     /// <returns>The saved test, or why not; both null when the tester chose not to.</returns>
-    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null)
+    internal async Task<(SavedTest? Saved, string? Problem)> SaveTestAsync(SavedTest snapshot, TestKeeper? keeper = null, DateTimeOffset? run = null)
     {
         keeper ??= Keeper;
-        var name = keeper.SavedName;
-        if (name is null)
-        {
-            var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: NameFor(snapshot));
-            if (await AskAsync(question) != Reply.Yes)
-            {
-                return default;
-            }
-
-            name = question.Name.Trim();
-        }
-
         try
         {
-            return (keeper.Save(snapshot, name), null);
+            var newer = run is { } started ? keeper.ChangedSince(started) : null;
+            if (newer is not null && TestKeeper.IsSame(newer, snapshot))
+            {
+                // It is in the file already, with what was said since: nothing to write, and no draft to keep.
+                keeper.Clean(snapshot);
+                keeper.KeepDraft(snapshot);
+                return (newer, null);
+            }
+
+            var name = keeper.SavedName;
+            if (name is null || newer is not null)
+            {
+                var question = new QuestionViewModel("Name this test", "Save", "Cancel", name: name ?? NameFor(snapshot));
+                if (await AskAsync(question) != Reply.Yes)
+                {
+                    return default;
+                }
+
+                name = question.Name.Trim();
+            }
+
+            return (keeper.Save(snapshot, name, asNew: newer is not null), null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

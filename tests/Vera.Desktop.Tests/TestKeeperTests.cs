@@ -163,6 +163,39 @@ public sealed class TestKeeperTests : IDisposable
         (_keeper.SavedId, _keeper.SavedName).ShouldBe((null, null));
     }
 
+    // A virus scanner can hold it.
+    [Fact]
+    public void A_saved_test_that_cant_be_read_isnt_forgotten()
+    {
+        var saved = _vera.Saved.Save(Test("one") with { Name = "Rectangle", When = Earlier });
+        _keeper.Begin(saved);
+
+        using (new FileStream(Path.Combine(Folder, saved.Id + ".json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            _vera.Saved.Find(saved.Id).ShouldBeNull();
+            _keeper.Refresh();
+            (_keeper.SavedId, _keeper.SavedName).ShouldBe((saved.Id, "Rectangle"));
+            _keeper.Begin(saved);
+            (_keeper.SavedId, _keeper.SavedName).ShouldBe((saved.Id, "Rectangle"));
+        }
+    }
+
+    // Only the steps page knows what was left out, and only of the sheet it was left out of.
+    [Theory]
+    [InlineData("the same", new[] { "It is red" })]
+    [InlineData("another", new string[0])]
+    public void What_was_left_out_stays_with_its_sheet(string goal, string[] leftOut)
+    {
+        static TaskSheet Sheet(string goal) => new(goal, null, [new PassCondition("It is shown", [])], []);
+        _keeper.Save(Test("one") with { Sheet = Sheet("the same"), LeftOut = ["It is red"] }, "Rectangle");
+
+        var now = Test("one", "click Insert") with { Sheet = Sheet(goal) };
+        _keeper.Save(now, "Rectangle").LeftOut.ShouldBe(leftOut);
+
+        _vera.Saved.List().ShouldHaveSingleItem().LeftOut.ShouldBe(leftOut);
+        _keeper.IsUnsaved(now).ShouldBeFalse();
+    }
+
     [Fact]
     public void Where_nothing_can_be_written_only_Save_says_so()
     {

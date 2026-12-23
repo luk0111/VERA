@@ -83,6 +83,9 @@ public sealed class SavedTests(string folder)
     /// <summary>Null when it is gone or can't be read, and for no Id.</summary>
     public SavedTest? Find(string? id) => PathOf(id) is { } path ? Read(path) : null;
 
+    /// <summary>Its file is there, also when it can't be read right now.</summary>
+    public bool Exists(string? id) => PathOf(id) is { } path && File.Exists(path);
+
     /// <summary>Every saved test and draft, newest first. Files that can't be read are skipped.</summary>
     public IReadOnlyList<SavedTest> List()
     {

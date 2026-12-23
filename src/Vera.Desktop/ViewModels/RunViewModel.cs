@@ -353,11 +353,13 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
             };
         }
 
+        // Steps VERA wrote on the way stay VERA's, also after ones the tester changed, so RiskRules.NeverDo applies when they run again.
+        var proposed = _plan.ProposedByVera || !_plan.Steps.Take(result.Steps.Count).SequenceEqual(result.Steps.Select(s => s.Step));
         var test = new PastTest(
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(
                 s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour, Replaced = s.Replaced })],
-            _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished)
+            proposed, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished)
         {
             SavedId = _app.Keeper.SavedId,
             Title = _app.Keeper.SavedName,

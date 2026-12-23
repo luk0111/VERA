@@ -176,6 +176,7 @@ public sealed class SavedTestsTests : IDisposable
         var saved = new SavedTests(Folder);
 
         saved.Find(id).ShouldBeNull();
+        saved.Exists(id).ShouldBeFalse();
         saved.Delete(id);
         File.Exists(outside).ShouldBe(put);
     }
@@ -191,6 +192,20 @@ public sealed class SavedTestsTests : IDisposable
 
         saved.Find(id).ShouldBeNull();
         saved.List().ShouldBeEmpty();
+    }
+
+    // One another program holds open can't be read either.
+    [Fact]
+    public void One_that_cant_be_read_is_still_there()
+    {
+        Put(Path.Combine(Folder, "broken.json"), "{");
+        var saved = new SavedTests(Folder);
+
+        saved.Find("broken").ShouldBeNull();
+        saved.Exists("broken").ShouldBeTrue();
+        saved.Delete("broken");
+        saved.Exists("broken").ShouldBeFalse();
+        saved.Exists(null).ShouldBeFalse();
     }
 
     [Fact]
