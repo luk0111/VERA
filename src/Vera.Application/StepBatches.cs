@@ -14,6 +14,12 @@ public interface IBatchHost
     /// <summary>The model's next steps; null when the reply was stopped or failed.</summary>
     Task<StepProposal?> AskNextAsync(CancellationToken ct);
 
+    /// <summary>Reads the app again and asks the model to write the rest of the test another way. From then on that batch ends at the step that couldn't be done.
+    /// Null when the model knows no other way, or can't be asked: then everything stays as it was.</summary>
+    /// <param name="failed">The step that couldn't be done (<see cref="StepResult.CouldTryAnotherWay"/>).</param>
+    /// <param name="number">Its number in the batch that ran last, from 1.</param>
+    Task<StepProposal?> AskOtherWayAsync(StepCommand failed, int number, CancellationToken ct);
+
     /// <summary>The next steps are known and can be shown.</summary>
     void ShowNext(StepProposal batch);
 
@@ -22,7 +28,7 @@ public interface IBatchHost
     Task<bool> ApproveAsync(StepProposal batch, IReadOnlyList<int> look, CancellationToken ct);
 }
 
-/// <param name="Steps">Every batch's steps, also those not reached in the last one.</param>
+/// <param name="Steps">Every batch's steps, also those not reached in the last one, but without those another way took the place of.</param>
 /// <param name="Results">One per batch that ran.</param>
 /// <param name="More">The last batch wanted another look.</param>
 /// <param name="Problem">Why the test ended early, when that isn't in the last result.</param>
@@ -35,13 +41,16 @@ public sealed record BatchesResult(
 /// <summary>
 /// Runs steps that end with "look again" (#105): after each batch VERA reads the app and asks the model for the next one, until a batch without it,
 /// a step not done, or <see cref="ChatSession.MaxBatches"/>. The tester approved once, so the batches run without asking, except for steps worth a look.
+/// When a step of VERA's own can't be done because its element isn't there, the model gets one chance to write the rest another way.
 /// </summary>
 public static class StepBatches
 {
     internal const string Stopped = "Stopped by you.";
 
     /// <param name="ct">The tester's stop, for the whole task.</param>
-    public static async Task<BatchesResult> RunAsync(StepProposal first, IBatchHost host, RiskRules rules, CancellationToken ct)
+    /// <param name="proposedFor">The program VERA wrote the steps for, when the tester didn't change them: then a step whose element isn't there gets another way, once.
+    /// Null for the tester's own steps, which are done as written or not at all.</param>
+    public static async Task<BatchesResult> RunAsync(StepProposal first, IBatchHost host, RiskRules rules, CancellationToken ct, string? proposedFor = null)
     {
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(host);
@@ -49,6 +58,7 @@ public static class StepBatches
         var results = new List<StepRunResult>();
         var batch = first;
         var more = first.More;
+        var triedAnotherWay = false;
 
         BatchesResult End(Verdict verdict, string? problem = null, bool stopped = false) => new(verdict, stopped, steps, results, more, problem);
 
@@ -63,6 +73,32 @@ public static class StepBatches
             steps.AddRange(batch.Steps);
             results.Add(result);
             more = batch.More;
+            if (!triedAnotherWay && round < ChatSession.MaxBatches && proposedFor is not null && result.Steps is [.., { CouldTryAnotherWay: true } failed]
+                && !MayHaveChangedSomething([.. results.SelectMany(r => r.Steps).SkipLast(1)], proposedFor))
+            {
+                triedAnotherWay = true;
+                var other = await host.AskOtherWayAsync(failed.Step, failed.Number, ct);
+                if (ct.IsCancellationRequested)
+                {
+                    return End(Verdict.Inconclusive, Stopped, stopped: true);
+                }
+
+                if (other is not null)
+                {
+                    // Neither the step that couldn't be done nor those after it.
+                    var left = batch.Steps.Count - (result.Steps.Count - 1);
+                    steps.RemoveRange(steps.Count - left, left);
+                    more = other.More;
+                    if (!await ShowAsync(other))
+                    {
+                        return End(Verdict.Inconclusive, stopped: true);
+                    }
+
+                    batch = other;
+                    continue;
+                }
+            }
+
             if (result.Verdict != Verdict.Passed || !batch.More)
             {
                 return End(result.Verdict, stopped: result.StoppedByTester);
@@ -91,13 +127,25 @@ public static class StepBatches
                 return End(Verdict.Inconclusive, next?.Problem is { } problem ? $"VERA's next steps can't be used: {problem}" : "VERA wrote no next steps.");
             }
 
-            host.ShowNext(next);
-            if (next.ToLookAt(rules) is { Count: > 0 } look && (!await host.ApproveAsync(next, look, ct) || ct.IsCancellationRequested))
+            if (!await ShowAsync(next))
             {
                 return End(Verdict.Inconclusive, stopped: true);
             }
 
             batch = next;
         }
+
+        // False when the tester doesn't want these steps to run.
+        async Task<bool> ShowAsync(StepProposal next)
+        {
+            host.ShowNext(next);
+            return next.ToLookAt(rules) is not { Count: > 0 } look || (await host.ApproveAsync(next, look, ct) && !ct.IsCancellationRequested);
+        }
+
+        // Another way could send or delete it twice. Also when only the element's name says so, and not the step.
+        bool MayHaveChangedSomething(IReadOnlyList<StepResult> done, string app) => done
+            .Where((ran, i) => (StepProposal.DeservesALook(ran.Step, rules) && !StepProposal.OnlyOpensASite(ran.Step, i == 0 ? null : done[i - 1].Step, app))
+                || ran.Found?.Any(f => f.Element is { } element && rules.IsRisky(element.Name)) == true)
+            .Any();
     }
 }

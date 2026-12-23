@@ -436,6 +436,7 @@ public sealed partial class StepRunner(
 
             // The message without what the model said, when it has that: the model may repeat typed text or what a field holds, and no part shows those.
             string? withoutReason = null;
+            var couldTryAnotherWay = false;
             try
             {
                 _clock.Start();
@@ -459,7 +460,7 @@ public sealed partial class StepRunner(
             }
             catch (StepNotDoneException e)
             {
-                (outcome, message, withoutReason) = (StepOutcome.NotDone, e.Message, e.WithoutReason);
+                (outcome, message, withoutReason, couldTryAnotherWay) = (StepOutcome.NotDone, e.Message, e.WithoutReason, e.HasNoPlace && !OnlyLooks(step));
             }
             catch (ModelGaveUpException e)
             {
@@ -527,7 +528,11 @@ public sealed partial class StepRunner(
                 Elsewhere = runner.Trail.Mask($"VERA is on {where}, not on {site!.Host}.");
             }
 
-            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts) { Detour = outcome == StepOutcome.Done ? _detour : null };
+            return new StepResult(number, step, outcome, message, screenshot, _clock.Elapsed, [.. _found], _parts)
+            {
+                Detour = outcome == StepOutcome.Done ? _detour : null,
+                CouldTryAnotherWay = couldTryAnotherWay,
+            };
         }
 
         private static bool CouldntAct(Exception e) => e is ActionFailedException or InvalidOperationException or ArgumentException or NotSupportedException
@@ -1455,7 +1460,7 @@ public sealed partial class StepRunner(
             if (_element is null || !(_element.IsEnabled || !mustBeEnabled))
             {
                 throw new StepNotDoneException(asked ? $"{ElementFinder.Describe(element)} isn't there any more after the question, so VERA did nothing."
-                    : $"{ElementFinder.Describe(element)} {(_element is null ? "went away" : "was turned off")} while VERA was looking, so VERA did nothing.");
+                    : $"{ElementFinder.Describe(element)} {(_element is null ? "went away" : "was turned off")} while VERA was looking, so VERA did nothing.") { HasNoPlace = !asked };
             }
 
             NeverDo(_element);
@@ -1593,7 +1598,7 @@ public sealed partial class StepRunner(
 
                 if (scrolls == MaxScrolls)
                 {
-                    throw StepNotDoneException.Because($"I scrolled {direction} {Times(scrolls)} and can't find {StepCommand.Quote(until.Target)}.", LastAnswer(reason));
+                    throw StepNotDoneException.Because($"I scrolled {direction} {Times(scrolls)} and can't find {StepCommand.Quote(until.Target)}.", LastAnswer(reason), hasNoPlace: true);
                 }
 
                 await ScrollWindowAsync(sign * notches, vertical).ConfigureAwait(false);
@@ -1605,7 +1610,8 @@ public sealed partial class StepRunner(
                         scrolls == 0
                             ? $"I can't find {StepCommand.Quote(until.Target)}, and the window doesn't scroll {direction}."
                             : $"I scrolled {direction} to the end and can't find {StepCommand.Quote(until.Target)}.",
-                        LastAnswer(reason));
+                        LastAnswer(reason),
+                        hasNoPlace: true);
                 }
 
                 // Jumped past a part nobody has seen: go half of the way back, then in smaller steps.
@@ -1708,7 +1714,7 @@ public sealed partial class StepRunner(
 
         private static string CantFind(string description) => $"I can't find {StepCommand.Quote(description)} on this screen.";
 
-        private static StepNotDoneException NotFound(string description, string reason) => StepNotDoneException.Because(CantFind(description), reason);
+        private static StepNotDoneException NotFound(string description, string reason) => StepNotDoneException.Because(CantFind(description), reason, hasNoPlace: true);
 
         // Waits for text in an element of a window read with OCR. A blinking cursor is enough for a new picture, and a new picture has no boxes and no answers from
         // the one before. So the last answer is kept while the page looks the same (SamePage), but only to know when to ask again: numbers don't count there, so
@@ -2082,7 +2088,7 @@ public sealed partial class StepRunner(
         }
 
         private static UiElement Ready(UiElement element) =>
-            element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.");
+            element.IsEnabled ? NotText(element) : throw new StepNotDoneException($"{ElementFinder.Describe(element)} is disabled.") { HasNoPlace = true };
 
         // The element to click or type into, checked against what VERA knows: when the model's pick doesn't fit, it is asked once more and told why.
         // Every click, double click and type gets its element here, before the rules about risky names and secrets, so those are applied to the one that is used.
@@ -2159,7 +2165,7 @@ public sealed partial class StepRunner(
                 return await OtherAsync(description, chosen, "another place seems to fit as well").ConfigureAwait(false) ?? chosen;
             }
 
-            StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.");
+            StepNotDoneException NotSure(string why) => new($"VERA isn't sure what {StepCommand.Quote(description)} is: {why}.") { HasNoPlace = true };
         }
 
         private Fit Check(UiElement element, string description) => runner.Knowledge is { } knowledge
@@ -2219,7 +2225,7 @@ public sealed partial class StepRunner(
 
         // The model picked something else, e.g. Notepad's tab for "notepad": typing there would do nothing useful.
         private static StepNotDoneException CantTakeText(UiElement element) =>
-            new($"{ElementFinder.Describe(element)} can't take text. Describe the field or text area to type into.");
+            new($"{ElementFinder.Describe(element)} can't take text. Describe the field or text area to type into.") { HasNoPlace = true };
 
         // Every reading goes through here: a secret typed earlier in the run is taken out before the model, a message or a screenshot sees it.
         // Text is read only for checks, which may be about plain text: clicking, typing and keys don't need it, and reading takes about 0.2 s.
@@ -2364,6 +2370,9 @@ public sealed partial class StepRunner(
     {
         public string WithoutReason { get; } = withoutReason ?? message;
 
-        public static StepNotDoneException Because(string what, string reason) => new($"{what} {reason}".TrimEnd(), what);
+        /// <summary>VERA has nothing to act on: it isn't there, or can't be used (<see cref="StepResult.CouldTryAnotherWay"/>).</summary>
+        public bool HasNoPlace { get; init; }
+
+        public static StepNotDoneException Because(string what, string reason, bool hasNoPlace = false) => new($"{what} {reason}".TrimEnd(), what) { HasNoPlace = hasNoPlace };
     }
 }

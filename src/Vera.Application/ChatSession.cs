@@ -169,6 +169,11 @@ public sealed partial class ChatSession
     internal const string NextBatchRequest =
         $"VERA ran those steps and read the window again: the <app> block now shows it. Only the steps in the last <run> block ran, nothing else you wrote, so write the rest again for this window. Write the next steps the same way: one short sentence, then the steps. End with {StepProposal.LookAgain} if you need to see the app once more; otherwise these are the last steps and end with an expect step. If the task can't be done from here, say why without steps.";
 
+    /// <summary>Asks for the rest of a test whose next step can't be done, because its element isn't there or can't be used.</summary>
+    /// <param name="app">The program the test is about.</param>
+    internal static string OtherWayRequest(StepCommand failed, string app) =>
+        $"This step couldn't be done: {failed}. The steps before it are done. VERA read the window again: the <app> block now shows it. Look at {app} and write the rest of the test another way, without repeating what is done: one short sentence, then the steps. End with {StepProposal.LookAgain} if you need to see the app once more; otherwise end with an expect step. If there is no other way, write no steps.";
+
     /// <summary>Sent once when the steps in a reply can't be used, so the model doesn't write the same ones again.</summary>
     /// <param name="problem">From <see cref="StepProposal.Problem"/>: VERA's reason and at most one line the model wrote itself.</param>
     /// <param name="sheet">The message asked for a <see cref="TaskSheet"/>, so the new reply has to have one too.</param>

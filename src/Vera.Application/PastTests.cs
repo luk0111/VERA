@@ -23,6 +23,9 @@ public sealed record PastStep(string Text, string? Outcome, string? Message, str
 {
     /// <summary><see cref="StepResult.Detour"/>; null also for a test from before this was kept.</summary>
     public string? Detour { get; init; }
+
+    /// <summary><see cref="TestStep.Replaced"/>; false for a test from before this was kept.</summary>
+    public bool Replaced { get; init; }
 }
 
 /// <summary>One thing that was said while a test was made and ran.</summary>
@@ -44,13 +47,14 @@ public sealed record PastTest(
     [JsonIgnore]
     public string? File { get; init; }
 
-    /// <summary>The steps to run again; null when VERA doesn't know one of them.</summary>
+    /// <summary>The steps to run again, without those another way took the place of; null when VERA doesn't know one of them.</summary>
     public IReadOnlyList<StepCommand>? Commands()
     {
         try
         {
-            var commands = Steps.Select(s => StepParser.Parse(s.Text)).OfType<StepCommand>().ToList();
-            return commands.Count > 0 && commands.Count == Steps.Count ? commands : null;
+            var steps = Steps.Where(s => !s.Replaced).ToList();
+            var commands = steps.Select(s => StepParser.Parse(s.Text)).OfType<StepCommand>().ToList();
+            return commands.Count > 0 && commands.Count == steps.Count ? commands : null;
         }
         catch (FormatException)
         {

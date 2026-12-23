@@ -161,6 +161,40 @@ public sealed class RunTests : IDisposable
         run.Current!.Text.ShouldBe("click Shapes");
     }
 
+    // The steps after the one that couldn't be done never run: the new ones take their place.
+    [Fact]
+    public async Task Another_way_takes_the_place_of_the_steps_left()
+    {
+        var run = await StartAsync(screen =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0]) with { Outcome = StepOutcome.NotDone, Message = "I can't find it" });
+            screen.LookingAgain();
+            screen.AnotherWay(1);
+            screen.MoreSteps(FakeSession.Steps("press f3", "expect the rectangle"));
+            screen.Activity(new StepActivity(2, Plan.Steps[0], StepPhase.Acting));
+        });
+
+        run.Steps.Select(s => (s.Number, s.Text, s.State)).ShouldBe([
+            (1, "click Insert", StepState.Unfinished), (2, "press f3", StepState.Running), (3, "expect the rectangle", StepState.Waiting)]);
+        _app.Talk.Lines.ShouldContain(l => l.ByVera && l.Text == "Step 1 couldn't be done, so I try another way.");
+    }
+
+    [Fact]
+    public async Task A_result_after_another_way_shows_the_step_that_couldnt_be_done()
+    {
+        _vera.Session.Run = (plan, _, _) => Task.FromResult(new TestResult(Verdict.Passed, false, [
+            new TestStep(plan.Steps[0], FakeSession.Done(1, plan.Steps[0]) with { Outcome = StepOutcome.NotDone, Message = "I can't find it" }) { Replaced = true },
+            new TestStep(plan.Steps[1], FakeSession.Done(2, plan.Steps[1]) with { Detour = "Step 1 couldn't be done, so VERA tried another way." })], null));
+
+        _app.RunTest(_vera.Session, "Insert a rectangle", Plan);
+        await FlowTests.Until(() => _app.Page is ResultViewModel);
+
+        var result = (ResultViewModel)_app.Page!;
+        (result.Ending, result.Selected!.Number, result.Selected.State).ShouldBe((Ending.Passed, 1, StepState.Unfinished));
+        result.WorthALook.ShouldBe("Worth a look: step 2 didn't go as planned.");
+        _vera.Past.List().ShouldHaveSingleItem().Commands().ShouldHaveSingleItem().ToString().ShouldBe(Plan.Steps[1].ToString());
+    }
+
     [Fact]
     public async Task A_found_problem_opens_on_the_step_that_failed()
     {

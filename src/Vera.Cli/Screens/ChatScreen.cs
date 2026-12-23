@@ -331,7 +331,7 @@ internal static class ChatScreen
                     {
                         // From here on the steps of every batch are the steps: run again, edit and save use them all.
                         proposal = await RunInBatchesAsync(settings, app, session, appReader, runner, proposal);
-                        if (proposal.Steps.Count > steps.Count)
+                        if (!proposal.Steps.SequenceEqual(steps))
                         {
                             steps = proposal.Steps;
                             var replaced = draft.Steps == chain;
@@ -393,7 +393,7 @@ internal static class ChatScreen
         BatchesResult result;
         try
         {
-            result = await StepBatches.RunAsync(first, new BatchScreen(settings, app, session, appReader, runner, vera), settings.Rules, stop.Token);
+            result = await StepBatches.RunAsync(first, new BatchScreen(settings, app, session, appReader, runner, vera), settings.Rules, stop.Token, app.Name);
         }
         finally
         {
@@ -439,6 +439,13 @@ internal static class ChatScreen
         public Task<bool> ReadAppAsync(CancellationToken ct) => ChatScreen.ReadAppAsync(settings, app, session, appReader, ct: ct);
 
         public Task<StepProposal?> AskNextAsync(CancellationToken ct) => Steps(settings, app, session).AskNextAsync(ct);
+
+        public async Task<StepProposal?> AskOtherWayAsync(StepCommand failed, int number, CancellationToken ct)
+        {
+            AnsiConsole.MarkupLine($"[grey]Step {number} couldn't be done. VERA looks for another way…[/]");
+            var other = await ChatScreen.ReadAppAsync(settings, app, session, appReader, ct: ct) ? await Steps(settings, app, session).AskOtherWayAsync(failed, app.Name, ct) : null;
+            return other is { Problem: null, Steps.Count: > 0 } && !other.Steps[0].Equals(failed) && (other.More || other.ChecksSomething) ? other : null;
+        }
 
         public void ShowNext(StepProposal batch)
         {

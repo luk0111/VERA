@@ -356,7 +356,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         var test = new PastTest(
             Name, App.Name, started, result.Verdict.ToString(),
             [.. result.Steps.Select(s => new PastStep(
-                s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour })],
+                s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour, Replaced = s.Replaced })],
             _plan.ProposedByVera, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished);
         var ended = new ResultViewModel(_app, test, _session);
         _app.Talk.Vera($"{ended.Headline}. {ended.Details}{(ended.WorthALook is { } look ? $" {look}" : "")}");
@@ -413,6 +413,18 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         _activity = "Looking at the app for the next steps…";
         Raise(nameof(Activity));
     });
+
+    void ITestScreen.AnotherWay(int failed)
+    {
+        _app.Talk.Vera($"Step {failed} couldn't be done, so I try another way.");
+        _app.Post(() =>
+        {
+            while (Steps.Count > failed)
+            {
+                Steps.RemoveAt(Steps.Count - 1);
+            }
+        });
+    }
 
     void ITestScreen.MoreSteps(IReadOnlyList<StepCommand> steps)
     {

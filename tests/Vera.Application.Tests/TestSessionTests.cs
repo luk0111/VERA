@@ -1207,6 +1207,92 @@ public sealed class TestSessionTests : IDisposable
         result.Steps[0].Result!.Parts![0].ShouldBe(new StepPart(StepPartKind.Page, PartState.Done, "google.com"));
     }
 
+    private const string MissesAButton = "<steps>\npress tab\nclick the cat button\npress down\nexpect title contains \"cats\"\n</steps>";
+    private const string AnotherWay = "Another way.\n<steps>\npress f3\nexpect title contains \"cats\"\n</steps>";
+
+    [Fact]
+    public async Task A_missing_button_gets_another_way_and_is_still_shown_in_the_result()
+    {
+        FindsNothing();
+        var client = new FakeChatClient(Sheet("g", ("It says cats", "4")) + MissesAButton) { LaterReplies = [[Sheet("g", ("It says cats", "2")) + AnotherWay]] };
+        var session = Session(client, UiKnowledge.Default);
+        var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct));
+
+        var result = await session.RunAsync(plan, _screen, true, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed, result.Problem);
+        result.Problem.ShouldBeNull();
+        result.Steps.Select(s => (s.Step.ToString(), s.Result!.Number, s.Result.Outcome, s.Replaced)).ShouldBe([
+            ("press tab", 1, StepOutcome.Done, false), ("click the cat button", 2, StepOutcome.NotDone, true),
+            ("press f3", 3, StepOutcome.Done, false), ("expect title contains \"cats\"", 4, StepOutcome.Done, false)]);
+        result.Steps.Select(s => s.Result!.Detour).ShouldBe([null, null, "Step 2 couldn't be done, so VERA tried another way.", null]);
+        _screen.Finished.Select(s => (s.Number, s.Detour is not null)).ShouldBe([(1, false), (2, false), (3, true), (4, false)]);
+        _screen.Replaced.ShouldBe([2]);
+        _screen.More.Count.ShouldBe(2);
+        _screen.Looked.ShouldBe(1);
+        var asked = client.Calls[^1][^1].Text;
+        asked.ShouldStartWith("This step couldn't be done: click the cat button. The steps before it are done.");
+        asked.ShouldContain("If there is no other way, write no steps.");
+        asked.ShouldContain("Still to check: [\"It says cats\"]");
+    }
+
+    [Theory]
+    [InlineData("There is no other way.")]
+    [InlineData("<steps>\ndance\n</steps>")]
+    [InlineData("<steps>\nclick the cat button\nexpect title contains \"cats\"\n</steps>")] // The same again.
+    [InlineData(null)] // The model can't be reached.
+    public async Task Without_new_steps_the_first_problem_is_told(string? reply)
+    {
+        FindsNothing();
+        var client = new FakeChatClient(MissesAButton) { LaterReplies = [[reply ?? ""], [reply ?? ""]], LaterFailure = reply is null ? new HttpRequestException("No connection") : null, FailAfterCalls = 1 };
+        var session = Session(client);
+        var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct));
+
+        var result = await session.RunAsync(plan, _screen, true, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Problem.ShouldNotBeNull().ShouldStartWith("I can't find \"the cat button\" on this screen.");
+        result.Steps.Count.ShouldBe(4);
+        result.Steps.ShouldAllBe(s => !s.Replaced);
+        _screen.Replaced.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Steps_the_tester_changed_get_no_other_way()
+    {
+        FindsNothing();
+        var client = new FakeChatClient(MissesAButton) { LaterReplies = [[AnotherWay]] };
+        var session = Session(client);
+        var plan = Plan(await session.WriteStepsAsync("Search for cats", Ct)) with { ProposedByVera = false };
+
+        (await session.RunAsync(plan, _screen, true, Ct)).Verdict.ShouldBe(Verdict.Inconclusive);
+
+        client.Calls.Count.ShouldBe(1);
+    }
+
+    // Without a check the new steps would pass whatever the app did.
+    [Fact]
+    public async Task Another_way_that_checks_nothing_isnt_taken()
+    {
+        FindsNothing();
+        var client = new FakeChatClient(MissesAButton) { LaterReplies = [["<steps>\npress f3\n</steps>"]] };
+        var session = Session(client);
+
+        var result = await session.RunAsync(Plan(await session.WriteStepsAsync("Search for cats", Ct)), _screen, true, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.Count.ShouldBe(4);
+    }
+
+    // The window has a button, but the model finds nothing.
+    private void FindsNothing()
+    {
+        var window = new UiElement(0, "Window", "Shop - cats", new ScreenRect(0, 0, 400, 300), true, "window");
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(new ScreenState("Shop - cats", [window, new UiElement(1, "Button", "Dogs", new ScreenRect(10, 10, 60, 20), true, "dogs")], Png(), []));
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Fail, null, null, "There is none."));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -1311,6 +1397,10 @@ public sealed class TestSessionTests : IDisposable
         void ITestScreen.Finished(StepResult result) => Finished.Add(result);
 
         public void LookingAgain() => Looked++;
+
+        public List<int> Replaced { get; } = [];
+
+        public void AnotherWay(int failed) => Replaced.Add(failed);
 
         public Action? WhenMore { get; set; }
 

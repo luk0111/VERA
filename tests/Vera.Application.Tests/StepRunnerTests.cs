@@ -2364,6 +2364,28 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
     }
 
+    // Nothing was done yet, and the app may offer another way to the same thing. A check, a refusal and a key VERA won't type are the test's result.
+    [Theory]
+    [InlineData("click the missing button", true)]
+    [InlineData("double click the missing button", true)]
+    [InlineData("hover over the missing button", true)]
+    [InlineData("scroll down until the missing button", true)]
+    [InlineData("click the off button", true)]
+    [InlineData("type \"cats\" into the search button", true)]
+    [InlineData("click the search button", false)]
+    [InlineData("click the delete button", false)]
+    [InlineData("expect the missing button", false)]
+    [InlineData("type \"{{secret:none}}\" into the search box", false)]
+    public async Task A_step_without_its_element_could_be_done_another_way(string line, bool could)
+    {
+        ScreenShows(Window, SearchBox, SearchButton, Results, Delete, new UiElement(5, "Button", "Off", new ScreenRect(110, 230, 60, 20), false, "off"));
+        ModelPoints("the off button", 5);
+
+        var result = await NewRunner().RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(false), null, null, Ct);
+
+        result.Steps.ShouldHaveSingleItem().CouldTryAnotherWay.ShouldBe(could, result.Steps[0].Message);
+    }
+
     // Two buttons can have the same name: only the model's words say which one it is.
     [Theory]
     [InlineData("click", "click", 2)]

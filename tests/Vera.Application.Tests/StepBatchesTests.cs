@@ -139,6 +139,115 @@ public sealed class StepBatchesTests
         result.Folders.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task A_step_that_cant_be_done_gets_another_way_once()
+    {
+        var plan = Proposal(more: false, "click Insert", "click Shapes", "expect the rectangle");
+        var other = Proposal(more: false, "right click the page", "expect the rectangle");
+        _host.RunAsync(plan, Arg.Any<CancellationToken>()).Returns(Missing(plan, at: 2));
+        _host.AskOtherWayAsync(plan.Steps[1], 2, Arg.Any<CancellationToken>()).Returns(other);
+
+        var result = await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct, proposedFor: "Word");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        result.Steps.Select(s => s.ToString()).ShouldBe(["click Insert", "right click the page", "expect the rectangle"]);
+        result.Results.Count.ShouldBe(2);
+        Received.InOrder(() =>
+        {
+            _host.RunAsync(plan, Arg.Any<CancellationToken>());
+            _host.AskOtherWayAsync(plan.Steps[1], 2, Arg.Any<CancellationToken>());
+            _host.ShowNext(other);
+            _host.RunAsync(other, Arg.Any<CancellationToken>());
+        });
+
+        // Not a second time.
+        _host.RunAsync(other, Arg.Any<CancellationToken>()).Returns(Missing(other, at: 1));
+        _host.ClearReceivedCalls();
+        (await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct, proposedFor: "Word")).Verdict.ShouldBe(Verdict.Inconclusive);
+        await _host.ReceivedWithAnyArgs(1).AskOtherWayAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task Without_new_steps_the_test_ends_as_before()
+    {
+        var plan = Proposal(more: false, "click Insert", "click Shapes", "expect the rectangle");
+        _host.RunAsync(plan, Arg.Any<CancellationToken>()).Returns(Missing(plan, at: 2));
+        _host.AskOtherWayAsync(Arg.Any<StepCommand>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns((StepProposal?)null);
+
+        var result = await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct, proposedFor: "Word");
+
+        (result.Verdict, result.Problem, result.StoppedByTester, result.Steps.Count).ShouldBe((Verdict.Inconclusive, null, false, 3));
+        _host.DidNotReceiveWithAnyArgs().ShowNext(default!);
+    }
+
+    [Theory]
+    [InlineData(StepOutcome.CheckFailed)]
+    [InlineData(StepOutcome.NotDone)] // Not because of its element, e.g. a click the tester refused.
+    public async Task Another_problem_never_gets_another_way(StepOutcome outcome)
+    {
+        _host.RunAsync(Check, Arg.Any<CancellationToken>()).Returns(Ran(Check, outcome));
+
+        await StepBatches.RunAsync(Check, _host, RiskRules.Default, Ct, proposedFor: "Word");
+
+        await _host.DidNotReceiveWithAnyArgs().AskOtherWayAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task The_testers_own_steps_never_get_another_way()
+    {
+        var plan = Proposal(more: false, "click Shapes");
+        _host.RunAsync(plan, Arg.Any<CancellationToken>()).Returns(Missing(plan, at: 1));
+
+        await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct);
+
+        await _host.DidNotReceiveWithAnyArgs().AskOtherWayAsync(default!, default, Ct);
+    }
+
+    // What was sent, deleted or typed can't be taken back, and another way could do it twice.
+    [Theory]
+    [InlineData("Shop", "click Delete", false)]
+    [InlineData("Shop", "press enter", false)]
+    [InlineData("Shop", "type \"{{secret:pw}}\" into the box", false)]
+    [InlineData("Shop", "click the bin", false, "Delete all")]
+    [InlineData("Shop", "click the tab", true, "Reports")]
+    [InlineData("chrome", "type \"wikipedia.org\" into the address bar|press enter", true)] // Only opens a site.
+    [InlineData("chrome", "type \"wikipedia.org\" into the address bar|press enter|press enter", false)]
+    public async Task After_a_risky_step_there_is_no_other_way(string app, string before, bool asks, string? clicked = null)
+    {
+        var plan = Proposal(more: true, [.. before.Split('|')]);
+        var next = Proposal(more: false, "click Shapes");
+        var ran = Ran(plan, StepOutcome.Done);
+        var found = clicked is null ? null : new[] { new ElementLookup("it", new UiElement(3, "Button", clicked, new ScreenRect(0, 0, 9, 9), true, ""), "") };
+        _host.RunAsync(plan, Arg.Any<CancellationToken>()).Returns(ran with { Steps = [.. ran.Steps.Select(s => s with { Found = found })] });
+        _host.AskNextAsync(Arg.Any<CancellationToken>()).Returns(next);
+        _host.RunAsync(next, Arg.Any<CancellationToken>()).Returns(Missing(next, at: 1));
+
+        await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct, proposedFor: app);
+
+        await _host.ReceivedWithAnyArgs(asks ? 1 : 0).AskOtherWayAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task Risky_steps_of_another_way_wait_for_the_tester()
+    {
+        var plan = Proposal(more: false, "click Shapes");
+        var risky = Proposal(more: false, "click Delete");
+        _host.RunAsync(plan, Arg.Any<CancellationToken>()).Returns(Missing(plan, at: 1));
+        _host.AskOtherWayAsync(Arg.Any<StepCommand>(), Arg.Any<int>(), Arg.Any<CancellationToken>()).Returns(risky);
+        _host.ApproveAsync(risky, Arg.Any<IReadOnlyList<int>>(), Arg.Any<CancellationToken>()).Returns(false);
+
+        var result = await StepBatches.RunAsync(plan, _host, RiskRules.Default, Ct, proposedFor: "Word");
+
+        result.StoppedByTester.ShouldBeTrue();
+        await _host.DidNotReceive().RunAsync(risky, Arg.Any<CancellationToken>());
+    }
+
+    // The run ended at this step, whose element isn't there.
+    private static StepRunResult Missing(StepProposal batch, int at) => new(
+        Verdict.Inconclusive,
+        [.. batch.Steps.Take(at).Select((s, i) => new StepResult(i + 1, s, i + 1 == at ? StepOutcome.NotDone : StepOutcome.Done, "I can't find it", null, TimeSpan.Zero) { CouldTryAnotherWay = i + 1 == at })],
+        "runs/steps/" + batch.Steps[0]);
+
     private static StepProposal Proposal(bool more, params string[] lines) => new("", [.. lines.Select(l => StepParser.Parse(l)!)], More: more);
 
     private static StepRunResult Ran(StepProposal batch, StepOutcome last) => new(

@@ -17,7 +17,11 @@ public sealed record TestPlan(IReadOnlyList<StepCommand> Steps, bool LookAgain, 
 }
 
 /// <param name="Result">Null when the step wasn't reached or didn't finish.</param>
-public sealed record TestStep(StepCommand Step, StepResult? Result);
+public sealed record TestStep(StepCommand Step, StepResult? Result)
+{
+    /// <summary>It couldn't be done, and the steps after it do the test another way. The tester still sees it; the test run again goes without it.</summary>
+    public bool Replaced { get; init; }
+}
 
 /// <summary>How a whole test went, also one that ran in several batches.</summary>
 /// <param name="Problem">In the tester's words: what the check that failed saw, or why VERA couldn't go on. Null when the test passed or the tester stopped it.</param>
@@ -41,6 +45,10 @@ public interface ITestScreen
     void LookingAgain();
 
     void MoreSteps(IReadOnlyList<StepCommand> steps);
+
+    /// <summary>A step couldn't be done, and VERA goes on another way: the steps after it won't run, and those <see cref="MoreSteps"/> brings next take their place.</summary>
+    /// <param name="failed">The step's number.</param>
+    void AnotherWay(int failed);
 
     /// <summary>Asks the tester before something that may send, change or delete. VERA's window was brought to the front.</summary>
     /// <param name="ct">The tester stopped the test: nobody needs the answer.</param>
@@ -191,11 +199,11 @@ public sealed class TestSession(
         // The tester just started the test, so VERA's window is in front: questions are asked there, and it comes back at the end.
         var vera = runner.FrontNow();
         var run = new Run(this, plan, screen, askBeforeRisky, vera);
-        var result = await StepBatches.RunAsync(new StepProposal("", plan.Steps, More: plan.LookAgain), run, _rules, ct).ConfigureAwait(false);
+        var result = await StepBatches.RunAsync(new StepProposal("", plan.Steps, More: plan.LookAgain), run, _rules, ct, plan.ProposedByVera ? app.Name : null).ConfigureAwait(false);
         await runner.BringBackAsync(vera).ConfigureAwait(false);
 
         // A batch that couldn't start isn't in the result, but its steps are part of the test.
-        var steps = run.Batches.SelectMany(b => b.Steps.Select((step, i) => new TestStep(step, b.Result?.Steps.ElementAtOrDefault(i)))).ToList();
+        var steps = run.Batches.SelectMany(b => b.Steps.Select((step, i) => new TestStep(step, b.Result?.Steps.ElementAtOrDefault(i)) { Replaced = b.Replaced && i == b.Steps.Count - 1 })).ToList();
         for (var i = 0; i < steps.Count; i++)
         {
             steps[i] = steps[i] with { Result = steps[i].Result is { } done ? done with { Number = i + 1 } : null };
@@ -251,7 +259,11 @@ public sealed class TestSession(
         private int _before;
         private int? _changedNothing;
 
-        public List<(IReadOnlyList<StepCommand> Steps, StepRunResult? Result, bool More)> Batches { get; } = [];
+        // For the first step of the batch that does the rest another way.
+        private string? _detour;
+
+        /// <summary>Replaced: the batch ended at its last step here, which couldn't be done, and the next batch does the rest another way.</summary>
+        public List<(IReadOnlyList<StepCommand> Steps, StepRunResult? Result, bool More, bool Replaced)> Batches { get; } = [];
 
         public Exception? Error { get; private set; }
 
@@ -260,13 +272,16 @@ public sealed class TestSession(
         public async Task<StepRunResult?> RunAsync(StepProposal batch, CancellationToken ct)
         {
             StepRunResult? result = null;
+            var detour = _detour;
+            _detour = null;
             try
             {
                 result = await session.RunStepsAsync(
                     batch.Steps, askBeforeRisky ? what => screen.AskAsync($"VERA is about to {what}. Go ahead?", ct) : null,
-                    new Told<StepResult>(s => screen.Finished(s with { Number = _before + s.Number })),
+                    new Told<StepResult>(s => screen.Finished(Said(s) with { Number = _before + s.Number })),
                     new Told<StepActivity>(a => screen.Activity(a with { Number = _before + a.Number })),
                     Batches.Count > 0 || plan.ProposedByVera, vera, batch.More, plan.Sheet?.Goal, _before, _changedNothing, TestSite.Read(Sheet?.Site), ct).ConfigureAwait(false);
+                result = result with { Steps = [.. result.Steps.Select(Said)] };
                 _changedNothing = result.ChangedNothing;
             }
 #pragma warning disable CA1031 // A run that can't start (e.g. the app closed) is the test's result, not a crash.
@@ -276,9 +291,12 @@ public sealed class TestSession(
                 Error = e;
             }
 
-            Batches.Add((batch.Steps, result, batch.More));
+            Batches.Add((batch.Steps, result, batch.More, Replaced: false));
             _before += batch.Steps.Count;
             return result;
+
+            StepResult Said(StepResult step) => detour is null || step is not { Number: 1, Outcome: StepOutcome.Done } ? step
+                : step with { Detour = step.Detour is null ? detour : $"{detour} {step.Detour}" };
         }
 
         public async Task<bool> ReadAppAsync(CancellationToken ct)
@@ -293,7 +311,7 @@ public sealed class TestSession(
 
         public async Task<StepProposal?> AskNextAsync(CancellationToken ct)
         {
-            var open = StillToCheck();
+            var open = StillToCheck(Batches.SelectMany(b => b.Steps));
             var instead = InsteadOfItsSteps();
             var also = instead is null ? open : open is null ? instead : $"{instead}\n{open}";
             var next = await TryAsync(() => session._steps.AskNextAsync(ct, also, asksForSheet: open is not null)).ConfigureAwait(false);
@@ -308,6 +326,39 @@ public sealed class TestSession(
             }
 
             return next;
+        }
+
+        public async Task<StepProposal?> AskOtherWayAsync(StepCommand failed, int number, CancellationToken ct)
+        {
+            // Whatever goes wrong here, the test ends with the step that couldn't be done.
+            var error = Error;
+            StepProposal? other = null;
+            var ended = Batches[^1];
+            IReadOnlyList<StepCommand> reached = [.. ended.Steps.Take(number)];
+            if (await ReadAppAsync(ct).ConfigureAwait(false) && !ct.IsCancellationRequested)
+            {
+                var open = StillToCheck([.. Batches.SkipLast(1).SelectMany(b => b.Steps), .. reached]);
+                other = await TryAsync(() => session._steps.AskOtherWayAsync(failed, AppNames.Shown(session.App.Name), ct, open, asksForSheet: open is not null)).ConfigureAwait(false);
+            }
+
+            // The same step again is no other way. Without a check the test would pass whatever the app did, where the steps that won't run would have looked.
+            Error = error;
+            if (other is not { Problem: null, Steps.Count: > 0 } || ct.IsCancellationRequested || other.Steps[0].Equals(failed)
+                || (!other.More && !other.ChecksSomething && (ended.More || ended.Steps.Skip(number).Any(StepProposal.IsCheck))))
+            {
+                return null;
+            }
+
+            if (other.Sheet is { } later)
+            {
+                Sheet = Sheet?.With(later) ?? later;
+            }
+
+            Batches[^1] = ended with { Steps = reached, More = false, Replaced = true };
+            _before -= ended.Steps.Count - number;
+            _detour = $"Step {_before} couldn't be done, so VERA tried another way.";
+            screen.AnotherWay(_before);
+            return other;
         }
 
         public void ShowNext(StepProposal batch) => screen.MoreSteps(batch.Steps);
@@ -325,9 +376,9 @@ public sealed class TestSession(
                 ? $"VERA typed {site.Host} into the address bar instead of the steps you wrote: none of them ran. Write the steps of the test for the page that is open now, without going to the address again."
                 : null;
 
-        // The conditions no step of any part so far checks, as a JSON list: a condition can have any punctuation in it.
-        private string? StillToCheck() =>
-            Sheet?.Unchecked([.. Batches.SelectMany(b => b.Steps).Select(s => s.ToString()!)]) is { Count: > 0 } open
+        // The conditions none of these steps checks, as a JSON list: a condition can have any punctuation in it.
+        private string? StillToCheck(IEnumerable<StepCommand> steps) =>
+            Sheet?.Unchecked([.. steps.Select(s => s.ToString()!)]) is { Count: > 0 } open
                 ? $"Still to check: {JsonSerializer.Serialize(open, TextsJson)}. Write the <task> block again with these passesWhen texts and the numbers of the steps that check them."
                 : null;
 

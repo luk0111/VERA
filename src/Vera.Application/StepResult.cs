@@ -29,6 +29,9 @@ public sealed record StepResult(
 {
     /// <summary>What went another way than planned in a step that is done all the same; null when nothing did. Never what was typed, and no words of the model.</summary>
     public string? Detour { get; init; }
+
+    /// <summary>The step wasn't done because VERA didn't find what it should act on, or couldn't use it: nothing happened yet, and the app may have another way to the same thing.</summary>
+    public bool CouldTryAnotherWay { get; init; }
 }
 
 /// <summary>What the AI picked for one thing a step looked for.</summary>

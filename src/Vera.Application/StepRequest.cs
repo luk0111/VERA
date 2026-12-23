@@ -77,6 +77,15 @@ public sealed class StepRequest(
     public Task<StepProposal?> AskNextAsync(CancellationToken ct, string? alsoSay = null, bool asksForSheet = false) =>
         AskAsync(alsoSay is null ? ChatSession.NextBatchRequest : $"{ChatSession.NextBatchRequest}\n{alsoSay}", asksForSheet, p => p.IsInWords, ct);
 
+    /// <summary>Asks for the rest of the test another way, after a step that couldn't be done. A proposal without steps says that there is none.</summary>
+    /// <param name="failed">The step.</param>
+    /// <param name="app">The program the test is about.</param>
+    /// <param name="ct">The tester's stop.</param>
+    /// <param name="alsoSay">As for <see cref="AskNextAsync"/>.</param>
+    /// <param name="asksForSheet">As for <see cref="AskNextAsync"/>.</param>
+    public Task<StepProposal?> AskOtherWayAsync(StepCommand failed, string app, CancellationToken ct, string? alsoSay = null, bool asksForSheet = false) =>
+        AskAsync(alsoSay is null ? ChatSession.OtherWayRequest(failed, app) : $"{ChatSession.OtherWayRequest(failed, app)}\n{alsoSay}", asksForSheet, p => p.IsInWords, ct);
+
     private async Task<string?> SendAsync(string message, CancellationToken ct)
     {
         if (send is not null)

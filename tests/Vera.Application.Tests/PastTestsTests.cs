@@ -96,6 +96,16 @@ public sealed class PastTestsTests : IDisposable
         past.List().ShouldHaveSingleItem().Steps.Select(s => s.Detour).ShouldBe(["VERA used another one.", null]);
     }
 
+    // Run again, the test goes the way that worked.
+    [Fact]
+    public void A_step_another_way_took_the_place_of_isnt_run_again()
+    {
+        var past = new PastTests(_folder);
+        past.Save(Test("One", "Word", 9) with { Steps = [new PastStep("click Insert", "Done", null, null), new PastStep("click Shapes", "NotDone", null, null) { Replaced = true }, new PastStep("press f3", "Done", null, null)] });
+
+        past.List().ShouldHaveSingleItem().Commands()!.Select(c => c.ToString()).ShouldBe(["click Insert", "press f3"]);
+    }
+
     [Fact]
     public void A_test_from_before_parts_still_opens()
     {
