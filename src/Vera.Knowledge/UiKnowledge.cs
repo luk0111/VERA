@@ -16,10 +16,11 @@ public sealed partial class UiKnowledge
     // The app itself: written into, it means its main place; checked, it may mean the whole window.
     private static readonly string[] AppWords = ["app", "application", "window"];
 
-    // Not "address field" or "search bar at the top": a page can have one.
+    // Not "address field" or "search bar at the top": a page can have one. Romanian too, with and without its accents.
     private static readonly string[] AddressBarWords =
     [
-        "address bar", "address and search bar", "search and address bar", "url bar", "location bar", "browser address bar", "browser's address bar",
+        "address bar", "address and search bar", "search and address bar", "url bar", "location bar",
+        "bara de adrese", "bara de adresă", "bara de adresa",
     ];
 
     // What a browser puts between the parts of a window's title.
@@ -165,7 +166,21 @@ public sealed partial class UiKnowledge
 
     /// <summary>Whether a step's words for an element mean a browser's address bar, and not the address on a page or a search field there.</summary>
     /// <param name="description">The step's words for the element.</param>
-    public static bool MeansAddressBar(string description) => AddressBarWords.Contains(Named(description), StringComparer.OrdinalIgnoreCase);
+    public static bool MeansAddressBar(string description)
+    {
+        var name = AtTheTop().Replace(Named(description), "");
+        return AddressBarWords.Any(words => string.Equals(name, words, StringComparison.OrdinalIgnoreCase)
+            || (name.EndsWith(" " + words, StringComparison.OrdinalIgnoreCase) && IsTheBrowser(name[..^words.Length]))
+            || (name.StartsWith(words + " ", StringComparison.OrdinalIgnoreCase) && Whose().Match(name[words.Length..]) is { Success: true } whose && IsTheBrowser(whose.Groups["whose"].Value)));
+    }
+
+    // "the browser" or its name, as in "Chrome's".
+    private static bool IsTheBrowser(string words)
+    {
+        var name = Article().Replace(words.Trim(), "");
+        name = name.EndsWith("'s", StringComparison.Ordinal) || name.EndsWith("’s", StringComparison.Ordinal) ? name[..^2] : name;
+        return name.ToLowerInvariant() is "browser" or "browserului" or "google chrome" or "microsoft edge" or "edge" || Default.IsBrowserName(name);
+    }
 
     private AppKind ProgramKind(string program) => _byProgram.GetValueOrDefault(
         program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? program[..^4] : program, AppKind.Unknown);
@@ -188,6 +203,12 @@ public sealed partial class UiKnowledge
             .Reverse()
             .Select(part => _bySite.GetValueOrDefault(UnreadCount().Replace(part.Trim(), "")))
             .FirstOrDefault(app => app is not null);
+
+    [GeneratedRegex(@"\s+at the top(?: of the (?:window|screen|browser))?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex AtTheTop();
+
+    [GeneratedRegex(@"^\s+(?:of|in|from|a|din)\s+(?<whose>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Whose();
 
     [GeneratedRegex(@"^(the|an|a)\s+", RegexOptions.IgnoreCase)]
     private static partial Regex Article();

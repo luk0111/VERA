@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 
+using Vera.Core;
 using Vera.Knowledge;
 
 namespace Vera.Application;
@@ -23,6 +24,12 @@ internal static partial class FindAdvice
     // What can be typed into; a step doesn't say which of the two it means.
     private static readonly string[] TypedInto = ["text-field", "writing-area"];
 
+    // Words of a step that say how things lie, not what they are called. A thing on the screen can still have one for its text.
+    private static readonly HashSet<string> SmallWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "and", "for", "from", "with", "next", "under", "above", "below", "near", "left", "right", "top", "bottom", "first", "second", "third", "last", "that", "this", "its",
+    };
+
     private static readonly char[] Ends = ['"', '\'', '“', '”', '„', '‘', '’', '«', '»', ' ', '.'];
 
     /// <summary>The advice for one element, one sentence per line.</summary>
@@ -31,7 +38,8 @@ internal static partial class FindAdvice
     /// <param name="knowledge">What VERA knows about kinds of objects.</param>
     /// <param name="app">The kind of app the element is in.</param>
     /// <param name="doubt">Why the last answer didn't make sense, for a second look; null for the first.</param>
-    public static string For(StepUse use, string description, UiKnowledge knowledge, AppKind app, string? doubt = null)
+    /// <param name="shown">What the screen shows, to tell when a name in the step is there more than once.</param>
+    public static string For(StepUse use, string description, UiKnowledge knowledge, AppKind app, string? doubt = null, IReadOnlyList<UiElement>? shown = null)
     {
         var lines = new List<string> { use == StepUse.Type ? "VERA will type text into it." : "VERA will click it." };
         var kinds = use == StepUse.Type
@@ -44,6 +52,11 @@ internal static partial class FindAdvice
             lines.Add($"This is {WithArticle(app.Name)}: the place to write is {writes.Description}.");
         }
 
+        if (shown is not null && Repeated(description, knowledge, shown) is var (name, times))
+        {
+            lines.Add($"\"{name}\" is on the screen {times} times. Compare these places before you choose. One that looks greyed out can't be used.");
+        }
+
         if (doubt is not null)
         {
             lines.Add($"Your last answer didn't fit: {doubt}. Look again, and answer the same only if you are sure.");
@@ -54,6 +67,48 @@ internal static partial class FindAdvice
 
     /// <summary>The name with "a" or "an" before it, e.g. <c>an email app</c>.</summary>
     public static string WithArticle(string name) => $"{("aeiou".Contains(name[0], StringComparison.OrdinalIgnoreCase) ? "an" : "a")} {name}";
+
+    // The longest name in the step's own words that the screen shows at more than one place, written as the step writes it.
+    private static (string Name, int Times)? Repeated(string description, UiKnowledge knowledge, IReadOnlyList<UiElement> shown)
+    {
+        foreach (var group in shown
+            .Where(e => e.Id >= 1 && e.Name.Trim() is { Length: >= 3 } name && !SmallWords.Contains(name) && !knowledge.Objects.Any(o => o.TesterWords.Contains(name, StringComparer.OrdinalIgnoreCase)))
+            .GroupBy(e => e.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Key.Length))
+        {
+            if (group.Skip(1).Any() && InWords(description, group.Key) is { } name && Places(group) is > 1 and var times)
+            {
+                return (name, times);
+            }
+        }
+
+        return null;
+    }
+
+    private static string? InWords(string description, string name) =>
+        Regex.Match(description, $@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(name)}(?![\p{{L}}\p{{N}}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) is { Success: true } match
+            ? match.Value : null;
+
+    // A button and the text on it lie on each other: one place.
+    private static int Places(IEnumerable<UiElement> elements)
+    {
+        var places = new List<ScreenRect>();
+        foreach (var bounds in elements.Select(e => e.Bounds))
+        {
+            if (!places.Any(p => Holds(p, bounds) || Holds(bounds, p)))
+            {
+                places.Add(bounds);
+            }
+        }
+
+        return places.Count;
+    }
+
+    private static bool Holds(ScreenRect r, ScreenRect inner)
+    {
+        var (x, y) = (inner.X + (inner.Width / 2), inner.Y + (inner.Height / 2));
+        return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
+    }
 
     // The one kind the description ends with, e.g. a button for "the Save button". The longest words win: a "radio button" isn't a "button".
     // Only after "the", "a" or "an": without one, the words are the element's own name, e.g. "Next page" or "Add item".

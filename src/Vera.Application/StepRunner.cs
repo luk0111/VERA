@@ -1977,7 +1977,7 @@ public sealed partial class StepRunner(
                 return null;
             }
 
-            var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), doubt);
+            var advice = FindAdvice.For(Use, description, knowledge, App(knowledge, screen), doubt, screen.Elements);
             return new LocateHint(advice, string.IsNullOrWhiteSpace(goal) ? null : runner.Trail.Mask(goal))
             {
                 Typing = step is TypeStep type ? ToTell(type.Text) : null,

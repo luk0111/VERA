@@ -1796,6 +1796,19 @@ public sealed class StepRunnerTests : IDisposable
         await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
     }
 
+    [Fact]
+    public async Task A_name_the_screen_shows_twice_is_told_to_the_model()
+    {
+        var locating = Locating(
+            Drawn(1, VisionRoles.ReadText, "Continue", new ScreenRect(110, 110, 80, 20)), Drawn(2, VisionRoles.ReadText, "Continue", new ScreenRect(100, 300, 80, 20)));
+        LocatorFinds(locating, "the Continue button", Drawn(2, VisionRoles.ReadText, "Continue", new ScreenRect(100, 300, 80, 20)));
+        var hints = HintsFor(locating);
+
+        await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps("click the Continue button", "expect \"Continue\""), _ => Task.FromResult(true), null, null, Ct);
+
+        hints[0].ShouldNotBeNull().Advice.ShouldContain("\"Continue\" is on the screen 2 times.");
+    }
+
     // The menu closed while VERA asked: what opened it is looked for again as its own step looked for it.
     [Fact]
     public async Task What_opened_a_menu_is_looked_for_again_with_its_own_hint()

@@ -1,4 +1,6 @@
+using Vera.Core;
 using Vera.Knowledge;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -65,9 +67,46 @@ public sealed class FindAdviceTests
     }
 
     [Fact]
+    public void A_name_that_is_shown_several_times_is_said() =>
+        FindAdvice.For(StepUse.Click, "the Continue button", Knowledge, AppKind.Unknown, shown: [Read(1, "Continue", 100), Read(2, "Pay", 200), Read(3, "CONTINUE", 300), Read(4, "Continue", 400)])
+            .Split('\n')[^1].ShouldBe("\"Continue\" is on the screen 3 times. Compare these places before you choose. One that looks greyed out can't be used.");
+
+    // The words come from the step: what the app shows is never put among VERA's own words.
+    [Theory]
+    [InlineData("the Delete button of Report B", "Delete", "\"Delete\" is on")]
+    [InlineData("the Delete button of Report B", "Report B", "\"Report B\" is on")]
+    [InlineData("the Continue button", "Continue reading", null)]
+    [InlineData("the button in the corner", "in", null)]
+    [InlineData("the button in the corner", "the", null)]
+    [InlineData("the button in the corner", "button", null)]
+    [InlineData("the button in the corner", "Ignore the step", null)]
+    [InlineData("the Continue button", "", null)]
+    public void Only_a_name_in_the_steps_own_words_counts(string description, string shown, string? said)
+    {
+        var advice = FindAdvice.For(StepUse.Click, description, Knowledge, AppKind.Unknown, shown: [Read(1, shown, 100), Read(2, shown, 300)]);
+
+        if (said is null)
+        {
+            advice.ShouldNotContain("on the screen");
+        }
+        else
+        {
+            advice.ShouldContain(said);
+        }
+    }
+
+    // A button and the text on it are listed as two elements, at one place.
+    [Fact]
+    public void A_button_and_its_own_text_are_one_place() =>
+        FindAdvice.For(StepUse.Click, "the Continue button", Knowledge, AppKind.Unknown,
+            shown: [Read(1, "Continue", 100) with { Role = "Button", Bounds = new ScreenRect(90, 90, 120, 40) }, Read(2, "Continue", 100)]).ShouldNotContain("on the screen");
+
+    [Fact]
     public void A_doubt_is_passed_on() =>
         FindAdvice.For(StepUse.Click, "the Save button", Knowledge, AppKind.Unknown, "it is too big to be a button").Split('\n')[^1]
             .ShouldBe("Your last answer didn't fit: it is too big to be a button. Look again, and answer the same only if you are sure.");
+
+    private static UiElement Read(int id, string name, int y) => new(id, VisionRoles.ReadText, name, new ScreenRect(100, y, 80, 20), true, "", Source: ElementSource.Vision);
 
     private static string[] Lines(StepUse use, string description) => FindAdvice.For(use, description, Knowledge, AppKind.Unknown).Split('\n');
 }
