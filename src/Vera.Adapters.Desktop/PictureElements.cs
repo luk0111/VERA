@@ -57,6 +57,8 @@ internal sealed partial class PictureElements(IPictureWindow window, Func<long> 
 
     public PictureSpot? At(int x, int y, long time) => SpotAt(x, y, _last is { } last && last.Started >= _changed && last.Done <= time ? last : Read());
 
+    public bool IsOver(int x, int y) => window.IsAt(x, y);
+
     public void Look()
     {
         if (_last is not { } last

@@ -170,6 +170,10 @@ public static class StepRecorder
             return (long)r.Width * r.Height;
         }
 
+        // When Windows doesn't say what is there, the turn counts.
+        public bool IsOver(int x, int y) => Read(() =>
+            (bool?)(automation.FromPoint(new System.Drawing.Point(x, y))?.Properties.ProcessId.ValueOrDefault == processId)) ?? true;
+
         public AutomationElement? FocusedTextField() => Read(() =>
         {
             var e = automation.FocusedElement();

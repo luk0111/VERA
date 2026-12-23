@@ -295,6 +295,17 @@ public sealed class StepRecorderTests
     }
 
     [Fact]
+    public async Task Scrolling_in_another_app_is_not_a_step()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "Cats") };
+        app.Outside.Add((900, 10));
+
+        var actions = await RecordAsync(app, Wheel(900, 10, 5), Wheel(10, 10, 1), Wheel(900, 10, -3), Key("esc"));
+
+        actions.ShouldBe([new RecordedScroll("ListItem", "Cats", "down", 1), new RecordedPress("esc")]);
+    }
+
+    [Fact]
     public async Task Touchpad_parts_of_a_notch_add_up_and_count_at_least_one()
     {
         var parts = Enumerable.Repeat<HookInput>(Wheel(10, 10, 0.25), 8).ToArray();
@@ -589,6 +600,11 @@ public sealed class StepRecorderTests
         private readonly ConcurrentQueue<(int X, int Y)> _reads = new();
 
         public FakeElement? Focused { get; init; }
+
+        /// <summary>Where another app is.</summary>
+        public HashSet<(int X, int Y)> Outside { get; } = [];
+
+        public bool IsOver(int x, int y) => !Outside.Contains((x, y));
 
         public FakeElement? At(int x, int y)
         {

@@ -321,6 +321,14 @@ public sealed class PictureElementsTests
         Type(app, new PictureSpot("", "Password", 100, 120), "hunter2").As.ShouldBe(TypedAs.Hidden);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_wheel_counts_only_over_the_app(bool isTheApps)
+    {
+        new FakeWindow { IsTheApps = isTheApps }.Elements().IsOver(10, 10).ShouldBe(isTheApps);
+    }
+
     [Fact]
     public void Text_that_was_in_the_field_does_not_name_it()
     {

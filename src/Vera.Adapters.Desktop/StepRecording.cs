@@ -115,6 +115,9 @@ internal interface IRecordedElements<TElement>
     /// <summary>The element that was under the point just before <paramref name="time"/>.</summary>
     TElement? At(int x, int y, long time) => At(x, y);
 
+    /// <summary>Whether the app is what the pointer is on: the wheel turns what is under the pointer, in front or not.</summary>
+    bool IsOver(int x, int y) => true;
+
     /// <summary>The pointer is moving: a chance to look at the screen before the next click.</summary>
     void Look()
     {
@@ -537,8 +540,8 @@ internal static partial class StepRecording
 
         private void OnWheel(WheelInput wheel)
         {
-            // Turning the wheel while dragging only brings the drop target into view.
-            if (_buttonDown)
+            // Turning the wheel while dragging only brings the drop target into view. In another app it isn't the tested app's.
+            if (_buttonDown || !elements.IsOver(wheel.X, wheel.Y))
             {
                 return;
             }
