@@ -107,6 +107,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 Raise(nameof(IsSettings));
                 RefreshMenu();
                 KeepDraft();
+                (value as ResultViewModel)?.Compare();
             }
         }
     }

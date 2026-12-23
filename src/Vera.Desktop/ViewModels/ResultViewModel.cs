@@ -15,6 +15,9 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     private StepLine? _selected;
     private string? _notice;
     private bool _showsTalk;
+    private PastTest? _lastRun;
+    private string? _before;
+    private Task? _comparing;
 
     /// <param name="session">The test that just ran; null for one from the past.</param>
     /// <param name="notice">Something the tester should know besides the result.</param>
@@ -114,6 +117,65 @@ public sealed class ResultViewModel : SavablePage, ITestPage
     {
         get => _notice;
         private set => Set(ref _notice, value);
+    }
+
+    /// <summary>How the same test went the time before; null when it didn't run before, or the tester stopped this one.</summary>
+    public string? Before
+    {
+        get => _before;
+        private set => Set(ref _before, value);
+    }
+
+    /// <summary>Opens the run that <see cref="Before"/> is about, as the past tests do.</summary>
+    public Command SeeBeforeCommand => field ??= new Command(() =>
+    {
+        var past = _app.Vera.Past;
+        if (past.Find(_lastRun?.File) is { } last)
+        {
+            _app.Show(new ResultViewModel(_app, last, session: null));
+        }
+        else if (File.Exists(_lastRun?.File))
+        {
+            Notice = "The past test can't be read right now. Try again in a moment.";
+        }
+        else
+        {
+            (Notice, Before) = (SavedOpener.Gone, null);
+        }
+    });
+
+    /// <summary>Done once <see cref="Before"/> is known.</summary>
+    internal Task Comparing => _comparing ?? Task.CompletedTask;
+
+    /// <summary>Looks for the run before, when the page is shown. The past tests are read once.</summary>
+    internal void Compare() => _comparing ??= _test.StoppedByTester ? Task.CompletedTask : CompareAsync();
+
+    private async Task CompareAsync()
+    {
+        var (test, past) = (_test, _app.Vera.Past);
+        var last = await Task.Run(() =>
+        {
+            try
+            {
+                return LastTime.Find(test, past.List());
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        });
+        _app.Post(() =>
+        {
+            if (_app.Page != this)
+            {
+                // Read again when the tester comes back.
+                _comparing = null;
+            }
+            else if (last is not null)
+            {
+                (_lastRun, Before) = (last, LastTime.Say(test, last));
+            }
+        });
     }
 
     /// <summary>Right away after a test; a past one shows its steps first, since the app may be somewhere else by now.</summary>

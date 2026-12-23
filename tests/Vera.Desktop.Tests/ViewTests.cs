@@ -2076,6 +2076,30 @@ public sealed class ViewTests : IDisposable
     });
 
     [Theory]
+    [InlineData(false, 1040, 720)]
+    [InlineData(true, 1040, 720)]
+    [InlineData(false, 420, 640)]
+    [InlineData(true, 420, 640)]
+    public Task A_result_with_how_it_went_before(bool dark, int width, int height) => ShowAsync($"7-result-before-{width}", dark, async app =>
+    {
+        _vera.Past.Save(new PastTest(Name, "Word", DateTimeOffset.Now.AddDays(-1), "Passed", [new PastStep("click the Insert tab", "Done", "done", null)], true));
+        var page = new ResultViewModel(app, new PastTest(
+            Name, "Word", DateTimeOffset.Now, "Failed", [
+                new PastStep("click the Insert tab", "Done", "clicked tab \"Insert\"", Picture()),
+                new PastStep("expect the rectangle", "CheckFailed", "The rectangle isn't on the screen.", Picture()),
+            ], true, Problem: "The rectangle isn't on the screen."), _vera.Session);
+        app.Show(page);
+        await page.Comparing;
+    }, width, height, window =>
+    {
+        NothingIsTooWide(window);
+        NothingIsCutOff(window);
+        var link = Find<Button>(window, b => b.IsEffectivelyVisible && Texts(b) is ["See it"]);
+        IsInView(link, window).ShouldBeTrue();
+        Texts(window).ShouldContain(t => t!.StartsWith("Last time (", StringComparison.Ordinal) && t.EndsWith("Now it stops at step 2. The steps have changed since.", StringComparison.Ordinal));
+    });
+
+    [Theory]
     [InlineData(false, StepOutcome.NotDone, 920)]
     [InlineData(true, StepOutcome.NotDone, 920)]
     [InlineData(false, StepOutcome.NotDone, 390)]
