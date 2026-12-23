@@ -29,6 +29,12 @@ public sealed class Conversation(IEnumerable<TalkLine>? before = null)
     /// <summary>E.g. <c>1. click Insert</c>, one step on each line.</summary>
     internal static string Numbered(IEnumerable<StepCommand> steps, int first = 1) => string.Join('\n', steps.Select((s, i) => $"{first + i}. {s}"));
 
+    /// <summary>That a test is run as it is. Says which conditions it is run without, so the result tells.</summary>
+    internal static string RunTheTest(IReadOnlyList<string> leftOut) => $"Run the test.{Without(leftOut)}";
+
+    internal static string Without(IReadOnlyList<string> leftOut) =>
+        leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", leftOut.Select(c => c.TrimEnd('.')))}.";
+
     private void Add(bool byVera, string text)
     {
         lock (_lock)

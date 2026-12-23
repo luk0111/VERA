@@ -109,7 +109,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
     /// <summary>The steps of a saved test as they are written there. The session that wrote them is gone.</summary>
     internal StepsViewModel(AppViewModel app, ITestSession session, SavedTest saved)
         : this(
-            app, session, writtenIn: null, saved.Asked is [var first, ..] ? first : saved.What,
+            app, session, writtenIn: null, AppViewModel.TaskOf(saved),
             new TestPlan([.. saved.Steps.Select(Parse).OfType<StepCommand>()], saved.LookAgain, saved.ProposedByVera, saved.Sheet) { Note = saved.Note }, saved.Steps)
     {
         _leftOut.AddRange(saved.LeftOut);
@@ -326,9 +326,7 @@ public sealed class StepsViewModel : SavablePage, ITestPage
         // The rules for steps the AI wrote end where the tester changed them: from then on they are the tester's own.
         var same = IsAsOpened;
         var now = steps.OfType<StepCommand>().ToList();
-        // Said, so the saved test tells which conditions it was run without.
-        var without = _leftOut.Count == 0 ? "" : $" Left out: {string.Join("; ", _leftOut.Select(c => c.TrimEnd('.')))}.";
-        _app.Talk.Tester(same ? $"Run the test.{without}" : $"I changed the steps.{without} Run these:\n{Conversation.Numbered(now)}");
+        _app.Talk.Tester(same ? Conversation.RunTheTest(_leftOut) : $"I changed the steps.{Conversation.Without(_leftOut)} Run these:\n{Conversation.Numbered(now)}");
         _app.RunTest(_session, Name, new TestPlan(now, _plan.LookAgain, _plan.ProposedByVera && same, _sheet) { Note = Note });
     }
 

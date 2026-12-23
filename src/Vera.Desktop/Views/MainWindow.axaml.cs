@@ -90,10 +90,10 @@ public partial class MainWindow : Window
         _timer.Start();
         Closed += (_, _) =>
         {
-            // Closing VERA must not leave a test clicking in the app.
+            // Closing VERA must not leave a test clicking in the app, nor start the next one of a row.
             _timer.Stop();
             _isClosed = true;
-            (_followed as RunViewModel)?.Stop();
+            app.StopRunning();
             app.LeavePage();
             StopFloating();
             CloseIcon();
@@ -582,6 +582,7 @@ public partial class MainWindow : Window
                 Hide();
             }
 
+            _floating.Follow(doing);
             (_floating.Width, _floating.Height) = (found.Width / scale, found.Height / scale);
             _floating.Position = found.Position;
             if (!_floating.IsVisible)

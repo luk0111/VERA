@@ -6,14 +6,15 @@ namespace Vera.Desktop.ViewModels;
 
 /// <summary>A test the tester kept, or the draft of one.</summary>
 /// <param name="last">Its newest run; null when it never ran.</param>
-public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Task> open, Func<SavedTest, Task> rename, Action<SavedRow> delete) : ObservableObject
+/// <param name="pick">Called when it is picked, or not picked any more.</param>
+public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Task> open, Func<SavedTest, Task> rename, Action<SavedRow> delete, Action<SavedRow> pick) : ObservableObject
 {
     private bool _isPicked;
 
     public SavedTest Test { get; } = test;
 
     /// <summary>On one line. A draft has no name of its own.</summary>
-    public string Name { get; } = (string.IsNullOrWhiteSpace(test.Name) ? AppViewModel.NameFor(test) : test.Name).ReplaceLineEndings(" ");
+    public string Name { get; } = NameOf(test);
 
     public string Details { get; } = DetailsOf(test, last);
 
@@ -25,7 +26,13 @@ public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Tas
     public bool IsPicked
     {
         get => _isPicked;
-        set => Set(ref _isPicked, value);
+        set
+        {
+            if (Set(ref _isPicked, value))
+            {
+                pick(this);
+            }
+        }
     }
 
     public Command OpenCommand => field ??= new Command(() => open(Test));
@@ -36,6 +43,8 @@ public sealed class SavedRow(SavedTest test, PastTest? last, Func<SavedTest, Tas
 
     /// <summary>What the search looks in: the name, the task and the app.</summary>
     internal bool Matches(string search) => Words.Matches(search, [Name, Test.What, .. Test.Asked, Words.AppName(Test.App)]);
+
+    internal static string NameOf(SavedTest test) => (string.IsNullOrWhiteSpace(test.Name) ? AppViewModel.NameFor(test) : test.Name).ReplaceLineEndings(" ");
 
     private static string DetailsOf(SavedTest test, PastTest? last)
     {
@@ -65,6 +74,9 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     private readonly Deleted<SavedTest> _deleted;
     private readonly ShownRows<SavedRow> _shown;
 
+    // By Id: the rows are made anew after a rename.
+    private readonly HashSet<string> _picked = [];
+
     // Also those that are deleted or that the search doesn't find.
     private IReadOnlyList<SavedRow> _all = [];
     private string _search = "";
@@ -85,6 +97,9 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
 
     /// <summary>The question for a new name is answered. Null when the test's row isn't on the page any more.</summary>
     public event EventHandler<SavedRow?>? NameAsked;
+
+    /// <summary>The picked tests didn't run, because the tester stays here.</summary>
+    public event EventHandler? Stayed;
 
     /// <summary>The first of what the search finds.</summary>
     public IReadOnlyList<SavedRow> Rows => _shown.Rows;
@@ -133,6 +148,26 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         TellRows();
     });
 
+    /// <summary>What the button says that runs the picked tests, also those the search hides; null when none is picked.</summary>
+    public string? RunText => Picked.Count() switch
+    {
+        0 => null,
+        1 => "Run 1 test",
+        var count => $"Run {count} tests",
+    };
+
+    /// <summary>Runs the picked tests in the order of the list.</summary>
+    public Command RunCommand => field ??= new Command(async () =>
+    {
+        await _app.RunRowAsync([.. Picked.Select(r => r.Test)]);
+        if (_app.Page == this)
+        {
+            Stayed?.Invoke(this, EventArgs.Empty);
+        }
+    });
+
+    private IEnumerable<SavedRow> Picked => Kept.Where(r => r.IsPicked);
+
     private IEnumerable<SavedRow> Kept => _all.Where(r => !_deleted.Has(r.Test.Id!));
 
     void ILeavablePage.Left() => _deleted.Finish();
@@ -146,7 +181,7 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
     private void Load()
     {
         var last = _app.Vera.Past.List().Where(t => t.SavedId is not null).DistinctBy(t => t.SavedId).ToDictionary(t => t.SavedId!);
-        _all = [.. SavedOpener.List(_app).Select(t => new SavedRow(t, last.GetValueOrDefault(t.Id!), OpenAsync, RenameAsync, Delete))];
+        _all = [.. SavedOpener.List(_app).Select(t => new SavedRow(t, last.GetValueOrDefault(t.Id!), OpenAsync, RenameAsync, Delete, Pick) { IsPicked = _picked.Contains(t.Id!) })];
         _shown.Anew();
         TellRows();
     }
@@ -162,6 +197,13 @@ public sealed class SavedTestsViewModel : ObservableObject, ILeavablePage, ISear
         Raise(nameof(IsEmpty));
         Raise(nameof(ShowsSearch));
         Raise(nameof(NothingFound));
+        Raise(nameof(RunText));
+    }
+
+    private void Pick(SavedRow row)
+    {
+        _ = row.IsPicked ? _picked.Add(row.Test.Id!) : _picked.Remove(row.Test.Id!);
+        Raise(nameof(RunText));
     }
 
     private async Task OpenAsync(SavedTest test)

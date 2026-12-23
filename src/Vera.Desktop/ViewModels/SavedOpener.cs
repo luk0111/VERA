@@ -7,6 +7,7 @@ namespace Vera.Desktop.ViewModels;
 internal static class SavedOpener
 {
     internal const string Gone = "That test was deleted meanwhile.";
+    internal const string Unreadable = "That test can't be read right now. Try again in a moment.";
 
     /// <summary>What can be opened here: drafts first, then newest first. Not the draft of the test being made, nor one that another window is writing.</summary>
     public static IReadOnlyList<SavedTest> List(AppViewModel app) =>
@@ -32,7 +33,7 @@ internal static class SavedOpener
             // Again: the answer to the question can have saved this very test, and another window can have deleted it.
             if (app.Vera.Saved.Find(test.Id) is not { } now)
             {
-                problem = app.Vera.Saved.Exists(test.Id) ? "That test can't be read right now. Try again in a moment." : Gone;
+                problem = app.Vera.Saved.Exists(test.Id) ? Unreadable : Gone;
                 return;
             }
 

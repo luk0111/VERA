@@ -23,6 +23,7 @@ public partial class SavedTestsView : UserControl
         {
             page.CameBack += (_, row) => _list.GoTo(row);
             page.NameAsked += (_, row) => _list.GoTo(row, b => b.Name == "Rename");
+            page.Stayed += (_, _) => _list.GoTo(RunPicked);
         }
     }
 

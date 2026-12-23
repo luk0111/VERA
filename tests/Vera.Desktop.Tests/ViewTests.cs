@@ -616,10 +616,15 @@ public sealed class ViewTests : IDisposable
         for (var i = 1; i <= 50; i++)
         {
             Number(Focused(window)).ShouldBe(i);
-            // The tile, Rename and Delete.
+            // The tile, Rename, Delete, and the tick of the next one.
             Type(window, PhysicalKey.Tab);
             Type(window, PhysicalKey.Tab);
             Type(window, PhysicalKey.Tab);
+            if (i < 50)
+            {
+                Focused(window).ShouldBeOfType<CheckBox>();
+                Type(window, PhysicalKey.Tab);
+            }
         }
 
         (Focused(window) as Button)?.Content.ShouldBe("Show more");
@@ -675,7 +680,7 @@ public sealed class ViewTests : IDisposable
         Type(window, PhysicalKey.Enter);
         Focused(window).Name.ShouldBe("UndoButton");
         var reached = new List<int>();
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 8; i++)
         {
             Type(window, PhysicalKey.Tab);
             if (Focused(window).Classes.Contains("tile"))
@@ -812,7 +817,168 @@ public sealed class ViewTests : IDisposable
     {
         ControlAutomationPeer.CreatePeerForElement(Find<Button>(window, b => b.Content as string == "Rename")).GetName().ShouldBe("Rename “Rectangle”");
         ControlAutomationPeer.CreatePeerForElement(Find<Button>(window, b => b.Content as string == "Delete")).GetName().ShouldBe("Delete “Rectangle”");
+        ControlAutomationPeer.CreatePeerForElement(Find<CheckBox>(window, _ => true)).GetName().ShouldBe("Tick “Rectangle” to run it");
     });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task Saved_tests_that_are_ticked(bool dark, int width) => ShowAsync($"2-saved-picked-{width}", dark, async app =>
+    {
+        KeepMany();
+        KeepSaved();
+        app.PickApp();
+        await app.SavedCommand.RunAsync();
+        var page = (SavedTestsViewModel)app.Page!;
+        page.Rows[1].IsPicked = true;
+        page.Rows[3].IsPicked = true;
+    }, width, 640, window =>
+    {
+        var run = Find<Button>(window, b => b.Name == "RunPicked");
+        (run.Content, run.IsEffectivelyVisible).ShouldBe(("Run 2 tests", true));
+        Texts(window).ShouldContain("They run one after another, in the app as the test before left it.");
+        NothingIsTooWide(window);
+        if (width < 700)
+        {
+            NothingIsCutOff(window);
+        }
+
+        // Not on the draft; and each beside its own test.
+        window.GetVisualDescendants().OfType<CheckBox>().ShouldNotContain(b => b.IsEffectivelyVisible && ((SavedRow)b.DataContext!).IsDraft);
+        foreach (var tick in window.GetVisualDescendants().OfType<CheckBox>().Where(b => b.IsEffectivelyVisible && IsInView(b, window)))
+        {
+            var tile = tick.FindAncestorOfType<Grid>()!.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("tile"));
+            (Top(tick) + (tick.Bounds.Height / 2)).ShouldBe(Top(tile) + (tile.Bounds.Height / 2), 1);
+        }
+
+        // Ticked at the end of a long list, the button that runs them is still there.
+        Find<SavedTestsView>(window, _ => true).GetVisualDescendants().OfType<ScrollViewer>().First().ScrollToEnd();
+        Dispatcher.UIThread.RunJobs();
+        Click(window, window.GetVisualDescendants().OfType<CheckBox>().Last(b => IsInView(b, window)));
+        run.Content.ShouldBe("Run 3 tests");
+        IsInView(run, window).ShouldBeTrue();
+        Save(window, $"2-saved-picked-{width}-end-{(dark ? "dark" : "light")}");
+
+        foreach (var row in ((SavedTestsViewModel)((AppViewModel)window.DataContext!).Page!).Rows)
+        {
+            row.IsPicked = false;
+        }
+
+        Dispatcher.UIThread.RunJobs();
+        run.IsEffectivelyVisible.ShouldBeFalse();
+        Texts(window).ShouldNotContain("They run one after another, in the app as the test before left it.");
+    });
+
+    // The button is off while VERA asks, and a button that is off loses the keyboard.
+    [Fact]
+    public Task The_keyboard_ticks_tests_and_goes_back_to_the_button_that_runs_them() => ShowAsync("2-saved-picked-keys", dark: true, async app =>
+    {
+        KeepSaved();
+        await app.WriteTestAsync(FakeVera.Word);
+        ((WriteTestViewModel)app.Page!).Text = "Insert a star";
+        await app.SavedCommand.RunAsync();
+    }, check: window =>
+    {
+        var app = (AppViewModel)window.DataContext!;
+        window.GetVisualDescendants().OfType<CheckBox>().First(b => b.IsEffectivelyVisible).Focus(NavigationMethod.Tab);
+        Type(window, PhysicalKey.Space);
+        Focused(window).ShouldBeOfType<CheckBox>().IsChecked.ShouldBe(true);
+
+        Find<Button>(window, b => b.Name == "RunPicked").Focus(NavigationMethod.Tab);
+        Type(window, PhysicalKey.Enter);
+        app.Question.ShouldNotBeNull().Close(Reply.Stay);
+        Dispatcher.UIThread.RunJobs();
+        Focused(window).Name.ShouldBe("RunPicked");
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task A_test_of_a_row_runs(bool dark) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        KeepSaved();
+        var tests = _vera.Saved.List().Where(t => t.Steps.Count == 3).ToList();
+        _vera.Session.Run = (_, screen, _) =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0], Picture()) with { Message = "clicked tab \"Insert\"", Parts = Clicked });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Acting, Clicking));
+            return new TaskCompletionSource<TestResult>().Task;
+        };
+        var app = _vera.NewApp();
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => null, guard);
+        window.Show();
+        _ = app.RunRowAsync([.. tests, .. tests, .. tests]);
+        await FlowTests.Until(() => app.Page is RunViewModel { Current: not null });
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        floating.Background = dark ? Brushes.Black : Brushes.White;
+        Dispatcher.UIThread.RunJobs();
+
+        Save(floating, $"5-run-row-390-{(dark ? "dark" : "light")}");
+        floating.Width.ShouldBe(390);
+        Texts(floating).ShouldContain("Test 1 of 3");
+        TheTopIsInView(floating, "Step 2 of 3", "Test 1 of 3");
+        NothingIsCutOff(floating);
+
+        // At the size it has, all of the step shows and nothing has to be scrolled.
+        var page = Find<ScrollViewer>(floating, s => s.Name == "Page");
+        page.Extent.Height.ShouldBeLessThanOrEqualTo(page.Viewport.Height);
+        Ui.Close(window);
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_row_of_tests(bool dark, int width)
+    {
+        AppViewModel? ran = null;
+        return ShowAsync($"7-row-{width}", dark, async app =>
+        {
+            KeepSaved();
+            var now = DateTimeOffset.Now;
+            _vera.Session.Run = (plan, _, _) => Task.FromResult(FakeSession.Passed(plan) with { Verdict = _vera.Session.Plans.Count == 1 ? Verdict.Passed : Verdict.Failed });
+            var saved = _vera.Saved.List();
+            var box = _vera.Saved.Save(new SavedTest("The box", "Word", now, "Insert a box") { Steps = ["click Box"] });
+            var sums = _vera.Saved.Save(new SavedTest("Sums", "excel.exe", now, "Add up") { Steps = ["click Sum"] });
+
+            // Not in this window: the page of a run writes to Avalonia's log when it goes.
+            ran = _vera.NewApp();
+            await ran.RunRowAsync([saved.Single(t => t.Name == Name), box, saved.Single(t => t.Name == LongName), saved.Single(t => t.Name == "Insert a line"), sums]);
+            app.Show(ran.Page.ShouldBeOfType<SeriesViewModel>());
+        }, width, 640, window =>
+        {
+            NothingIsTooWide(window);
+            Texts(window).ShouldContain("2 of 5 passed");
+            Texts(window).ShouldContain("Word, Opera, Excel");
+            Texts(window).ShouldContain("Not run · VERA has to write its steps first: open it and press Make the steps.");
+            Texts(window).ShouldContain("Not run · Excel isn't open.");
+            if (width < 700)
+            {
+                NothingIsCutOff(window);
+            }
+
+            Find<Button>(window, b => b.Name == "TestItem").Classes.ShouldContain("selected");
+            IsInView(Find<Button>(window, b => b.Content as string == "Run again"), window).ShouldBeTrue();
+
+            // Why it didn't run can be read as well as how the others went.
+            foreach (var text in window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.DataContext is SeriesRow))
+            {
+                Contrast(((ISolidColorBrush)text.Foreground!).Color, Behind(text)).ShouldBeGreaterThanOrEqualTo(4.5, text.Text);
+            }
+
+            // The one that didn't run has nothing to open.
+            Press(window, "Sums");
+            ran!.Page.ShouldBeOfType<SeriesViewModel>();
+            Press(window, "The box");
+            ran.Page.ShouldBeOfType<ResultViewModel>().Headline.ShouldBe("Found a problem");
+        });
+    }
 
     // As low and narrow as the window can be made.
     [Fact]

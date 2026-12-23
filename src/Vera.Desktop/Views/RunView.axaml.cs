@@ -47,6 +47,9 @@ public partial class RunView : UserControl
         {
             _run.PropertyChanged += OnRunChanged;
         }
+
+        // In a row the next test comes in this same view, and the one before was scrolled down to its last step.
+        Page.ScrollToHome();
     }
 
     private void OnRunChanged(object? sender, PropertyChangedEventArgs e)

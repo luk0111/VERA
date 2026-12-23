@@ -232,7 +232,7 @@ public sealed class NoticeTests : IDisposable
         _app.RunTest(_vera.Session, Text, Plan);
         var run = _app.Page.ShouldBeOfType<RunViewModel>();
 
-        var asking = run.AskToStopAsync("Stop the test?", "Stop");
+        var asking = run.AskToStopAsync();
         await FlowTests.Until(() => _app.HasQuestion);
         await _app.Question!.YesCommand.RunAsync();
         await asking;

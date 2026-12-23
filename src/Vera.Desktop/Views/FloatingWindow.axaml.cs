@@ -29,7 +29,7 @@ public partial class FloatingWindow : Window, IFloatingWindow
         _app = app;
         DataContext = app;
         InitializeComponent();
-        Doing.Content = doing;
+        Follow(doing);
         Handle.PointerPressed += (_, e) => BeginMoveDrag(e);
         app.PropertyChanged += OnAppChanged;
         Closed += (_, _) => app.PropertyChanged -= OnAppChanged;
@@ -40,6 +40,9 @@ public partial class FloatingWindow : Window, IFloatingWindow
 
     public ScreenRect Mark => Dispatcher.UIThread.Invoke(() =>
         OnScreen(new Rect(Label.TranslatePoint(default, this) ?? default, Label.Bounds.Size)));
+
+    /// <summary>Shows what VERA is doing now, e.g. the next test of a row.</summary>
+    internal void Follow(ObservableObject doing) => Doing.Content = doing;
 
     /// <summary>Closed by the tester, not by VERA or the computer.</summary>
     internal static bool IsTestersClose(WindowCloseReason reason, bool isProgrammatic) => reason == WindowCloseReason.WindowClosing && !isProgrammatic;
@@ -65,7 +68,7 @@ public partial class FloatingWindow : Window, IFloatingWindow
                 _isAsking = true;
                 try
                 {
-                    await run.AskToStopAsync("Stop the test?", "Stop");
+                    await run.AskToStopAsync();
                 }
                 finally
                 {

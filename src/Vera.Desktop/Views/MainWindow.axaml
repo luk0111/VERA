@@ -19,6 +19,7 @@
     <DataTemplate DataType="vm:StepsViewModel"><views:StepsView /></DataTemplate>
     <DataTemplate DataType="vm:RunViewModel"><views:RunView /></DataTemplate>
     <DataTemplate DataType="vm:ResultViewModel"><views:ResultView /></DataTemplate>
+    <DataTemplate DataType="vm:SeriesViewModel"><views:SeriesView /></DataTemplate>
   </Window.DataTemplates>
 
   <Panel>

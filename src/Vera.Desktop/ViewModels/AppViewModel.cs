@@ -57,6 +57,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // The tester said that the test may go, and the next page isn't there yet: nobody else asks about it then.
     private bool _mayGo;
 
+    // The row of tests that is on, also between two of them; null when there is none.
+    private Running? _row;
+
     // The test the tester said what to do with, since VERA began to close.
     private TestKeeper? _answered;
 
@@ -94,7 +97,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
             {
                 (before as ILeavablePage)?.Left();
                 Offer = null;
-                if (value is PickAppViewModel or WriteTestViewModel or StepsViewModel or ResultViewModel { IsPast: false })
+                if (value is PickAppViewModel or WriteTestViewModel or StepsViewModel or ResultViewModel { IsPast: false } or SeriesViewModel)
                 {
                     (_test, _testSettings) = (value, ModelSettings);
                 }
@@ -127,7 +130,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     public bool HasQuestion => Question is not null;
 
-    /// <summary>The test being made is being left, or an app is being opened, and the next page isn't shown yet.</summary>
+    /// <summary>The test being made is being left, or an app is being opened, and the next page isn't shown yet. For a row of tests until all of it is over.</summary>
     public bool IsOpening
     {
         get => _isOpening;
@@ -234,6 +237,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     // The test being made, when leaving it would lose something. One that ran is in the past tests.
     private SavedTest? Unsaved =>
         _test is ISavablePage page and not ResultViewModel && page.Snapshot() is { } snapshot && Keeper.IsUnsaved(snapshot) ? snapshot : null;
+
+    // The test that runs, or the row of them.
+    private Running? Running => _row ?? (Page as RunViewModel)?.Running;
 
     // What a test was opened with.
     private (string?, bool) ModelSettings => (Vera.Settings.SelectedProfile, Vera.Settings.PictureOnly);
@@ -429,17 +435,17 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     internal TimeSpan TimeToStop { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>False when closing now would lose something or cut a test off.</summary>
-    internal bool CanCloseNow => Page is not RunViewModel && Unsaved is null;
+    internal bool CanCloseNow => Running is null && Unsaved is null;
 
     /// <summary>Asks what there is to ask before VERA closes. True when it may.</summary>
     internal async Task<bool> MayCloseAsync()
     {
-        RunViewModel? waited = null;
+        Running? waited = null;
         _answered = null;
         do
         {
             // First: one that ran is in the past tests, so there is nothing more to ask about it.
-            if (Page is RunViewModel run)
+            if (Running is { } run)
             {
                 if (!await run.AskToStopAsync("A test is running. Stop it and close VERA?", "Stop and close"))
                 {
@@ -460,7 +466,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 return false;
             }
         }
-        while (Page is RunViewModel other && other != waited); // It started while VERA asked.
+        while (Running is { } other && other != waited); // It started while VERA asked.
 
         if (Page is WriteTestViewModel { IsWorking: true } write)
         {
@@ -469,6 +475,9 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
         return true;
     }
+
+    /// <summary>Stops the test that runs, or the whole row, without asking: for when VERA closes whatever happens.</summary>
+    internal void StopRunning() => Running?.Stop();
 
     /// <summary>For right before VERA closes, when it asked: no draft is left of a test that the tester didn't want.</summary>
     /// <remarks>Of one that ran and couldn't be kept only when it was asked about before it ended.</remarks>
@@ -486,7 +495,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         switch (_test)
         {
             // Again on the list of apps: the file of a draft nobody wants can have been held for a moment.
-            case PickAppViewModel or ResultViewModel { IsKept: true }:
+            case PickAppViewModel or SeriesViewModel or ResultViewModel { IsKept: true }:
                 Keeper.KeepDraft(null);
                 break;
             case ResultViewModel result:
@@ -593,6 +602,27 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         _ = run.RunAsync();
     }
 
+    /// <summary>Leaves the test being made, after asking, and runs these one after another. Then shows how they went.</summary>
+    internal Task RunRowAsync(IReadOnlyList<SavedTest> tests) => LeaveTestAsync(async () =>
+    {
+        var series = new SeriesViewModel(this, tests);
+
+        // Before the first one: nobody asks again about the test that is left.
+        LeaveResult();
+        (_test, _testSettings, _row) = (series, ModelSettings, series.Running);
+        await series.RunAsync();
+        _row = null;
+        Page = series;
+
+        // As after a single test.
+        if (!series.Running.IsStopping)
+        {
+            TellDone(series.Headline, series.Apps);
+        }
+
+        await series.Running.EndAsync();
+    });
+
     internal void Show(ObservableObject page) => Page = page;
 
     /// <summary>Goes on with a test that ran on this page, and with what was said then. When it is in the past tests, nothing is unsaved until something changes.</summary>
@@ -691,11 +721,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     }
 
     /// <summary>What a test is called until the tester names it: the first line of what was asked, at most 80 characters.</summary>
-    internal static string NameFor(SavedTest snapshot)
-    {
-        var task = snapshot.Asked is [var first, ..] ? first : snapshot.What;
-        return Words.Short(task.Trim().ReplaceLineEndings("\n").Split('\n')[0].TrimEnd());
-    }
+    internal static string NameFor(SavedTest snapshot) => Words.Short(TaskOf(snapshot).Trim().ReplaceLineEndings("\n").Split('\n')[0].TrimEnd());
+
+    /// <summary>What was asked for first; the text after VERA's question only answers it.</summary>
+    internal static string TaskOf(SavedTest test) => test.Asked is [var first, ..] ? first : test.What;
 
     internal void RefreshMenu()
     {

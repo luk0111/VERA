@@ -65,6 +65,7 @@ internal sealed class FakeVera : IVera, IDisposable
     /// <summary>Of another app than <see cref="Session"/>'s, e.g. Word started again.</summary>
     public FakeSession? Reopened { get; private set; }
 
+    /// <summary>Presses Esc; null while nobody watches it.</summary>
     public Action? Esc { get; private set; }
 
     public bool EscAllowed { get; set; } = true;
@@ -119,6 +120,9 @@ internal sealed class FakeVera : IVera, IDisposable
     /// <summary>Holds <see cref="OpenAsync"/> back, for an app that takes a while to open.</summary>
     public Func<Task>? Opening { get; set; }
 
+    /// <summary>Makes every session, in place of <see cref="Session"/>, for tests that run one after another.</summary>
+    public Func<RunningAppInfo, ITestSession>? NewSession { get; set; }
+
     /// <summary>Opens the same app with another model, as after a change in Settings.</summary>
     public bool NewSessions { get; set; }
 
@@ -131,13 +135,18 @@ internal sealed class FakeVera : IVera, IDisposable
             await opening();
         }
 
+        if (NewSession is { } open)
+        {
+            return open(app);
+        }
+
         return app == Session.App && !NewSessions ? Session : Reopened = new FakeSession(app);
     }
 
     public Task<IDisposable?> WatchEscAsync(Action pressed)
     {
         Esc = pressed;
-        return Task.FromResult<IDisposable?>(EscAllowed ? new Nothing() : null);
+        return Task.FromResult<IDisposable?>(EscAllowed ? new Watch(() => Esc = null) : null);
     }
 
     /// <summary>The notifications shown, also those taken away since.</summary>
@@ -193,11 +202,9 @@ internal sealed class FakeVera : IVera, IDisposable
         }
     }
 
-    private sealed class Nothing : IDisposable
+    private sealed class Watch(Action end) : IDisposable
     {
-        public void Dispose()
-        {
-        }
+        public void Dispose() => end();
     }
 }
 

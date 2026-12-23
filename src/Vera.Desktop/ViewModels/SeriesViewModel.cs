@@ -1,0 +1,129 @@
+using Vera.Application;
+using Vera.Desktop.Services;
+using Vera.Vision.Viewer.ViewModels;
+
+namespace Vera.Desktop.ViewModels;
+
+/// <summary>One test of a row, and how it went.</summary>
+public sealed class SeriesRow
+{
+    private readonly Action? _open;
+
+    /// <param name="ran">The run.</param>
+    /// <param name="notSaved">Why the run isn't in the past tests; null when it is.</param>
+    internal SeriesRow(SavedTest test, PastTest ran, string? notSaved, Action open)
+        : this(test)
+    {
+        (Ending, _open) = (EndingOf.Test(ran), open);
+        Details = $"{AppName} · {EndingOf.Headline(EndingOf.Test(ran))}{(notSaved is null ? "" : $" · {notSaved}")}";
+    }
+
+    /// <param name="why">Why it didn't run.</param>
+    internal SeriesRow(SavedTest test, string why)
+        : this(test) => Details = $"Not run · {why}";
+
+    private SeriesRow(SavedTest test) => (Name, AppName) = (SavedRow.NameOf(test), Words.AppName(test.App));
+
+    /// <summary>On one line.</summary>
+    public string Name { get; }
+
+    /// <summary>Null when it didn't run.</summary>
+    public Ending? Ending { get; }
+
+    public string Details { get; } = "";
+
+    /// <summary>Opens the result, when there is one.</summary>
+    public Command OpenCommand => field ??= new Command(() => _open?.Invoke(), () => _open is not null);
+
+    internal string AppName { get; }
+}
+
+/// <summary>How a row of tests went. Also runs them, one after another.</summary>
+/// <param name="tests">The saved tests to run, in order.</param>
+public sealed class SeriesViewModel(AppViewModel app, IReadOnlyList<SavedTest> tests) : ObservableObject
+{
+    /// <summary>e.g. <c>3 of 4 passed</c>.</summary>
+    public string Headline => $"{Rows.Count(r => r.Ending == Ending.Passed)} of {Rows.Count} passed";
+
+    /// <summary>The apps that were tested, or should have been.</summary>
+    public string Apps => string.Join(", ", Rows.Select(r => r.AppName).Distinct());
+
+    public Ending Ending => Rows.All(r => r.Ending == Ending.Passed) ? Ending.Passed
+        : Running.IsStopping ? Ending.Stopped
+        : Rows.Any(r => r.Ending == Ending.Problem) ? Ending.Problem
+        : Ending.Unfinished;
+
+    /// <summary>All of them once the row is over, also those that didn't run.</summary>
+    public IReadOnlyList<SeriesRow> Rows { get; private set; } = [];
+
+    /// <summary>The same tests, as they are saved by then.</summary>
+    public Command RunAgainCommand => field ??= new Command(() => app.RunRowAsync(tests));
+
+    internal Running Running { get; } = new(app);
+
+    internal async Task RunAsync()
+    {
+        var rows = new List<SeriesRow>();
+        foreach (var test in tests)
+        {
+            rows.Add(await RunAsync(test, $"Test {rows.Count + 1} of {tests.Count}"));
+        }
+
+        Rows = rows;
+    }
+
+    private async Task<SeriesRow> RunAsync(SavedTest test, string inRow)
+    {
+        const string Stopped = "You stopped the tests.";
+        if (Running.IsStopping)
+        {
+            return new SeriesRow(test, Stopped);
+        }
+
+        // Only now: the tests before took a while, and another window can have changed or deleted it.
+        if (app.Vera.Saved.Find(test.Id) is not { } now)
+        {
+            return new SeriesRow(test, app.Vera.Saved.Exists(test.Id) ? SavedOpener.Unreadable : SavedOpener.Gone);
+        }
+
+        RunViewModel run;
+        try
+        {
+            // The same for its app, which can have been closed and opened again.
+            if (app.Vera.Apps().FirstOrDefault(a => a.Name == now.App) is not { } running)
+            {
+                return new SeriesRow(now, $"{Words.AppName(now.App)} isn't open.");
+            }
+
+            if (now.LookAgain || now.Steps.All(string.IsNullOrWhiteSpace))
+            {
+                return new SeriesRow(now, "VERA has to write its steps first: open it and press Make the steps.");
+            }
+
+            if (now.Commands() is not { } steps)
+            {
+                return new SeriesRow(now, "A step can't be read: open the test and fix it.");
+            }
+
+            var session = await app.Vera.OpenAsync(running);
+            if (Running.IsStopping)
+            {
+                return new SeriesRow(now, Stopped);
+            }
+
+            run = new RunViewModel(app, session, now, steps, Running) { InRow = inRow };
+            app.Show(run);
+        }
+#pragma warning disable CA1031 // Whatever it is, the tests after this one can still run.
+        catch (Exception e)
+#pragma warning restore CA1031
+        {
+            return new SeriesRow(now, ModelErrors.Describe(e, app.Vera.Model));
+        }
+
+        var (ran, notSaved) = await run.RunToEndAsync();
+
+        // Read again: a star or a name given in the past tests meanwhile shows.
+        return new SeriesRow(now, ran, notSaved, () => app.Show(new ResultViewModel(app, app.Vera.Past.Find(ran.File) ?? ran, session: null)));
+    }
+}

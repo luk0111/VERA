@@ -215,7 +215,7 @@ public sealed class SavedPageTests : IDisposable
         await page.Rows[0].DeleteCommand.RunAsync();
 
         (page.IsEmpty, page.DeletedText).ShouldBe((true, "“One” deleted."));
-        told.ShouldBeSubsetOf([nameof(page.Rows), nameof(page.HasMore), nameof(page.IsEmpty), nameof(page.NothingFound), nameof(page.ShowsSearch), nameof(page.DeletedText)]);
+        told.ShouldBeSubsetOf([nameof(page.Rows), nameof(page.HasMore), nameof(page.IsEmpty), nameof(page.NothingFound), nameof(page.ShowsSearch), nameof(page.DeletedText), nameof(page.RunText)]);
         new[] { nameof(page.Rows), nameof(page.IsEmpty), nameof(page.DeletedText) }.ShouldBeSubsetOf(told);
     }
 

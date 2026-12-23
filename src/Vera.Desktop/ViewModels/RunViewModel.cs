@@ -211,16 +211,15 @@ public sealed partial class StepLine(int number, string text, Action<StepLine>? 
 }
 
 /// <summary>The test while it runs. What VERA is doing can be shown or hidden; the test doesn't care.</summary>
-#pragma warning disable CA1001 // The two sources hold nothing to let go of: no timer, and the test is over before the screen goes.
 public sealed class RunViewModel : ObservableObject, ITestScreen
-#pragma warning restore CA1001
 {
     private readonly AppViewModel _app;
     private readonly ITestSession _session;
     private readonly TestPlan _plan;
-    private readonly CancellationTokenSource _stop = new();
-    private readonly CancellationTokenSource _over = new(); // Takes a question about the test away.
-    private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Conversation _talk;
+
+    // The saved test that runs in a row; null for the test being made, which the keeper knows.
+    private readonly SavedTest? _saved;
     private StepLine? _current;
     private string? _activity = "Starting…";
     private string? _picture;
@@ -228,13 +227,40 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     private bool _canPressEsc;
 
     public RunViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan)
+        : this(app, session, name, plan, new Running(app), app.Talk)
     {
-        (_app, _session, _plan, Name) = (app, session, plan, name);
+    }
+
+    /// <summary>One test of a row, as it is saved. It has nothing to do with the test being made.</summary>
+    /// <param name="steps">Of <paramref name="saved"/>, read.</param>
+    /// <param name="row">The whole row: Stop stops all of it.</param>
+    internal RunViewModel(AppViewModel app, ITestSession session, SavedTest saved, IReadOnlyList<StepCommand> steps, Running row)
+        : this(
+            app, session, AppViewModel.TaskOf(saved), new TestPlan(steps, LookAgain: false, saved.ProposedByVera, saved.Sheet) { Note = saved.Note },
+            row, new Conversation(saved.Talk))
+    {
+        _saved = saved;
+        _talk.Tester(Conversation.RunTheTest(saved.LeftOut));
+    }
+
+    private RunViewModel(AppViewModel app, ITestSession session, string name, TestPlan plan, Running running, Conversation talk)
+    {
+        (_app, _session, _plan, _talk, Name, Running) = (app, session, plan, talk, name, running);
         _showsDetails = app.Vera.Settings.ShowDetails;
         AddSteps(plan.Steps);
+        running.Stopping += (_, _) =>
+        {
+            _talk.Tester("Stop.");
+            Raise(nameof(IsStopping));
+            Raise(nameof(Activity));
+            StopCommand.Refresh();
+        };
     }
 
     public string Name { get; }
+
+    /// <summary>e.g. <c>Test 2 of 3</c>; null when it runs alone.</summary>
+    public string? InRow { get; init; }
 
     public RunningAppInfo App => _session.App;
 
@@ -304,13 +330,13 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         private set => Set(ref _canPressEsc, value);
     }
 
-    public bool IsStopping => _stop.IsCancellationRequested;
+    public bool IsStopping => Running.IsStopping;
 
-    /// <summary>Done when the test is over and in the past tests, and its result is shown.</summary>
-    public Task Ended => _ended.Task;
+    /// <summary>Done when the test is over and in the past tests, and its result is shown. In a row, when all of them are.</summary>
+    public Task Ended => Running.Ended;
 
-    /// <summary>The test is over and couldn't be written to the past tests.</summary>
-    internal bool CouldntBeKept { get; private set; }
+    /// <summary>This test, or the row it is in.</summary>
+    internal Running Running { get; }
 
     public Command DetailsCommand => field ??= new Command(async () =>
     {
@@ -320,42 +346,10 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     public Command StopCommand => field ??= new Command(Stop, () => !IsStopping);
 
-    public void Stop()
-    {
-        if (!IsStopping)
-        {
-            _app.Talk.Tester("Stop.");
-        }
+    public void Stop() => Running.Stop();
 
-        _stop.Cancel();
-        Raise(nameof(IsStopping));
-        Raise(nameof(Activity));
-        StopCommand.Refresh();
-    }
-
-    /// <summary>Stops the test when the tester says so. The question goes away when the test ends first.</summary>
-    /// <returns>True when it stops, also when it was stopping already.</returns>
-    internal async Task<bool> AskToStopAsync(string question, string yes)
-    {
-        if (IsStopping)
-        {
-            return true;
-        }
-
-        // One that stopped while the question waited for its turn needs no answer.
-        var asked = new QuestionViewModel(question, yes, "Keep going") { Known = () => IsStopping ? Reply.Yes : null };
-        if (await _app.AskAsync(asked, _over.Token) != Reply.Yes)
-        {
-            return false;
-        }
-
-        if (!_over.IsCancellationRequested)
-        {
-            Stop();
-        }
-
-        return true;
-    }
+    /// <summary>What the X of the window over the app asks. In a row it stops all of them.</summary>
+    internal Task<bool> AskToStopAsync() => Running.AskToStopAsync(InRow is null ? "Stop the test?" : "Stop the tests?", "Stop");
 
     /// <summary>Says again what VERA waits for; the window calls it every second.</summary>
     public void Tick() => Raise(nameof(Activity));
@@ -363,18 +357,34 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     /// <summary>Runs the test to its end and opens the result.</summary>
     public async Task RunAsync()
     {
+        var (test, notSaved) = await RunToEndAsync();
+        var result = new ResultViewModel(_app, test, _session, notSaved, _plan.Note);
+        _app.Show(result);
+
+        // Only now: the window that floated over the app is gone. A tester who stopped the test, or closes VERA, knows.
+        if (!IsStopping)
+        {
+            _app.TellDone(result.Headline, $"{result.AppName} · {test.Shown}");
+        }
+
+        await Running.EndAsync();
+    }
+
+    /// <summary>Runs the test to its end and writes it to the past tests.</summary>
+    /// <returns>The run, and why it isn't in the past tests; null when it is.</returns>
+    internal async Task<(PastTest Test, string? NotSaved)> RunToEndAsync()
+    {
         var started = DateTimeOffset.Now;
         TestResult result;
         try
         {
-            using var esc = await _app.Vera.WatchEscAsync(() => _app.Post(Stop));
-            CanPressEsc = esc is not null;
+            CanPressEsc = await Running.WatchEscAsync();
 
             // Also when notifications are off: they may have been on a moment ago. After Esc works, because this can take some seconds.
-            await _app.Vera.ClearNoticeAsync(_stop.Token);
+            await _app.Vera.ClearNoticeAsync(Running.Stopped);
 
             // Away from the window's thread, so Stop and the details button always work.
-            result = await Task.Run(() => _session.RunAsync(_plan, this, _app.Vera.Settings.AskBeforeRisky, _stop.Token));
+            result = await Task.Run(() => _session.RunAsync(_plan, this, _app.Vera.Settings.AskBeforeRisky, Running.Stopped));
         }
 #pragma warning disable CA1031 // Without a result VERA's own window would never come back.
         catch (Exception e)
@@ -396,33 +406,21 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
                 s.Step.ToString()!, s.Result?.Outcome.ToString(), s.Result?.Message, FullPath(s.Result?.ScreenshotPath), Saved(s.Result?.Parts)) { Detour = s.Result?.Detour, Replaced = s.Replaced })],
             proposed, result.StoppedByTester, result.Problem, Sheet: result.Sheet, Unfinished: result.Unfinished)
         {
-            SavedId = _app.Keeper.SavedId,
-            Title = _app.Keeper.SavedName,
+            SavedId = _saved is null ? _app.Keeper.SavedId : _saved.Id,
+            Title = _saved is null ? _app.Keeper.SavedName : _saved.Name,
         };
         var ended = new ResultViewModel(_app, test, _session);
-        _app.Talk.Vera($"{ended.Headline}. {ended.Details}{(ended.WorthALook is { } look ? $" {look}" : "")}");
-        test = test with { Talk = _app.Talk.Lines };
-        string? notSaved = null;
+        _talk.Vera($"{ended.Headline}. {ended.Details}{(ended.WorthALook is { } look ? $" {look}" : "")}");
+        test = test with { Talk = _talk.Lines };
         try
         {
-            test = _app.Vera.Past.Save(test);
+            return (_app.Vera.Past.Save(test), null);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            CouldntBeKept = true;
-            notSaved = "This test couldn't be saved, so it won't be in your past tests.";
+            Running.CouldntBeKept = true;
+            return (test, "This test couldn't be saved, so it won't be in your past tests.");
         }
-
-        _app.Show(new ResultViewModel(_app, test, _session, notSaved, _plan.Note));
-
-        // Only now: the window that floated over the app is gone. A tester who stopped the test, or closes VERA, knows.
-        if (!IsStopping)
-        {
-            _app.TellDone(ended.Headline, $"{ended.AppName} · {test.Shown}");
-        }
-
-        await _over.CancelAsync();
-        _ended.SetResult();
     }
 
     void ITestScreen.Activity(StepActivity activity) => _app.Post(() =>
@@ -467,7 +465,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     void ITestScreen.AnotherWay(int failed)
     {
-        _app.Talk.Vera($"Step {failed} couldn't be done, so I try another way.");
+        _talk.Vera($"Step {failed} couldn't be done, so I try another way.");
         _app.Post(() =>
         {
             while (Steps.Count > failed)
@@ -479,13 +477,13 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
 
     void ITestScreen.MoreSteps(IReadOnlyList<StepCommand> steps)
     {
-        _app.Talk.Vera($"I looked at the app again. The next steps:\n{Conversation.Numbered(steps)}");
+        _talk.Vera($"I looked at the app again. The next steps:\n{Conversation.Numbered(steps)}");
         _app.Post(() => AddSteps(steps));
     }
 
     async Task<bool> ITestScreen.AskAsync(string question, CancellationToken ct)
     {
-        _app.Talk.Vera(question);
+        _talk.Vera(question);
         if (!ct.IsCancellationRequested)
         {
             _app.Post(_app.CallTester);
@@ -494,7 +492,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
         var yes = await _app.AskAsync(question, ct: ct);
         if (!ct.IsCancellationRequested)
         {
-            _app.Talk.Tester(yes ? "Yes." : "No.");
+            _talk.Tester(yes ? "Yes." : "No.");
         }
 
         return yes;

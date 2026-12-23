@@ -17,6 +17,7 @@
     <!-- Over what scrolls, so what VERA waits for is always there. -->
     <StackPanel Margin="20,8,20,0" Spacing="8" MaxWidth="900">
       <StackPanel Spacing="2">
+        <TextBlock Classes="dim" Text="{Binding InRow}" IsVisible="{Binding InRow, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <TextBlock Classes="title" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
         <!-- Side by side while there is room, so the step under it doesn't move when there is something to say. -->
         <WrapPanel ItemSpacing="10">
