@@ -1,3 +1,5 @@
+using System.Collections.Specialized;
+
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -35,6 +37,10 @@ public partial class StepsView : UserControl
     private Point _at;
     private double _furthest;
     private bool _down;
+
+    // The way the hand is going on the screen, 0 until it leaves the press, and how far it got: only that edge scrolls.
+    private int _heading;
+    private double _turn;
 
     // Where the cursor was in the text of a step moved with the keys.
     private int? _caret;
@@ -90,12 +96,23 @@ public partial class StepsView : UserControl
         if (_page is not null)
         {
             _page.Focus -= PutCursorIn;
+            _page.Steps.CollectionChanged -= EndDragOfGoneRow;
         }
 
         _page = page;
         if (_page is not null)
         {
             _page.Focus += PutCursorIn;
+            _page.Steps.CollectionChanged += EndDragOfGoneRow;
+        }
+    }
+
+    // Deleted with the keys while the mouse button is still held.
+    private void EndDragOfGoneRow(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_dragged is var (row, _, _, _) && _page?.Steps.Contains(row) == false)
+        {
+            EndDrag();
         }
     }
 
@@ -159,6 +176,7 @@ public partial class StepsView : UserControl
         e.Pointer.Capture(this);
         _at = e.GetPosition(this);
         (_furthest, _down) = (_at.Y + Scroller.Offset.Y, true);
+        (_turn, _heading) = (_at.Y, 0);
         _dragged = (row, _page.Steps.IndexOf(row), e.Pointer, _at);
         Cursor = new Cursor(StandardCursorType.SizeNorthSouth);
     }
@@ -175,6 +193,12 @@ public partial class StepsView : UserControl
         if (Math.Abs(_at.Y - pressed.Y) > DragStart)
         {
             _scrolling.Start();
+        }
+
+        var moved = _at.Y - _turn;
+        if (moved * _heading > 0 || Math.Abs(moved) > (_heading == 0 ? DragStart : Shake))
+        {
+            (_turn, _heading) = (_at.Y, Math.Sign(moved));
         }
 
         Place();
@@ -199,7 +223,8 @@ public partial class StepsView : UserControl
     {
         var (above, below) = (Edge - _at.Y, _at.Y - (Bounds.Height - Edge));
         var past = below > 0 ? below : above > 0 ? -above : 0;
-        if (past != 0)
+        // In the zone only for a hand on its way there; past the edge it can mean nothing else.
+        if (past != 0 && (Math.Sign(past) == _heading || _at.Y < 0 || _at.Y > Bounds.Height))
         {
             ScrollBy(Math.Clamp(past / 4, -Fastest, Fastest));
         }

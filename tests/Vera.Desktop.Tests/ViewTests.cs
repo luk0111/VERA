@@ -424,6 +424,53 @@ public sealed class ViewTests : IDisposable
     });
 
     [Fact]
+    public Task Deleting_the_dragged_step_ends_the_drag() => DragAsync(["click a", "click b", "click c"], (window, view, steps) =>
+    {
+        var row = steps.Steps[0];
+        DragDown(window);
+        view.IsScrolling.ShouldBeTrue();
+
+        // With the keys, while the mouse button is still held.
+        Find<Button>(window, b => b.DataContext == row && AutomationProperties.GetName(b) == "Delete this step").Focus(NavigationMethod.Tab);
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        steps.Steps.ShouldNotContain(row);
+        view.IsScrolling.ShouldBeFalse();
+        view.Cursor.ShouldBeNull();
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public Task An_edge_scrolls_only_for_a_drag_toward_it(int edge) => DragAsync(Thirty, async (window, view, steps) =>
+    {
+        // Step 16 just inside the bottom (1) or top (-1) edge.
+        var scroll = Scroller(view);
+        var middle = Middle(window, view).Y;
+        var near = middle + (edge * ((view.Bounds.Height / 2) - 24));
+        scroll.Offset = new Vector(0, Middle(window, Number(window, "16.")).Y - near);
+        Dispatcher.UIThread.RunJobs();
+        var from = Middle(window, Number(window, "16."));
+        from.Y.ShouldBe(near, 1);
+        var away = from - new Point(0, edge * 12);
+        var at = scroll.Offset.Y;
+
+        window.MouseDown(from, MouseButton.Left);
+        Drag(window, from, away);
+        await TicksAsync(5);
+        scroll.Offset.Y.ShouldBe(at);
+
+        // Turned back toward the edge, still short of where it was pressed.
+        Drag(window, away, from - new Point(0, edge * 2));
+        await FlowTests.Until(() => (scroll.Offset.Y - at) * edge > 0);
+        window.MouseUp(from, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    });
+
+    [Fact]
     public Task The_wheel_scrolls_while_a_step_is_dragged() => DragAsync(Thirty, (window, view, steps) =>
     {
         var row = steps.Steps[2];
@@ -2206,6 +2253,16 @@ public sealed class ViewTests : IDisposable
         await saving;
         steps.SavedNote.ShouldNotBeNull();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    // Time for the page's own timer, which ticks as often.
+    private static async Task TicksAsync(int count)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        timer.Tick += (_, _) => count--;
+        timer.Start();
+        await FlowTests.Until(() => count <= 0);
+        timer.Stop();
     }
 
     // Step 1 under step 3, and still held.
