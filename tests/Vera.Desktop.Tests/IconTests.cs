@@ -513,10 +513,12 @@ public sealed class IconTests : IDisposable
         var shown = new List<WindowState>();
         window.Opened += (_, _) => shown.Add(ShownAs(window));
         var icons = new List<IconWindow?>();
-        _vera.Session.Run = (plan, _, _) =>
+        var ends = new TaskCompletionSource();
+        _vera.Session.Run = async (plan, _, _) =>
         {
             icons.Add(window.IconShown);
-            return Task.FromResult(FakeSession.Passed(plan));
+            await ends.Task;
+            return FakeSession.Passed(plan);
         };
         if (small)
         {
@@ -527,6 +529,7 @@ public sealed class IconTests : IDisposable
 
         app.RunTest(_vera.Session, "insert", Plan);
         window.IconShown.ShouldBeNull();
+        ends.SetResult();
         await FlowTests.Until(() => app.Page is ResultViewModel);
         Dispatcher.UIThread.RunJobs();
 
@@ -588,9 +591,16 @@ public sealed class IconTests : IDisposable
             window.WindowState.ShouldBe(WindowState.Maximized);
         }
 
-        // And the next test can be followed again.
+        // And the next test can be followed again. It ends only once that was seen.
+        var ends = new TaskCompletionSource();
+        _vera.Session.Run = async (plan, _, _) =>
+        {
+            await ends.Task;
+            return FakeSession.Passed(plan);
+        };
         app.RunTest(_vera.Session, "insert", Plan);
         _screen.Window.ShouldNotBeNull();
+        ends.SetResult();
         await FlowTests.Until(() => app.Page is ResultViewModel);
         Dispatcher.UIThread.RunJobs();
         window.IsVisible.ShouldBeTrue();
