@@ -863,6 +863,78 @@ public sealed class ViewTests : IDisposable
     }, 390, 300);
 
     [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 420)]
+    [InlineData(true, 420)]
+    public Task A_question_with_a_name(bool dark, int width)
+    {
+        Task<Reply>? answer = null;
+        return ShowAsync($"6-question-name-{width}", dark, app =>
+        {
+            app.PickApp();
+            answer = app.AskAsync(Leaving(new string('a', 200)));
+            return Task.CompletedTask;
+        }, width, 640, window =>
+        {
+            var box = Find<TextBox>(window, b => b.Name == "NameBox");
+            box.IsFocused.ShouldBeTrue();
+            box.SelectedText.ShouldBe(box.Text);
+            NothingIsTooWide(window);
+            NothingIsCutOff(window);
+            answer!.IsCompleted.ShouldBeFalse();
+        });
+    }
+
+    [Theory]
+    [InlineData(PhysicalKey.Enter, Reply.Yes)]
+    [InlineData(PhysicalKey.Escape, Reply.Stay)]
+    public Task Enter_saves_the_name_and_Esc_stays(PhysicalKey key, Reply reply) => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+
+        var question = Leaving("Rectangle");
+        var answer = app.AskAsync(question);
+        Dispatcher.UIThread.RunJobs();
+        window.KeyTextInput("A box");
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        window.KeyReleaseQwerty(key, RawInputModifiers.None);
+        await FlowTests.Until(() => answer.IsCompleted);
+
+        (await answer).ShouldBe(reply);
+        question.Name.ShouldBe("A box");
+        window.Close();
+    });
+
+    // The name box and the third answer of one question must not stay on for the next.
+    [Fact]
+    public Task A_question_with_two_answers_after_one_with_a_name_focuses_No() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+        var first = app.AskAsync(Leaving("Rectangle"));
+        var second = app.AskAsync("Go ahead?");
+        Dispatcher.UIThread.RunJobs();
+
+        Press(window, "Don't save");
+        (await first).ShouldBe(Reply.No);
+        await FlowTests.Until(() => app.Question?.Text == "Go ahead?");
+        Dispatcher.UIThread.RunJobs();
+
+        Find<Button>(window, b => b.Content as string == "No").IsFocused.ShouldBeTrue();
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        window.KeyReleaseQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        await FlowTests.Until(() => second.IsCompleted);
+        (await second).ShouldBeFalse();
+        window.Close();
+    });
+
+    private static QuestionViewModel Leaving(string name) => new("Save this test before you leave it?", "Save", "Don't save", "Stay here", name);
+
+    [Theory]
     [InlineData(false, "passed")]
     [InlineData(true, "passed")]
     [InlineData(false, "problem")]

@@ -792,7 +792,7 @@ public sealed class FlowTests : IDisposable
     private async Task AnswerAsync(bool yes)
     {
         await Until(() => _app.HasQuestion);
-        _app.Question!.Close(yes);
+        _app.Question!.Close(yes ? Reply.Yes : Reply.No);
         await Until(() => !_app.HasQuestion);
     }
 

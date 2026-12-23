@@ -24,11 +24,14 @@ internal interface ITestPage
 
 /// <summary>The window: which screen is open, and the question over it.</summary>
 /// <param name="post">Runs something on the window's thread: the test runs on another one.</param>
+#pragma warning disable CA1001 // The line of questions holds nothing to let go of: its wait handle is never asked for.
 public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action> post) : ObservableObject
+#pragma warning restore CA1001
 {
     private ObservableObject? _page;
     private ObservableObject? _test;
     private (string?, bool) _testSettings;
+    private readonly SemaphoreSlim _line = new(1, 1); // One question at a time: a second one would hide the first for good.
     private QuestionViewModel? _question;
     private RunningAppInfo? _offer;
     private bool _isOpening;
@@ -379,28 +382,38 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     internal void Post(Action action) => post(action);
 
-    /// <summary>Asks over whatever screen is open. Can be called from any thread.</summary>
+    /// <summary>Asks over whatever screen is open, after the questions asked before. Can be called from any thread.</summary>
     /// <param name="ct">Takes the question away; the answer is then no.</param>
-    public async Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default)
+    public async Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default) =>
+        await AskAsync(new QuestionViewModel(text, yes, no), ct) == Reply.Yes;
+
+    /// <param name="ct">Takes the question away, or keeps it from being shown; the answer is then the safe one.</param>
+    internal async Task<Reply> AskAsync(QuestionViewModel question, CancellationToken ct = default)
     {
-        var question = new QuestionViewModel(text, yes, no);
-        post(() => Question = question);
+        await using var taken = ct.Register(question.CloseSafely);
         try
         {
-            await using (ct.Register(() => question.Close(false)))
+            await _line.WaitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return await question.Answer;
+        }
+
+        try
+        {
+            if (!question.Answer.IsCompleted)
             {
-                return await question.Answer;
+                post(() => Question = question);
+                await question.Answer;
+                post(() => Question = null);
             }
+
+            return await question.Answer;
         }
         finally
         {
-            post(() =>
-            {
-                if (Question == question)
-                {
-                    Question = null;
-                }
-            });
+            _line.Release();
         }
     }
 }

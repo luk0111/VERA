@@ -9,11 +9,17 @@
             Padding="22" Margin="16" MaxWidth="440" HorizontalAlignment="Center" VerticalAlignment="Center">
       <StackPanel Spacing="18" DataContext="{Binding Question}" x:DataType="vm:QuestionViewModel">
         <TextBlock Classes="body" FontSize="16" LineHeight="23" Text="{Binding Text}" />
-        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-          <!-- No is the safe answer, so Enter and Esc both mean it. -->
-          <Button Name="NoButton" Classes="plain" Content="{Binding No}" Command="{Binding NoCommand}" IsCancel="True" />
-          <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" />
+        <StackPanel Spacing="6" IsVisible="{Binding HasName}">
+          <TextBlock Classes="quiet" Text="Name" />
+          <TextBox Name="NameBox" Text="{Binding Name}" MaxLength="120" AutomationProperties.Name="Name" />
         </StackPanel>
+        <WrapPanel ItemSpacing="10" LineSpacing="10" ItemsAlignment="End">
+          <!-- The safe answer comes first and is what Esc means. Enter means yes only where it saves a name. -->
+          <Button Name="StayButton" Classes="plain" Content="{Binding Stay}" Command="{Binding StayCommand}" IsVisible="{Binding HasStay}"
+                  IsCancel="{Binding HasStay}" />
+          <Button Name="NoButton" Classes="plain" Content="{Binding No}" Command="{Binding NoCommand}" IsCancel="{Binding !HasStay}" />
+          <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" IsDefault="{Binding HasName}" />
+        </WrapPanel>
       </StackPanel>
     </Border>
   </Border>
