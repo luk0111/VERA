@@ -1,5 +1,7 @@
 using System.Windows.Input;
 
+using Vera.Desktop.Services;
+
 namespace Vera.Desktop.ViewModels;
 
 /// <summary>What a button does. A press while it is still working is ignored.</summary>
@@ -26,7 +28,7 @@ public sealed class Command : ICommand
 
     public bool CanExecute(object? parameter = null) => !_running && (_can?.Invoke() ?? true);
 
-    public void Execute(object? parameter = null) => _ = RunAsync();
+    public void Execute(object? parameter = null) => Unwatched.Start(RunAsync());
 
     /// <summary>Like a press, for who needs to know when it is done.</summary>
     public async Task RunAsync()

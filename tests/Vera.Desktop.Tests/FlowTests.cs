@@ -219,6 +219,26 @@ public sealed class FlowTests : IDisposable
         write.Covered.ShouldBe("Passwords and emails are not covered: the AI sees them");
     }
 
+    // E.g. a box ticked just before the question opened, and saved while it is open.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Another_change_never_uncovers_passwords_before_the_answer(bool uncover)
+    {
+        var write = await WriteAsync();
+        write.Covers[0].IsTicked = false;
+
+        write.Covers.Single(c => c.Kind == CoverKinds.Photos).IsTicked = true;
+
+        await Until(() => _vera.Kinds.HasFlag(CoverKinds.Photos));
+        _vera.Kinds.HasFlag(CoverKinds.PrivateText).ShouldBeTrue();
+        write.Covered!.ShouldStartWith("Covered before the AI sees them: private text");
+
+        await AnswerAsync(uncover);
+        await Until(() => write.Covers[0].IsTicked != uncover && _vera.Kinds.HasFlag(CoverKinds.PrivateText) != uncover);
+        _vera.Kinds.HasFlag(CoverKinds.Photos).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task A_company_rule_keeps_passwords_covered()
     {

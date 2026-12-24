@@ -11,9 +11,10 @@ public enum Reply
 }
 
 /// <summary>A question over the whole window. Closing it any other way gives the safe answer: stay, else no.</summary>
+/// <param name="yes">Null when there is nothing to choose, only something to read.</param>
 /// <param name="stay">A third answer that changes nothing; null when there are two.</param>
 /// <param name="name">What the name box starts with; null for no name box.</param>
-public sealed class QuestionViewModel(string text, string yes, string no, string? stay = null, string? name = null) : ObservableObject
+public sealed class QuestionViewModel(string text, string? yes, string no, string? stay = null, string? name = null) : ObservableObject
 {
     private readonly TaskCompletionSource<Reply> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -22,7 +23,7 @@ public sealed class QuestionViewModel(string text, string yes, string no, string
 
     public string Text { get; } = text;
 
-    public string Yes { get; } = yes;
+    public string? Yes { get; } = yes;
 
     public string No { get; } = no;
 

@@ -156,7 +156,7 @@ internal static partial class SettingsScreen
 
         settings.SelectedModel = chosen;
         await RefreshApiKeyStateAsync(settings, keys);
-        await saved.SaveAsync(await saved.LoadAsync(CancellationToken.None) with { SelectedProfile = chosen.ProfileName }, CancellationToken.None);
+        await saved.UpdateAsync(s => s with { SelectedProfile = chosen.ProfileName }, CancellationToken.None);
         await Ui.CheckModelAsync(settings, newChat(chosen.ProfileName));
     }
 

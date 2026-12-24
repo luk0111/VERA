@@ -76,7 +76,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         {
             if (value != FloatingIcon)
             {
-                _ = Vera.SaveAsync(Vera.Settings with { FloatingIcon = value });
+                Unwatched.Start(Vera.ChangeAsync(s => s with { FloatingIcon = value }));
                 Raise();
             }
         }
@@ -297,7 +297,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
                 }
                 else
                 {
-                    _ = NewTestAsync();
+                    Unwatched.Start(NewTestAsync());
                 }
 
                 return true;
@@ -619,7 +619,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         var run = new RunViewModel(this, session, name, plan);
         Page = run;
-        _ = run.RunAsync();
+        Unwatched.Start(run.RunAsync());
     }
 
     /// <summary>Leaves the test being made, after asking, and runs these one after another. Then shows how they went.</summary>
@@ -828,6 +828,10 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     public async Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default) =>
         await AskAsync(new QuestionViewModel(text, yes, no), ct) == Reply.Yes;
 
+    /// <summary>Says that something nobody expected went wrong. Can be called from any thread.</summary>
+    internal Task TellAsync(Exception error) =>
+        AskAsync(new QuestionViewModel($"Something went wrong: {ModelErrors.Describe(error, Vera.Model)}", yes: null, "OK"));
+
     /// <param name="ct">Takes the question away, or keeps it from being shown; the answer is then the safe one.</param>
     internal async Task<Reply> AskAsync(QuestionViewModel question, CancellationToken ct = default)
     {
@@ -868,6 +872,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         {
             post(() => Question = question);
             await question.Answer;
+            // Before the next one opens, so that one starts with its safe answer picked.
             post(() => Question = null);
         }
 

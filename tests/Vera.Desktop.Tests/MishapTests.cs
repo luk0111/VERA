@@ -1,5 +1,6 @@
 using Vera.Application;
 using Vera.Core;
+using Vera.Desktop.Services;
 using Vera.Desktop.ViewModels;
 using Vera.Llm;
 
@@ -251,6 +252,71 @@ public sealed class MishapTests : IDisposable
         await FlowTests.Until(() => _app.Page is ResultViewModel);
 
         _vera.Session.Plans.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task A_button_that_fails_says_so_and_works_again()
+    {
+        var errors = new List<Exception>();
+        void Heard(Exception e) => errors.Add(e);
+        Unwatched.Failed += Heard;
+        try
+        {
+            var fails = true;
+            var command = new Command(() => fails ? Task.FromException(new InvalidOperationException("The button broke.")) : Task.CompletedTask);
+
+            command.Execute();
+
+            await FlowTests.Until(() => errors.Any(e => e.Message == "The button broke."));
+            command.CanExecute().ShouldBeTrue();
+            fails = false;
+            await command.RunAsync();
+        }
+        finally
+        {
+            Unwatched.Failed -= Heard;
+        }
+    }
+
+    [Fact]
+    public async Task What_went_wrong_is_told_with_one_button()
+    {
+        var telling = _app.TellAsync(new InvalidOperationException("The button broke."));
+
+        _app.Question!.Text.ShouldBe("Something went wrong: The button broke.");
+        _app.Question.Yes.ShouldBeNull();
+        await _app.Question.NoCommand.RunAsync();
+        await telling;
+        _app.HasQuestion.ShouldBeFalse();
+    }
+
+    // A test may be waiting for its answer: taking the question away would leave it waiting forever.
+    [Fact]
+    public async Task What_went_wrong_waits_for_an_open_question()
+    {
+        var asking = _app.AskAsync("Delete it?", ct: TestContext.Current.CancellationToken);
+
+        var telling = _app.TellAsync(new InvalidOperationException("The button broke."));
+
+        _app.Question!.Text.ShouldBe("Delete it?");
+        await _app.Question.YesCommand.RunAsync();
+        (await asking).ShouldBeTrue();
+        await FlowTests.Until(() => _app.Question?.Text.StartsWith("Something went wrong", StringComparison.Ordinal) == true);
+        _app.Question!.Close(Reply.No);
+        await telling;
+    }
+
+    [Fact]
+    public void What_went_wrong_is_also_written_down()
+    {
+        var file = Path.Combine(_vera.FolderPath, "logs", "errors.log");
+
+        ErrorLog.Write(file, new InvalidOperationException("The first."));
+        ErrorLog.Write(file, new InvalidOperationException("The second."));
+
+        var text = File.ReadAllText(file);
+        text.ShouldContain("InvalidOperationException: The first.");
+        text.ShouldContain("The second.");
     }
 
     private static TestPlan Plan() => new(FakeSession.Steps("click Insert", "expect the rectangle"), LookAgain: false, ProposedByVera: true);

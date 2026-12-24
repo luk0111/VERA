@@ -1488,7 +1488,8 @@ public sealed class StepRunnerTests : IDisposable
     {
         var result = await NewRunner(pause: TimeSpan.FromMilliseconds(50)).RunAsync(1234, "Shop", Steps("press enter"), null, null, null, Ct);
 
-        result.Steps[0].Duration.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(50));
+        // On Windows a 50 ms wait can end a little early (49.04 ms seen).
+        result.Steps[0].Duration.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(40));
     }
 
     // Pure Computer Vision asks the model for the elements of every screen: when one is called what the step says, a second question which one is meant only takes time.

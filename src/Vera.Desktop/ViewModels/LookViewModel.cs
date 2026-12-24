@@ -19,7 +19,7 @@ public sealed class LookViewModel(IVera vera) : ObservableObject
         {
             if (value != ComputerVision)
             {
-                _ = vera.SaveAsync(vera.Settings with { PictureOnly = value });
+                Unwatched.Start(vera.ChangeAsync(s => s with { PictureOnly = value }));
                 Raise();
                 Raise(nameof(Classic));
             }

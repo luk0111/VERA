@@ -121,9 +121,9 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public void NoteFront() => Noted++;
 
-    public Task SaveAsync(UserSettings settings)
+    public Task ChangeAsync(Func<UserSettings, UserSettings> change)
     {
-        Settings = settings;
+        Settings = change(Settings);
         return Task.CompletedTask;
     }
 

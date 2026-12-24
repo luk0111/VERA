@@ -55,7 +55,7 @@ public partial class FloatingWindow : Window, IFloatingWindow
         if (IsTestersClose(e.CloseReason, e.IsProgrammatic))
         {
             e.Cancel = true;
-            _ = StopAsync();
+            Unwatched.Start(StopAsync());
         }
     }
 

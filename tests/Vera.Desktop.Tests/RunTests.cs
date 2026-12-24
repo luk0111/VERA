@@ -226,6 +226,7 @@ public sealed class RunTests : IDisposable
         // Until it is saved, its file is still in use.
         await FlowTests.Until(() => _app.Page is ResultViewModel next && next != result);
 
+        _vera.Session.Plans.Count.ShouldBe(2);
         _vera.Session.Plans[1].Steps.ShouldBe(Plan.Steps);
         _vera.Past.List().Count.ShouldBe(2);
     }

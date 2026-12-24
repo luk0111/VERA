@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 
 using Vera.Llm;
 
@@ -20,7 +21,15 @@ public sealed class ModelErrorsTests
 
     [Fact]
     public void Ollama_that_isnt_running_is_said() =>
-        ModelErrors.Describe(new IOException("refused"), Local).ShouldBe("Could not reach Ollama. Start it and try again.");
+        ModelErrors.Describe(new IOException("refused", new SocketException()), Local).ShouldBe("Could not reach Ollama. Start it and try again.");
+
+    [Fact]
+    public void An_answer_that_breaks_off_is_a_connection_problem() =>
+        ModelErrors.Describe(new HttpIOException(HttpRequestError.ResponseEnded), Gemini).ShouldBe("Could not reach Gemini. Check your connection and try again.");
+
+    [Fact]
+    public void A_file_that_cant_be_written_is_not_the_models_fault() =>
+        ModelErrors.Describe(new IOException("The disk is full."), Local).ShouldBe("The disk is full.");
 
     [Fact]
     public void A_used_up_quota_offers_the_local_model() =>

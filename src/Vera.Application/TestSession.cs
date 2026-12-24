@@ -108,11 +108,21 @@ public sealed class TestSession(
     public async Task<StepProposal> WriteStepsAsync(string what, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(what);
-        _isWriting = false;
         _opensFirst = null;
         await ReadAppAsync(ct).ConfigureAwait(false);
         _isWriting = true;
+        try
+        {
+            return await AskForStepsAsync(what, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _isWriting = false;
+        }
+    }
 
+    private async Task<StepProposal> AskForStepsAsync(string what, CancellationToken ct)
+    {
         // In a window everything the tester writes is a test; the chat would also take it as a question.
         var answer = _asked ? $"The tester's answer to your question: {what.Trim()}\n" : "";
         _what = _asked ? _what : what.Trim();

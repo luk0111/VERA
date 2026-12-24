@@ -2800,6 +2800,47 @@ public sealed class ViewTests : IDisposable
         Ui.Close(window);
     });
 
+    [Fact]
+    public Task Nothing_under_a_question_can_be_changed() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)app.Page!;
+        await write.ChangeCoverCommand.RunAsync();
+        var window = Open(app);
+        var boxes = window.GetVisualDescendants().OfType<CheckBox>().ToList();
+        boxes.Count.ShouldBe(write.Covers.Count);
+        boxes.ShouldContain(b => b.IsEffectivelyEnabled);
+
+        write.Covers[0].IsTicked = false;
+        Dispatcher.UIThread.RunJobs();
+
+        app.HasQuestion.ShouldBeTrue();
+        boxes.ShouldAllBe(b => !b.IsEffectivelyEnabled);
+        app.Question!.Close(Reply.No);
+        Ui.Close(window);
+    });
+
+    // An error nobody expected: nothing to choose, so one button, and Enter presses it.
+    [Fact]
+    public Task What_went_wrong_has_one_button() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.StartAsync();
+        var window = Open(app);
+
+        var telling = app.TellAsync(new InvalidOperationException("The button broke."));
+        Dispatcher.UIThread.RunJobs();
+
+        var question = Find<QuestionView>(window, _ => true);
+        question.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).Select(b => b.Content).ShouldBe(["OK"]);
+        Save(window, "12-went-wrong");
+        window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await telling;
+        app.HasQuestion.ShouldBeFalse();
+        Ui.Close(window);
+    });
+
     [Theory]
     [MemberData(nameof(Themes))]
     public Task Icon(bool dark) => Ui.RunAsync(async () =>

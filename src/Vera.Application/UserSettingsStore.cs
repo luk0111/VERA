@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Vera.Application;
 
 /// <summary>The tester's choices between runs. API keys are never here; they live in the secret store.</summary>
@@ -16,37 +14,22 @@ public sealed record UserSettings(
     bool FloatingIcon = true, int? IconX = null, int? IconY = null, bool Notify = true);
 
 /// <summary>Keeps <see cref="UserSettings"/> in one file, shared by the terminal and the window.</summary>
-public sealed class UserSettingsStore(string path)
+public sealed class UserSettingsStore(string path) : IDisposable
 {
+    private readonly SavedFile<UserSettings> _file = new(path, () => new UserSettings());
+
     /// <summary><c>settings.json</c> under the user's application data folder (<c>%APPDATA%\VERA</c> on Windows).</summary>
     public static string DefaultPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VERA", "settings.json");
 
     /// <summary>The saved choices; the defaults when there is no file or it can't be read.</summary>
-    public async Task<UserSettings> LoadAsync(CancellationToken ct)
-    {
-        try
-        {
-            await using var stream = File.OpenRead(path);
-            return await JsonSerializer.DeserializeAsync<UserSettings>(stream, cancellationToken: ct) ?? new UserSettings();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return new UserSettings();
-        }
-    }
+    public Task<UserSettings> LoadAsync(CancellationToken ct) => _file.LoadAsync(ct);
 
-    /// <summary>Best effort: when the file can't be written, the choices still apply until VERA closes.</summary>
-    public async Task SaveAsync(UserSettings settings, CancellationToken ct)
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-            await using var stream = File.Create(path);
-            await JsonSerializer.SerializeAsync(stream, settings, cancellationToken: ct);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
+    /// <summary>
+    /// Changes what is in the file now, so a choice the other VERA (window or terminal) saved meanwhile stays.
+    /// Best effort: when the file can't be written, the choices still apply until VERA closes.
+    /// </summary>
+    public Task UpdateAsync(Func<UserSettings, UserSettings> change, CancellationToken ct) => _file.UpdateAsync(change, ct);
+
+    public void Dispose() => _file.Dispose();
 }

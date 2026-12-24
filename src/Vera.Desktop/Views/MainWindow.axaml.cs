@@ -108,7 +108,7 @@ public partial class MainWindow : Window
             CloseIcon();
 
             // Not waited for: with VERA gone nothing takes pictures.
-            _ = app.Vera.ClearNoticeAsync(CancellationToken.None);
+            Unwatched.Start(app.Vera.ClearNoticeAsync(CancellationToken.None));
         };
     }
 
@@ -191,7 +191,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        _ = AskToCloseAsync();
+        Unwatched.Start(AskToCloseAsync());
         return true;
     }
 
@@ -434,8 +434,8 @@ public partial class MainWindow : Window
 
         var icon = new IconWindow();
         _icon = icon;
-        icon.Pressed += (_, _) => _ = ToggleFromIconAsync();
-        icon.OpenVera += (_, _) => _ = OpenFromIconAsync(ShowSmall);
+        icon.Pressed += (_, _) => Unwatched.Start(ToggleFromIconAsync());
+        icon.OpenVera += (_, _) => Unwatched.Start(OpenFromIconAsync(ShowSmall));
         icon.OpenFull += (_, _) => OpenFull();
         icon.MenuOpening += (_, _) => _app.Vera.NoteFront();
         icon.HideIcon += (_, _) => _app.FloatingIcon = false;
@@ -445,7 +445,7 @@ public partial class MainWindow : Window
             // A drag that ends because VERA takes the icon away has no place to keep.
             if (_icon == icon)
             {
-                _ = _app.Vera.SaveAsync(_app.Vera.Settings with { IconX = to.X, IconY = to.Y });
+                Unwatched.Start(_app.Vera.ChangeAsync(s => s with { IconX = to.X, IconY = to.Y }));
             }
         };
         var isShutdown = false;
@@ -500,7 +500,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _ = OpenFromIconAsync(ShowFull);
+            Unwatched.Start(OpenFromIconAsync(ShowFull));
         }
     }
 

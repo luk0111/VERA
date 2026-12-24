@@ -43,7 +43,12 @@ public partial class App : Avalonia.Application
                     desktop.ShutdownRequested += window.OnShutdownRequested;
                 }
 
-                _ = app.StartAsync();
+                Unwatched.Failed += error =>
+                {
+                    ErrorLog.Write(ErrorLog.DefaultPath, error);
+                    Dispatcher.UIThread.Post(() => _ = app.TellAsync(error));
+                };
+                Unwatched.Start(app.StartAsync());
             }
             else
             {

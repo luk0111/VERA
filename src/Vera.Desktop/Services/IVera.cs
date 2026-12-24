@@ -50,7 +50,8 @@ public interface IVera
     /// <summary>Remembers the app in front, for <see cref="InFront"/>. Cheap, so it can be called every second.</summary>
     void NoteFront();
 
-    Task SaveAsync(UserSettings settings);
+    /// <summary>Changes <see cref="Settings"/> at once, and saves only that change: the terminal VERA may have saved others.</summary>
+    Task ChangeAsync(Func<UserSettings, UserSettings> change);
 
     /// <summary>Asks the model whether it can be used now.</summary>
     Task<ConnectionStatus> CheckModelAsync(CancellationToken ct);

@@ -13,7 +13,7 @@ public sealed record ModelChoice(ConfiguredModel Model)
 /// <summary>Which AI VERA uses, its key, and whether it answers. Shown in the setup and in Settings.</summary>
 public sealed class ModelViewModel : ObservableObject
 {
-    public const string GeminiKeyPage = "https://aistudio.google.com/apikey";
+    public static Uri GeminiKeyPage { get; } = new("https://aistudio.google.com/apikey");
 
     private readonly IVera _vera;
     private ModelChoice _selected;
@@ -46,7 +46,7 @@ public sealed class ModelViewModel : ObservableObject
             {
                 Raise(nameof(AsksForKey));
                 Raise(nameof(NeedsVariable));
-                _ = PickAsync(value.Model);
+                Unwatched.Start(PickAsync(value.Model));
             }
         }
     }
@@ -124,7 +124,7 @@ public sealed class ModelViewModel : ObservableObject
 
     private async Task PickAsync(ConfiguredModel model)
     {
-        await _vera.SaveAsync(_vera.Settings with { SelectedProfile = model.ProfileName });
+        await _vera.ChangeAsync(s => s with { SelectedProfile = model.ProfileName });
         await CheckAsync();
     }
 

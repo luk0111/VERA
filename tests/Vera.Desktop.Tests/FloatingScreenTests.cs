@@ -62,6 +62,25 @@ public sealed class FloatingScreenTests
         _desk.IsShown.ShouldBeTrue();
     }
 
+    // The check ran for a window that was closed meanwhile; the new one may not be left out at all.
+    [Fact]
+    public async Task A_new_window_is_checked_again_even_when_the_old_check_ends_late()
+    {
+        _desk.CanLeaveOut = true;
+        var hold = new TaskCompletionSource();
+        _desk.Hold = hold.Task;
+        var late = _screen.ScreenshotAreaAsync(0, 0, 200, 200, Ct);
+        var next = new Desk { CanLeaveOut = false };
+        _screen.Window = next;
+        hold.SetResult();
+        await late;
+        next.Hidden = 0;
+
+        await _screen.ScreenshotAreaAsync(0, 0, 200, 200, Ct);
+
+        next.Hidden.ShouldBeGreaterThan(0);
+    }
+
     [Fact]
     public async Task Clicks_go_through_the_window_and_the_tester_can_press_it_again_after()
     {
@@ -158,10 +177,13 @@ public sealed class FloatingScreenTests
 
         public ScreenRect Mark => new(60, 60, 40, 20);
 
+        /// <summary>What leaving the window out waits for.</summary>
+        public Task Hold { get; set; } = Task.CompletedTask;
+
         public Task LeaveOutAsync(bool yes)
         {
             _leftOut = yes;
-            return Task.CompletedTask;
+            return Hold;
         }
 
         public Task ShowAsync(bool yes)

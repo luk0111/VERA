@@ -1,4 +1,4 @@
-using Vera.Application;
+using Vera.Desktop.Services;
 using Vera.Vision.Viewer.ViewModels;
 
 namespace Vera.Desktop.ViewModels;
@@ -11,7 +11,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         _app = app;
         Setup = new SetupViewModel(app);
-        _ = Setup.CheckAsync();
+        Unwatched.Start(Setup.CheckAsync());
     }
 
     /// <summary>The model and the permissions, as in the first setup.</summary>
@@ -26,12 +26,12 @@ public sealed class SettingsViewModel : ObservableObject
 
     public bool AskBeforeRisky
     {
-        get => Settings.AskBeforeRisky;
+        get => _app.Vera.Settings.AskBeforeRisky;
         set
         {
             if (value != AskBeforeRisky)
             {
-                Save(Settings with { AskBeforeRisky = value });
+                Unwatched.Start(_app.Vera.ChangeAsync(s => s with { AskBeforeRisky = value }));
                 Raise();
             }
         }
@@ -40,18 +40,14 @@ public sealed class SettingsViewModel : ObservableObject
     /// <summary>The computer says when a test is done, and makes a sound when VERA has a question.</summary>
     public bool TellWhenDone
     {
-        get => Settings.Notify;
+        get => _app.Vera.Settings.Notify;
         set
         {
             if (value != TellWhenDone)
             {
-                Save(Settings with { Notify = value });
+                Unwatched.Start(_app.Vera.ChangeAsync(s => s with { Notify = value }));
                 Raise();
             }
         }
     }
-
-    private UserSettings Settings => _app.Vera.Settings;
-
-    private void Save(UserSettings settings) => _ = _app.Vera.SaveAsync(settings);
 }
