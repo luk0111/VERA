@@ -10,7 +10,8 @@ public sealed class PathGuardTests : IDisposable
 
     private string Create(string relativePath, string content = "text")
     {
-        var path = Path.Combine(_root, relativePath);
+        // The tests write paths with \, which macOS would take as part of the name.
+        var path = Path.Combine(_root, relativePath.Replace('\\', Path.DirectorySeparatorChar));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
         return path;
