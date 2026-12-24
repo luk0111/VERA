@@ -548,6 +548,43 @@ public sealed class FindElementServiceTests : IDisposable
         await locating.Received(1).ClickAsync(ActionTarget.Element(5), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
+    // Chosen as "Send", the box on the same place read again as "Delete account" is not what the tester chose: nothing is clicked or typed.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Find_then_act_does_nothing_when_the_same_place_is_read_again_as_another_risky_thing(bool type)
+    {
+        var (locating, gear, located) = DrawnGear();
+        var send = gear with { Name = "Send" };
+        locating.LocateAsync("send button", LocateCare.Act, Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => located(send), _ => located(send with { Id = 5, Name = "Delete account" }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision);
+        var found = await service.FindAsync(1234, "App", "send button", Ct);
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => type
+            ? service.TypeAsync(1234, "App", found.Element!, "hi", Ct, what: "send button")
+            : service.ClickAsync(1234, "App", found.Element!, Ct, what: "send button"));
+
+        e.Message.ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing. Find it again.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        await locating.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    // Find uses the rules from Settings, as a steps run does.
+    [Fact]
+    public async Task Find_then_click_checks_the_new_name_with_the_rules_it_was_given()
+    {
+        var (locating, gear, located) = DrawnGear();
+        locating.LocateAsync("Settings", LocateCare.Act, false, Arg.Any<CancellationToken>())
+            .Returns(_ => located(gear with { Id = 5, Role = "Image", Name = "Gear icon", Bounds = new ScreenRect(252, 161, 17, 18) }));
+        var service = new FindElementService(_ => locating, _llm, _output, mode: InteractionMode.Vision, rules: new RiskRules([], ["gear"], []));
+        var found = await service.FindAsync(1234, "App", "settings icon", Ct);
+
+        var e = await Should.ThrowAsync<InvalidOperationException>(() => service.ClickAsync(1234, "App", found.Element!, Ct));
+
+        e.Message.ShouldBe("button \"Settings\" is now read as image \"Gear icon\", so VERA did nothing. Find it again.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
     // Find asked for a field; asked again before the click, the model must be asked the same way, or it may answer with the label next to it.
     [Theory]
     [InlineData("the email field")]

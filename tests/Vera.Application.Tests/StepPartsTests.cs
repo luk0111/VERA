@@ -283,6 +283,40 @@ public sealed class StepPartsTests : IDisposable
         Told().ShouldNotContain("@home.ro");
     }
 
+    // The box on the same place is what was approved, however the model reads it after the question.
+    [Fact]
+    public async Task What_was_found_keeps_the_name_that_was_approved()
+    {
+        ModelPoints("the delete icon", 1);
+        Shows("Shop", Window, Drawn(1, "Button", "Delete"));
+
+        var step = await StepAsync("click the delete icon", approveRisky: _ =>
+        {
+            Shows("Shop", Window, Drawn(1, "Image", "Red cross"));
+            return Task.FromResult(true);
+        });
+
+        step.Message.ShouldBe("clicked button \"Delete\" (read again as image \"Red cross\") (element 1)");
+        step.Parts![1].ShouldBe(new StepPart(StepPartKind.Find, PartState.Done, "button \"Delete\""));
+    }
+
+    [Fact]
+    public async Task A_field_read_again_as_something_else_risky_is_named_by_the_steps_words()
+    {
+        ModelPoints("the old field", 1);
+        Shows("Shop", Window, Drawn(1, "Edit", "Delete ana@home.ro"));
+
+        var step = await StepAsync("click the old field", approveRisky: _ =>
+        {
+            Shows("Shop", Window, Drawn(1, "Edit", "Delete mia@home.ro"));
+            return Task.FromResult(true);
+        });
+
+        step.Message.ShouldBe("field \"Delete ana@home.ro\" is now read as field \"Delete mia@home.ro\", so VERA did nothing.");
+        step.Parts![2].State.ShouldBe(PartState.Failed);
+        Told().ShouldNotContain("@home.ro");
+    }
+
     [Fact]
     public async Task A_field_that_went_away_is_named_by_the_steps_words()
     {
