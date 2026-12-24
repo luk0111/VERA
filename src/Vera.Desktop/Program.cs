@@ -19,14 +19,15 @@ internal static class Program
         Directory.CreateDirectory(work);
         Directory.SetCurrentDirectory(work);
 
-        using var services = Start();
+        using var settings = new UserSettingsStore(UserSettingsStore.DefaultPath);
+        using var services = Start(settings);
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
     // Also used by the Avalonia previewer in the IDE.
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
 
-    private static ServiceProvider? Start()
+    private static ServiceProvider? Start(UserSettingsStore settings)
     {
         try
         {
@@ -41,7 +42,7 @@ internal static class Program
             var services = parts.BuildServiceProvider();
 
             // Before there is a window thread, so waiting here can't block one.
-            App.Vera = VeraService.StartAsync(services, new UserSettingsStore(UserSettingsStore.DefaultPath)).GetAwaiter().GetResult();
+            App.Vera = VeraService.StartAsync(services, settings).GetAwaiter().GetResult();
             return services;
         }
         catch (Exception e) when (e is VeraConfigurationException or FileNotFoundException or InvalidDataException)

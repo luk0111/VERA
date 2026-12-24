@@ -125,7 +125,7 @@ public sealed class RunViewModel : ObservableObject, ITestScreen
     public Command DetailsCommand => field ??= new Command(async () =>
     {
         ShowsDetails = !ShowsDetails;
-        await _app.Vera.SaveAsync(_app.Vera.Settings with { ShowDetails = ShowsDetails });
+        await _app.Vera.ChangeAsync(s => s with { ShowDetails = ShowsDetails });
     });
 
     public Command StopCommand => field ??= new Command(Stop, () => !IsStopping);

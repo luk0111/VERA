@@ -46,7 +46,7 @@ public sealed class ModelViewModel : ObservableObject
             {
                 Raise(nameof(AsksForKey));
                 Raise(nameof(NeedsVariable));
-                _ = PickAsync(value.Model);
+                Unwatched.Start(PickAsync(value.Model));
             }
         }
     }
@@ -124,7 +124,7 @@ public sealed class ModelViewModel : ObservableObject
 
     private async Task PickAsync(ConfiguredModel model)
     {
-        await _vera.SaveAsync(_vera.Settings with { SelectedProfile = model.ProfileName });
+        await _vera.ChangeAsync(s => s with { SelectedProfile = model.ProfileName });
         await CheckAsync();
     }
 

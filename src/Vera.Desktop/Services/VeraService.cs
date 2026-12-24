@@ -64,10 +64,11 @@ public sealed class VeraService : IVera
 
     public IReadOnlyList<RunningAppInfo> Apps() => _services.GetRequiredService<IRunningAppSource>().List();
 
-    public Task SaveAsync(UserSettings settings)
+    public Task ChangeAsync(Func<UserSettings, UserSettings> change)
     {
-        Settings = settings;
-        return _store.SaveAsync(settings, CancellationToken.None);
+        ArgumentNullException.ThrowIfNull(change);
+        Settings = change(Settings);
+        return _store.UpdateAsync(change, CancellationToken.None);
     }
 
     public Task<ConnectionStatus> CheckModelAsync(CancellationToken ct) =>

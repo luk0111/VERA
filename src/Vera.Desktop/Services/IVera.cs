@@ -42,7 +42,8 @@ public interface IVera
 
     IReadOnlyList<RunningAppInfo> Apps();
 
-    Task SaveAsync(UserSettings settings);
+    /// <summary>Changes <see cref="Settings"/> at once, and saves only that change: the terminal VERA may have saved others.</summary>
+    Task ChangeAsync(Func<UserSettings, UserSettings> change);
 
     /// <summary>Asks the model whether it can be used now.</summary>
     Task<ConnectionStatus> CheckModelAsync(CancellationToken ct);

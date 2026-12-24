@@ -33,7 +33,7 @@ catch (Exception e) when (e is VeraConfigurationException or FileNotFoundExcepti
 
 await using var services = provider;
 var models = services.GetRequiredService<IReadOnlyList<ConfiguredModel>>();
-var userSettings = new UserSettingsStore(UserSettingsStore.DefaultPath);
+using var userSettings = new UserSettingsStore(UserSettingsStore.DefaultPath);
 var savedProfile = (await userSettings.LoadAsync(CancellationToken.None)).SelectedProfile;
 var settings = new AppSettings
 {

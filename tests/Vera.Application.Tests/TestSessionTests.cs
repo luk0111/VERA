@@ -32,12 +32,15 @@ public sealed class TestSessionTests : IDisposable
     [Fact]
     public async Task The_model_sees_the_app_and_what_to_test()
     {
-        var client = new FakeChatClient(TwoSteps);
+        TestSession? session = null;
+        var wasWriting = false;
+        var client = new FakeChatClient(TwoSteps) { AfterChunk = _ => wasWriting = session!.IsWriting };
 
-        var session = Session(client);
+        session = Session(client);
         session.IsWriting.ShouldBeFalse();
         var proposal = await session.WriteStepsAsync("Search for cats", Ct);
-        session.IsWriting.ShouldBeTrue();
+        wasWriting.ShouldBeTrue();
+        session.IsWriting.ShouldBeFalse();
 
         proposal.Steps.Count.ShouldBe(2);
         client.Calls[0][0].Text.ShouldContain("Shop - cats");

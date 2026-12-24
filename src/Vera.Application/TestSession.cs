@@ -71,13 +71,18 @@ public sealed class TestSession(
     public async Task<StepProposal> WriteStepsAsync(string what, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(what);
-        _isWriting = false;
         await ReadAppAsync(ct).ConfigureAwait(false);
         _isWriting = true;
-
-        // In a window everything the tester writes is a test; the chat would also take it as a question.
-        return await _steps.AskAsync($"Write the steps to test this in the app, with a check at the end: {what.Trim()}", ct).ConfigureAwait(false)
-            ?? new StepProposal("", [], "the reply was empty.");
+        try
+        {
+            // In a window everything the tester writes is a test; the chat would also take it as a question.
+            return await _steps.AskAsync($"Write the steps to test this in the app, with a check at the end: {what.Trim()}", ct).ConfigureAwait(false)
+                ?? new StepProposal("", [], "the reply was empty.");
+        }
+        finally
+        {
+            _isWriting = false;
+        }
     }
 
     public async Task<TestResult> RunAsync(TestPlan plan, ITestScreen screen, bool askBeforeRisky, CancellationToken ct)

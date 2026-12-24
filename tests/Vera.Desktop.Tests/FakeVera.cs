@@ -68,9 +68,9 @@ internal sealed class FakeVera : IVera, IDisposable
 
     public IReadOnlyList<RunningAppInfo> Apps() => Running;
 
-    public Task SaveAsync(UserSettings settings)
+    public Task ChangeAsync(Func<UserSettings, UserSettings> change)
     {
-        Settings = settings;
+        Settings = change(Settings);
         return Task.CompletedTask;
     }
 

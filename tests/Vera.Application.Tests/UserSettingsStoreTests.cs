@@ -25,9 +25,41 @@ public sealed class UserSettingsStoreTests : IDisposable
         var store = new UserSettingsStore(FilePath);
         var settings = new UserSettings("gemini", ShowDetails: true, PictureOnly: true, AskBeforeRisky: false);
 
-        await store.SaveAsync(settings, Ct);
+        await store.UpdateAsync(_ => settings, Ct);
 
         (await store.LoadAsync(Ct)).ShouldBe(settings);
+    }
+
+    [Fact]
+    public async Task Changes_made_at_the_same_time_are_all_kept()
+    {
+        var store = new UserSettingsStore(FilePath);
+
+        for (var i = 0; i < 20; i++)
+        {
+            await store.UpdateAsync(_ => new UserSettings(), Ct);
+            await Task.WhenAll(
+                Task.Run(() => store.UpdateAsync(s => s with { SelectedProfile = "gemini" }, Ct), Ct),
+                Task.Run(() => store.UpdateAsync(s => s with { ShowDetails = true }, Ct), Ct),
+                Task.Run(() => store.UpdateAsync(s => s with { PictureOnly = true }, Ct), Ct),
+                Task.Run(() => store.UpdateAsync(s => s with { AskBeforeRisky = false }, Ct), Ct));
+
+            (await store.LoadAsync(Ct)).ShouldBe(new UserSettings("gemini", ShowDetails: true, PictureOnly: true, AskBeforeRisky: false));
+        }
+    }
+
+    // The window and the terminal can both be open.
+    [Fact]
+    public async Task A_change_keeps_what_the_other_VERA_saved_meanwhile()
+    {
+        var window = new UserSettingsStore(FilePath);
+        await window.LoadAsync(Ct);
+        await new UserSettingsStore(FilePath).UpdateAsync(s => s with { SelectedProfile = "local" }, Ct);
+
+        await window.UpdateAsync(s => s with { ShowDetails = true }, Ct);
+
+        (await window.LoadAsync(Ct)).ShouldBe(new UserSettings("local", ShowDetails: true));
+        Directory.GetFiles(_folder).ShouldBe([FilePath]);
     }
 
     // The file the terminal version wrote before there were more settings.

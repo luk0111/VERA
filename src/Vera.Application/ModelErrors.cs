@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 
 using Vera.Llm;
 
@@ -21,10 +22,14 @@ public static class ModelErrors
 
             // Ollama answers 404 when the model is not installed.
             HttpRequestException { StatusCode: HttpStatusCode.NotFound } when local => $"Model '{model!.Model}' is not installed. Run: ollama pull {model.Model}",
-            HttpRequestException or IOException or OperationCanceledException => local
+            _ when IsConnection(error) => local
                 ? "Could not reach Ollama. Start it and try again."
                 : $"Could not reach {model?.DisplayName ?? "the model"}. Check your connection and try again.",
             _ => error.Message,
         };
     }
+
+    // An IOException is only about the model when it comes from the network; it can also be a file that can't be written.
+    private static bool IsConnection(Exception error) =>
+        error is HttpRequestException or HttpIOException or OperationCanceledException or IOException { InnerException: SocketException };
 }

@@ -359,6 +359,29 @@ public sealed class ViewTests : IDisposable
         window.Close();
     });
 
+    [Fact]
+    public Task Nothing_under_a_question_can_be_changed() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)app.Page!;
+        await write.ChangeCoverCommand.RunAsync();
+        var window = new MainWindow(app, _ => null);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var boxes = window.GetVisualDescendants().OfType<CheckBox>().ToList();
+        boxes.Count.ShouldBe(write.Covers.Count);
+        boxes.ShouldContain(b => b.IsEffectivelyEnabled);
+
+        write.Covers[0].IsTicked = false;
+        Dispatcher.UIThread.RunJobs();
+
+        app.HasQuestion.ShouldBeTrue();
+        boxes.ShouldAllBe(b => !b.IsEffectivelyEnabled);
+        app.Question!.Close(false);
+        window.Close();
+    });
+
     private static void Save(Window window, string name)
     {
         using var frame = window.CaptureRenderedFrame();

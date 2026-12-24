@@ -36,7 +36,12 @@ public partial class App : Avalonia.Application
 
                 // The window is hidden while a test floats over a full-screen app; that must not end VERA.
                 desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
-                _ = app.StartAsync();
+                Unwatched.Failed += error =>
+                {
+                    ErrorLog.Write(ErrorLog.DefaultPath, error);
+                    Dispatcher.UIThread.Post(() => _ = app.TellAsync(error));
+                };
+                Unwatched.Start(app.StartAsync());
             }
             else
             {

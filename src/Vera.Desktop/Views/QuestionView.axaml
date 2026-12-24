@@ -12,7 +12,7 @@
         <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
           <!-- No is the safe answer, so Enter and Esc both mean it. -->
           <Button Name="NoButton" Classes="plain" Content="{Binding No}" Command="{Binding NoCommand}" IsCancel="True" />
-          <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" />
+          <Button Name="YesButton" Classes="main" Content="{Binding Yes}" Command="{Binding YesCommand}" IsVisible="{Binding Yes, Converter={x:Static ObjectConverters.IsNotNull}}" />
         </StackPanel>
       </StackPanel>
     </Border>

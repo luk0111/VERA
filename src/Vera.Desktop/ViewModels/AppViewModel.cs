@@ -29,6 +29,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     private ObservableObject? _page;
     private ObservableObject? _test;
     private (string?, bool) _testSettings;
+    private readonly List<QuestionViewModel> _questions = [];
     private QuestionViewModel? _question;
 
     public IVera Vera { get; } = vera;
@@ -166,7 +167,7 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
     {
         var run = new RunViewModel(this, session, name, plan);
         Page = run;
-        _ = run.RunAsync();
+        Unwatched.Start(run.RunAsync());
     }
 
     internal void Show(ObservableObject page) => Page = page;
@@ -224,10 +225,21 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
 
     /// <summary>Asks over whatever screen is open. Can be called from any thread.</summary>
     /// <param name="ct">Takes the question away; the answer is then no.</param>
-    public async Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default)
+    public Task<bool> AskAsync(string text, string yes = "Yes", string no = "No", CancellationToken ct = default) =>
+        AskAsync(new QuestionViewModel(text, yes, no), ct);
+
+    /// <summary>Says that something nobody expected went wrong. Can be called from any thread.</summary>
+    internal Task TellAsync(Exception error) =>
+        AskAsync(new QuestionViewModel($"Something went wrong: {ModelErrors.Describe(error, Vera.Model)}", yes: null, "OK"), CancellationToken.None);
+
+    private async Task<bool> AskAsync(QuestionViewModel question, CancellationToken ct)
     {
-        var question = new QuestionViewModel(text, yes, no);
-        post(() => Question = question);
+        // One at a time: whoever asked the open one is still waiting for its answer.
+        post(() =>
+        {
+            _questions.Add(question);
+            Question ??= question;
+        });
         try
         {
             await using (ct.Register(() => question.Close(false)))
@@ -239,9 +251,12 @@ public sealed class AppViewModel(IVera vera, ThemeViewModel theme, Action<Action
         {
             post(() =>
             {
+                _questions.Remove(question);
                 if (Question == question)
                 {
+                    // Closed first, so the next one starts with its safe answer picked.
                     Question = null;
+                    Question = _questions.FirstOrDefault();
                 }
             });
         }

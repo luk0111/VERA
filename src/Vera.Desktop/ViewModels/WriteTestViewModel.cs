@@ -24,7 +24,7 @@ public sealed class CoverChoice(CoverKinds kind, string name, bool isTicked, boo
         {
             if (Set(ref _isTicked, value))
             {
-                _ = changed(this);
+                Unwatched.Start(changed(this));
             }
         }
     }
@@ -43,6 +43,7 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     private string? _answer;
     private bool _isWorking;
     private bool _isChoosingCover;
+    private bool _isAskingToUncover;
     private string? _covered;
     private CancellationTokenSource? _stop;
 
@@ -159,17 +160,28 @@ public sealed class WriteTestViewModel : ObservableObject, ITestPage
     private async Task CoverChangedAsync(CoverChoice choice)
     {
         // Asked, so a slip never uncovers passwords.
-        if (choice is { Kind: CoverKinds.PrivateText, IsTicked: false }
-            && !await _app.AskAsync($"{Words.Company(_app.Vera.Model)} will see passwords, emails and codes shown in {AppName}. Leave them uncovered?", "Leave uncovered", "Keep covered"))
+        if (choice is { Kind: CoverKinds.PrivateText, IsTicked: false })
         {
-            choice.IsTicked = true;
-            return;
+            _isAskingToUncover = true;
+            var uncover = await _app.AskAsync($"{Words.Company(_app.Vera.Model)} will see passwords, emails and codes shown in {AppName}. Leave them uncovered?", "Leave uncovered", "Keep covered");
+            _isAskingToUncover = false;
+            if (!uncover)
+            {
+                choice.IsTicked = true;
+                return;
+            }
         }
 
         // Kinds this system can't find stay as they were saved.
         var known = Covers.Aggregate(CoverKinds.None, (all, c) => all | c.Kind);
         var kept = (await _app.Vera.CoveredAsync(_session.App.Name) ?? CoverKinds.Default) & ~known;
         var kinds = Covers.Where(c => c.IsTicked).Aggregate(kept, (all, c) => all | c.Kind);
+        if (_isAskingToUncover)
+        {
+            // Another change is being saved while the question is open: without a yes, passwords stay covered.
+            kinds |= CoverKinds.PrivateText;
+        }
+
         await _app.Vera.CoverAsync(_session.App.Name, kinds);
         Covered = Words.Covered(kinds);
     }
