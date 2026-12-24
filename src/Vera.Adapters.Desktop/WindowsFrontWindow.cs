@@ -23,6 +23,7 @@ public sealed class WindowsFrontWindow : IFrontWindow
         return owner == (uint)Environment.ProcessId;
     }
 
+    /// <summary>A terminal the tester minimized during the run is restored too (#155), so VERA's answer or question isn't missed.</summary>
     public async Task<bool> BringBackAsync(FrontWindow window, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(window);

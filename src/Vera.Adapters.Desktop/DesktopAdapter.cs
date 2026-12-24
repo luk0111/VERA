@@ -22,7 +22,6 @@ namespace Vera.Adapters.Desktop;
 public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 {
     internal const string WindowGone = "The app is closed or has no window.";
-    internal const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     internal const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
     internal const string WindowOffScreen = "The window is off the screen. Move it fully onto the screen and try again.";
 
@@ -221,7 +220,7 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
             var window = _automation.FromHandle(_window);
 
             // A screenshot copies what is on screen, so a window in front of the app would be sent to the model instead.
-            await BringToFrontAsync(window, ct).ConfigureAwait(false);
+            await BringToFrontAsync(ct).ConfigureAwait(false);
 
             var r = window.BoundingRectangle;
 
@@ -278,7 +277,7 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
                 try
                 {
                     var window = _automation.FromHandle(_window);
-                    await BringToFrontAsync(window, ct).ConfigureAwait(false);
+                    await BringToFrontAsync(ct).ConfigureAwait(false);
                     var r = window.BoundingRectangle;
                     if (VisiblePart(new ScreenRect(r.X, r.Y, r.Width, r.Height), MonitorOf(_window)) != readBounds)
                     {
@@ -292,14 +291,9 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
             },
             ct);
 
-    // A minimized window sits off every monitor: a screenshot of it would only be black, and a click would miss it.
-    private async Task BringToFrontAsync(AutomationElement window, CancellationToken ct)
+    // A minimized window sits off every monitor, so a screenshot of it would only be black: bringing it to the front restores it first (#155).
+    private async Task BringToFrontAsync(CancellationToken ct)
     {
-        if (window.Patterns.Window.PatternOrDefault?.WindowVisualState.ValueOrDefault == WindowVisualState.Minimized)
-        {
-            throw new InvalidOperationException(WindowMinimized);
-        }
-
         if (await _foreground.BringToFrontAsync(_window, ct).ConfigureAwait(false))
         {
             await Task.Delay(RedrawTime, ct).ConfigureAwait(false);

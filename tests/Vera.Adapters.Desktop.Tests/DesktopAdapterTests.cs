@@ -194,19 +194,21 @@ public sealed class DesktopAdapterIntegrationTests
     }
 
     [Fact]
-    public async Task A_minimized_window_gives_the_minimized_message()
+    public async Task A_minimized_window_is_restored_before_reading()
     {
         using var charmap = await StartCharacterMapAsync();
         try
         {
             using var automation = new UIA3Automation();
-            automation.FromHandle(charmap.MainWindowHandle).Patterns.Window.Pattern.SetWindowVisualState(WindowVisualState.Minimized);
-            await using var adapter = new DesktopAdapter(Substitute.For<IScreen>());
+            var window = automation.FromHandle(charmap.MainWindowHandle).Patterns.Window.Pattern;
+            window.SetWindowVisualState(WindowVisualState.Minimized);
+            await using var adapter = new DesktopAdapter(RealScreen());
             await adapter.StartAsync(new AppTarget("Character Map", AppPlatform.Desktop, "", ProcessId: charmap.Id), Ct);
 
-            var error = await Should.ThrowAsync<InvalidOperationException>(() => adapter.GetScreenStateAsync(Ct));
+            var state = await adapter.GetScreenStateAsync(Ct);
 
-            error.Message.ShouldBe("The app's window is minimized. Restore it and try again.");
+            window.WindowVisualState.Value.ShouldNotBe(WindowVisualState.Minimized);
+            state.Elements.Count.ShouldBeGreaterThan(1);
         }
         finally
         {
