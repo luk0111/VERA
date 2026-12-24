@@ -13,7 +13,7 @@ public sealed record ModelChoice(ConfiguredModel Model)
 /// <summary>Which AI VERA uses, its key, and whether it answers. Shown in the setup and in Settings.</summary>
 public sealed class ModelViewModel : ObservableObject
 {
-    public const string GeminiKeyPage = "https://aistudio.google.com/apikey";
+    public static Uri GeminiKeyPage { get; } = new("https://aistudio.google.com/apikey");
 
     private readonly IVera _vera;
     private ModelChoice _selected;
