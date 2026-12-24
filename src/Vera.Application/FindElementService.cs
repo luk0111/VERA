@@ -17,10 +17,11 @@ namespace Vera.Application;
 /// <param name="mode">How the app is read: its list of elements, or the picture of the screen.</param>
 /// <param name="privacy">What the tester ticked to cover for this app (#31).</param>
 /// <param name="pictures">Finds faces, documents and codes to cover on the picture, on this computer.</param>
+/// <param name="rules">What counts as risky: a box found again on the same place but now read as something risky under another name isn't acted on; <see cref="RiskRules.Default"/> when null.</param>
 public sealed class FindElementService(
     Func<AppTarget, IAppAdapter> newAdapter, ILlmClient llm, string outputDirectory, IFrontWindow? front = null, SecretTrail? trail = null, ITextReader? textReader = null,
     IReadOnlyCollection<string>? hideWords = null, InteractionMode mode = InteractionMode.UiTree, PrivacyChoice? privacy = null,
-    IPictureFinder? pictures = null)
+    IPictureFinder? pictures = null, RiskRules? rules = null)
 {
     /// <param name="what">What the tester typed, e.g. <c>Log in button</c>.</param>
     /// <exception cref="InvalidOperationException">The app is closed or has no window.</exception>
@@ -236,14 +237,21 @@ public sealed class FindElementService(
 
             // OCR reads a menu bar as one line: the words the tester typed are acted on, not the line's middle.
             // Matched by place only, the narrowed words must still be where the tester approved: the click is not moved outside the box.
+            var byPlace = ElementFinder.SameByPlaceOnly(found, same);
             if (adapter is ILocatingAdapter { CanLocate: true } locating && locating.Narrow(same, description) is { } part)
             {
-                if (ElementFinder.SameByPlaceOnly(found, same) && !ElementFinder.ClickInside(found, part))
+                if (byPlace && !ElementFinder.ClickInside(found, part))
                 {
                     throw new InvalidOperationException($"{ElementFinder.Describe(found)} is no longer where it was, so it did nothing. Find it again.");
                 }
 
                 same = part;
+            }
+
+            // Matched by place only and read now as something else that is risky ("Send" chosen, "Delete account" now): that was never chosen.
+            if (byPlace && ElementFinder.RenamedToRisky(found, same, Rules))
+            {
+                throw new InvalidOperationException($"{ElementFinder.Renamed(found, same)} Find it again.");
             }
 
             await act(adapter, same.Id).ConfigureAwait(false);
@@ -252,6 +260,8 @@ public sealed class FindElementService(
     }
 
     private SecretTrail Trail { get; } = trail ?? new SecretTrail();
+
+    private RiskRules Rules => rules ?? RiskRules.Default;
 
     private AppTarget Target(int processId, string windowTitle, nint window) =>
         new(windowTitle, AppPlatform.Desktop, "", ProcessId: processId, Window: window, Mode: mode);

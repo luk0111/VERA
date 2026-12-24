@@ -36,7 +36,7 @@ public static partial class ApplicationServiceCollectionExtensions
     /// (on Windows, the screen reads <c>VeraInput</c> in config) and <see cref="FindElementService"/> (transient for the default profile, plus a
     /// <see cref="Func{T, TResult}"/> that creates one for any profile name), which saves its screenshots under <c>runs/find</c>,
     /// and <see cref="StepRunner"/> (the same way as Find: the model finds each element), which saves its screenshots under <c>runs/steps</c>.
-    /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs use, also registered for the console app.
+    /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs and Find use, also registered for the console app.
     /// Pure Computer Vision reads a window as <c>Vision:Reading</c> says (OCR by default, or <c>ModelList</c>), and with OCR asks the model "where is X?", zooming on boxes under <c>Vision:Locate:ZoomBelow</c> pixels;
     /// the chat's list of everything on the screen still comes from the model. When OCR can't run, the tester is told through <see cref="TesterNotices"/>.
     /// </summary>
@@ -128,10 +128,12 @@ public static partial class ApplicationServiceCollectionExtensions
             sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, sp.GetService<ITextReader>(), mode, sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
         services.AddTransient(sp => new FindElementService(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
+            sp.GetService<ITextReader>(), sp.GetRequiredService<LlmProfile>().RunsOnThisComputer ? null : hideWords, privacy: sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            rules: rules));
         services.AddSingleton<Func<string, InteractionMode, FindElementService>>(sp => (name, mode) => new FindElementService(
             ChooserFor(sp, name, reuseThreshold, reading), sp.GetRequiredKeyedService<ILlmClient>(name), Path.Combine("runs", "find"), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
-            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode, sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>()));
+            sp.GetService<ITextReader>(), sp.GetRequiredKeyedService<LlmProfile>(name).RunsOnThisComputer ? null : hideWords, mode, sp.GetRequiredService<PrivacyChoice>(), pictures: sp.GetService<IPictureFinder>(),
+            rules: rules));
         services.AddTransient(sp => new StepRunner(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<ILlmClient>(), sp.GetRequiredService<ISecretStore>(),
             Path.Combine("runs", "steps"), StepRunner.DefaultPause, front: sp.GetRequiredService<IFrontWindow>(), apiKeyNames: apiKeyNames,

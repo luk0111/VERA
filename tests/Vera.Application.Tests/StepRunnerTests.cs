@@ -1745,7 +1745,7 @@ public sealed class StepRunnerTests : IDisposable
         await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
     }
 
-    // What the tester approved is what the message says, not the model's new wording for the same place.
+    // The message says what the tester approved and how the model reads the same place now.
     [Fact]
     public async Task A_risky_click_on_the_same_place_reports_the_approved_element()
     {
@@ -1756,7 +1756,103 @@ public sealed class StepRunnerTests : IDisposable
 
         var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
 
-        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (element 1)");
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (read again as image \"Trash can\") (element 1)");
+    }
+
+    // Alexia's Mac test: "Send" was approved, and asked again the model called the box on the same place "Delete account". That was never approved.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_the_same_place_is_read_again_as_another_risky_thing()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Another name that isn't risky is the same box in other words: it is clicked, and the message names both.
+    [Fact]
+    public async Task A_risky_click_goes_on_when_the_same_place_is_read_again_as_something_harmless()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Role = "Image", Name = "Paper plane" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("clicked button \"Send\" (read again as image \"Paper plane\") (element 1)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_risky_double_click_does_nothing_when_the_same_place_is_read_again_as_another_risky_thing()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "double click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_risky_double_click_on_the_same_place_reports_both_names()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Role = "Image", Name = "Paper plane" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "double click the send button");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("double-clicked button \"Send\" (read again as image \"Paper plane\") (element 1)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.DoubleClick, Arg.Any<CancellationToken>());
+    }
+
+    // A risky drop is asked about, then both ends are found again: either one read again as another risky thing stops the drag.
+    [Theory]
+    [InlineData(true, "image \"Report\" is now read as button \"Pay now\", so VERA did nothing.")]
+    [InlineData(false, "button \"Delete\" is now read as button \"Delete account\", so VERA did nothing.")]
+    public async Task A_risky_drag_does_nothing_when_an_end_is_read_again_as_another_risky_thing(bool draggedRenamed, string message)
+    {
+        var file = new UiElement(1, "Image", "Report", new ScreenRect(150, 150, 30, 30), true, "Image:Report", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Delete", new ScreenRect(400, 300, 30, 30), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the report icon", file, draggedRenamed ? file with { Role = "Button", Name = "Pay now" } : file);
+        LocatorAnswers(locating, "the delete area", bin, draggedRenamed ? bin : bin with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "drag the report icon to the delete area");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe(message);
+        await locating.DidNotReceiveWithAnyArgs().DragAsync(default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_risky_drag_on_the_same_places_reports_both_names()
+    {
+        var file = new UiElement(1, "Image", "Report", new ScreenRect(150, 150, 30, 30), true, "Image:Report", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Delete", new ScreenRect(400, 300, 30, 30), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the report icon", file, file with { Name = "Document" });
+        LocatorAnswers(locating, "the delete area", bin, bin with { Role = "Image", Name = "Trash can" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "drag the report icon to the delete area");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe(
+            "dragged image \"Report\" (read again as image \"Document\") (element 1) to button \"Delete\" (read again as image \"Trash can\") (element 2)");
+        await locating.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
     }
 
     [Fact]

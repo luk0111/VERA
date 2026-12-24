@@ -287,6 +287,30 @@ internal static partial class ElementFinder
 
     private static bool SameRoleAndName(UiElement before, UiElement again) => again.Role == before.Role && SameName(again, before);
 
+    /// <summary>
+    /// Whether <paramref name="acted"/>, matched to <paramref name="approved"/> by place only (see <see cref="SameByPlaceOnly"/>), now has another name that is risky
+    /// (<see cref="RiskRules.IsRisky"/>, which counts the never-do list too): the tester approved "Send", not "Delete account", so it isn't acted on.
+    /// Another name that isn't risky ("Paper plane") is the same box in other words.
+    /// </summary>
+    public static bool RenamedToRisky(UiElement approved, UiElement acted, RiskRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(acted);
+        ArgumentNullException.ThrowIfNull(rules);
+        return !SameName(approved, acted) && rules.IsRisky(acted.Name);
+    }
+
+    /// <summary>Why VERA did nothing when <see cref="RenamedToRisky"/> holds, naming both, e.g. <c>button "Send" is now read as button "Delete account", so VERA did nothing.</c></summary>
+    public static string Renamed(UiElement approved, UiElement acted) =>
+        $"{Describe(approved)} is now read as {Describe(acted)}, so VERA did nothing.";
+
+    /// <summary>
+    /// What was acted on, in the tester's words: matched by place only, what was approved and how the model reads it now,
+    /// e.g. <c>button "Send" (read again as image "Paper plane")</c>; else <paramref name="acted"/> as <see cref="Describe"/> says it.
+    /// </summary>
+    public static string DescribeActed(UiElement approved, UiElement acted) =>
+        SameByPlaceOnly(approved, acted) ? $"{Describe(approved)} (read again as {Describe(acted)})" : Describe(acted);
+
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
     public static string Describe(UiElement element)
     {

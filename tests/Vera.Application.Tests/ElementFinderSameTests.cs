@@ -135,4 +135,30 @@ public sealed class ElementFinderSameTests
         ElementFinder.SameThing(listed, other with { Source = ElementSource.UiTree }).ShouldBeFalse();
         ElementFinder.SameThing(listed, listed with { Id = 3, Name = "delete " }).ShouldBeTrue();
     }
+
+    // Matched by place only, the box is acted on as approved, unless the model now reads it as something else that is risky:
+    // the tester approved "Send", not "Delete account". The same name in other case is not another name.
+    [Theory]
+    [InlineData("Button", "Delete account", true)]
+    [InlineData("Button", "Pay now", true)]
+    [InlineData("Image", "Paper plane", false)]
+    [InlineData("Image", "send ", false)]
+    public void A_box_read_again_as_another_risky_thing_is_not_what_was_approved(string role, string name, bool renamed)
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "vision:Button:Send", Source: ElementSource.Vision);
+        var again = send with { Id = 4, Role = role, Name = name };
+
+        ElementFinder.RenamedToRisky(send, again, RiskRules.Default).ShouldBe(renamed);
+    }
+
+    // What VERA did, in the tester's words: by place only, both what was approved and what the model reads there now.
+    [Fact]
+    public void An_element_matched_by_place_only_is_described_by_both_names()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "vision:Button:Send", Source: ElementSource.Vision);
+
+        ElementFinder.DescribeActed(send, send with { Id = 4, Role = "Image", Name = "Paper plane" }).ShouldBe("button \"Send\" (read again as image \"Paper plane\")");
+        ElementFinder.DescribeActed(send, send with { Id = 4, Name = "send" }).ShouldBe("button \"send\"");
+        ElementFinder.Renamed(send, send with { Name = "Delete account" }).ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing.");
+    }
 }
