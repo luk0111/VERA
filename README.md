@@ -13,7 +13,7 @@ You pick a running app from a list, then you can:
 - **Chat about it.** VERA reads the app's window and tells the model what is on it. Ask a question, or say what you want tested, and the model proposes steps. Nothing runs until you choose Run, and the result goes back to the chat. `/file` attaches a text file or PDF, `/refresh` reads the window again, `/preview` saves the picture the model would get and `/clear` starts over.
 - **Find an element.** Describe it, for example "the search button", and VERA boxes it on a screenshot. You can then click it, type into it or add it as a step.
 - **Write and run steps.** Steps are plain lines like `click the Save button`, `type hello into the name field` or `expect an error message`. VERA can click, double click, right click, type, press keys, scroll, drag, hover and check what is on screen. Steps are saved as text files in `steps/`, and Esc stops a run.
-- **Record steps.** VERA watches your clicks and typing and writes the steps for you. Password fields are skipped.
+- **Record steps.** VERA watches your clicks and typing and writes the steps for you. Password fields are skipped. It also works in Pure Computer Vision, e.g. for an app inside Remote Desktop: clicks are named from the text on the screen, and typed text is written only if VERA can see it there. On a Mac, clicks in the menu bar can't be recorded this way, because it isn't part of the window.
 
 A few things keep a run safe:
 

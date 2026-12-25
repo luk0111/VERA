@@ -15,6 +15,7 @@ internal static partial class MacNative
 
     private const string CoreFoundationLibrary = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation";
     private const string ApplicationServicesLibrary = "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
+    private const string CarbonLibrary = "/System/Library/Frameworks/Carbon.framework/Carbon";
     private const string CoreGraphicsLibrary = "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
     private const string AppKitLibrary = "/System/Library/Frameworks/AppKit.framework/AppKit";
     private const string ImageIoLibrary = "/System/Library/Frameworks/ImageIO.framework/ImageIO";
@@ -269,6 +270,15 @@ internal static partial class MacNative
 
     [LibraryImport(CoreGraphicsLibrary)]
     public static partial DoublePair CGEventGetLocation(IntPtr cgEvent);
+
+    /// <summary>The characters the key types, with the keyboard layout and the modifiers held.</summary>
+    [LibraryImport(CoreGraphicsLibrary)]
+    public static unsafe partial void CGEventKeyboardGetUnicodeString(IntPtr cgEvent, nuint maxLength, out nuint length, char* text);
+
+    /// <summary>Whether a password field has the keyboard: no other program gets the keys then.</summary>
+    [LibraryImport(CarbonLibrary)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static partial bool IsSecureEventInputEnabled();
 
     [LibraryImport(CoreGraphicsLibrary)]
     [return: MarshalAs(UnmanagedType.U1)]

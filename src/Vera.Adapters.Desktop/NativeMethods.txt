@@ -67,3 +67,12 @@ GetClassName
 EnumChildWindows
 GetClientRect
 ClientToScreen
+
+// Recording from pictures: the typed character and the window under the mouse (#160)
+ToUnicodeEx
+GetKeyboardLayout
+GetKeyState
+WindowFromPoint
+
+// Staying ahead of Remote Desktop, which keeps the keys it catches to itself (#160)
+SetTimer

@@ -17,6 +17,17 @@ public sealed class MacStepRecorderTests
     [InlineData((ushort)0x3B)]
     public void Modifiers_have_no_name(ushort keyCode) => MacStepRecorder.KeyName(keyCode).ShouldBeNull();
 
+    [Theory]
+    [InlineData("a", 0ul, "a")]
+    [InlineData("A", MacKeyCombo.ShiftFlag, "A")]
+    [InlineData("ș", MacKeyCombo.OptionFlag, "ș")]
+    [InlineData("s", MacKeyCombo.CommandFlag, null)]
+    [InlineData("s", 0x40000ul, null)]
+    [InlineData("\r", 0ul, null)]
+    [InlineData("\uF702", 0ul, null)]
+    [InlineData("", 0ul, null)]
+    public void Only_characters_are_typed_text(string character, ulong flags, string? text) => MacStepRecorder.Typed(character, flags).ShouldBe(text);
+
     [Fact]
     public void Every_recorded_key_name_can_be_pressed_back() =>
         MacKeyCombo.MainKeys.Keys.ShouldAllBe(name => MacKeyCombo.Parse("ctrl+" + name).Text == "cmd+" + name);

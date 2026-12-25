@@ -4,6 +4,7 @@ using System.Net;
 using System.Text;
 using Spectre.Console;
 using Spectre.Console.Rendering;
+using Vera.Adapters.Desktop;
 using Vera.Application;
 using Vera.Core;
 using Vera.Files;
@@ -49,9 +50,14 @@ internal static class ChatScreen
     // One chat is open at a time; the panel is redrawn from several places, so the mode is kept here instead of passed along each.
     private static InteractionMode _mode;
 
-    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store, InteractionMode mode)
+    // Records steps; null where VERA can't.
+    private static Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? _recordSteps;
+
+    public static async Task ShowAsync(AppSettings settings, RunningApp app, ChatSession session, ChatAppContextReader appReader, FindElementService find, StepRunner runner, VisionPreviewService preview, StepFileStore store, InteractionMode mode,
+        Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>? recordSteps)
     {
         _mode = mode;
+        _recordSteps = recordSteps;
         // The model was checked before the process list (Ui.EnsureModelReadyAsync), so reading the window is worth it.
         Ui.ShowHeader(settings);
         Ui.Title(Title);
@@ -173,7 +179,7 @@ internal static class ChatScreen
 
             if (Is(message, StepsCommand))
             {
-                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; }, mode);
+                draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, draft.Steps, (ran, outcome) => { session.AddRun(ran, outcome); acted = true; }, mode, recordSteps);
 
                 // Finding there can click or type too.
                 acted = true;
@@ -359,7 +365,7 @@ internal static class ChatScreen
                         break;
                     }
 
-                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun, _mode);
+                    draft.Steps = await StepsScreen.ShowAsync(settings, app, find, runner, store, chain, session.AddRun, _mode, _recordSteps);
                     ShowSessionAgain(settings, app, session);
 
                     // Finding there can click or type too, not only a run.
