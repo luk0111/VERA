@@ -5,10 +5,10 @@ namespace Vera.Application.Tests;
 public sealed class AttachedFileSummaryTests
 {
     private static FileText Pdf(string text, string pagesRead, int pageCount, bool truncated, bool lastPageCut = false) =>
-        new(@"C:\specs\login.pdf", FileKind.Pdf, text, text.Length, truncated, pageCount, pagesRead, lastPageCut);
+        new(Path.Combine("specs", "login.pdf"), FileKind.Pdf, text, text.Length, truncated, pageCount, pagesRead, lastPageCut);
 
     private static FileText Text(string text, bool truncated) =>
-        new(@"C:\notes\todo.txt", FileKind.Text, text, text.Length, truncated, PageCount: null, PagesRead: null);
+        new(Path.Combine("notes", "todo.txt"), FileKind.Text, text, text.Length, truncated, PageCount: null, PagesRead: null);
 
     [Fact]
     public void A_whole_pdf_shows_its_pages_and_characters()
