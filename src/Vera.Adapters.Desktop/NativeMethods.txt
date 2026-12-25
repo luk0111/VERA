@@ -41,6 +41,12 @@ DwmGetWindowAttribute
 GetWindowRect
 IsIconic
 
+// VERA's window over an app that fills the screen: not in pictures, and clicks go through it
+SetWindowDisplayAffinity
+GetWindowLong
+SetWindowLong
+WINDOW_EX_STYLE
+
 // Remote Desktop: only the remote picture (#156)
 GetClassName
 EnumChildWindows

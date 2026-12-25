@@ -14,8 +14,8 @@ namespace Vera.Adapters.Mac;
 /// </summary>
 public static class MacStepRecorder
 {
-    private const string NoAccess =
-        "VERA isn't allowed to watch the mouse and keyboard. In System Settings > Privacy & Security, turn VERA's app (Terminal or Rider) on under " +
+    private static readonly string NoAccess =
+        $"VERA isn't allowed to watch the mouse and keyboard. In System Settings > Privacy & Security, turn {MacHost.ToTurnOn} on under " +
         "Input Monitoring and Accessibility, then restart VERA.";
 
     private const uint SessionEventTap = 1;

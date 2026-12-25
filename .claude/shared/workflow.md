@@ -7,6 +7,7 @@ Run from the repo root.
 ```powershell
 dotnet build Vera.slnx
 dotnet run --project src/Vera.Cli
+dotnet run --project src/Vera.Desktop
 dotnet test --solution Vera.slnx
 dotnet test --solution Vera.slnx -- --filter-not-trait "Category=Integration"
 dotnet run --project tools/Vera.Input.Harness
@@ -16,6 +17,12 @@ dotnet run --project tools/Vera.Vision.Lab
 The fourth command is the set CI runs: it skips tests marked `[Trait("Category", "Integration")]`, which need a real desktop, app or model. Locally it ends with "Zero tests ran" (exit code 8) because `Vera.Agent.Tests` is still empty. CI ignores that exit code.
 
 Close any running VERA before building. Otherwise the build fails with "The file is locked by: Vera.Cli".
+
+## VERA as an app
+
+`tools/make-app.sh` (on a Mac) makes `dist/VERA.app`; `tools/make-app.sh windows` makes the folder `dist/windows/VERA` with `VERA.exe`. .NET is inside. Opened that way, VERA keeps runs and past tests in its own folder (`WorkFolder`), not in the repo. On a Mac the permissions go to VERA itself, and they have to be given again after each new build, because the app is signed only for this computer. System Settings can show VERA as on while the entry still belongs to the old build, and switching it off and on doesn't help. Close VERA, run `tccutil reset Accessibility vera.desktop` (also `ScreenCapture` and `ListenEvent` if needed), then allow it again.
+
+The icon is drawn by `tools/make-icon.swift`; the front page has the same drawing in `LogoView.axaml`.
 
 ## Local settings
 
@@ -39,7 +46,7 @@ Rebuild after creating or changing it, because it is copied to the build output.
 - Warnings are errors, and nullable is on.
 - Add a setting only together with the feature that uses it.
 - Package versions go in `Directory.Packages.props`, never in a `.csproj`.
-- Windows-only projects target `$(VeraWindowsTfm)`, all others `$(VeraTfm)`. `Vera.Cli`, `Vera.Application` and `Vera.Application.Tests` target `$(VeraHostTfm)`, which is the Windows target on Windows and `$(VeraTfm)` elsewhere. Their Windows-only code goes inside `#if WINDOWS`.
+- Windows-only projects target `$(VeraWindowsTfm)`, all others `$(VeraTfm)`. `Vera.Cli`, `Vera.Desktop`, `Vera.Application` and their tests target `$(VeraHostTfm)`, which is the Windows target on Windows and `$(VeraTfm)` elsewhere. Their Windows-only code goes inside `#if WINDOWS`.
 
 ## macOS
 

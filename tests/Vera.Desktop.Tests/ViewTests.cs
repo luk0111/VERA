@@ -1,0 +1,522 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Logging;
+using Avalonia.Styling;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+
+using SkiaSharp;
+
+using Vera.Application;
+using Vera.Core;
+using Vera.Desktop.Services;
+using Vera.Desktop.ViewModels;
+using Vera.Desktop.Views;
+using Vera.Llm;
+
+namespace Vera.Desktop.Tests;
+
+/// <summary>
+/// Every screen, really drawn, in light and dark. Set <c>VERA_UI_PICTURES</c> to a folder to keep the pictures and look at them.
+/// </summary>
+[Collection(Ui.Collection)]
+public sealed class ViewTests : IDisposable
+{
+    private const string Name = "Make a new document and insert a rectangle";
+
+    private static readonly TestPlan Plan = new(FakeSession.Steps("click the Insert tab", "click Shapes", "expect the rectangle"), LookAgain: false, ProposedByVera: true);
+
+    private readonly FakeVera _vera = new();
+
+    public void Dispose() => _vera.Dispose();
+
+    public static TheoryData<bool> Themes => [false, true];
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Home(bool dark) => ShowAsync("0-home", dark, app => app.StartAsync());
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Setup(bool dark) => ShowAsync("1-setup", dark, async app =>
+    {
+        _vera.IsOwnApp = true;
+        _vera.Status = new ConnectionStatus(ConnectionStatusKind.Unauthorized, "Add your Gemini key to use this AI.");
+        _vera.Missing.Add(new PermissionInfo("Accessibility", "To find and press the app's buttons", true, true, () => { }));
+        _vera.Missing.Add(new PermissionInfo("Screen Recording", "To see the app you test", true, false, () => { }));
+        _vera.Missing.Add(new PermissionInfo("Input Monitoring", "To let Esc stop a test", false, false, () => { }));
+        await app.StartAsync();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Apps(bool dark) => ShowAsync("2-apps", dark, app =>
+    {
+        _vera.Running.AddRange([new(9, "Notes", "Groceries"), new(10, "Safari", "A very long title of a page about cats that doesn't fit in a tile"), new(11, "Calculator", "")]);
+        app.PickApp();
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(false, 1040)]
+    [InlineData(true, 1040)]
+    [InlineData(false, 620)]
+    public Task Past_tests(bool dark, int width) => ShowAsync($"2-past-{width}", dark, async app =>
+    {
+        Past(Verdict.Passed, 5);
+        Past(Verdict.Failed, 4);
+        Past(Verdict.Inconclusive, 3);
+        Past(Verdict.Inconclusive, 2, stopped: true);
+        app.PickApp();
+        _vera.Running.Clear();
+        await app.PastCommand.RunAsync();
+        await ((PastTestsViewModel)app.Page!).Past[0].AgainCommand.RunAsync();
+    }, width);
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Write(bool dark) => ShowAsync("3-write", dark, async app =>
+    {
+        await app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)app.Page!;
+        await write.MakeStepsCommand.RunAsync();
+        await write.ChangeCoverCommand.RunAsync();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Steps(bool dark) => ShowAsync("4-steps", dark, async app =>
+    {
+        var steps = new StepsViewModel(app, _vera.Session, Name, new TestPlan(FakeSession.Steps("click the Insert tab", "click Delete", "expect the rectangle"), true, true));
+        app.Show(steps);
+        await steps.AddCommand.RunAsync();
+        await steps.RunCommand.RunAsync();
+    });
+
+    [Theory]
+    [InlineData(false, false, 390, 300)]
+    [InlineData(true, false, 390, 300)]
+    [InlineData(false, true, 390, 760)]
+    [InlineData(true, true, 390, 760)]
+    [InlineData(false, true, 920, 700)]
+    public Task Run(bool dark, bool details, int width, int height) => ShowAsync($"5-run-{(details ? "open" : "hidden")}-{width}", dark, app =>
+    {
+        _vera.Settings = new UserSettings(ShowDetails: details);
+        var picture = Picture();
+        _vera.Session.Run = (_, screen, _) =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0], picture) with { Message = "clicked tab \"Insert\"" });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding));
+            return new TaskCompletionSource<TestResult>().Task;
+        };
+        app.RunTest(_vera.Session, Name, Plan);
+        return FlowTests.Until(() => (app.Page as RunViewModel)?.Steps[1].State == StepState.Running);
+    }, width, height);
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task A_question_over_the_run(bool dark) => ShowAsync("6-question", dark, app =>
+    {
+        _vera.Session.Run = async (plan, screen, ct) =>
+        {
+            await screen.AskAsync("VERA is about to click button \"Delete\". Go ahead?", ct);
+            return FakeSession.Passed(plan);
+        };
+        app.RunTest(_vera.Session, Name, Plan);
+        return FlowTests.Until(() => app.HasQuestion);
+    }, 390, 300);
+
+    [Theory]
+    [InlineData(false, "passed")]
+    [InlineData(true, "passed")]
+    [InlineData(false, "problem")]
+    [InlineData(true, "problem")]
+    [InlineData(false, "unfinished")]
+    [InlineData(true, "unfinished")]
+    [InlineData(false, "stopped")]
+    public Task Result(bool dark, string ending) => ShowAsync($"7-result-{ending}", dark, app =>
+    {
+        var picture = Picture();
+        PastStep Step(string text, StepOutcome? outcome, string? message) => new(text, outcome?.ToString(), message, outcome is null ? null : picture);
+        var first = Step("click the Insert tab", StepOutcome.Done, "clicked tab \"Insert\"");
+        var test = ending switch
+        {
+            "passed" => new PastTest(Name, "Word", DateTimeOffset.Now, "Passed", [first, Step("expect the rectangle", StepOutcome.Done, "a rectangle is shown")], true),
+            "problem" => new PastTest(Name, "Word", DateTimeOffset.Now, "Failed", [first, Step("expect the rectangle", StepOutcome.CheckFailed, "The rectangle isn't on the screen.")], true, Problem: "The rectangle isn't on the screen."),
+            "stopped" => new PastTest(Name, "Word", DateTimeOffset.Now, "Inconclusive", [first, Step("expect the rectangle", null, null)], true, StoppedByTester: true),
+            _ => new PastTest(Name, "Word", DateTimeOffset.Now, "Inconclusive", [first, Step("expect the rectangle", null, null)], true, Problem: "Could not reach Gemini. Check your connection and try again."),
+        };
+        app.Show(new ResultViewModel(app, test, _vera.Session));
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Conversation(bool dark) => ShowAsync("7-conversation", dark, app =>
+    {
+        var talk = new Conversation();
+        talk.Tester(Name);
+        talk.Vera("I'll use the document that is open.\n1. click the Insert tab\n2. click Shapes\n3. click Rectangle\n4. expect the rectangle in the document");
+        talk.Tester("Run the test.");
+        talk.Vera("VERA is about to click button \"Delete\". Go ahead?");
+        talk.Tester("No.");
+        talk.Vera("Found a problem. The rectangle isn't on the screen.");
+        var result = new ResultViewModel(app, new PastTest(
+            Name, "Word", DateTimeOffset.Now, "Failed", [new PastStep("click the Insert tab", "Done", "done", null)], true, Problem: "The rectangle isn't on the screen.", Talk: talk.Lines), session: null);
+        app.Show(result);
+        return result.TalkCommand.RunAsync();
+    });
+
+    [Theory]
+    [MemberData(nameof(Themes))]
+    public Task Settings(bool dark) => ShowAsync("8-settings", dark, app =>
+    {
+        app.PickApp();
+        return app.SettingsCommand.RunAsync();
+    });
+
+    // The whole way with the mouse and the keyboard, as a tester does it.
+    [Fact]
+    public Task The_buttons_lead_from_the_app_to_the_result() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+
+        Press(window, "Word");
+        await FlowTests.Until(() => app.Page is WriteTestViewModel);
+        Dispatcher.UIThread.RunJobs();
+        Find<TextBox>(window, b => b.Name == "What").Focus();
+        window.KeyTextInput("Insert a rectangle");
+        Press(window, "Make the steps");
+        await FlowTests.Until(() => app.Page is StepsViewModel);
+        Press(window, "Run the test");
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+
+        _vera.Session.Asked.ShouldBe(["Insert a rectangle"]);
+        Press(window, "Test something else");
+        app.Page.ShouldBeOfType<PickAppViewModel>();
+        Press(window, "Past tests");
+        app.Page.ShouldBeOfType<PastTestsViewModel>().Past.ShouldHaveSingleItem();
+        Press(window, "Settings");
+        app.Page.ShouldBeOfType<SettingsViewModel>();
+        Press(window, "VERA");
+        app.Page.ShouldBeOfType<HomeViewModel>();
+        Press(window, "Start testing");
+        app.Page.ShouldBeOfType<PickAppViewModel>();
+        window.Close();
+    });
+
+    // Enter is pressed by habit: it must never mean yes to a risky step.
+    [Theory]
+    [InlineData(PhysicalKey.Enter)]
+    [InlineData(PhysicalKey.Escape)]
+    public Task Enter_and_Esc_on_a_question_mean_no(PhysicalKey key) => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+
+        var answer = app.AskAsync("Go ahead?");
+        Dispatcher.UIThread.RunJobs();
+        window.KeyPressQwerty(key, RawInputModifiers.None);
+        window.KeyReleaseQwerty(key, RawInputModifiers.None);
+        await FlowTests.Until(() => answer.IsCompleted);
+
+        (await answer).ShouldBeFalse();
+        window.Close();
+    });
+
+    [Fact]
+    public Task With_room_the_see_through_window_is_beside_the_app() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var goOn = new TaskCompletionSource();
+        _vera.Session.Run = async (plan, _, _) =>
+        {
+            await goOn.Task;
+            return FakeSession.Passed(plan);
+        };
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 1000, 700), guard);
+        window.Show();
+
+        app.RunTest(_vera.Session, Name, Plan);
+        Dispatcher.UIThread.RunJobs();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        floating.Position.X.ShouldBeGreaterThanOrEqualTo(1000);
+        var small = floating.ClientSize.Height;
+
+        await ((RunViewModel)app.Page!).DetailsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+        floating.ClientSize.Height.ShouldBeGreaterThan(small);
+
+        goOn.SetResult();
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public Task While_VERA_writes_the_steps_the_tester_follows_her_over_the_app(bool dark, bool works) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var app = _vera.NewApp();
+        var reply = new TaskCompletionSource<StepProposal>();
+        _vera.Session.Write = (_, _) => reply.Task;
+        await app.WriteTestAsync(FakeVera.Word);
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => null, guard);
+        window.Show();
+        var write = (WriteTestViewModel)app.Page!;
+        write.Text = Name;
+
+        // The window opened with the page already there; a tester gets to it from the list of apps.
+        app.PickApp();
+        app.Show(write);
+        guard.Window.ShouldBeNull();
+        var making = write.MakeStepsCommand.RunAsync();
+        Dispatcher.UIThread.RunJobs();
+
+        window.IsVisible.ShouldBeFalse();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        write.Working.ShouldBe("VERA is looking at Word…");
+        _vera.Session.IsWriting = true;
+        write.Tick();
+        write.Working.ShouldBe("VERA is writing the steps…");
+        Save(floating, $"9-floating-writing-{(dark ? "dark" : "light")}");
+
+        if (works)
+        {
+            reply.SetResult(new StepProposal("", Plan.Steps));
+        }
+        else
+        {
+            await write.BackCommand.RunAsync(); // Stop
+            reply.SetCanceled();
+        }
+
+        await making;
+        Dispatcher.UIThread.RunJobs();
+        guard.Window.ShouldBeNull();
+        window.IsVisible.ShouldBeTrue();
+        app.Page.ShouldBeOfType(works ? typeof(StepsViewModel) : typeof(WriteTestViewModel));
+        window.Close();
+    });
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task Over_a_full_screen_app_a_see_through_window_shows_the_test(bool dark, bool details) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        _vera.Settings = new UserSettings(ShowDetails: details);
+        var app = _vera.NewApp();
+        var goOn = new TaskCompletionSource();
+        var picture = Picture();
+        _vera.Session.Run = async (plan, screen, ct) =>
+        {
+            screen.Finished(FakeSession.Done(1, Plan.Steps[0], picture) with { Message = "clicked tab \"Insert\"" });
+            screen.Activity(new StepActivity(2, Plan.Steps[1], StepPhase.Finding));
+            await goOn.Task;
+            await screen.AskAsync("VERA is about to click button \"Delete\". Go ahead?", ct);
+            return FakeSession.Passed(plan);
+        };
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 5000, 5000), guard);
+        window.Show();
+
+        app.RunTest(_vera.Session, Name, Plan);
+        await FlowTests.Until(() => (app.Page as RunViewModel)?.Steps[1].State == StepState.Running);
+        Dispatcher.UIThread.RunJobs();
+
+        window.IsVisible.ShouldBeFalse();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+        floating.IsVisible.ShouldBeTrue();
+        floating.Mark.Width.ShouldBeGreaterThan(20);
+        floating.Place.Width.ShouldBe(390);
+        Save(floating, $"9-floating-{(details ? "open" : "hidden")}-{(dark ? "dark" : "light")}");
+
+        goOn.SetResult();
+        await FlowTests.Until(() => app.HasQuestion);
+        Dispatcher.UIThread.RunJobs();
+        Save(floating, $"9-floating-question-{(details ? "open" : "hidden")}-{(dark ? "dark" : "light")}");
+        floating.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+
+        guard.Window.ShouldBeNull();
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Fact]
+    public Task Nothing_under_a_question_can_be_changed() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        await app.WriteTestAsync(FakeVera.Word);
+        var write = (WriteTestViewModel)app.Page!;
+        await write.ChangeCoverCommand.RunAsync();
+        var window = new MainWindow(app, _ => null);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var boxes = window.GetVisualDescendants().OfType<CheckBox>().ToList();
+        boxes.Count.ShouldBe(write.Covers.Count);
+        boxes.ShouldContain(b => b.IsEffectivelyEnabled);
+
+        write.Covers[0].IsTicked = false;
+        Dispatcher.UIThread.RunJobs();
+
+        app.HasQuestion.ShouldBeTrue();
+        boxes.ShouldAllBe(b => !b.IsEffectivelyEnabled);
+        app.Question!.Close(false);
+        window.Close();
+    });
+
+    private static void Save(Window window, string name)
+    {
+        using var frame = window.CaptureRenderedFrame();
+        frame.ShouldNotBeNull();
+        if (Environment.GetEnvironmentVariable("VERA_UI_PICTURES") is { Length: > 0 } folder)
+        {
+            Directory.CreateDirectory(folder);
+            frame.Save(Path.Combine(folder, $"{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+        }
+    }
+
+    private Task ShowAsync(string name, bool dark, Func<AppViewModel, Task> open, int width = 1040, int height = 720) => Ui.RunAsync(async () =>
+    {
+        Avalonia.Application.Current!.RequestedThemeVariant = dark ? ThemeVariant.Dark : ThemeVariant.Light;
+        var mistakes = new Mistakes();
+        var before = Logger.Sink;
+        Logger.Sink = mistakes;
+        try
+        {
+            var app = _vera.NewApp();
+            var window = Open(app);
+            await open(app);
+            (window.Width, window.Height) = (width, height);
+            Dispatcher.UIThread.RunJobs();
+
+            Save(window, $"{name}-{(dark ? "dark" : "light")}");
+            window.Close();
+        }
+        finally
+        {
+            Logger.Sink = before;
+        }
+
+        mistakes.Lines.ShouldBeEmpty();
+    });
+
+    // Alt+F4 on Windows: VERA would go on clicking with no window to stop it.
+    [Fact]
+    public Task Closing_the_floating_window_stops_the_test() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        var stopped = false;
+        _vera.Session.Run = async (plan, _, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct).ContinueWith(_ => stopped = true, TaskScheduler.Default);
+            return FakeSession.Passed(plan) with { StoppedByTester = true };
+        };
+        app.PickApp();
+        var guard = new FloatingScreen(null!);
+        var window = new MainWindow(app, _ => new ScreenRect(0, 0, 1000, 700), guard);
+        window.Show();
+        app.RunTest(_vera.Session, Name, Plan);
+        Dispatcher.UIThread.RunJobs();
+        var floating = guard.Window.ShouldBeOfType<FloatingWindow>();
+
+        FloatingWindow.IsTestersClose(WindowCloseReason.WindowClosing, isProgrammatic: false).ShouldBeTrue();
+        floating.AskToStop();
+
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+        stopped.ShouldBeTrue();
+        window.IsVisible.ShouldBeTrue();
+        window.Close();
+    });
+
+    [Fact]
+    public Task After_a_test_the_window_is_where_the_tester_left_it() => Ui.RunAsync(async () =>
+    {
+        var app = _vera.NewApp();
+        app.PickApp();
+        var window = Open(app);
+        window.Position = new PixelPoint(37, 51);
+
+        app.RunTest(_vera.Session, Name, Plan);
+        await FlowTests.Until(() => app.Page is ResultViewModel);
+        Dispatcher.UIThread.RunJobs();
+
+        window.IsVisible.ShouldBeTrue();
+        window.Position.ShouldBe(new PixelPoint(37, 51));
+        window.Close();
+    });
+
+    private static MainWindow Open(AppViewModel app, ScreenRect? place = null)
+    {
+        var window = new MainWindow(app, _ => place);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    private static T Find<T>(MainWindow window, Func<T, bool> which)
+        where T : Control => window.GetVisualDescendants().OfType<T>().Where(c => c.IsEffectivelyVisible).First(which);
+
+    private static void Press(MainWindow window, string text)
+    {
+        Dispatcher.UIThread.RunJobs();
+        var button = Find<Button>(window, b => b.Content as string == text || b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == text));
+        button.BringIntoView();
+        Dispatcher.UIThread.RunJobs();
+        var middle = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(middle, MouseButton.Left);
+        window.MouseUp(middle, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private void Past(Verdict verdict, int hoursAgo, bool stopped = false) => _vera.Past.Save(new PastTest(
+        $"{Name} ({hoursAgo})", "Word", DateTimeOffset.Now.AddHours(-hoursAgo), verdict.ToString(), [new PastStep("click Insert", "Done", "done", null)], true, stopped));
+
+    // A made-up app with a red box, as VERA saves it.
+    private string Picture()
+    {
+        using var bitmap = new SKBitmap(900, 560);
+        using var canvas = new SKCanvas(bitmap);
+        using var blue = new SKPaint { Color = new SKColor(0x2B, 0x57, 0x9A) };
+        using var red = new SKPaint { Color = SKColors.Red, Style = SKPaintStyle.Stroke, StrokeWidth = 4 };
+        canvas.Clear(SKColors.White);
+        canvas.DrawRect(0, 0, 900, 70, blue);
+        canvas.DrawRect(120, 20, 90, 36, red);
+        Directory.CreateDirectory(_vera.FolderPath);
+        var path = Path.Combine(_vera.FolderPath, "step.png");
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(path, data.ToArray());
+        return path;
+    }
+
+    /// <summary>A binding that points nowhere only shows up in Avalonia's log.</summary>
+    private sealed class Mistakes : ILogSink
+    {
+        public List<string> Lines { get; } = [];
+
+        public bool IsEnabled(LogEventLevel level, string area) => level >= LogEventLevel.Warning && area == LogArea.Binding;
+
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate) => Lines.Add(messageTemplate);
+
+        public void Log(LogEventLevel level, string area, object? source, string messageTemplate, params object?[] propertyValues) =>
+            Lines.Add($"{messageTemplate} {string.Join(" | ", propertyValues)}");
+    }
+}

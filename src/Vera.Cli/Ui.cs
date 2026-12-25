@@ -1,4 +1,3 @@
-using System.Net;
 using Spectre.Console;
 using Vera.Application;
 using Vera.Llm;
@@ -118,23 +117,7 @@ internal static class Ui
     }
 
     /// <summary>Shows an error from asking the model or the app, in the tester's words (Ollama not running, model not installed, key or quota).</summary>
-    public static void ShowError(AppSettings settings, Exception error)
-    {
-        var text = error switch
-        {
-            LlmUnauthorizedException => error.Message,
-            LlmDailyQuotaException => $"{error.Message} Switch to a local model in Settings to keep working.",
-            // Ollama answers 404 when the model is not installed.
-            HttpRequestException { StatusCode: HttpStatusCode.NotFound } when settings.IsLocalModel =>
-                $"Model '{settings.SelectedModel?.Model}' is not installed. Run: ollama pull {settings.SelectedModel?.Model}",
-            HttpRequestException or IOException or OperationCanceledException => settings.IsLocalModel
-                ? "Could not reach Ollama. Start it and try again."
-                : $"Could not reach {settings.SelectedModel?.DisplayName}. Check your connection and try again.",
-            _ => error.Message,
-        };
-
-        ShowErrorPanel(text);
-    }
+    public static void ShowError(AppSettings settings, Exception error) => ShowErrorPanel(ModelErrors.Describe(error, settings.SelectedModel));
 
     public static void ShowErrorPanel(string text)
     {

@@ -1,0 +1,32 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.ModelView"
+             x:DataType="vm:ModelViewModel">
+  <Border Classes="card" Padding="16">
+    <StackPanel Spacing="10">
+      <TextBlock Classes="title" Text="The AI VERA uses" />
+      <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected}" HorizontalAlignment="Stretch" AutomationProperties.Name="The AI VERA uses">
+        <ComboBox.ItemTemplate>
+          <DataTemplate x:DataType="vm:ModelChoice"><TextBlock Text="{Binding Name}" /></DataTemplate>
+        </ComboBox.ItemTemplate>
+      </ComboBox>
+
+      <StackPanel Spacing="6" IsVisible="{Binding AsksForKey}">
+        <TextBlock Classes="quiet" Text="It needs a free key from Google. It is kept in this computer's password store." />
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBox Text="{Binding Key}" PasswordChar="•" PlaceholderText="Paste the key" />
+          <Button Grid.Column="1" Classes="plain" Margin="8,0,0,0" Content="Save the key" Command="{Binding SaveKeyCommand}" />
+        </Grid>
+        <HyperlinkButton Content="Get a key" NavigateUri="{x:Static vm:ModelViewModel.GeminiKeyPage}" Padding="0" />
+      </StackPanel>
+      <TextBlock Classes="quiet" Text="{Binding VariableHelp}" IsVisible="{Binding NeedsVariable}" />
+
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <PathIcon Classes="state" Classes.done="{Binding IsConnected}" VerticalAlignment="Center" Margin="0" />
+        <TextBlock Grid.Column="1" Classes="body" Margin="10,0" VerticalAlignment="Center" Text="{Binding Status}" />
+        <Button Grid.Column="2" Classes="plain" Content="Check again" Command="{Binding CheckCommand}" />
+      </Grid>
+    </StackPanel>
+  </Border>
+</UserControl>

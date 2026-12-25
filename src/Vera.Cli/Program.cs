@@ -33,7 +33,8 @@ catch (Exception e) when (e is VeraConfigurationException or FileNotFoundExcepti
 
 await using var services = provider;
 var models = services.GetRequiredService<IReadOnlyList<ConfiguredModel>>();
-var savedProfile = await UserSettingsStore.LoadSelectedProfileAsync(CancellationToken.None);
+using var userSettings = new UserSettingsStore(UserSettingsStore.DefaultPath);
+var savedProfile = (await userSettings.LoadAsync(CancellationToken.None)).SelectedProfile;
 var settings = new AppSettings
 {
     ConfiguredModels = models,
@@ -91,7 +92,7 @@ while (true)
                 mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create());
             break;
         case MainMenuOption.Settings:
-            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);
+            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat, userSettings);
             break;
         case MainMenuOption.Exit:
             AnsiConsole.MarkupLine("[grey]Booted off.[/]");

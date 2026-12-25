@@ -1,0 +1,65 @@
+using Vera.Application;
+using Vera.Llm;
+
+namespace Vera.Desktop.Services;
+
+/// <summary>Names and sentences for people who don't know VERA's inside.</summary>
+internal static class Words
+{
+    /// <summary><c>notepad.exe</c> is shown as Notepad. Everything saved per app keeps the system's own name.</summary>
+    public static string AppName(string name)
+    {
+        var plain = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
+        return plain.Length == 0 ? name : char.ToUpperInvariant(plain[0]) + plain[1..];
+    }
+
+    /// <summary>What a reader of the steps can fix, without the list of every command.</summary>
+    public static string StepProblem(FormatException error) =>
+        error.Message.StartsWith("Unknown command", StringComparison.Ordinal) || error.Message.StartsWith("A step starts with", StringComparison.Ordinal)
+            ? "VERA doesn't know this step. Start with click, type, press, scroll, drag or expect, e.g. click the search button."
+            : error.Message;
+
+    public static string Covered(CoverKinds kinds)
+    {
+        if (!kinds.HasFlag(CoverKinds.PrivateText))
+        {
+            return "Passwords and emails are not covered: the AI sees them";
+        }
+
+        return (kinds & ~CoverKinds.Default) == CoverKinds.None && kinds.HasFlag(CoverKinds.Documents)
+            ? "Passwords, emails, and ID details are covered before the AI sees them"
+            : $"Covered before the AI sees them: {PrivacyChoices.Describe(kinds)}";
+    }
+
+    /// <summary>Null for a kind this system can't find in a picture.</summary>
+    public static string? Cover(CoverKinds kind) => kind switch
+    {
+        CoverKinds.PrivateText => "Passwords, emails, phone numbers, codes, card and ID numbers",
+        CoverKinds.Faces => "Faces",
+        CoverKinds.Documents => OperatingSystem.IsWindows() ? null : "ID cards and passports with a photo",
+        CoverKinds.Codes => OperatingSystem.IsWindows() ? null : "QR codes and barcodes",
+        CoverKinds.Numbers => "Every number on the screen",
+        CoverKinds.Typed => "Everything typed in fields",
+        CoverKinds.Photos => "Every photo",
+        _ => null,
+    };
+
+    /// <summary>Who gets the pictures.</summary>
+    public static string Company(ConfiguredModel model) => model.Provider == "Gemini" ? "Google" : model.DisplayName;
+
+    public static string ModelName(ConfiguredModel model) => model.NeedsApiKey ? $"{model.DisplayName} (online)" : $"{model.DisplayName} (on this computer, slower)";
+
+    public static string Activity(StepPhase phase) => phase switch
+    {
+        StepPhase.Reading => "Looking at the app…",
+        StepPhase.Finding => "Finding it on the screen…",
+        StepPhase.Waiting => "Waiting for the app…",
+        _ => "Doing it…",
+    };
+
+    /// <summary>Leaves out the sentence that sends the tester to a menu only the terminal app has.</summary>
+    public static string WithoutTerminalMenu(string message) =>
+        string.Join(". ", message.Split(". ").Where(s => !s.Contains("Settings →", StringComparison.Ordinal))) is { Length: > 0 } rest
+            ? rest.TrimEnd('.') + "."
+            : message;
+}

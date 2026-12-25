@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             xmlns:converters="using:Vera.Vision.Viewer.Converters"
+             x:Class="Vera.Desktop.Views.RunView"
+             x:DataType="vm:RunViewModel">
+  <UserControl.Resources>
+    <converters:PathToBitmapConverter x:Key="Picture" />
+  </UserControl.Resources>
+  <ScrollViewer>
+    <StackPanel Margin="20,18" Spacing="12" MaxWidth="900">
+      <TextBlock Classes="title" Text="{Binding Name}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+      <StackPanel Spacing="2">
+        <TextBlock Classes="body" Text="{Binding Now}" MaxLines="2" TextTrimming="CharacterEllipsis" />
+        <TextBlock Classes="quiet" Text="{Binding Activity}" />
+      </StackPanel>
+      <ProgressBar Value="{Binding Progress}" Maximum="100" MinWidth="0" />
+
+      <WrapPanel>
+        <Button Name="Details" Classes="plain" Margin="0,0,8,8" Content="{Binding DetailsButton}" Command="{Binding DetailsCommand}" />
+        <Button Name="Stop" Classes="plain" Margin="0,0,0,8" Content="Stop" Command="{Binding StopCommand}" />
+      </WrapPanel>
+      <TextBlock Classes="quiet" Text="Esc stops the test too." IsVisible="{Binding CanPressEsc}" />
+
+      <Grid Name="Doing" RowSpacing="10" IsVisible="{Binding ShowsDetails}">
+        <ItemsControl Name="StepList" ItemsSource="{Binding Steps}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:StepLine"><views:StepLines Margin="0,0,0,10" /></DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <StackPanel Name="Sees" Spacing="6">
+          <TextBlock Classes="dim" Text="What VERA sees" />
+          <Border Classes="card" Padding="6">
+            <Panel>
+              <TextBlock Classes="quiet" Margin="8,24" HorizontalAlignment="Center" Text="The first picture shows up after step 1." IsVisible="{Binding HasNoPicture}" />
+              <Image Source="{Binding Picture, Converter={StaticResource Picture}, ConverterParameter=1000}" MaxHeight="460" />
+            </Panel>
+          </Border>
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

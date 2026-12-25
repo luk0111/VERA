@@ -277,6 +277,16 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         provider.GetRequiredService<ISecretStore>().ShouldNotBeNull();
     }
 
+    // So a tester pastes the key once, not in every new terminal.
+    [Fact]
+    public void Keys_can_be_saved_on_a_Mac_and_on_Windows()
+    {
+        Assert.SkipUnless(OperatingSystem.IsMacOS() || OperatingSystem.IsWindows(), "Only a Mac and Windows have a password store VERA uses.");
+        using var provider = Build(ValidConfig);
+
+        provider.GetRequiredService<IApiKeyStore>().ShouldNotBeOfType<EnvironmentSecretStore>();
+    }
+
     [Fact]
     public void Model_keys_have_their_own_store_kept_in_the_same_place_for_now()
     {

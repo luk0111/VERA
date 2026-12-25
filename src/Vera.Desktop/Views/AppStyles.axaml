@@ -1,0 +1,259 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="ProblemBrush" Color="#F85149" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#E3A33B" />
+          <SolidColorBrush x:Key="PassedBackBrush" Color="#14321E" />
+          <SolidColorBrush x:Key="ProblemBackBrush" Color="#3C1618" />
+          <SolidColorBrush x:Key="WarningBackBrush" Color="#33270F" />
+          <SolidColorBrush x:Key="DialogBrush" Color="#161B22" />
+          <SolidColorBrush x:Key="SeeThroughBrush" Color="#A00D1117" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="ProblemBrush" Color="#CF222E" />
+          <SolidColorBrush x:Key="WarningBrush" Color="#8A5A00" />
+          <SolidColorBrush x:Key="PassedBackBrush" Color="#E6F6EA" />
+          <SolidColorBrush x:Key="ProblemBackBrush" Color="#FFEBE9" />
+          <SolidColorBrush x:Key="WarningBackBrush" Color="#FFF4DC" />
+          <SolidColorBrush x:Key="DialogBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SeeThroughBrush" Color="#A8FFFFFF" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <StreamGeometry x:Key="IconDone">M6.2,12.6 L1.8,8.2 L3.2,6.8 L6.2,9.8 L12.8,3.2 L14.2,4.6 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconProblem">M3.2,1.8 L8,6.6 L12.8,1.8 L14.2,3.2 L9.4,8 L14.2,12.8 L12.8,14.2 L8,9.4 L3.2,14.2 L1.8,12.8 L6.6,8 L1.8,3.2 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconUnfinished">M7,1.5 H9 V10 H7 Z M7,12 H9 V14.5 H7 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconRunning">M4,2 L13.5,8 L4,14 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconWaiting">M8,5 A3,3 0 1 0 8,11 A3,3 0 1 0 8,5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconStopped">M3,3 H13 V13 H3 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconPast">F0 M8,1 A7,7 0 1 0 8,15 A7,7 0 1 0 8,1 Z M8,2.6 A5.4,5.4 0 1 1 8,13.4 A5.4,5.4 0 1 1 8,2.6 Z M7.2,4.2 H8.8 V7.6 L11.3,9.1 L10.5,10.4 L7.2,8.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconSettings">M1.5,3.2 H8 V1.8 H10.4 V3.2 H14.5 V4.8 H10.4 V6.2 H8 V4.8 H1.5 Z M1.5,10.2 H4 V8.8 H6.4 V10.2 H14.5 V11.8 H6.4 V13.2 H4 V11.8 H1.5 Z</StreamGeometry>
+      <StreamGeometry x:Key="IconShield">M8,1 L14,3.2 V7.5 C14,11.2 11.4,13.9 8,15 C4.6,13.9 2,11.2 2,7.5 V3.2 Z</StreamGeometry>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <!-- Text -->
+  <Style Selector="TextBlock.question">
+    <Setter Property="FontSize" Value="22" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <!-- A fixed line height: fonts differ per computer, and the icon beside a line (PathIcon.state) must sit in its middle. -->
+  <Style Selector="TextBlock.body">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="LineHeight" Value="20" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector="TextBlock.quiet">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <Style Selector="TextBlock.error">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Foreground" Value="{DynamicResource ProblemBrush}" />
+  </Style>
+  <Style Selector="TextBlock.warning">
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+  </Style>
+
+  <!-- Buttons: one filled button per screen says what comes next -->
+  <Style Selector="Button.main, Button.plain, Button.link">
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="16,9" />
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.main">
+    <Setter Property="Background" Value="{StaticResource OrangeBrush}" />
+    <Setter Property="Foreground" Value="{StaticResource PrussianBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style Selector="Button.main:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#FFB740" />
+    <Setter Property="Foreground" Value="{StaticResource PrussianBrush}" />
+  </Style>
+  <Style Selector="Button.main:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="#E08F08" />
+    <Setter Property="Foreground" Value="{StaticResource PrussianBrush}" />
+  </Style>
+  <Style Selector="Button.main:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <Style Selector="Button.plain">
+    <Setter Property="Background" Value="{DynamicResource InputBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="6,3" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.link > TextBlock">
+    <Setter Property="TextDecorations" Value="Underline" />
+  </Style>
+
+  <!-- What was said: the tester on the right, VERA on the left -->
+  <Style Selector="StackPanel.talk">
+    <Setter Property="HorizontalAlignment" Value="Right" />
+  </Style>
+  <Style Selector="StackPanel.talk.vera">
+    <Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.talk">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="14,10" />
+  </Style>
+  <Style Selector="Border.talk.vera">
+    <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+
+  <!-- VERA's name in the menu -->
+  <Style Selector="Button.name:pointerover /template/ ContentPresenter#PART_ContentPresenter, Button.name:pressed /template/ ContentPresenter#PART_ContentPresenter, Button.name:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.name">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Left" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+
+  <!-- The menu on the left -->
+  <Style Selector="Button.menu">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="3,0,0,0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="CornerRadius" Value="4" />
+    <Setter Property="Padding" Value="11,10" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+    <Setter Property="MinWidth" Value="168" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="TextBlock.menu">
+    <Setter Property="FontSize" Value="14" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="Button.menu:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+  </Style>
+  <Style Selector="Button.menu:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.menu.selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource SelectedTextBrush}" />
+  </Style>
+  <Style Selector="Border.narrow TextBlock.menu">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="Border.narrow Button.menu">
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+
+  <!-- A tile or row that opens something -->
+  <Style Selector="Button.tile">
+    <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Button.tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource HoverBrush}" />
+    <Setter Property="BorderBrush" Value="{StaticResource OrangeBrush}" />
+  </Style>
+  <Style Selector="Border.letter">
+    <Setter Property="Width" Value="36" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Background" Value="{StaticResource PrussianBrush}" />
+  </Style>
+  <Style Selector="Border.letter > TextBlock">
+    <Setter Property="Foreground" Value="White" />
+    <Setter Property="FontSize" Value="16" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+
+  <!-- How a step or a test stands: the icon's shape says it too, not only its color -->
+  <Style Selector="PathIcon.state">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+    <Setter Property="VerticalAlignment" Value="Top" />
+    <Setter Property="Margin" Value="0,3,0,0" />
+    <Setter Property="Data" Value="{StaticResource IconWaiting}" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <Style Selector="PathIcon.state.running">
+    <Setter Property="Data" Value="{StaticResource IconRunning}" />
+    <Setter Property="Foreground" Value="{StaticResource OrangeBrush}" />
+  </Style>
+  <Style Selector="PathIcon.state.done">
+    <Setter Property="Data" Value="{StaticResource IconDone}" />
+    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+  </Style>
+  <Style Selector="PathIcon.state.problem">
+    <Setter Property="Data" Value="{StaticResource IconProblem}" />
+    <Setter Property="Foreground" Value="{DynamicResource ProblemBrush}" />
+  </Style>
+  <Style Selector="PathIcon.state.unfinished">
+    <Setter Property="Data" Value="{StaticResource IconUnfinished}" />
+    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+  </Style>
+  <Style Selector="PathIcon.state.stopped">
+    <Setter Property="Data" Value="{StaticResource IconStopped}" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+
+  <!-- The result on top: each ending has its own color, icon and words -->
+  <Style Selector="Border.ending">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="16,14" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+    <Setter Property="Background" Value="{DynamicResource CardBrush}" />
+  </Style>
+  <Style Selector="Border.ending.done">
+    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+    <Setter Property="Background" Value="{DynamicResource PassedBackBrush}" />
+  </Style>
+  <Style Selector="Border.ending.problem">
+    <Setter Property="BorderBrush" Value="{DynamicResource ProblemBrush}" />
+    <Setter Property="Background" Value="{DynamicResource ProblemBackBrush}" />
+  </Style>
+  <Style Selector="Border.ending.unfinished">
+    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+    <Setter Property="Background" Value="{DynamicResource WarningBackBrush}" />
+  </Style>
+
+  <Style Selector="Border.notice">
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="12,9" />
+    <Setter Property="Background" Value="{DynamicResource WarningBackBrush}" />
+  </Style>
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="FontSize" Value="14" />
+  </Style>
+</Styles>

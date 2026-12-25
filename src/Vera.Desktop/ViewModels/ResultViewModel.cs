@@ -1,0 +1,138 @@
+using Vera.Application;
+using Vera.Desktop.Services;
+using Vera.Vision.Viewer.ViewModels;
+
+namespace Vera.Desktop.ViewModels;
+
+/// <summary>How a test went: what happened at the top, the steps, and what VERA saw at the step that is picked.</summary>
+public sealed class ResultViewModel : ObservableObject, ITestPage
+{
+    private readonly AppViewModel _app;
+    private readonly PastTest _test;
+    private ITestSession? _session;
+    private StepLine? _selected;
+    private string? _notice;
+    private bool _showsTalk;
+
+    /// <param name="session">The test that just ran; null for one from the past.</param>
+    /// <param name="notice">Something the tester should know besides the result.</param>
+    public ResultViewModel(AppViewModel app, PastTest test, ITestSession? session, string? notice = null)
+    {
+        (_app, _test, _session, _notice) = (app, test, session, notice);
+        Ending = EndingOf.Test(test);
+        Steps = [.. test.Steps.Select((step, i) => new StepLine(i + 1, step.Text)
+        {
+            State = Enum.TryParse<StepOutcome>(step.Outcome, out var outcome) ? StepLine.Of(outcome) : StepState.Waiting,
+            Message = step.Message ?? (step.Outcome is null ? "Not run" : null),
+            Picture = step.Screenshot,
+        })];
+
+        // The step everyone asks about first: the one that went wrong, else the last one that ran.
+        _selected = Steps.FirstOrDefault(s => s.State is StepState.Problem or StepState.Unfinished) ?? Steps.LastOrDefault(s => s.State != StepState.Waiting);
+    }
+
+    /// <summary>Opened from the past tests.</summary>
+    public bool IsPast => _session is null;
+
+    public Ending Ending { get; }
+
+    public string Name => _test.Name;
+
+    public string AppName => Words.AppName(_test.App);
+
+    public string Headline => EndingOf.Headline(Ending);
+
+    public string Details => Ending switch
+    {
+        Ending.Passed => $"{AppName} did what you expected.",
+        Ending.Problem => _test.Problem ?? $"{AppName} didn't do what you expected.",
+        Ending.Stopped => $"VERA did {Steps.Count(s => s.State == StepState.Done)} of {Steps.Count} steps before that.",
+        _ => $"{(_test.Problem ?? "Something went wrong.").TrimEnd()} This doesn't mean {AppName} is broken.",
+    };
+
+    public IReadOnlyList<StepLine> Steps { get; }
+
+    public StepLine? Selected
+    {
+        get => _selected;
+        set
+        {
+            if (Set(ref _selected, value))
+            {
+                Raise(nameof(Picture));
+                Raise(nameof(HasNoPicture));
+            }
+        }
+    }
+
+    /// <summary>Null when there is none, or it was deleted since.</summary>
+    public string? Picture => Selected?.Picture is { } path && File.Exists(path) ? path : null;
+
+    public bool HasNoPicture => Picture is null;
+
+    /// <summary>What the tester and VERA said, from the first question to the result.</summary>
+    public IReadOnlyList<TalkLine> Talk => _test.Talk ?? [];
+
+    public bool HasTalk => Talk.Count > 0;
+
+    /// <summary>In place of the steps and the picture.</summary>
+    public bool ShowsTalk
+    {
+        get => _showsTalk;
+        private set
+        {
+            if (Set(ref _showsTalk, value))
+            {
+                Raise(nameof(TalkButton));
+            }
+        }
+    }
+
+    public string TalkButton => ShowsTalk ? "See the steps" : "See the conversation";
+
+    public Command TalkCommand => field ??= new Command(() => ShowsTalk = !ShowsTalk);
+
+    public string? Notice
+    {
+        get => _notice;
+        private set => Set(ref _notice, value);
+    }
+
+    /// <summary>Right away after a test; a past one shows its steps first, since the app may be somewhere else by now.</summary>
+    public Command RunAgainCommand => field ??= new Command(async () =>
+    {
+        if (_session is not null && Plan() is { } plan)
+        {
+            _session = await _app.StillOpenAsync(_session);
+            _app.Talk.Tester("Run the test again.");
+            _app.RunTest(_session, Name, plan);
+        }
+        else
+        {
+            Notice = await PastTestsViewModel.RunAgainAsync(_app, _test);
+        }
+    });
+
+    public Command ChangeStepsCommand => field ??= new Command(async () =>
+    {
+        if (_session is not null && Plan() is { } plan)
+        {
+            _app.Show(new StepsViewModel(_app, _session, Name, plan));
+        }
+        else
+        {
+            Notice = await PastTestsViewModel.RunAgainAsync(_app, _test);
+        }
+    });
+
+    public Command NewTestCommand => field ??= new Command(() => _app.PickApp());
+
+    async Task<ObservableObject> ITestPage.WithNewSettingsAsync()
+    {
+        _session = _session is null ? null : await _app.Vera.OpenAsync(_session.App);
+        return this;
+    }
+
+    // Every step VERA ended up with, also those it wrote on the way.
+    private TestPlan? Plan() => _test.Commands() is { } steps ? new TestPlan(steps, LookAgain: false, _test.ProposedByVera) : null;
+}

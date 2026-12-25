@@ -1,0 +1,59 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.PickAppView"
+             x:DataType="vm:PickAppViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
+      <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="body" Text="{Binding Notice}" />
+      </Border>
+
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock Classes="question" Text="What do you want to test?" />
+        <Button Grid.Column="1" Classes="plain" Padding="12,6" Content="Refresh" Command="{Binding RefreshCommand}" ToolTip.Tip="Look for open apps again" />
+      </Grid>
+
+      <StackPanel Spacing="8">
+        <TextBlock Classes="title" Text="How should VERA look at it?" />
+        <WrapPanel>
+          <RadioButton GroupName="PickLook" Margin="0,0,28,0" IsChecked="{Binding Look.Classic}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Classic" />
+              <TextBlock Classes="dim" Text="Asks the app for its buttons. Faster" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="PickLook" IsChecked="{Binding Look.ComputerVision}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Computer vision" />
+              <TextBlock Classes="dim" Text="Only looks at the picture. For games and apps Classic can't read" />
+            </StackPanel>
+          </RadioButton>
+        </WrapPanel>
+      </StackPanel>
+
+      <TextBlock Classes="title" Text="Pick the app" Margin="0,4,0,-4" IsVisible="{Binding !HasNoApps}" />
+      <TextBlock Classes="quiet" Text="Open the app you want to test, then choose Refresh." IsVisible="{Binding HasNoApps}" />
+
+      <ItemsControl ItemsSource="{Binding Apps}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:AppTile">
+            <Button Classes="tile" Width="260" Margin="0,0,12,12" Command="{Binding PickCommand}" ToolTip.Tip="{Binding Title}">
+              <Grid ColumnDefinitions="Auto,*">
+                <Border Classes="letter"><TextBlock Text="{Binding Letter}" /></Border>
+                <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="dim" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                             IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
