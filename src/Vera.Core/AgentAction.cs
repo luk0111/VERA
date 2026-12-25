@@ -53,4 +53,8 @@ public sealed record AgentAction(
     string Reason,
     ActionTarget? To = null,
     int DeltaY = 0,
-    int DeltaX = 0);
+    int DeltaX = 0)
+{
+    /// <summary>The places the model compared before it chose <see cref="Target"/>; null when it wasn't asked to, or its comparison can't be read.</summary>
+    public ComparedPlaces? Compared { get; init; }
+}

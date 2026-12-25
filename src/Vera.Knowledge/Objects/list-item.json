@@ -1,0 +1,8 @@
+{
+  "id": "list-item",
+  "roles": ["ListItem"],
+  "modelWords": ["row", "listrow"],
+  "testerWords": ["item", "row"],
+  "can": ["click"],
+  "looksLike": "one line of a list or table"
+}

@@ -8,6 +8,7 @@ public static class FrameSources
     public const string Model = "model";
     public const string Preview = "preview";
     public const string Detection = "detection";
+    public const string Locate = "locate";
 }
 
 /// <summary>Who drew the boundaries: the UI tree (the numbered elements, today) or the model (computer vision, after #99).</summary>
@@ -15,6 +16,7 @@ public static class BoundaryOrigins
 {
     public const string UiTree = "uiTree";
     public const string Model = "model";
+    public const string Ocr = "ocr";
 }
 
 /// <summary>One box on the image the model got, in its pixels.</summary>

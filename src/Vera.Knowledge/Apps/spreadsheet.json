@@ -1,0 +1,6 @@
+{
+  "id": "spreadsheet",
+  "name": "spreadsheet",
+  "programs": ["excel", "microsoft excel", "numbers"],
+  "sites": ["google sheets"]
+}

@@ -10,6 +10,20 @@ namespace Vera.Adapters.Desktop;
 /// </summary>
 public sealed class WindowsRunningApps : IRunningAppSource
 {
+    /// <summary>Where the window is, in pixels; null when it is closed, minimized or off the screen.</summary>
+    public static ScreenRect? PlaceOf(nint window)
+    {
+        var geometry = new Win32WindowGeometry();
+        try
+        {
+            return window == 0 || geometry.IsMinimized(window) ? null : geometry.VisibleBounds(window);
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     public IReadOnlyList<RunningAppInfo> List()
     {
         var apps = new List<RunningAppInfo>();

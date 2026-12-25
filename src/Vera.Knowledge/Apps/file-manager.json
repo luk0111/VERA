@@ -1,0 +1,6 @@
+{
+  "id": "file-manager",
+  "name": "file manager",
+  "programs": ["explorer", "finder"],
+  "sites": []
+}

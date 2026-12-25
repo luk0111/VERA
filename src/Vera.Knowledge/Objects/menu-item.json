@@ -1,0 +1,9 @@
+{
+  "id": "menu-item",
+  "roles": ["MenuItem"],
+  "modelWords": [],
+  "testerWords": ["menu", "menu item"],
+  "can": ["click"],
+  "looksLike": "a word in the menu bar or a line in an open menu",
+  "maxShare": 0.25
+}

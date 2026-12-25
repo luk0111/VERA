@@ -13,11 +13,11 @@ internal static partial class ExactText
     public static bool IsOn(ScreenState screen, string text)
     {
         ArgumentNullException.ThrowIfNull(screen);
-        var wanted = Plain(text);
-        return screen.Texts.Any(t => Has(t.Text, wanted)) || screen.Elements.Skip(1).Any(e => Has(e.Name, wanted) || Has(e.Value, wanted));
+        return screen.Texts.Any(t => Contains(t.Text, text)) || screen.Elements.Skip(1).Any(e => Contains(e.Name, text) || Contains(e.Value, text));
     }
 
-    private static bool Has(string? where, string what) => where is not null && Plain(where).Contains(what, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether <paramref name="what"/> is in <paramref name="where"/>: case, curly quotes and spaces don't matter.</summary>
+    internal static bool Contains(string? where, string what) => where is not null && Plain(where).Contains(Plain(what), StringComparison.OrdinalIgnoreCase);
 
     private static string Plain(string text) => Spaces().Replace(
         text.Replace('’', '\'').Replace('‘', '\'').Replace('“', '"').Replace('”', '"').Replace("…", "...", StringComparison.Ordinal),

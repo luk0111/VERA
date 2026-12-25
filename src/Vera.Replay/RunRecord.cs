@@ -31,4 +31,22 @@ public sealed record FoundRecord(string Description, ElementRecord? Element, str
 
 /// <summary>Enough of an element to find it again on a later screen: its kind, name, locator and place.</summary>
 /// <param name="Occurrence">Which of the elements sharing <paramref name="Locator"/> it was, counting from 1.</param>
-public sealed record ElementRecord(string Role, string Name, string Locator, int Occurrence, int X, int Y, int Width, int Height);
+/// <param name="Source"><c>Vision</c> for a box found in the window's picture; null for the system's own elements, and in runs saved before it was kept.</param>
+/// <param name="WindowWidth">For a box the model drew: the window's width when it was found, in the same units as the box. Null otherwise.</param>
+/// <param name="WindowHeight">For a box the model drew: the window's height when it was found. Null otherwise.</param>
+/// <param name="WindowX">For a box the model drew: the window's left edge when it was found, so the box can move with the window. Null otherwise.</param>
+/// <param name="WindowY">For a box the model drew: the window's top edge when it was found. Null otherwise.</param>
+public sealed record ElementRecord(
+    string Role,
+    string Name,
+    string Locator,
+    int Occurrence,
+    int X,
+    int Y,
+    int Width,
+    int Height,
+    string? Source = null,
+    int? WindowWidth = null,
+    int? WindowHeight = null,
+    int? WindowX = null,
+    int? WindowY = null);

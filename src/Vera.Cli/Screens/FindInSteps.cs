@@ -129,11 +129,11 @@ internal static class FindInSteps
                 await ActAsync(
                     "VERA is clicking…",
                     "click it",
-                    () => service.ClickAsync(app.Id, app.WindowTitle, found, CancellationToken.None, app.Window),
+                    () => service.ClickAsync(app.Id, app.WindowTitle, found, CancellationToken.None, app.Window, what),
                     clicked => $"Clicked \"{clicked.Name}\".");
                 return (null, true);
             case FoundAction.TypeNow:
-                await TypeNowAsync(app, service, found);
+                await TypeNowAsync(app, service, found, what);
                 return (null, true);
             default:
                 return (null, false);
@@ -150,7 +150,7 @@ internal static class FindInSteps
         return step;
     }
 
-    private static async Task TypeNowAsync(RunningApp app, FindElementService service, UiElement found)
+    private static async Task TypeNowAsync(RunningApp app, FindElementService service, UiElement found, string what)
     {
         if (AskText() is not { } text)
         {
@@ -167,7 +167,7 @@ internal static class FindInSteps
         await ActAsync(
             "VERA is typing…",
             "type into it",
-            () => service.TypeAsync(app.Id, app.WindowTitle, found, text, CancellationToken.None, app.Window),
+            () => service.TypeAsync(app.Id, app.WindowTitle, found, text, CancellationToken.None, app.Window, what),
             typed => text.Length == 0 ? $"Cleared \"{typed.Name}\"." : $"Typed {text.Length} characters into \"{typed.Name}\".");
     }
 

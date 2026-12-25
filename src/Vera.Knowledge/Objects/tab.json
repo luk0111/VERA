@@ -1,0 +1,9 @@
+{
+  "id": "tab",
+  "roles": ["TabItem"],
+  "modelWords": ["tab"],
+  "testerWords": ["tab"],
+  "can": ["click"],
+  "looksLike": "a page's title in a row of titles at the top",
+  "maxShare": 0.10
+}

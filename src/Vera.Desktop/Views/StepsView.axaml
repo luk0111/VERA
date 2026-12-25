@@ -1,0 +1,80 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.StepsView"
+             x:DataType="vm:StepsViewModel">
+  <ScrollViewer Name="Scroller">
+    <StackPanel Margin="28,24" Spacing="14" MaxWidth="720">
+      <StackPanel Spacing="4">
+        <TextBlock Classes="question" Text="VERA will do this" />
+        <TextBlock Classes="quiet">
+          <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
+        </TextBlock>
+      </StackPanel>
+
+      <Panel IsVisible="{Binding Understood, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <views:UnderstoodView DataContext="{Binding Understood}" />
+      </Panel>
+
+      <TextBlock Classes="quiet" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+      <ItemsControl Name="List" ItemsSource="{Binding Steps}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:StepRow">
+            <StackPanel Margin="0,0,0,8" Spacing="4">
+              <Grid ColumnDefinitions="28,*,Auto,Auto">
+                <!-- The number is the handle for dragging: the whole height of the row, not only its figures. -->
+                <Border Background="Transparent" Cursor="SizeNorthSouth" PointerPressed="StartDrag">
+                  <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding Number, StringFormat='{}{0}.'}" />
+                </Border>
+                <TextBox Grid.Column="1" Classes="quiet" Text="{Binding Text}" TextWrapping="Wrap" PlaceholderText="e.g. click the search button" />
+                <Button Grid.Column="2" Classes="plain bare" Margin="4,0,0,0" Padding="8" VerticalAlignment="Center" ToolTip.Tip="Move or copy this step"
+                        AutomationProperties.Name="Move or copy this step">
+                  <PathIcon Data="{StaticResource IconMore}" Width="14" Height="14" Foreground="{DynamicResource MutedBrush}" />
+                  <Button.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                      <MenuItem Header="Move up" Command="{Binding UpCommand}" />
+                      <MenuItem Header="Move down" Command="{Binding DownCommand}" />
+                      <MenuItem Header="Insert a step above" Command="{Binding InsertAboveCommand}" />
+                      <MenuItem Header="Insert a step below" Command="{Binding InsertBelowCommand}" />
+                      <MenuItem Header="Copy" Command="{Binding CopyCommand}" />
+                    </MenuFlyout>
+                  </Button.Flyout>
+                </Button>
+                <Button Grid.Column="3" Classes="plain bare" Padding="8" VerticalAlignment="Center" Command="{Binding DeleteCommand}" Click="AfterDelete" ToolTip.Tip="Delete this step"
+                        AutomationProperties.Name="Delete this step">
+                  <PathIcon Data="{StaticResource IconProblem}" Width="11" Height="11" Foreground="{DynamicResource MutedBrush}" />
+                </Button>
+              </Grid>
+              <TextBlock Classes="error" Margin="28,0,0,0" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+
+      <StackPanel Orientation="Horizontal" Spacing="8" Margin="28,0,0,0" IsVisible="{Binding DeletedText, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="quiet" VerticalAlignment="Center" Text="{Binding DeletedText}" />
+        <Button Name="UndoButton" Classes="link" Command="{Binding UndoCommand}"><TextBlock Text="Undo" /></Button>
+      </StackPanel>
+
+      <Button Classes="plain" Content="Add a step" Margin="28,0,0,0" Command="{Binding AddCommand}" />
+      <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="quiet" IsVisible="{Binding LooksAgain}"
+                 Text="After these steps VERA looks at the app again and adds the next ones." />
+      <TextBlock Classes="warning" Text="{Binding Warning}" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="quiet" Text="VERA uses your mouse and keyboard while it runs." />
+
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <!-- The main button at the right, or under the others when there is no room. -->
+      <WrapPanel ItemsAlignment="Justify" ItemSpacing="10" LineSpacing="10" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
+        </StackPanel>
+        <Button Classes="main" Content="Run the test" Command="{Binding RunCommand}" ToolTip.Tip="{x:Static views:Shortcuts.GoTip}" />
+      </WrapPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

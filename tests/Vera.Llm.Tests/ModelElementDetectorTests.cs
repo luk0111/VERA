@@ -88,6 +88,10 @@ public sealed class ModelElementDetectorTests
     }
 
     [Fact]
+    public void The_model_is_told_an_empty_page_to_write_on_is_a_Document() =>
+        ModelElementDetector.Prompt(BoxFormat.YxGemini).ShouldContain("A place to type is never a Button");
+
+    [Fact]
     public void Gemini_profile_asks_for_box_2d()
     {
         var prompt = ModelElementDetector.Prompt(BoxFormat.YxGemini);

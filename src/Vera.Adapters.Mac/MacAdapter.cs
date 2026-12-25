@@ -3,6 +3,7 @@ using System.Diagnostics;
 using Vera.Adapters.Desktop;
 using Vera.Core;
 using Vera.Input;
+using Vera.Vision;
 
 namespace Vera.Adapters.Mac;
 
@@ -17,8 +18,8 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
     private const string WindowGone = "The app is closed or has no window open. Open one in the app, then try again.";
     private const string WindowMinimized = "The app's window is minimized. Restore it and try again.";
     private const string WindowMoved = "The window moved since VERA last looked at it. Read it again.";
-    private const string AccessibilityMissing =
-        "VERA can't read app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on the app you started VERA from (Terminal or Rider), then restart it.";
+    private static readonly string AccessibilityMissing =
+        $"VERA can't read app windows yet. In System Settings, open Privacy & Security > Accessibility, turn on {MacHost.ToTurnOn}, then restart it.";
 
     /// <summary>Stops a read from running for minutes on apps with huge trees, such as browsers.</summary>
     private const int MaxNodes = 5000;
@@ -109,6 +110,18 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
         return Task.Run(() => ReadWindowAsync(ct), ct);
     }
 
+    /// <summary>Whether a part of the window looks other than in the latest reading, after bringing the window to the front.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+        var (state, window, points) = LatestReading();
+        await BeforeActingAsync(ct).ConfigureAwait(false);
+        ScreenFrame? frame = null;
+        await ActAsync(async () => frame = await screen.ScreenshotAreaAsync(points.X, points.Y, points.Width, points.Height, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        return ScreenSimilarity.LooksOther(state.ScreenshotPng, frame!.Png, area with { X = area.X - window.X, Y = area.Y - window.Y }, window.Width);
+    }
+
     /// <summary>Clicks the centre of the element's visible part, after bringing the app to the front.</summary>
     public Task ClickAsync(ActionTarget target, ClickKind kind, CancellationToken ct) => kind switch
     {
@@ -184,20 +197,38 @@ public sealed class MacAdapter(IScreen screen, MacPickedWindows? picked = null) 
     {
         ArgumentNullException.ThrowIfNull(text);
         await ClickAsync(target, ClickKind.Left, ct).ConfigureAwait(false);
-        await ActAsync(async () =>
-        {
-            await screen.KeyAsync("cmd+a", ct: ct).ConfigureAwait(false);
-            if (text.Length == 0)
-            {
-                await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
-            }
-            else
-            {
-                // The text may be a filled-in secret, so only its length is logged.
-                await screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct).ConfigureAwait(false);
-            }
-        }).ConfigureAwait(false);
+        await ActAsync(() => ReplaceTextAsync(text, ct)).ConfigureAwait(false);
     }
+
+    /// <summary>Types where the focus is, after bringing the window to the front. Nothing is clicked or selected. The text is never logged.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task TypeAtFocusAsync(string text, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        _ = LatestReading();
+        await BeforeActingAsync(ct).ConfigureAwait(false);
+        if (text.Length > 0)
+        {
+            await ActAsync(() => TypeTextAsync(text, ct)).ConfigureAwait(false);
+        }
+    }
+
+    // In the field that has the focus.
+    private async Task ReplaceTextAsync(string text, CancellationToken ct)
+    {
+        await screen.KeyAsync("cmd+a", ct: ct).ConfigureAwait(false);
+        if (text.Length == 0)
+        {
+            await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await TypeTextAsync(text, ct).ConfigureAwait(false);
+        }
+    }
+
+    // The text may be a filled-in secret, so only its length is logged.
+    private Task TypeTextAsync(string text, CancellationToken ct) => screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct);
 
     /// <summary>Presses a key or combo such as <c>Enter</c> or <c>Ctrl+S</c> (Command+S on a Mac) in the app, after bringing it to the front.</summary>
     /// <exception cref="InvalidKeyComboException">The combo can't be parsed or isn't allowed. Nothing is pressed.</exception>

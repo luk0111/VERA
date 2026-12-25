@@ -1,0 +1,7 @@
+{
+  "id": "text-editor",
+  "name": "text editor",
+  "programs": ["notepad", "notepad++", "textedit", "wordpad", "winword", "microsoft word"],
+  "sites": ["google docs"],
+  "writes": { "part": "middle", "description": "the big page in the middle, even when it is empty" }
+}

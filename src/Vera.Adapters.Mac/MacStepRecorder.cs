@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Threading.Channels;
 
 using Vera.Adapters.Desktop;
+using Vera.Core;
+using Vera.Input;
 
 namespace Vera.Adapters.Mac;
 
@@ -11,11 +13,12 @@ namespace Vera.Adapters.Mac;
 /// An event tap that only listens notes the left button, the wheel, pointer moves and keys; the Accessibility API then reads the element under the mouse.
 /// The rules are the same as on Windows (<see cref="StepRecording"/>). Command is written as <c>ctrl</c> and Option as <c>alt</c>,
 /// so a recorded step runs on both; the Control key isn't recorded. VERA's own clicks and typing are ignored.
+/// In Pure CV the names come from the text in pictures of the window instead (<see cref="PictureElements"/>).
 /// </summary>
 public static class MacStepRecorder
 {
-    private const string NoAccess =
-        "VERA isn't allowed to watch the mouse and keyboard. In System Settings > Privacy & Security, turn VERA's app (Terminal or Rider) on under " +
+    private static readonly string NoAccess =
+        $"VERA isn't allowed to watch the mouse and keyboard. In System Settings > Privacy & Security, turn {MacHost.ToTurnOn} on under " +
         "Input Monitoring and Accessibility, then restart VERA.";
 
     private const uint SessionEventTap = 1;
@@ -46,19 +49,21 @@ public static class MacStepRecorder
 
     /// <summary>
     /// Records until <paramref name="ct"/> is cancelled, then still gives the text of the field the tester was typing in.
-    /// Only clicks on <paramref name="processId"/>'s elements and keys pressed while it is in front count.
+    /// The app is brought to the front first. Only clicks on its elements and keys pressed while it is in front count.
     /// </summary>
     /// <exception cref="InvalidOperationException">macOS doesn't let VERA watch the mouse and keyboard (Input Monitoring or Accessibility is off).</exception>
-    public static async IAsyncEnumerable<RecordedAction> RecordAsync(int processId, [EnumeratorCancellation] CancellationToken ct)
+    internal static async IAsyncEnumerable<RecordedAction> RecordAsync(AppTarget target, MacPickedWindows? picked, [EnumeratorCancellation] CancellationToken ct)
     {
-        if (!MacNative.AccessibilityAllowedOrPrompt() || !(MacNative.CGPreflightListenEventAccess() || MacNative.CGRequestListenEventAccess()))
+        CheckAccess();
+        var processId = target.ProcessId.GetValueOrDefault();
+        var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        using var tap = await Tap.StartAsync(events.Writer, processId, withText: false).ConfigureAwait(false);
+        using var stop = ct.Register(tap.Stop);
+        if (!await ToFrontAsync(processId, picked).ConfigureAwait(false))
         {
-            throw new InvalidOperationException(NoAccess);
+            yield return StepRecording.NotInFront;
         }
 
-        var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
-        using var tap = await Tap.StartAsync(events.Writer, processId).ConfigureAwait(false);
-        using var stop = ct.Register(tap.Stop);
         using var elements = new AxElements(processId);
 
         // The channel ends when the tap stops, after the events already noted.
@@ -66,6 +71,120 @@ public static class MacStepRecorder
         {
             yield return action;
         }
+    }
+
+    /// <summary>
+    /// Records like <see cref="RecordAsync"/>, in an app VERA can only see: clicks are named by the text on the screen, and typed text is taken from the keys
+    /// and written only if it shows. Nothing is sent to the AI model.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The app has no window, or macOS doesn't let VERA see the screen or watch the mouse and keyboard.</exception>
+    internal static async IAsyncEnumerable<RecordedAction> RecordPictureAsync(
+        AppTarget target, MacPickedWindows? picked, IScreen screen, ITextReader reader, [EnumeratorCancellation] CancellationToken ct)
+    {
+        CheckAccess();
+        await CheckScreenAsync(screen, ct).ConfigureAwait(false);
+        var processId = target.ProcessId.GetValueOrDefault();
+        var geometry = new MacWindowGeometry(picked);
+        var window = geometry.Find(target);
+        var systemWide = MacNative.AXUIElementCreateSystemWide();
+        var app = MacNative.AXUIElementCreateApplication(processId);
+        try
+        {
+            _ = MacNative.AXUIElementSetMessagingTimeout(systemWide, ReadTimeoutSeconds);
+            _ = MacNative.AXUIElementSetMessagingTimeout(app, ReadTimeoutSeconds);
+            var picture = new MacPictureWindow(
+                processId, window, geometry, screen, reader, (x, y) => ProcessAt(systemWide, x, y), () => MacAdapter.ReadBool(app, "AXFrontmost") == true);
+            var events = Channel.CreateUnbounded<HookInput>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            using var tap = await Tap.StartAsync(events.Writer, processId, withText: true).ConfigureAwait(false);
+            using var stop = ct.Register(tap.Stop);
+            if (!await ToFrontAsync(processId, picked).ConfigureAwait(false))
+            {
+                yield return StepRecording.NotInFront;
+            }
+
+            await foreach (var action in StepRecording.RecordAsync(
+                events.Reader, new PictureElements(picture, () => Environment.TickCount64), DoubleClickTime(), CancellationToken.None).ConfigureAwait(false))
+            {
+                yield return action;
+            }
+        }
+        finally
+        {
+            MacNative.CFRelease(systemWide);
+            MacNative.CFRelease(app);
+            geometry.Release(window);
+        }
+    }
+
+    private static void CheckAccess()
+    {
+        if (!MacNative.AccessibilityAllowedOrPrompt() || !(MacNative.CGPreflightListenEventAccess() || MacNative.CGRequestListenEventAccess()))
+        {
+            throw new InvalidOperationException(NoAccess);
+        }
+    }
+
+    // While recording, a picture that can't be taken is only a look missed: without the permission none ever could.
+    private static async Task CheckScreenAsync(IScreen screen, CancellationToken ct)
+    {
+        try
+        {
+            await screen.ScreenshotAreaAsync(0, 0, 1, 1, ct).ConfigureAwait(false);
+        }
+        catch (ScreenUnavailableException e)
+        {
+            throw new InvalidOperationException(e.Message, e);
+        }
+    }
+
+    // The process whose element is at the point; null when macOS doesn't say.
+    private static int? ProcessAt(IntPtr systemWide, int x, int y)
+    {
+        if (MacNative.AXUIElementCopyElementAtPosition(systemWide, x, y, out var e) != MacNative.AxSuccess || e == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        try
+        {
+            return MacNative.AXUIElementGetPid(e, out var pid) == MacNative.AxSuccess ? pid : null;
+        }
+        finally
+        {
+            MacNative.CFRelease(e);
+        }
+    }
+
+    // The tester can start right away, also when the app was hidden or its window minimized. False when macOS didn't put it in front.
+    private static async Task<bool> ToFrontAsync(int processId, MacPickedWindows? picked)
+    {
+        var app = MacNative.AXUIElementCreateApplication(processId);
+        try
+        {
+            _ = MacNative.AXUIElementSetMessagingTimeout(app, ReadTimeoutSeconds);
+            if (MacAdapter.ReadBool(app, "AXHidden") == true)
+            {
+                _ = MacNative.AXUIElementSetAttributeValue(app, MacNative.Key("AXHidden"), MacNative.CfFalse());
+            }
+
+            var window = MacWindows.Copy(app, processId, picked, ReadTimeoutSeconds);
+            if (window != IntPtr.Zero)
+            {
+                if (MacAdapter.ReadBool(window, "AXMinimized") == true)
+                {
+                    _ = MacNative.AXUIElementSetAttributeValue(window, MacNative.Key("AXMinimized"), MacNative.CfFalse());
+                }
+
+                MacWindows.BringToFront(app, window);
+                MacNative.CFRelease(window);
+            }
+        }
+        finally
+        {
+            MacNative.CFRelease(app);
+        }
+
+        return await new MacFrontWindow(new MacRunningApps()).BringBackAsync(new FrontWindow(processId), CancellationToken.None).ConfigureAwait(false);
     }
 
     // The double-click speed from System Settings > Mouse (or Trackpad), in seconds; macOS uses its default while the tester never changed it.
@@ -76,6 +195,15 @@ public static class MacStepRecorder
 
     /// <summary>VERA's name for a Mac key code (US positions), or null for one it has none for (modifiers included).</summary>
     internal static string? KeyName(ushort keyCode) => KeyNames.GetValueOrDefault(keyCode);
+
+    /// <summary>
+    /// The character a key gave, or null when it isn't typing: a combo with Command or Control (Option types letters such as ș), a control character such as
+    /// Enter's, or one of the codes macOS gives for the arrow and function keys.
+    /// </summary>
+    internal static string? Typed(string? character, ulong flags) =>
+        string.IsNullOrEmpty(character) || (flags & (MacKeyCombo.CommandFlag | ControlFlag)) != 0 || character.Any(c => char.IsControl(c) || c is >= '\uF700' and <= '\uF8FF')
+            ? null
+            : character;
 
     /// <summary>A retained Accessibility element, released when no longer used.</summary>
     private sealed class AxElement : SafeHandle
@@ -143,6 +271,9 @@ public static class MacStepRecorder
 
             return null;
         }
+
+        // When macOS doesn't say what is there, the turn counts.
+        public bool IsOver(int x, int y) => (ProcessAt(_systemWide, x, y) ?? _processId) == _processId;
 
         public AxElement? FocusedTextField()
         {
@@ -215,21 +346,27 @@ public static class MacStepRecorder
     {
         private readonly ChannelWriter<HookInput> _events;
         private readonly int _processId;
+        private readonly bool _withText;
         private readonly int _ownProcessId = Environment.ProcessId;
         private readonly IntPtr _systemWide = MacNative.AXUIElementCreateSystemWide();
         private IntPtr _port;
         private volatile bool _stopping;
 
-        private Tap(ChannelWriter<HookInput> events, int processId)
+        // A password field has the keyboard, and the recorder was told.
+        private bool _keysHidden;
+
+        private Tap(ChannelWriter<HookInput> events, int processId, bool withText)
         {
             _events = events;
             _processId = processId;
+            _withText = withText;
             _ = MacNative.AXUIElementSetMessagingTimeout(_systemWide, ReadTimeoutSeconds);
         }
 
-        public static Task<Tap> StartAsync(ChannelWriter<HookInput> events, int processId)
+        /// <param name="withText">Whether keys also give the character they type, which may be part of a password. Only for an app read as a picture.</param>
+        public static Task<Tap> StartAsync(ChannelWriter<HookInput> events, int processId, bool withText)
         {
-            var tap = new Tap(events, processId);
+            var tap = new Tap(events, processId, withText);
             var started = new TaskCompletionSource<Tap>(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() => tap.Run(started)) { IsBackground = true, Name = "VERA step recorder" };
             thread.Start();
@@ -265,6 +402,10 @@ public static class MacStepRecorder
                 while (!_stopping)
                 {
                     MacNative.CFRunLoopRunInMode(mode, 0.2, returnAfterSourceHandled: false);
+                    if (_withText)
+                    {
+                        NoteHiddenKeys();
+                    }
                 }
             }
             catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
@@ -352,8 +493,32 @@ public static class MacStepRecorder
                     KeyName((ushort)MacNative.CGEventGetIntegerValueField(cgEvent, KeycodeField)),
                     Ctrl: (flags & MacKeyCombo.CommandFlag) != 0,
                     Shift: (flags & MacKeyCombo.ShiftFlag) != 0,
-                    Alt: (flags & MacKeyCombo.OptionFlag) != 0));
+                    Alt: (flags & MacKeyCombo.OptionFlag) != 0,
+                    _withText ? Typed(Character(cgEvent), flags) : null,
+                    Environment.TickCount64));
             }
+        }
+
+        private void NoteHiddenKeys()
+        {
+            if (!MacNative.IsSecureEventInputEnabled())
+            {
+                _keysHidden = false;
+            }
+            else if (!_keysHidden && FrontProcessId() == _processId)
+            {
+                _keysHidden = true;
+                _events.TryWrite(new HiddenKeysInput(Environment.TickCount64));
+            }
+        }
+
+        // What the key types with the keyboard layout and the modifiers held; null for none.
+        private static unsafe string? Character(IntPtr cgEvent)
+        {
+            const int Most = 8;
+            var text = stackalloc char[Most];
+            MacNative.CGEventKeyboardGetUnicodeString(cgEvent, Most, out var length, text);
+            return length is > 0 and <= Most ? new string(text, 0, (int)length) : null;
         }
 
         private int? FrontProcessId()

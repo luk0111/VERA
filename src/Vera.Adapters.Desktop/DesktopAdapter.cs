@@ -6,6 +6,7 @@ using FlaUI.UIA3;
 
 using Vera.Core;
 using Vera.Input;
+using Vera.Vision;
 
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -57,6 +58,18 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
 
         // UI Automation calls block, so they run off the caller's thread.
         return Task.Run(() => ReadWindowAsync(ct), ct);
+    }
+
+    /// <summary>Whether a part of the window looks other than in the latest reading, after bringing the window to the front.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task<bool> HasChangedAsync(ScreenRect area, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(area);
+        var (state, window) = LatestReading();
+        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        ScreenFrame? frame = null;
+        await ActAsync(async () => frame = await screen.ScreenshotAreaAsync(window.X, window.Y, window.Width, window.Height, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        return ScreenSimilarity.LooksOther(state.ScreenshotPng, frame!.Png, area with { X = area.X - window.X, Y = area.Y - window.Y }, window.Width);
     }
 
     /// <summary>Clicks the centre of the element's visible part, after bringing the app to the front.</summary>
@@ -148,20 +161,38 @@ public sealed class DesktopAdapter(IScreen screen) : IAppAdapter
     {
         ArgumentNullException.ThrowIfNull(text);
         await ClickAsync(target, ClickKind.Left, ct).ConfigureAwait(false);
-        await ActAsync(async () =>
-        {
-            await screen.KeyAsync("ctrl+a", ct: ct).ConfigureAwait(false);
-            if (text.Length == 0)
-            {
-                await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
-            }
-            else
-            {
-                // The text may be a filled-in secret, so only its length is logged.
-                await screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct).ConfigureAwait(false);
-            }
-        }).ConfigureAwait(false);
+        await ActAsync(() => ReplaceTextAsync(text, ct)).ConfigureAwait(false);
     }
+
+    /// <summary>Types where the focus is, after bringing the window to the front. Nothing is clicked or selected. The text is never logged.</summary>
+    /// <inheritdoc cref="PressKeyAsync" path="/exception"/>
+    public async Task TypeAtFocusAsync(string text, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var (_, window) = LatestReading();
+        await BeforeActingAsync(window, ct).ConfigureAwait(false);
+        if (text.Length > 0)
+        {
+            await ActAsync(() => TypeTextAsync(text, ct)).ConfigureAwait(false);
+        }
+    }
+
+    // In the field that has the focus.
+    private async Task ReplaceTextAsync(string text, CancellationToken ct)
+    {
+        await screen.KeyAsync("ctrl+a", ct: ct).ConfigureAwait(false);
+        if (text.Length == 0)
+        {
+            await screen.KeyAsync("delete", ct: ct).ConfigureAwait(false);
+        }
+        else
+        {
+            await TypeTextAsync(text, ct).ConfigureAwait(false);
+        }
+    }
+
+    // The text may be a filled-in secret, so only its length is logged.
+    private Task TypeTextAsync(string text, CancellationToken ct) => screen.TypeTextAsync(text, new TypeTextOptions(Sensitive: true), ct);
 
     /// <summary>Presses a key or combo such as <c>Enter</c> or <c>Ctrl+S</c> in the app, after bringing its window to the front.</summary>
     /// <exception cref="InvalidKeyComboException">The combo can't be parsed or isn't allowed. Nothing is pressed.</exception>

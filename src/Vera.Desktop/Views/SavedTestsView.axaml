@@ -1,0 +1,76 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.SavedTestsView"
+             x:DataType="vm:SavedTestsViewModel">
+  <UserControl.Styles>
+    <!-- One column more than the other lists: the tick stands before the test. -->
+    <Style Selector="ItemsControl.tests StackPanel.buttons">
+      <Setter Property="Grid.Column" Value="2" />
+    </Style>
+    <Style Selector=":is(UserControl).narrow ItemsControl.tests StackPanel.buttons">
+      <Setter Property="Grid.Column" Value="1" />
+    </Style>
+    <!-- In a narrow window the button is one line lower, where the title has room beside it. -->
+    <Style Selector="TextBlock#RunNote">
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+    </Style>
+    <Style Selector=":is(UserControl).narrow TextBlock#RunNote">
+      <Setter Property="Grid.ColumnSpan" Value="1" />
+    </Style>
+    <Style Selector=":is(UserControl).narrow Button#RunPicked">
+      <Setter Property="Grid.Row" Value="1" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel>
+    <!-- Not in the list: both have to be seen from the end of a long one too. -->
+    <Border DockPanel.Dock="Top" Classes="notice" Margin="28,24,28,8" MaxWidth="860" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="body" Text="{Binding Notice}" />
+    </Border>
+    <views:DeletedBar x:Name="Bar" DockPanel.Dock="Bottom" />
+    <!-- For the same reason: tests can be ticked anywhere in the list. -->
+    <Grid DockPanel.Dock="Top" Margin="28,24,28,8" MaxWidth="860" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+      <TextBlock Grid.ColumnSpan="2" Classes="question" Text="Your saved tests" />
+      <Button Name="RunPicked" Grid.Column="1" Classes="main" Margin="12,0,0,0" Padding="12,6" VerticalAlignment="Center" Content="{Binding RunText}" Command="{Binding RunCommand}" Click="Pressed"
+              IsVisible="{Binding RunText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Name="RunNote" Grid.Row="1" Classes="quiet" Margin="0,4,0,0" Text="They run one after another, in the app as the test before left it."
+                 IsVisible="{Binding RunText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+    </Grid>
+    <ScrollViewer>
+      <StackPanel Margin="28,8,28,24" Spacing="16" MaxWidth="860">
+        <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}"
+                 ToolTip.Tip="{x:Static views:Shortcuts.SearchTip}" />
+        <TextBlock Classes="quiet" Text="No saved tests yet. Press Save while you write a test, or on its result." IsVisible="{Binding IsEmpty}" />
+        <TextBlock Classes="quiet" Text="{Binding NothingFound}" IsVisible="{Binding NothingFound, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ItemsControl Name="List" Classes="tests" ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:SavedRow">
+              <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
+                <!-- Its place stays empty beside a draft, so the tests are all in line. -->
+                <Panel Width="30">
+                  <CheckBox MinWidth="0" Padding="0" VerticalAlignment="Center" IsChecked="{Binding IsPicked}" IsVisible="{Binding CanPick}"
+                            ToolTip.Tip="Tick to run it" AutomationProperties.Name="{Binding Name, StringFormat='Tick “{0}” to run it'}" />
+                </Panel>
+                <Button Grid.Column="1" Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="Open this test">
+                  <StackPanel>
+                    <TextBlock Classes="name" Text="{Binding Name}" FontSize="14" LineHeight="20" />
+                    <TextBlock Classes="dim" Text="{Binding Details}" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Button>
+                <StackPanel Classes="buttons" Orientation="Horizontal" Spacing="8">
+                  <Button Name="Rename" Classes="plain" VerticalAlignment="Center" Content="Rename" Command="{Binding RenameCommand}" Click="Pressed"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Rename “{0}”'}" IsVisible="{Binding !IsDraft}" />
+                  <Button Classes="plain" VerticalAlignment="Center" Content="Delete" Command="{Binding DeleteCommand}" Click="AfterDelete"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Delete “{0}”'}" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Name="MoreButton" Classes="plain" HorizontalAlignment="Left" Content="Show more" Command="{Binding MoreCommand}" Click="AfterMore"
+                IsVisible="{Binding HasMore}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

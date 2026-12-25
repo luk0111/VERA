@@ -39,7 +39,9 @@ public sealed class MacScreenshotSource : IScreenshotSource
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
 
-        var png = await CaptureAsync(FormatArea(left, top, width, height), ct).ConfigureAwait(false);
+        var png = MacFloatingWindow.LeftOut is var window and not 0
+            ? CaptureBelow(window, left, top, width, height)
+            : await CaptureAsync(FormatArea(left, top, width, height), ct).ConfigureAwait(false);
         var (imageWidth, imageHeight) = ReadPngSize(png);
         return NewFrame(png, imageWidth, imageHeight, width, height);
     }
@@ -71,7 +73,15 @@ public sealed class MacScreenshotSource : IScreenshotSource
         DateTimeOffset.UtcNow,
         Interlocked.Increment(ref _sequence));
 
-    private static async Task<byte[]> CaptureAsync(string? area, CancellationToken ct)
+    // VERA's window floats over the app. Never the normal way instead when this fails: that picture would show VERA's window.
+    private static byte[] CaptureBelow(uint window, int left, int top, int width, int height)
+    {
+        CheckPermission();
+        return MacNative.PngBelow(window, left, top, width, height)
+            ?? throw new ScreenUnavailableException(ScreenUnavailableReason.BlackFrame, "macOS gave no picture of what is under VERA's window.");
+    }
+
+    private static void CheckPermission()
     {
         // Without permission the tool still "works", but shows only the wallpaper, so the model would be given the wrong picture.
         if (!MacNative.CGPreflightScreenCaptureAccess())
@@ -79,9 +89,13 @@ public sealed class MacScreenshotSource : IScreenshotSource
             MacNative.CGRequestScreenCaptureAccess();
             throw new ScreenUnavailableException(
                 ScreenUnavailableReason.NoInteractiveSession,
-                "VERA can't see the screen yet. In System Settings, open Privacy & Security > Screen & System Audio Recording, turn on the app you started VERA from (Terminal or Rider), then restart it.");
+                $"VERA can't see the screen yet. In System Settings, open Privacy & Security > Screen & System Audio Recording, turn on {MacHost.ToTurnOn}, then restart it.");
         }
+    }
 
+    private static async Task<byte[]> CaptureAsync(string? area, CancellationToken ct)
+    {
+        CheckPermission();
         var path = Path.Combine(Path.GetTempPath(), $"vera-{Guid.NewGuid():N}.png");
         var start = new ProcessStartInfo(Tool) { UseShellExecute = false, RedirectStandardError = true };
         start.ArgumentList.Add("-x"); // No shutter sound.

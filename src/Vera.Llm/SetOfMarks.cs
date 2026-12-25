@@ -26,7 +26,8 @@ internal static class SetOfMarks
     /// <param name="image">The chain's last image. Not changed.</param>
     /// <param name="elements">Element 0 is the window: its bounds are the screenshot's area. The others are marked.</param>
     /// <param name="map">From the screenshot to <paramref name="image"/>, so each mark lands on its element.</param>
-    public static byte[] Draw(SKBitmap image, IReadOnlyList<UiElement> elements, PixelMap map)
+    /// <param name="beside">The boxes are as tight as the text in them, so a number goes beside its box where there is room: on it, it would hide the first letters.</param>
+    public static byte[] Draw(SKBitmap image, IReadOnlyList<UiElement> elements, PixelMap map, bool beside = false)
     {
         ArgumentNullException.ThrowIfNull(image);
         ArgumentNullException.ThrowIfNull(elements);
@@ -54,6 +55,8 @@ internal static class SetOfMarks
         using var font = new SKFont { Size = fontSize };
 
         var window = elements[0].Bounds;
+        var area = SKRect.Create(window.Width, window.Height);
+        var taken = elements.Skip(1).Select(e => SKRect.Create(e.Bounds.X - window.X, e.Bounds.Y - window.Y, e.Bounds.Width, e.Bounds.Height)).ToList();
         foreach (var element in elements.Skip(1))
         {
             var x = element.Bounds.X - window.X;
@@ -62,13 +65,28 @@ internal static class SetOfMarks
 
             var number = element.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var width = font.MeasureText(number) + 6;
-            canvas.DrawRect(x, y, width, font.Size + 3, label);
-            canvas.DrawText(number, x + 3, y + font.Size, SKTextAlign.Left, font, text);
+            var place = SKRect.Create(x, y, width, font.Size + 3);
+            if (beside)
+            {
+                place = Beside(place, element.Bounds.Width, area, taken);
+                taken.Add(place);
+            }
+
+            canvas.DrawRect(place, label);
+            canvas.DrawText(number, place.Left + 3, place.Top + font.Size, SKTextAlign.Left, font, text);
         }
 
         using var snapshot = surface.Snapshot();
         using var encoded = snapshot.Encode(SKEncodedImageFormat.Png, 100);
         return encoded.ToArray();
+    }
+
+    // Above the box, left of it or right of it: the first place that is inside the picture and covers no other box or number. On the box when there is none.
+    private static SKRect Beside(SKRect label, int boxWidth, SKRect area, List<SKRect> taken)
+    {
+        SKRect Moved(float x, float y) => SKRect.Create(label.Left + x, label.Top + y, label.Width, label.Height);
+        SKRect[] places = [Moved(0, -label.Height - 1), Moved(-label.Width - 1, 0), Moved(boxWidth + 1, 0)];
+        return places.Append(label).First(p => p == label || (area.Contains(p) && !taken.Exists(t => t.IntersectsWith(p))));
     }
 
     internal static void CheckWindowFirst(IReadOnlyList<UiElement> elements)

@@ -1,0 +1,63 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.WriteTestView"
+             x:DataType="vm:WriteTestViewModel">
+  <ScrollViewer Name="Scroll">
+    <StackPanel Margin="28,24" Spacing="14" MaxWidth="720">
+      <TextBlock Classes="question" Text="{Binding Question}" />
+      <Panel IsVisible="{Binding HasTalk}">
+        <views:TalkView x:Name="Said" DataContext="{Binding Talk}" />
+      </Panel>
+      <TextBox Name="What" Text="{Binding Text}" PlaceholderText="Write it like you'd tell a person, e.g. make a new document and check that it is empty"
+               AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="300" Padding="12" IsEnabled="{Binding CanWrite}" />
+      <Button Classes="link" Margin="-6,0" HorizontalAlignment="Left" Command="{Binding StepsAgainCommand}" IsVisible="{Binding HasStepsBefore}"><TextBlock Text="Back to the steps" /></Button>
+      <TextBlock Classes="error" Text="{Binding Error}" IsVisible="{Binding ShowsError}" />
+
+      <Border Classes="card" IsVisible="{Binding ShowsAnswer}">
+        <StackPanel Spacing="4">
+          <TextBlock Classes="dim" Text="VERA says" />
+          <TextBlock Classes="body" Text="{Binding Answer}" />
+        </StackPanel>
+      </Border>
+
+      <StackPanel Spacing="8" IsVisible="{Binding Covered, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <PathIcon Data="{StaticResource IconShield}" Width="14" Height="14" Foreground="{DynamicResource MutedBrush}" />
+          <TextBlock Grid.Column="1" Classes="quiet" Margin="8,0" VerticalAlignment="Center" Text="{Binding Covered}" />
+          <Button Grid.Column="2" Classes="link" Command="{Binding ChangeCoverCommand}" IsEnabled="{Binding CanWrite}"><TextBlock Text="Change" /></Button>
+        </Grid>
+        <Border Classes="card" IsVisible="{Binding IsChoosingCover}">
+          <StackPanel Spacing="4">
+            <TextBlock Classes="quiet" Text="VERA covers these in black on every picture of this app before the AI gets it:" Margin="0,0,0,4" />
+            <ItemsControl ItemsSource="{Binding Covers}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:CoverChoice">
+                  <CheckBox Content="{Binding Name}" IsChecked="{Binding IsTicked}" IsEnabled="{Binding CanChange}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+
+      <StackPanel Spacing="8" IsVisible="{Binding IsWorking}">
+        <ProgressBar IsIndeterminate="True" />
+        <TextBlock Classes="quiet" Text="{Binding Working}" />
+      </StackPanel>
+
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <!-- The main button at the right, or under the others when there is no room. -->
+      <WrapPanel ItemsAlignment="Justify" ItemSpacing="10" LineSpacing="10" Margin="0,6,0,0">
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <Button Classes="plain" Content="Back" Command="{Binding BackCommand}" IsVisible="{Binding CanWrite}" />
+          <Button Classes="plain" Content="Stop" Command="{Binding BackCommand}" IsVisible="{Binding IsWorking}" />
+          <Button Classes="plain" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
+        </StackPanel>
+        <Button Classes="main" Content="Make the steps" Command="{Binding MakeStepsCommand}" ToolTip.Tip="{x:Static views:Shortcuts.GoTip}" />
+      </WrapPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

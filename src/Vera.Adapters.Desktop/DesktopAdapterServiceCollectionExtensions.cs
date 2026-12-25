@@ -20,6 +20,16 @@ public static class DesktopAdapterServiceCollectionExtensions
 
         // Finds the faces to cover in them.
         services.AddSingleton<IPictureFinder>(_ => new SamePictureFinder(new WindowsPictureFinder()));
+
+        // Records the tester's steps, with the names from the text on the screen in Pure CV (#160).
+        services.AddSingleton<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>(sp =>
+        {
+            var screen = sp.GetRequiredService<IScreen>();
+            var reader = sp.GetRequiredService<ITextReader>();
+            return (target, ct) => target.Mode == InteractionMode.Vision
+                ? StepRecorder.RecordPictureAsync(target, screen, reader, ct)
+                : StepRecorder.RecordAsync(target, ct);
+        });
         return services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
@@ -28,17 +38,17 @@ public static class DesktopAdapterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers a <see cref="Func{IElementDetector, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector and reuse threshold,
+    /// Registers a <see cref="Func{IElementDetector, IElementLocator, Double, IAppAdapter}"/> that makes a new <see cref="ScreenAdapter"/> with the given detector, locator (or none) and reuse threshold,
     /// and one <see cref="VisionReadingCache"/> all of them share. Needs an <see cref="IScreen"/> registered. The caller disposes each adapter.
     /// </summary>
     public static IServiceCollection AddVeraScreenAdapter(this IServiceCollection services)
     {
         services.AddSingleton<VisionReadingCache>();
-        return services.AddSingleton<Func<IElementDetector, double, IAppAdapter>>(sp =>
+        return services.AddSingleton<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();
             var cache = sp.GetRequiredService<VisionReadingCache>();
-            return (detector, reuseThreshold) => new ScreenAdapter(screen, detector, cache, reuseThreshold);
+            return (detector, locator, reuseThreshold) => new ScreenAdapter(screen, detector, locator, cache, reuseThreshold);
         });
     }
 }

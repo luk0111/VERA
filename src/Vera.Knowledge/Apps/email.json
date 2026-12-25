@@ -1,0 +1,7 @@
+{
+  "id": "email",
+  "name": "email app",
+  "programs": ["outlook", "olk", "microsoft outlook", "thunderbird", "mail"],
+  "sites": ["gmail", "outlook"],
+  "writes": { "part": "any", "description": "the body of the message being written, below the subject" }
+}

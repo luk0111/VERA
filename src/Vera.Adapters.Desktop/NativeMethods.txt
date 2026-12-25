@@ -41,8 +41,38 @@ DwmGetWindowAttribute
 GetWindowRect
 IsIconic
 
+// VERA's window over an app that fills the screen: not in pictures, and clicks go through it.
+// VERA's icon: takes no focus, and stays above VERA's window
+SetWindowDisplayAffinity
+GetWindowLong
+SetWindowLong
+SetWindowPos
+WINDOW_EX_STYLE
+
+// A notification when a test is done, and the sound for a question
+Shell_NotifyIcon
+ExtractIcon
+LoadIcon
+IDI_INFORMATION
+CreateWindowEx
+DestroyWindow
+DispatchMessage
+SetTimer
+WM_QUIT
+WM_TIMER
+MessageBeep
+
 // Remote Desktop: only the remote picture (#156)
 GetClassName
 EnumChildWindows
 GetClientRect
 ClientToScreen
+
+// Recording from pictures: the typed character and the window under the mouse (#160)
+ToUnicodeEx
+GetKeyboardLayout
+GetKeyState
+WindowFromPoint
+
+// Staying ahead of Remote Desktop, which keeps the keys it catches to itself (#160)
+SetTimer

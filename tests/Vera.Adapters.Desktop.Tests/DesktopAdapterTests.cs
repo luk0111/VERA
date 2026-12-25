@@ -44,6 +44,7 @@ public sealed class DesktopAdapterTests
 
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Ct))).Message.ShouldBe("Read the screen first.");
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAsync(ActionTarget.Element(1), "hi", Ct))).Message.ShouldBe("Read the screen first.");
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAtFocusAsync("hi", Ct))).Message.ShouldBe("Read the screen first.");
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.PressKeyAsync("enter", Ct))).Message.ShouldBe("Read the screen first.");
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.ScrollAsync(ActionTarget.Element(1), 3, 0, Ct))).Message.ShouldBe("Read the screen first.");
         (await Should.ThrowAsync<InvalidOperationException>(() => adapter.DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Ct))).Message.ShouldBe("Read the screen first.");

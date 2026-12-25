@@ -276,6 +276,29 @@ public sealed class PrivateLayoutTests
             .Select(e => e.Name).ShouldBe(["Shop", "Name", "Address", "Order 1", "[hidden]"]);
     }
 
+    // Pure Computer Vision reads its elements off one picture and the text off another: the same line's box can be a pixel or two off.
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(-2, 1)]
+    [InlineData(2, -2)]
+    public void A_value_read_with_ocr_a_little_off_its_text_is_still_hidden(int dx, int dy)
+    {
+        ScreenText[] texts = [Line("Password", 20, 40), Line("Summer2026!", 20, 66), Line("Sign in", 20, 120)];
+        UiElement[] elements =
+        [
+            Window,
+            .. texts.Select((t, i) => new UiElement(
+                i + 1, "ReadText", t.Text, t.Bounds with { X = t.Bounds.X + dx, Y = t.Bounds.Y + dy, Width = t.Bounds.Width + 1 }, true, $"vision:ReadText:{t.Text}", t.Text, ElementSource.Vision)),
+        ];
+
+        var told = ScreenPrivacy.HideValues(elements, texts, []);
+
+        told.Select(e => e.Name).ShouldNotContain(n => n.Contains("Summer2026!", StringComparison.Ordinal));
+        told.Select(e => e.Value).ShouldNotContain(v => v != null && v.Contains("Summer2026!", StringComparison.Ordinal));
+        told.Select(e => e.Name).ShouldContain("Password");
+        told.Select(e => e.Name).ShouldContain("Sign in");
+    }
+
     [Fact]
     public async Task A_small_link_beside_a_password_label_does_not_save_the_password_under_it() =>
         (await VisibleAsync(("Password", 20, 40), ("remember me", 150, 40), ("sunshine", 20, 66))).ShouldBe(["Password"]);

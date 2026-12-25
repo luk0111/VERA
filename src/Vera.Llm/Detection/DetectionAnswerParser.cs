@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Vision.Detection;
 
 namespace Vera.Llm.Detection;
@@ -8,11 +10,8 @@ namespace Vera.Llm.Detection;
 /// <summary>
 /// Reads a model's JSON list of elements with 0-1000 boxes into pixel boxes on the image it saw.
 /// </summary>
-internal static class DetectionAnswerParser
+internal static partial class DetectionAnswerParser
 {
-    private static readonly string[] Roles =
-        ["Button", "Edit", "CheckBox", "RadioButton", "ComboBox", "Hyperlink", "MenuItem", "TabItem", "ListItem", "Slider", "Document"];
-
     /// <returns>Null when the answer is not JSON with an element list (the caller may retry); an empty list when nothing in it is usable.</returns>
     public static IReadOnlyList<DetectedElement>? Parse(string answer, int imageWidth, int imageHeight, int max)
     {
@@ -102,10 +101,24 @@ internal static class DetectionAnswerParser
             return null;
         }
 
-        var role = Text(item, "role");
-        role = Roles.FirstOrDefault(r => string.Equals(r, role, StringComparison.OrdinalIgnoreCase)) ?? "Button";
-        return new DetectedElement(role, Text(item, "label") ?? Text(item, "name") ?? "", new ScreenRect(left, top, right - left, bottom - top));
+        var label = Text(item, "label") ?? Text(item, "name") ?? "";
+        var role = Role(Text(item, "role"));
+
+        // A model may call Notepad's whole page a button named "Document": more than a quarter of the picture, named as a place for text, is one to write on.
+        // Corrected here already, before anything is sent: ScreenPrivacy covers typed text by the element's role.
+        if (role == "Button" && (x2 - x1) * (y2 - y1) * 4 > 1000 * 1000 && WritingArea().IsMatch(label))
+        {
+            role = "Document";
+        }
+
+        return new DetectedElement(role, label, new ScreenRect(left, top, right - left, bottom - top));
     }
+
+    // A word VERA doesn't know, like no role, is something to click. A place to type has to be read as one: typing into a Button is refused.
+    private static string Role(string? written) => UiKnowledge.Default.RoleOf(written) ?? "Button";
+
+    [GeneratedRegex(@"\b(document|text|editor)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex WritingArea();
 
     private static string? Text(JsonElement item, string key) =>
         item.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

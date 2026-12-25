@@ -1,0 +1,16 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.ReportNote"
+             x:DataType="vm:ReportViewModel">
+  <!-- What came of "Save a report". -->
+  <StackPanel Spacing="10">
+    <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <WrapPanel>
+        <TextBlock Classes="body" Margin="0,0,10,0" Text="{Binding Notice}" />
+        <Button Classes="link" Margin="-6,0" Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}"><TextBlock Text="Open it" /></Button>
+      </WrapPanel>
+    </Border>
+    <TextBlock Classes="error" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+  </StackPanel>
+</UserControl>

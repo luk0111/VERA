@@ -1,0 +1,99 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             xmlns:vera="using:Vera.Application"
+             x:Class="Vera.Desktop.Views.StepLines"
+             x:DataType="vm:StepLine"
+             ClipToBounds="False">
+  <!-- One step: how it stands, what it is, what happened. Used while a test runs and in its result. With parts, a click on it shows or hides them. -->
+  <UserControl.Resources>
+    <DataTemplate x:Key="Row" x:DataType="vm:StepLine">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <PathIcon Classes="state whole"
+                  Classes.waiting="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Waiting}}"
+                  Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Running}}"
+                  Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Done}}"
+                  Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
+                  Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}" />
+        <TextBlock Grid.Column="1" Classes="body" Margin="10,0,0,0" AutomationProperties.AccessibilityView="Raw">
+          <Run Text="{Binding Number, Mode=OneWay}" /><Run Text=". " /><Run Text="{Binding Text, Mode=OneWay}" />
+        </TextBlock>
+        <ItemsControl Name="Marks" Grid.Column="2" Margin="8,0,0,0" ItemsSource="{Binding Parts}">
+          <ItemsControl.IsVisible>
+            <MultiBinding Converter="{x:Static BoolConverters.And}">
+              <Binding Path="ShowsMarks" />
+              <Binding Path="!$parent[views:StepLines].IsAlone" />
+            </MultiBinding>
+          </ItemsControl.IsVisible>
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Orientation="Horizontal" Spacing="4" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:StepPartLine">
+              <PathIcon Classes="state mark"
+                        Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Running}}"
+                        Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Done}}"
+                        Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.NotSure}}"
+                        Classes.failed="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Failed}}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Grid>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <Border Classes="step" Classes.opens="{Binding HasParts}" Classes.open="{Binding #Inside.IsVisible}" Classes.alone="{Binding $parent[views:StepLines].IsAlone}"
+          Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Running}}"
+          Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Problem}}"
+          Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vm:StepState.Unfinished}}">
+    <StackPanel>
+      <ContentControl Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}" IsVisible="{Binding !#Toggle.IsVisible}"
+                      AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Text" AutomationProperties.Name="{Binding SpokenState}" />
+      <Button Name="Toggle" Classes="row" Content="{Binding}" ContentTemplate="{StaticResource Row}"
+              Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding ToggleTip}" AutomationProperties.Name="{Binding Spoken}">
+        <Button.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="HasParts" />
+            <Binding Path="!$parent[views:StepLines].IsAlone" />
+          </MultiBinding>
+        </Button.IsVisible>
+      </Button>
+      <TextBlock Classes="dim said" TextWrapping="Wrap" Text="{Binding Said}" IsVisible="{Binding Said, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="dim said detour" TextWrapping="Wrap" Text="{Binding Detour}" IsVisible="{Binding Detour, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <Panel Name="Inside" Classes="parts">
+        <Panel.IsVisible>
+          <MultiBinding Converter="{x:Static views:StepLines.ShowsParts}">
+            <Binding Path="$parent[views:StepLines].IsAlone" />
+            <Binding Path="HasParts" />
+            <Binding Path="IsOpen" />
+          </MultiBinding>
+        </Panel.IsVisible>
+        <Border Classes="line" />
+        <ItemsControl Name="PartList" Margin="15,2,0,2" ItemsSource="{Binding Parts}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><StackPanel Spacing="5" /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:StepPartLine">
+              <Grid ColumnDefinitions="Auto,Auto,*" AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Text"
+                    AutomationProperties.Name="{Binding Spoken}"
+                    Classes.waiting="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Waiting}}">
+                <PathIcon Classes="state small" AutomationProperties.AccessibilityView="Raw"
+                          Classes.running="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Running}}"
+                          Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Done}}"
+                          Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.NotSure}}"
+                          Classes.failed="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static vera:PartState.Failed}}" />
+                <TextBlock Grid.Column="1" Classes="part name" Width="46" Margin="8,0" Text="{Binding Label}" AutomationProperties.AccessibilityView="Raw" />
+                <StackPanel Grid.Column="2" AutomationProperties.AccessibilityView="Raw">
+                  <TextBlock Classes="part" Text="{Binding Text}" AutomationProperties.AccessibilityView="Raw" />
+                  <TextBlock Classes="part note" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static ObjectConverters.IsNotNull}}" AutomationProperties.AccessibilityView="Raw" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Panel>
+    </StackPanel>
+  </Border>
+</UserControl>

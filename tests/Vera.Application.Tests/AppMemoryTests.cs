@@ -1,7 +1,9 @@
 using SkiaSharp;
 
 using Vera.Core;
+using Vera.Knowledge;
 using Vera.Replay;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -37,10 +39,12 @@ public sealed class AppMemoryTests : IDisposable
     [InlineData("Google Chrome", "Pull requests · luk0111/VERA · GitHub - Google Chrome", "Google Chrome - GitHub")]
     [InlineData("msedge", "Inbox (3) - Gmail - Microsoft\u200b Edge", "msedge - Gmail")]
     [InlineData("Safari", "Wikipedia, the free encyclopedia", "Safari - Wikipedia, the free encyclopedia")]
+    [InlineData("vivaldi.exe", "Inbox - Gmail - Vivaldi", "vivaldi.exe - Gmail")]
+    [InlineData("vivaldi.exe", "Vivaldi", null)]
     [InlineData("Firefox", "Mozilla Firefox", null)]
     [InlineData("Safari", "", null)]
     public void Memory_is_kept_per_app_and_per_site_in_browsers(string app, string title, string? key) =>
-        AppMemory.Key(app, title).ShouldBe(key);
+        AppMemory.Key(app, UiKnowledge.Default.WithoutBrowser(title), UiKnowledge.Default.IsBrowser(app)).ShouldBe(key);
 
     [Fact]
     public async Task A_passed_run_is_remembered_and_the_next_run_does_not_ask_the_AI()
@@ -155,6 +159,105 @@ public sealed class AppMemoryTests : IDisposable
 
         Directory.Exists(Memory).ShouldBeFalse();
     }
+
+    // Earlier versions also remembered places where nothing happened, and nobody can tell which ones.
+    [Fact]
+    public void A_file_from_an_earlier_version_opens_empty()
+    {
+        var button = new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20);
+        var memory = AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false).ShouldNotBeNull();
+        memory.Remember("the search button", button);
+        memory.Save();
+        var file = Path.Combine(Memory, "Shop.json");
+        AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false)!.Find("the search button").ShouldBe(button);
+
+        File.WriteAllText(file, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(file), "\\s*\"version\": \\d+,?", ""));
+
+        AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false)!.Find("the search button").ShouldBeNull();
+    }
+
+    [Fact]
+    public void What_was_forgotten_is_asked_about_again()
+    {
+        var memory = AppMemory.Open(Memory, "Shop", "Shop", isBrowser: false).ShouldNotBeNull();
+        memory.Remember("the search button", new ElementRecord("Button", "Search", "go", 0, 320, 110, 60, 20));
+
+        memory.Forget("The  search button").ShouldBeTrue();
+
+        memory.Find("the search button").ShouldBeNull();
+        memory.Forget("the search button").ShouldBeFalse();
+    }
+
+    // A remembered box is only a place: put back without looking, a click could land on whatever is there now. The model is asked, as without memory.
+    [Fact]
+    public async Task A_remembered_box_is_not_clicked_without_looking()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var gone = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+
+        var again = await LocatingRunAsync(gone.Adapter);
+
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        gone.Remembered.ShouldBeEmpty();
+        await gone.Adapter.Received().LocateAsync("the delete icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await gone.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_remembered_box_is_found_again_by_the_model()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var moved = new DrawnBoxWindow(new ScreenRect(150, 120, 400, 300));
+        moved.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(350, 140, 20, 20)));
+
+        var again = await LocatingRunAsync(moved.Adapter);
+
+        again.Verdict.ShouldBe(Verdict.Passed);
+        again.Steps[0].Found!.ShouldHaveSingleItem().FromMemory.ShouldBeFalse();
+        moved.Remembered.ShouldBeEmpty();
+        await moved.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // A check looks at the screen: a remembered box is not put back for it, or an icon that went away would still be "shown".
+    [Fact]
+    public async Task A_check_for_a_remembered_box_that_is_gone_does_not_pass()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("the delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter)).Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var again = await LocatingRunAsync(empty.Adapter, "expect the delete icon");
+
+        again.Verdict.ShouldBe(Verdict.Failed);
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.CheckFailed);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("the delete icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_remembered_box_that_went_away_is_gone()
+    {
+        var first = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+        first.Draws("delete icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+        (await LocatingRunAsync(first.Adapter, "click delete icon")).Verdict.ShouldBe(Verdict.Passed);
+        var empty = new DrawnBoxWindow(new ScreenRect(100, 100, 400, 300));
+
+        var again = await LocatingRunAsync(empty.Adapter, "expect no delete icon");
+
+        again.Verdict.ShouldBe(Verdict.Passed);
+        again.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        empty.Remembered.ShouldBeEmpty();
+        await empty.Adapter.Received().LocateAsync("delete icon", LocateCare.MustBeGone, Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    private Task<StepRunResult> LocatingRunAsync(IAppAdapter adapter, string line = "click the delete icon") =>
+        new StepRunner(_ => adapter, _llm, _secrets, Path.Combine(_root, "runs"), TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Memory, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop - cats", [StepParser.Parse(line)!], null, null, null, Ct, appName: "Shop");
 
     public void Dispose()
     {

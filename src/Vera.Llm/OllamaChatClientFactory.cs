@@ -28,13 +28,11 @@ internal static class OllamaChatClientFactory
 
         // Apply the profile's options to every request, so callers stay provider-agnostic and pass no Ollama options.
         return new ChatClientBuilder(ollama)
-            .Use(inner => new ReasoningFallbackChatClient(inner))
+            .Use(inner => new OllamaThinkingChatClient(new ReasoningFallbackChatClient(inner), profile.Think))
             .ConfigureOptions(options =>
             {
                 options.Temperature ??= LocalTemperature;
-                options
-                    .AddOllamaOption(OllamaOption.NumCtx, profile.ContextSize)
-                    .AddOllamaOption(OllamaOption.Think, profile.Think);
+                options.AddOllamaOption(OllamaOption.NumCtx, profile.ContextSize);
             })
             .Build();
     }

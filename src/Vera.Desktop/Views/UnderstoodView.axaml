@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Vera.Application"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             x:Class="Vera.Desktop.Views.UnderstoodView"
+             x:DataType="vm:UnderstoodViewModel">
+  <!-- What the model understood from the task. Its words are shown as plain text. -->
+  <Border Classes="card" Padding="16,14">
+    <StackPanel Spacing="12">
+      <StackPanel Spacing="4" IsVisible="{Binding Site, Converter={x:Static ObjectConverters.IsNotNull}}"
+                  AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Text" AutomationProperties.Name="{Binding SpokenSite}">
+        <TextBlock Classes="dim" Text="Where" AutomationProperties.AccessibilityView="Raw" />
+        <WrapPanel ItemSpacing="10" LineSpacing="4">
+          <TextBlock Classes="body" Text="{Binding Site}" AutomationProperties.AccessibilityView="Raw" />
+          <Border Classes="label state quiet" IsVisible="{Binding IsNotOpenYet}">
+            <TextBlock Text="not open yet" AutomationProperties.AccessibilityView="Raw" />
+          </Border>
+        </WrapPanel>
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding HasGoal}">
+        <TextBlock Classes="dim" Text="{Binding GoalLabel}" />
+        <TextBlock Classes="body" Text="{Binding Goal}" />
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding StartsFrom, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="dim" Text="Starts from" />
+        <TextBlock Classes="body" Text="{Binding StartsFrom}" />
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding Way, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="dim" Text="How" />
+        <TextBlock Classes="body" Text="{Binding Way}" />
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding HasConditions}">
+        <TextBlock Classes="dim" Text="Passes when" />
+        <ItemsControl ItemsSource="{Binding Conditions}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:ConditionLine">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Classes="body" Text="{Binding Text}" />
+                <Border Grid.Column="1" Classes="label state" Margin="12,1,0,0" VerticalAlignment="Top"
+                        IsVisible="{Binding State, Converter={x:Static ObjectConverters.IsNotNull}}"
+                        Classes.done="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:ConditionState.Met}}"
+                        Classes.problem="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:ConditionState.NotMet}}"
+                        Classes.unfinished="{Binding State, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:ConditionState.NotChecked}}">
+                  <TextBlock Text="{Binding StateText}" />
+                </Border>
+                <Button Grid.Column="1" Classes="link" Margin="6,-2,-6,-2" VerticalAlignment="Top" Command="{Binding LeaveOutCommand}" IsVisible="{Binding CanLeaveOut}"
+                        AutomationProperties.Name="{Binding Text, StringFormat='Leave out: {0}'}">
+                  <TextBlock Text="Leave out" />
+                </Button>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+      <StackPanel Spacing="4" IsVisible="{Binding HasAssumed}">
+        <TextBlock Classes="dim" Text="VERA assumed" />
+        <ItemsControl ItemsSource="{Binding Assumed}">
+          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="4" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="x:String"><TextBlock Classes="body" Text="{Binding}" /></DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </StackPanel>
+  </Border>
+</UserControl>

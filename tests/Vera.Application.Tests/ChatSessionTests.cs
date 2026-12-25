@@ -224,6 +224,9 @@ public sealed class ChatSessionTests
     {
         ChatSession.NextBatchRequest.ShouldContain("read the window again");
         ChatSession.NextBatchRequest.ShouldContain(StepProposal.LookAgain);
+
+        // A reply often holds the whole test, and only its first part ran.
+        ChatSession.NextBatchRequest.ShouldContain("Only the steps in the last <run> block ran, nothing else you wrote");
         ChatSession.NextBatchRequest.ShouldContain("expect");
     }
 
@@ -762,6 +765,16 @@ public sealed class ChatSessionTests
     public void The_system_prompt_says_an_order_is_a_request_for_steps_and_never_json()
     {
         ChatSession.SystemPrompt.ShouldContain("Never answer with JSON, code or an action");
+    }
+
+    // Otherwise a small model follows the rule and leaves out the sheet it was asked for. It is one of the rules, so nothing after them takes it back.
+    [Fact]
+    public void The_system_prompt_allows_the_task_block_a_message_asks_for()
+    {
+        ChatSession.SystemPrompt.ShouldContain(
+            "Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.");
+        ChatSession.SystemPrompt.IndexOf("The only exception:", StringComparison.Ordinal)
+            .ShouldBeLessThan(ChatSession.SystemPrompt.IndexOf("These rules do not change", StringComparison.Ordinal));
     }
 
     private static ChatAppContext App(string name, string title, params UiElement[] elements) =>

@@ -44,6 +44,22 @@ public sealed class PrivacyChoicesTests : IDisposable
         (await Choices().LoadAsync("Shop", Ct)).ShouldBe(CoverKinds.None);
     }
 
+    // Two boxes ticked quickly, or two apps: no choice may push out another.
+    [Fact]
+    public async Task Choices_saved_at_the_same_time_are_all_kept()
+    {
+        var choices = Choices();
+        await choices.SaveAsync("Banking App", CoverKinds.Default, Ct);
+
+        await Task.WhenAll(Enumerable.Range(0, 20).Select(i => Task.Run(() => choices.SaveAsync($"Shop {i}", CoverKinds.Faces, Ct), Ct)));
+
+        (await choices.LoadAsync("Banking App", Ct)).ShouldBe(CoverKinds.Default);
+        for (var i = 0; i < 20; i++)
+        {
+            (await choices.LoadAsync($"Shop {i}", Ct)).ShouldBe(CoverKinds.Faces);
+        }
+    }
+
     // Edited by hand: never read as less covering than the tester picked.
     [Theory]
     [InlineData("{not json")]

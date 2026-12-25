@@ -1,0 +1,9 @@
+{
+  "id": "writing-area",
+  "roles": ["Document"],
+  "modelWords": ["textarea", "texteditor", "editor"],
+  "testerWords": ["document", "page", "text area", "text editor", "editor", "writing area"],
+  "can": ["click", "type", "scroll"],
+  "looksLike": "a big area to write in, often empty, with a text cursor",
+  "minShare": 0.02
+}

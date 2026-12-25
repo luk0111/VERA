@@ -1,0 +1,99 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             xmlns:converters="using:Vera.Vision.Viewer.Converters"
+             x:Class="Vera.Desktop.Views.ResultView"
+             x:DataType="vm:ResultViewModel">
+  <UserControl.Resources>
+    <converters:PathToBitmapConverter x:Key="Picture" />
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <!-- The step covers its whole row, also the line on the left, so an open one that went wrong has its own color. -->
+    <Style Selector="ListBox.nav > ListBoxItem" x:DataType="vm:StepLine">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="AutomationProperties.Name" Value="{Binding Spoken}" />
+    </Style>
+    <Style Selector="Border.step">
+      <Setter Property="Margin" Value="-3,0,0,0" />
+    </Style>
+    <Style Selector="ContentControl.row, Button.row">
+      <Setter Property="Padding" Value="12,9,12,12" />
+    </Style>
+    <!-- The list has the keyboard: the arrows pick a step, Enter and Space open and close it. -->
+    <Style Selector="Button.row">
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="TextBlock.said">
+      <Setter Property="Margin" Value="36,-12,12,12" />
+    </Style>
+    <Style Selector="Panel.parts">
+      <Setter Property="Margin" Value="36,-6,12,12" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="28,22">
+    <StackPanel Spacing="12">
+      <Border Classes="notice" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <TextBlock Classes="body" Text="{Binding Notice}" />
+      </Border>
+      <views:EndingBox>
+        <StackPanel Spacing="3">
+          <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
+          <TextBlock Classes="body" Text="{Binding Details}" />
+          <TextBlock Classes="body detour" Text="{Binding WorthALook}" IsVisible="{Binding WorthALook, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <WrapPanel IsVisible="{Binding Before, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <TextBlock Classes="body" Margin="0,0,10,0" Text="{Binding Before}" />
+            <Button Classes="link" Margin="-6,0" Command="{Binding SeeBeforeCommand}"><TextBlock Text="See it" /></Button>
+          </WrapPanel>
+          <TextBlock Classes="quiet">
+            <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding Name, Mode=OneWay}" />
+          </TextBlock>
+        </StackPanel>
+      </views:EndingBox>
+    </StackPanel>
+
+    <!-- Scrolls in a narrow window, and when there is more above the steps. -->
+    <ScrollViewer Name="Went" Grid.Row="1" Margin="0,16" IsVisible="{Binding !ShowsTalk}">
+      <Grid RowDefinitions="Auto,*">
+        <Panel Margin="0,0,0,16" IsVisible="{Binding Understood, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <views:UnderstoodView DataContext="{Binding Understood}" />
+        </Panel>
+        <Grid Name="Doing" Grid.Row="1">
+          <ListBox Name="StepList" Classes="nav" ItemsSource="{Binding Steps}" SelectedItem="{Binding Selected}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="vm:StepLine"><views:StepLines /></DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <DockPanel Name="Saw">
+            <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="0,0,0,6" Text="What VERA saw" />
+            <Border Classes="card" Padding="6">
+              <Panel>
+                <TextBlock Classes="quiet" HorizontalAlignment="Center" VerticalAlignment="Center" Text="No picture for this step" IsVisible="{Binding HasNoPicture}" />
+                <Image Source="{Binding Picture, Converter={StaticResource Picture}}" StretchDirection="DownOnly" />
+              </Panel>
+            </Border>
+          </DockPanel>
+        </Grid>
+      </Grid>
+    </ScrollViewer>
+
+    <ScrollViewer Name="Conversation" Grid.Row="1" Margin="0,16" IsVisible="{Binding ShowsTalk}">
+      <views:TalkView DataContext="{Binding Talk}" MaxWidth="820" Margin="0,0,14,0" />
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="2" Spacing="10">
+      <TextBlock Classes="quiet" Text="{Binding SavedNote}" IsVisible="{Binding SavedNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="error" Text="{Binding SaveProblem}" IsVisible="{Binding SaveProblem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <views:ReportNote DataContext="{Binding Report}" IsVisible="{Binding HasNews}" />
+      <WrapPanel LineSpacing="8">
+        <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Change the steps" Command="{Binding ChangeStepsCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="{x:Static views:Shortcuts.SaveTip}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="Save a report" Command="{Binding Report.SaveCommand}" />
+        <Button Classes="plain" Margin="0,0,10,0" Content="{Binding TalkButton}" Command="{Binding TalkCommand}" IsVisible="{Binding HasTalk}" />
+        <Button Classes="plain" Content="Test something else" Command="{Binding NewTestCommand}" ToolTip.Tip="{x:Static views:Shortcuts.NewTestTip}" />
+      </WrapPanel>
+    </StackPanel>
+  </Grid>
+</UserControl>

@@ -10,15 +10,14 @@ namespace Vera.Replay;
 /// </summary>
 public sealed partial class AppMemory
 {
-    // App names as Mac and Windows give them, lowercased.
-    private static readonly HashSet<string> Browsers =
-        ["safari", "google chrome", "chrome", "opera", "microsoft edge", "msedge", "edge", "firefox", "mozilla firefox", "arc", "brave browser", "brave"];
-
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
+
+    // 2: only places where something visibly happened. Files from before may hold others, so they count as empty.
+    private const int Version = 2;
 
     private readonly string _file;
     private readonly string _key;
@@ -33,21 +32,22 @@ public sealed partial class AppMemory
 
     /// <summary>
     /// What memory is kept under: the app's name, and in a browser also the site, read from the window title
-    /// (the last part once the browser's name is dropped, without digits: <c>Inbox (3) - Gmail - Opera</c> is <c>Opera - Gmail</c>).
+    /// (its last part, without digits: <c>Inbox (3) - Gmail</c> in Opera is <c>Opera - Gmail</c>).
     /// </summary>
+    /// <param name="windowTitle">In a browser, without the browser's own name.</param>
     /// <returns>Null for a browser window whose title names no site: nothing is remembered for it.</returns>
-    public static string? Key(string app, string windowTitle)
+    public static string? Key(string app, string windowTitle, bool isBrowser)
     {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(windowTitle);
-        if (!Browsers.Contains(Plain(app).ToLowerInvariant().Replace(".exe", "", StringComparison.Ordinal)))
+        if (!isBrowser)
         {
             return app;
         }
 
         var site = TitleParts().Split(Plain(windowTitle))
             .Select(p => p.Trim())
-            .Where(p => p.Length > 0 && !Browsers.Contains(p.ToLowerInvariant()))
+            .Where(p => p.Length > 0)
             .LastOrDefault() is { } last
             ? Spaces().Replace(Digits().Replace(last, ""), " ").Trim()
             : "";
@@ -55,10 +55,11 @@ public sealed partial class AppMemory
     }
 
     /// <summary>The memory for the app and window, read from <paramref name="directory"/>; empty when there is none yet or it can't be read.</summary>
+    /// <inheritdoc cref="Key" path="/param"/>
     /// <returns>Null when nothing may be remembered for that window (<see cref="Key"/>).</returns>
-    public static AppMemory? Open(string directory, string app, string windowTitle)
+    public static AppMemory? Open(string directory, string app, string windowTitle, bool isBrowser)
     {
-        if (Key(app, windowTitle) is not { } key)
+        if (Key(app, windowTitle, isBrowser) is not { } key)
         {
             return null;
         }
@@ -67,7 +68,7 @@ public sealed partial class AppMemory
         Dictionary<string, ElementRecord> elements = [];
         try
         {
-            if (File.Exists(file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is { } saved)
+            if (File.Exists(file) && JsonSerializer.Deserialize<Saved>(File.ReadAllText(file), Options) is { Version: >= Version } saved)
             {
                 elements = new Dictionary<string, ElementRecord>(saved.Elements, StringComparer.Ordinal);
             }
@@ -83,13 +84,16 @@ public sealed partial class AppMemory
     /// <summary>The element remembered for a step looking for <paramref name="description"/>; null when there is none.</summary>
     public ElementRecord? Find(string description) => _elements.GetValueOrDefault(Normal(description));
 
+    /// <summary>Forgets the element remembered for <paramref name="description"/>. False when there was none.</summary>
+    public bool Forget(string description) => _elements.Remove(Normal(description));
+
     public void Remember(string description, ElementRecord element) => _elements[Normal(description)] = element;
 
     /// <exception cref="IOException">The file can't be written.</exception>
     public void Save()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
-        File.WriteAllText(_file, JsonSerializer.Serialize(new Saved(_key, _elements), Options));
+        File.WriteAllText(_file, JsonSerializer.Serialize(new Saved(_key, Version, _elements), Options));
     }
 
     // "Click  The Search Button" and "click the search button" look for the same thing.
@@ -107,5 +111,5 @@ public sealed partial class AppMemory
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 
-    private sealed record Saved(string Key, Dictionary<string, ElementRecord> Elements);
+    private sealed record Saved(string Key, int Version, Dictionary<string, ElementRecord> Elements);
 }

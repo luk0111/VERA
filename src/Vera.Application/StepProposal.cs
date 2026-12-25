@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 
 using Vera.Core;
+using Vera.Knowledge;
 
 namespace Vera.Application;
 
@@ -14,14 +15,20 @@ namespace Vera.Application;
 /// <param name="Text">The reply without the steps, as the tester sees it.</param>
 /// <param name="Steps">Empty when the reply proposes none, or when they can't be used.</param>
 /// <param name="Problem">Why the proposed steps can't be used; null when they can, or when there are none.</param>
-/// <param name="More">The list ends with <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105).</param>
+/// <param name="More">The list has <see cref="LookAgain"/>: the model needs to see the app again after these steps to write the next ones (#105). What the reply has after that line isn't in <paramref name="Steps"/>.</param>
 public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand> Steps, string? Problem = null, bool More = false)
 {
     /// <summary>More than this is a plan the tester can't check at a glance.</summary>
     public const int MaxSteps = 20;
 
-    /// <summary>The last line of a list after which the model needs to see the app again.</summary>
+    /// <summary>The line of a list after which the model needs to see the app again.</summary>
     public const string LookAgain = "look again";
+
+    /// <summary>What the model understood from the task; null when the reply has no readable sheet. Without checks when its steps can't be used.</summary>
+    public TaskSheet? Sheet { get; init; }
+
+    /// <summary>Why VERA does something else first than the test says, in the tester's words; null when it doesn't.</summary>
+    public string? Note { get; init; }
 
     private const string Open = "<steps>";
     private const string FindOpen = "<find>";
@@ -33,17 +40,30 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     {
         ArgumentNullException.ThrowIfNull(reply);
         ArgumentNullException.ThrowIfNull(apiKeyNames);
-        rules ??= RiskRules.Default;
+        var proposal = ReadSteps(reply, apiKeyNames, rules ?? RiskRules.Default);
+
+        // What the test is about is still true when its steps are wrong.
+        return proposal.Problem is null ? proposal : proposal with { Sheet = TaskSheet.Read(reply, [])?.AssumingTheQuestion() };
+    }
+
+    private static StepProposal ReadSteps(string reply, IReadOnlyCollection<string> apiKeyNames, RiskRules rules)
+    {
         if (IsActionJson(reply))
         {
             return new StepProposal("", [], "the reply was JSON, not a sentence and steps.");
         }
 
-        var blocks = Block().Matches(reply);
+        // What the sheet says about steps is not a list of steps.
+        var outside = TaskSheet.Remove(reply, unfinished: false);
+        var blocks = Block().Matches(outside);
         var text = Visible(reply);
         if (blocks.Count == 0)
         {
-            return new StepProposal(text, [], reply.Contains(Open, StringComparison.OrdinalIgnoreCase) ? "the list of steps was cut off." : null);
+            return outside.Contains(Open, StringComparison.OrdinalIgnoreCase)
+                ? new StepProposal(text, [], "the list of steps was cut off.")
+                : WithoutSteps(reply, text) is { Text: "", Sheet: null } && reply.Contains("<task>", StringComparison.OrdinalIgnoreCase)
+                    ? new StepProposal("", [], "the reply was cut off.")
+                    : WithoutSteps(reply, text);
         }
 
         if (blocks.Count > 1)
@@ -52,6 +72,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         }
 
         var steps = new List<StepCommand>();
+
+        // One for each line, as the model counted them in its sheet: a line can hold several.
+        var numbered = new List<StepCommand>();
         var more = false;
         foreach (var raw in blocks[0].Groups["lines"].Value.Split('\n'))
         {
@@ -61,69 +84,99 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
                 continue;
             }
 
-            // Steps after it would be written without seeing the app, which is what look again is for.
-            if (more)
-            {
-                return new StepProposal(text, [], $"\"{LookAgain}\" must be the last line.");
-            }
-
             if (string.Equals(line.TrimEnd('.'), LookAgain, StringComparison.OrdinalIgnoreCase))
             {
+                // Models often write the whole test at once. What comes after was written without seeing the app: it is left out, and the model writes it
+                // again once VERA has looked.
                 more = true;
-                continue;
+                break;
             }
 
-            if (HiddenValue().IsMatch(line))
+            var before = steps.Count;
+            foreach (var action in StepWording.Actions(line))
             {
-                return new StepProposal(text, [], $"\"{line}\" uses a value that is hidden for privacy.");
-            }
-
-            if (line.EnumerateRunes().Any(IsInvisible))
-            {
-                return new StepProposal(text, [], "a step had invisible characters in it.");
-            }
-
-            // Text in the app could talk the model into this; the tester would see only the secret's name.
-            if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
-            {
-                return new StepProposal(text, [], "a step would type VERA's own API key into the app.");
-            }
-
-            try
-            {
-                if (StepParser.Parse(line) is { } step)
+                if (Add(StepWording.WithPlace(action, steps.LastOrDefault()), steps, apiKeyNames, rules) is { } problem)
                 {
-                    // The model means a button; a tester's typo is only told when it runs.
-                    if (step is PressStep press && !StepParser.IsCombo(press.Keys) && !StepParser.IsKeyName(press.Keys))
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" presses something that isn't a key. For a button or link write click, e.g. click {press.Keys}.");
-                    }
-
-                    if (step switch { ClickStep c => c.Target, DoubleClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" would {never}. VERA never does that in steps the AI proposes; write the step yourself if you mean it.");
-                    }
-
-                    if (ExpectGoneStep.Problem(step) is { } gone)
-                    {
-                        return new StepProposal(text, [], $"\"{line}\" can't be checked. {gone}");
-                    }
-
-                    steps.Add(step);
+                    return new StepProposal(text, [], problem);
                 }
             }
-            catch (FormatException e)
+
+            // A comment is no step.
+            if (steps.Count > before)
             {
-                return new StepProposal(text, [], $"\"{line}\" isn't a step VERA knows. {e.Message}");
+                numbered.Add(steps[^1]);
             }
         }
 
         return steps.Count switch
         {
+            0 when WithoutSteps(reply, text) is { Sheet.Question: not null } asking => asking,
             0 => new StepProposal(text, [], "the list of steps was empty."),
             > MaxSteps => new StepProposal(text, [], $"there were {steps.Count} steps, more than {MaxSteps}."),
-            _ => new StepProposal(text, steps, More: more),
+            _ => new StepProposal(text, steps, More: more) { Sheet = TaskSheet.Read(reply, numbered, whole: !more)?.AssumingTheQuestion() },
         };
+    }
+
+    // Adds the step on the line; says why not when it can't be used.
+    private static string? Add(string line, List<StepCommand> steps, IReadOnlyCollection<string> apiKeyNames, RiskRules rules)
+    {
+        if (HiddenValue().IsMatch(line))
+        {
+            return $"\"{line}\" uses a value that is hidden for privacy.";
+        }
+
+        if (line.EnumerateRunes().Any(IsInvisible))
+        {
+            return "a step had invisible characters in it.";
+        }
+
+        // Text in the app could talk the model into this; the tester would see only the secret's name.
+        if (SecretPlaceholder.FindNames(line).Any(n => apiKeyNames.Any(k => SecretPlaceholder.SameSecret(k, n))))
+        {
+            return "a step would type VERA's own API key into the app.";
+        }
+
+        try
+        {
+            if (StepParser.Parse(line) is { } step)
+            {
+                // The model means a button; a tester's typo is only told when it runs.
+                if (step is PressStep press && !StepParser.IsCombo(press.Keys) && !StepParser.IsKeyName(press.Keys))
+                {
+                    return $"\"{line}\" presses something that isn't a key. For a button or link write click, e.g. click {press.Keys}.";
+                }
+
+                if (step switch { ClickStep c => c.Target, DoubleClickStep c => c.Target, DragStep d => d.Destination, _ => null } is { } acted && rules.NeverDoIn(acted) is { } never)
+                {
+                    return $"\"{line}\" would {never}. VERA never does that in steps the AI proposes; write the step yourself if you mean it.";
+                }
+
+                if (ExpectGoneStep.Problem(step) is { } gone)
+                {
+                    return $"\"{line}\" can't be checked. {gone}";
+                }
+
+                steps.Add(step);
+            }
+        }
+        catch (FormatException e)
+        {
+            return $"\"{line}\" isn't a step VERA knows. {e.Message}";
+        }
+
+        return null;
+    }
+
+    // A reply without steps may be a question. The tester has to see it, or they would answer something they never read.
+    private static StepProposal WithoutSteps(string reply, string text)
+    {
+        var sheet = TaskSheet.Read(reply, []);
+        if (sheet?.Question is { } question && !text.Contains(question, StringComparison.OrdinalIgnoreCase))
+        {
+            text = text.Length == 0 ? question : $"{text}\n{question}";
+        }
+
+        return new StepProposal(text, []) { Sheet = sheet };
     }
 
     /// <summary>The numbers, from 1, of the steps the tester should look at before they run (<see cref="DeservesALook"/>).</summary>
@@ -132,34 +185,48 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         Steps.Select((step, i) => (step, number: i + 1)).Where(s => DeservesALook(s.step, rules)).Select(s => s.number).ToList();
 
     /// <summary>Whether a step checks anything. Without one, "passed" only means that VERA could do the steps.</summary>
-    public bool ChecksSomething => Steps.Any(s => s is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep);
+    public bool ChecksSomething => Steps.Any(IsCheck);
 
-    /// <summary>What of a reply to show, also while it is still arriving: everything before the steps, without a tag that has only partly arrived.</summary>
+    /// <summary>The reply lists what to do in words, which VERA can't run, instead of steps.</summary>
+    public bool IsInWords => Problem is null && Steps.Count == 0 && Sheet?.Question is null && Text.Split('\n').Count(l => ListMark().IsMatch(l.Trim())) > 1;
+
+    /// <summary>
+    /// What of a reply to show, also while it is still arriving: without the task sheet, the steps and what to find, and without a tag that has only
+    /// partly arrived.
+    /// </summary>
     public static string Visible(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        return HideTag(HideTag(reply, Open, Block()), FindOpen, ChatFind.Block());
+        return HideTag(HideTag(HideArriving(TaskSheet.Remove(reply, unfinished: true)), Open, Block()), FindOpen, ChatFind.Block());
     }
 
-    // Hides a whole block, an unfinished one, and the start of an opening tag that is still arriving.
+    internal static bool IsCheck(StepCommand step) => step is ExpectShownStep or ExpectGoneStep or ExpectContainsStep or ExpectTitleStep;
+
+    // Hides a whole block or an unfinished one.
     private static string HideTag(string reply, string open, Regex pattern)
     {
         var start = reply.IndexOf(open, StringComparison.OrdinalIgnoreCase);
-        if (start >= 0)
+        if (start < 0)
         {
-            var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
-            return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+            return reply;
         }
 
-        for (var length = Math.Min(open.Length - 1, reply.Length); length > 0; length--)
+        var after = pattern.Match(reply) is { Success: true } found ? reply[(found.Index + found.Length)..] : "";
+        return (reply[..start].TrimEnd() + (string.IsNullOrWhiteSpace(after) || after.Contains(open, StringComparison.OrdinalIgnoreCase) ? "" : "\n" + after.Trim())).Trim();
+    }
+
+    // Hides what may still become a block at the end of a reply: the start of an opening tag, and a code fence with nothing in it yet.
+    private static string HideArriving(string reply)
+    {
+        if (ArrivingTag().Match(reply) is { Success: true } tag)
         {
-            if (reply.EndsWith(open[..length], StringComparison.OrdinalIgnoreCase))
-            {
-                return reply[..^length].TrimEnd();
-            }
+            reply = reply[..tag.Index].TrimEnd();
         }
 
-        return reply;
+        // After an odd number of fences the last one ends a code block.
+        return ArrivingFence().Match(reply) is { Success: true } fence && FenceLine().Count(reply[..fence.Index]) % 2 == 0
+            ? reply[..fence.Index].TrimEnd()
+            : reply;
     }
 
     /// <summary>
@@ -169,7 +236,7 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     public static bool IsActionJson(string reply)
     {
         ArgumentNullException.ThrowIfNull(reply);
-        var text = Fence().Match(reply) is { Success: true } fence ? fence.Groups["inside"].Value : reply;
+        var text = WithoutFence(reply);
         if (!StartsLikeJson(text))
         {
             return false;
@@ -187,6 +254,9 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
             return false;
         }
     }
+
+    /// <summary>What is inside a code fence around the whole text; the text itself when there is none.</summary>
+    internal static string WithoutFence(string text) => Fence().Match(text) is { Success: true } fence ? fence.Groups["inside"].Value.Trim() : text;
 
     /// <summary>Whether a reply that is still arriving may turn out to be <see cref="IsActionJson"/>, so it isn't shown yet.</summary>
     public static bool StartsLikeJson(string replySoFar)
@@ -214,9 +284,15 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
         _ => false,
     };
 
+    /// <summary>Whether a step only opens a site and sends nothing: enter, right after a browser's address bar got the site's address.</summary>
+    /// <param name="before">The step before it; null when there is none.</param>
+    /// <param name="app">The program the steps are for.</param>
+    public static bool OnlyOpensASite(StepCommand step, StepCommand? before, string app) =>
+        UiKnowledge.Default.IsBrowser(app) && TestSite.OpenedBy(before, step) is not null;
+
     // Characters the tester can't see, or that hide or reorder text (zero width, right to left, tags): they couldn't check such a step by reading it.
     // Whole characters, not halves: some are two chars long.
-    private static bool IsInvisible(Rune c) => c.Value != '\t' && Rune.GetUnicodeCategory(c) is
+    internal static bool IsInvisible(Rune c) => c.Value != '\t' && Rune.GetUnicodeCategory(c) is
         UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
         or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned or UnicodeCategory.Surrogate
         || c.Value is 0x115F or 0x1160 or 0x3164 or 0xFFA0 or 0x2800;
@@ -224,8 +300,19 @@ public sealed partial record StepProposal(string Text, IReadOnlyList<StepCommand
     [GeneratedRegex(@"<steps>(?<lines>.*?)</steps>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Block();
 
-    [GeneratedRegex(@"^\s*```(json)?\s*(?<inside>.*?)\s*```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\s*```(json)?(?<inside>.*)```\s*$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
     private static partial Regex Fence();
+
+    // After a whole <task> it takes {, [, " or a code fence to know that it starts a sheet.
+    [GeneratedRegex(@"(?:<|<s|<st|<ste|<step|<steps|<f|<fi|<fin|<find|<t|<ta|<tas|<task|<task>\s*`{0,2})\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ArrivingTag();
+
+    // Also when only the start of its closing fence is there: the sheet that was in it is already hidden.
+    [GeneratedRegex(@"^[ \t]*(?:`{1,2}|```(?>\w*\s*)`{0,2})\z", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex ArrivingFence();
+
+    [GeneratedRegex(@"^[ \t]*```", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex FenceLine();
 
     // "1. ", "2) ", "- " in front of a step.
     [GeneratedRegex(@"^(\d+[.)]|[-*•])\s+")]

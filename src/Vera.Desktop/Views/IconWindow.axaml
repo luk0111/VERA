@@ -1,0 +1,36 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="using:Vera.Desktop.Views"
+        x:Class="Vera.Desktop.Views.IconWindow"
+        Title="VERA" AutomationProperties.Name="Open VERA"
+        Width="48" Height="48" WindowDecorations="None" CanResize="False" Topmost="True" ShowInTaskbar="False" ShowActivated="False"
+        WindowStartupLocation="Manual"
+        TransparencyLevelHint="Transparent" Background="Transparent">
+  <Window.Styles>
+    <!-- Faint, so it doesn't hide what is under it; solid under the mouse. -->
+    <Style Selector="Border#Face">
+      <Setter Property="Opacity" Value="0.35" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border#Face:pointerover">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+  </Window.Styles>
+
+  <Border Name="Face" Background="{DynamicResource HeaderBrush}" Padding="5">
+    <Border.ContextMenu>
+      <!-- Beside the icon, which would cover part of it: on a Mac the icon is above menus. -->
+      <ContextMenu Placement="LeftEdgeAlignedTop">
+        <MenuItem Header="Open VERA" Click="OnOpen" />
+        <MenuItem Header="Open full window" Click="OnOpenFull" />
+        <MenuItem Header="Hide this icon" Click="OnHideIcon" />
+        <MenuItem Header="Quit VERA" Click="OnQuit" />
+      </ContextMenu>
+    </Border.ContextMenu>
+    <views:LogoView IsHitTestVisible="False" />
+  </Border>
+</Window>

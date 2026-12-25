@@ -2,7 +2,10 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Input;
+using Vera.Knowledge;
 using Vera.Llm;
+using Vera.Replay;
+using Vera.Vision.Detection;
 
 namespace Vera.Application.Tests;
 
@@ -61,6 +64,122 @@ public sealed class StepRunnerTests : IDisposable
             Arg.Is<ScreenState>(s => s.Elements.Count == 5),
             Arg.Is<IReadOnlyList<AgentStep>>(h => h.Count == 0),
             Arg.Any<CancellationToken>());
+    }
+
+    // The page went on while the model was thinking: the button is lower now, and something else may be where it was.
+    [Theory]
+    [InlineData("click the search button", "click")]
+    [InlineData("double click the search button", "double-click")]
+    [InlineData("right click the search button", "right-click")]
+    public async Task What_moved_while_the_model_was_thinking_is_acted_on_where_it_is_now(string line, string action)
+    {
+        var moved = SearchButton with { Id = 3, Bounds = SearchButton.Bounds with { Y = 180 } };
+        var advert = Results with { Id = 2, Bounds = SearchButton.Bounds };
+        ChangesOnceFound(SearchButton.Bounds, Window, SearchBox, advert, moved);
+
+        var step = (await RunAsync(line)).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.Done, step.Message);
+        step.Message.ShouldBe($"{action}ed button \"Search\" (element 3)");
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(3), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_field_that_moved_is_typed_into_where_it_is_now()
+    {
+        ChangesOnceFound(SearchBox.Bounds, Window, SearchButton with { Id = 1 }, SearchBox with { Id = 2, Bounds = SearchBox.Bounds with { Y = 180 } });
+
+        (await RunAsync("type \"cats\" into the search box")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "cats", Arg.Any<CancellationToken>());
+    }
+
+    // Either end of a drag.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task What_is_dragged_and_where_it_is_dropped_are_both_looked_at_again(bool source)
+    {
+        ChangesOnceFound((source ? Results : SearchBox).Bounds, Window, Results with { Id = 1, Bounds = Results.Bounds with { Y = 200 } }, SearchBox with { Id = 2, Bounds = SearchBox.Bounds with { Y = 260 } });
+
+        (await RunAsync("drag the results to the search box")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task What_went_away_while_the_model_was_thinking_isnt_clicked(bool another)
+    {
+        // "Cancel" is where "Search" was.
+        ChangesOnceFound(SearchButton.Bounds, another ? [Window, SearchBox, SearchButton with { Name = "Cancel", Locator = "cancel" }] : [Window, SearchBox]);
+
+        var step = (await RunAsync("click the search button")).Steps.ShouldHaveSingleItem();
+
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Search\" went away while VERA was looking, so VERA did nothing.");
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // The box on the picture is still there, but it is something else now.
+    [Fact]
+    public async Task What_turned_risky_while_the_model_was_thinking_is_asked_about()
+    {
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the icon", DrawnBoxWindow.Box("Button", "Open", new ScreenRect(300, 120, 20, 20)));
+        window.Adapter.HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            window.Draws("the icon", DrawnBoxWindow.Box("Button", "Delete", new ScreenRect(300, 120, 20, 20)));
+            return true;
+        });
+        var asked = new List<string>();
+
+        var result = await new StepRunner(_ => window.Adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("click the icon"), what =>
+            {
+                asked.Add(what);
+                return Task.FromResult(false);
+            }, null, null, Ct);
+
+        asked.ShouldBe(["click button \"Delete\""]);
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.NotDone);
+        await window.Adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // It is somewhere else for a moment while the page is drawn again.
+    [Fact]
+    public async Task What_comes_back_is_clicked()
+    {
+        var readings = 0;
+        _adapter.HasChangedAsync(SearchButton.Bounds, Arg.Any<CancellationToken>()).Returns(true);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => ++readings == 2 ? Screen("Shop", Window, SearchBox) : Screen("Shop", Window, SearchBox, SearchButton));
+
+        (await RunWaitingAsync("click the search button")).Verdict.ShouldBe(Verdict.Passed);
+
+        readings.ShouldBe(3);
+    }
+
+    // A video or a spinner on it never stays the same.
+    [Fact]
+    public async Task What_keeps_changing_is_looked_at_only_once_more()
+    {
+        _adapter.HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>()).Returns(true);
+
+        (await RunAsync("click the search button")).Verdict.ShouldBe(Verdict.Passed);
+
+        await _adapter.Received(1).HasChangedAsync(Arg.Any<ScreenRect>(), Arg.Any<CancellationToken>());
+        await _adapter.Received(2).GetScreenStateAsync(Arg.Any<CancellationToken>());
+        await _adapter.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // This place looks other than in the first reading, and the window shows these elements now.
+    private void ChangesOnceFound(ScreenRect place, params UiElement[] now)
+    {
+        var readings = 0;
+        _adapter.HasChangedAsync(place, Arg.Any<CancellationToken>()).Returns(true);
+        _adapter.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Screen("Shop", ++readings == 1 ? [Window, SearchBox, SearchButton, Results, Delete] : now));
     }
 
     [Fact]
@@ -1369,7 +1488,8 @@ public sealed class StepRunnerTests : IDisposable
     {
         var result = await NewRunner(pause: TimeSpan.FromMilliseconds(50)).RunAsync(1234, "Shop", Steps("press enter"), null, null, null, Ct);
 
-        result.Steps[0].Duration.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(50));
+        // On Windows a 50 ms wait can end a little early (49.04 ms seen).
+        result.Steps[0].Duration.ShouldBeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(40));
     }
 
     // Pure Computer Vision asks the model for the elements of every screen: when one is called what the step says, a second question which one is meant only takes time.
@@ -1458,6 +1578,1044 @@ public sealed class StepRunnerTests : IDisposable
         await _adapter.DidNotReceiveWithAnyArgs().PressKeyAsync(default!, Ct);
     }
 
+    [Theory]
+    [InlineData("type \"hello\" into the main writing area")]
+    [InlineData("type \"hello\" into the app")]
+    public async Task Writing_in_the_app_needs_no_model_in_an_editor(string line)
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+
+        var result = await RunKnowingAsync("Notepad.exe", line);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await _adapter.Received(1).TypeAsync(ActionTarget.Element(2), "hello", Arg.Any<CancellationToken>());
+        await ModelWasAsked(0);
+        result.Steps[0].Found.ShouldNotBeNull().Single().Reason.ShouldBe("The main place to write in this text editor.");
+    }
+
+    [Fact]
+    public async Task Checking_what_an_editors_page_contains_needs_no_model()
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+        ScreenHasText("hello");
+
+        (await RunKnowingAsync("Notepad.exe", "expect the main writing area contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+        (await RunKnowingAsync("Notepad.exe", "expect the main writing area contains \"bye\"")).Verdict.ShouldBe(Verdict.Failed);
+        await ModelWasAsked(0);
+    }
+
+    // In a check these words mean the whole window: the text may be anywhere in it, not only on the page.
+    [Theory]
+    [InlineData("the app")]
+    [InlineData("the application")]
+    [InlineData("the window")]
+    public async Task Checking_what_the_app_contains_asks_the_model(string what)
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+        ScreenHasText("hello");
+        ModelPoints(what, 2);
+
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
+    // In a chat "the page" is where the messages are, not the box they are written in. The model is asked, also in a browser that shows a chat.
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the page")]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the document")]
+    [InlineData("WhatsApp.exe", "WhatsApp", "the main page")]
+    [InlineData("chrome.exe", "Slack - Google Chrome", "the page")]
+    public async Task A_message_that_was_not_sent_doesnt_pass_a_check_of_a_chats_page(string app, string title, string what)
+    {
+        ScreensShow(Screen(title, Window, Messages, MessageBox with { Value = "hello" }));
+        ModelPoints(what, 1);
+
+        (await RunKnowingAsync(app, "press enter", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Failed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp")]
+    [InlineData("chrome.exe", "Slack - Google Chrome")]
+    public async Task A_message_that_was_sent_passes_a_check_of_a_chats_page(string app, string title)
+    {
+        ScreensShow(Screen(title, Window, Messages with { Value = "hello" }, MessageBox));
+        ModelPoints("the page", 1);
+
+        (await RunKnowingAsync(app, "press enter", "expect the page contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Theory]
+    [InlineData("WhatsApp.exe", "WhatsApp")]
+    [InlineData("chrome.exe", "Slack - Google Chrome")]
+    public async Task What_a_chats_main_writing_area_contains_needs_no_model(string app, string title)
+    {
+        ScreensShow(Screen(title, Window, Messages, MessageBox with { Value = "hello" }));
+
+        (await RunKnowingAsync(app, "expect the main writing area contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(0);
+    }
+
+    [Theory]
+    [InlineData("the page")]
+    [InlineData("the document")]
+    public async Task What_an_editors_page_contains_is_still_checked_without_the_model(string what)
+    {
+        ScreenShows(Window, SearchBox, EditorPage with { Value = "hello" });
+
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"hello\"")).Verdict.ShouldBe(Verdict.Passed);
+        (await RunKnowingAsync("Notepad.exe", $"expect {what} contains \"bye\"")).Verdict.ShouldBe(Verdict.Failed);
+
+        await ModelWasAsked(0);
+    }
+
+    // Only a place to write into: another step, another description, an app of another kind and a runner without knowledge ask as before.
+    [Theory]
+    [InlineData("Notepad.exe", "click the page")]
+    [InlineData("Notepad.exe", "expect the page")]
+    [InlineData("Notepad.exe", "type \"hello\" into the notes")]
+    [InlineData("Shop.exe", "type \"hello\" into the page")]
+    [InlineData(null, "type \"hello\" into the page")]
+    public async Task Anything_else_still_asks_the_model(string? app, string line)
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        ModelPoints("the page", 2);
+        ModelPoints("the notes", 2);
+
+        (await RunKnowingAsync(app, line)).Verdict.ShouldBe(Verdict.Passed);
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task Without_knowledge_the_model_finds_the_main_place()
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        ModelPoints("the page", 2);
+
+        await NewRunner().RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_remembered_main_place_comes_first()
+    {
+        ScreenShows(Window, SearchBox, EditorPage);
+        var runner = new StepRunner(
+            _ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Path.Combine(_output, "memory"), knowledge: UiKnowledge.Default);
+
+        var first = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+        var second = await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        first.Steps[0].Found.ShouldNotBeNull().Single().FromMemory.ShouldBeFalse();
+        second.Steps[0].Found.ShouldNotBeNull().Single().FromMemory.ShouldBeTrue();
+        await ModelWasAsked(0);
+    }
+
+    // Read with OCR, the list has lines of text, not fields: the locator is asked where the place is.
+    [Fact]
+    public async Task On_a_picture_read_with_OCR_the_locator_finds_the_main_place()
+    {
+        var locating = Locating(EditorPage);
+        LocatorFinds(locating, "the page", Seen(7, "Document", "Page") with { Bounds = EditorPage.Bounds });
+        var runner = new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision, knowledge: UiKnowledge.Default);
+
+        await runner.RunAsync(1234, "Shop", Steps("type \"hello\" into the page"), null, null, null, Ct, appName: "Notepad.exe");
+
+        await locating.Received(1).LocateAsync("the page", Arg.Any<LocateCare>(), true, Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>());
+        await locating.Received(1).TypeAsync(ActionTarget.Element(7), "hello", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task The_model_hears_that_VERA_will_type()
+    {
+        await RunKnowingAsync("Shop.exe", "type \"cats\" into the search box");
+
+        await _llm.Received().DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Description.StartsWith("Click the search box\n", StringComparison.Ordinal)
+                && t.Description.Contains("VERA will type text into it.") && t.Goal == null),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_check_gets_no_advice()
+    {
+        await NewKnowingRunner(_adapter).RunAsync(1234, "Shop", Steps("expect the results"), null, null, null, Ct, goal: "Find cats");
+
+        await _llm.Received(1).DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Description == "Click the results"),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task Without_knowledge_a_goal_sends_nothing_with_the_list()
+    {
+        await NewRunner().RunAsync(1234, "Shop", Steps("click the magnifier"), null, null, null, Ct, goal: "Find cats");
+
+        await _llm.Received().DecideNextActionAsync(
+            Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+        await _llm.DidNotReceive().DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Goal != null || t.Description != "Click the magnifier"),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Without_knowledge_a_goal_sends_nothing_to_the_locator()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the Save button", Seen(8, "Button", "Save"));
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision, textReader: _reader)
+            .RunAsync(1234, "Shop", Steps("click the Save button"), null, null, null, Ct, goal: "Find cats");
+
+        await locating.Received().LocateAsync("the Save button", Arg.Any<LocateCare>(), false, Arg.Any<CancellationToken>());
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, default(LocateHint), Ct);
+    }
+
+    // The picture changed while VERA asked, so the model is asked again: with what it was told the first time.
+    [Fact]
+    public async Task Asked_again_after_the_picture_changed_the_locator_gets_the_same_hint()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the delete button", Seen(1, "Button", "Delete"));
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the delete button"), _ => Task.FromResult(true), null, null, Ct, goal: "Remove the cat");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        hints.Count.ShouldBe(2);
+        hints[0].ShouldNotBeNull().Goal.ShouldBe("Remove the cat");
+        hints[1].ShouldBe(hints[0]);
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_name_the_screen_shows_twice_is_told_to_the_model()
+    {
+        var locating = Locating(
+            Drawn(1, VisionRoles.ReadText, "Continue", new ScreenRect(110, 110, 80, 20)), Drawn(2, VisionRoles.ReadText, "Continue", new ScreenRect(100, 300, 80, 20)));
+        LocatorFinds(locating, "the Continue button", Drawn(2, VisionRoles.ReadText, "Continue", new ScreenRect(100, 300, 80, 20)));
+        var hints = HintsFor(locating);
+
+        await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps("click the Continue button", "expect \"Continue\""), _ => Task.FromResult(true), null, null, Ct);
+
+        hints[0].ShouldNotBeNull().Advice.ShouldContain("\"Continue\" is on the screen 2 times.");
+    }
+
+    // The menu closed while VERA asked: what opened it is looked for again as its own step looked for it.
+    [Fact]
+    public async Task What_opened_a_menu_is_looked_for_again_with_its_own_hint()
+    {
+        var locating = Locating();
+        var item = Seen(2, "MenuItem", "Delete");
+        LocatorFinds(locating, "the File button", Seen(1, "Button", "File"));
+        var into = _locatedInto;
+        var asked = 0;
+        locating.LocateAsync("the delete entry", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            // Gone at the second question: the menu closed.
+            if (++asked == 2)
+            {
+                return new LocateResult(null, "Not there.", false);
+            }
+
+            into(item);
+            return new LocateResult(item, "Found it", false);
+        });
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the File button", "click the delete entry"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        var file = hints.Where(h => h!.Advice.Contains("A button is", StringComparison.Ordinal)).ToList();
+        file.Count.ShouldBe(2);
+        file[1].ShouldBe(file[0]);
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_typed_secret_is_hidden_in_the_goal_the_model_gets_with_the_list()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var asked = new List<TestTask>();
+        _llm.DecideNextActionAsync(Arg.Do<TestTask>(asked.Add), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(new AgentAction(AgentActionType.Click, ActionTarget.Element(1), null, "Found it"), new AgentAction(AgentActionType.Click, ActionTarget.Element(2), null, "Found it"));
+
+        await NewKnowingRunner(_adapter).RunAsync(
+            1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", "click the magnifier"), null, null, null, Ct, goal: "Log in with s3cret");
+
+        asked[^1].Description.ShouldBe("Click the magnifier\nVERA will click it.");
+        asked[^1].Goal.ShouldBe("Log in with ***");
+    }
+
+    [Fact]
+    public async Task A_typed_secret_is_hidden_in_the_goal_the_locator_gets()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var locating = Locating(EditorPage);
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        LocatorFinds(locating, "the Save button", Seen(8, "Button", "Save"));
+        var hints = new List<LocateHint?>();
+        locating.When(l => l.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()))
+            .Do(call => hints.Add(call.ArgAt<LocateHint?>(3)));
+
+        await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", "click the Save button"), null, null, null, Ct, goal: "Log in with s3cret");
+
+        var last = hints[^1].ShouldNotBeNull();
+        last.Goal.ShouldBe("Log in with ***");
+        last.Advice.ShouldBe("VERA will click it.\nA button is a small area with a word or an icon to press.");
+    }
+
+    // The tester ticked that nothing typed goes to the model.
+    [Fact]
+    public async Task Hidden_typing_isnt_told_to_the_locator()
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        LocatorFinds(locating, "the notes", Seen(8, "Edit", "Notes"));
+        var hints = HintsFor(locating);
+
+        await NewCoveringRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"cats\" into the search box", "type \"dogs\" into the notes"), null, null, null, Ct);
+
+        hints.Select(h => (h!.Typing, h.Next)).ShouldBe([("[hidden]", "type \"[hidden]\" into the notes"), ("[hidden]", null)]);
+    }
+
+    [Theory]
+    [InlineData("0722 333 444", "[hidden]")]
+    [InlineData("cats", "cats")]
+    public async Task Hidden_numbers_arent_told_to_the_locator(string text, string? told)
+    {
+        var locating = Locating();
+        LocatorFinds(locating, "the search box", Seen(7, "Edit", "Search"));
+        var hints = HintsFor(locating);
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
+                privacy: new PrivacyChoice { Kinds = CoverKinds.Numbers }, knowledge: UiKnowledge.Default)
+            .RunAsync(1234, "Shop", Steps($"type \"{text}\" into the search box"), null, null, null, Ct);
+
+        hints.ShouldHaveSingleItem()!.Typing.ShouldBe(told);
+    }
+
+    // Notepad's page, as Gemini Flash Lite gives it: typing into it was refused, because a button can't take text.
+    [Fact]
+    public async Task Typing_into_a_page_the_model_calls_a_button_works()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the Document", Drawn(1, "Button", "Document", new ScreenRect(100, 140, 400, 250)));
+        var hints = HintsFor(locating);
+
+        var result = await RunKnowingAsync(locating, "type \"hello\" into the Document");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("typed into text area \"Document\" (element 1)");
+        await locating.Received(1).TypeAsync(ActionTarget.Element(1), "hello", Arg.Any<CancellationToken>());
+        hints.Count.ShouldBe(1);
+        Saved(result).ShouldNotBeNull().Role.ShouldBe("Document");
+    }
+
+    [Fact]
+    public async Task A_pick_that_doesnt_fit_is_looked_for_once_more()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the notes", Tab, Drawn(2, "Edit", "Notes", new ScreenRect(110, 200, 200, 24)));
+        var hints = HintsFor(locating);
+
+        var result = await RunKnowingAsync(locating, "type \"hello\" into the notes");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.Received(1).TypeAsync(Arg.Any<ActionTarget>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await locating.Received(1).TypeAsync(ActionTarget.Element(2), "hello", Arg.Any<CancellationToken>());
+        hints.Count.ShouldBe(2);
+        hints[0].ShouldNotBeNull().Advice.ShouldNotContain("didn't fit");
+        hints[1].ShouldNotBeNull().Advice.ShouldContain("Your last answer didn't fit: a tab can't take text.");
+        Saved(result).ShouldNotBeNull().Name.ShouldBe("Notes");
+        SavedReason(result).ShouldBe("Found it");
+    }
+
+    [Fact]
+    public async Task With_the_list_a_pick_that_doesnt_fit_is_asked_about_once_more()
+    {
+        ModelAnswersInTurn(SearchButton.Id, SearchBox.Id);
+
+        var result = await RunKnowingAsync("Shop.exe", "type \"cats\" into the notes");
+
+        result.Steps[0].Message.ShouldBe("typed into field \"Search\" (element 1)");
+        await ModelWasAsked(2);
+        await _llm.Received(1).DecideNextActionAsync(
+            Arg.Is<TestTask>(t => t.Description.Contains("didn't fit: a button can't take text.")),
+            Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_place_in_the_wrong_part_of_a_chat_is_looked_for_once_more()
+    {
+        var locating = Locating();
+        LocatorAnswers(
+            locating, "the main writing area", Drawn(1, "Edit", "Search", new ScreenRect(110, 105, 200, 20)), Drawn(2, "Edit", "Message", new ScreenRect(110, 370, 300, 24)));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"hello\" into the main writing area"), null, null, null, Ct, appName: "Slack.exe");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("typed into field \"Message\" (element 2)");
+    }
+
+    [Theory]
+    [InlineData("click the start area", ClickKind.Left)]
+    [InlineData("double click the start area", ClickKind.DoubleClick)]
+    public async Task The_same_big_button_twice_is_clicked(string line, ClickKind kind)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton);
+        var hints = HintsFor(locating);
+
+        var result = await RunKnowingAsync(locating, line);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        hints.Count.ShouldBe(2);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), kind, Arg.Any<CancellationToken>());
+        Saved(result).ShouldNotBeNull().Name.ShouldBe("Start");
+    }
+
+    // The same name somewhere else is another button: the model isn't sure which one it means.
+    [Theory]
+    [InlineData("Start")]
+    [InlineData("")]
+    public async Task Two_big_buttons_with_the_same_name_in_two_places_stop_the_step(string name)
+    {
+        var left = Drawn(1, "Button", name, new ScreenRect(100, 100, 160, 300));
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", left, left with { Id = 2, Bounds = new ScreenRect(340, 100, 160, 300) });
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("VERA isn't sure what \"the start area\" is: it is too big for a button.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        Saved(result).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task The_same_big_place_under_another_name_is_clicked()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, Drawn(2, "MenuItem", "Begin", new ScreenRect(105, 100, 245, 200)));
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The model was only told that a button can't take text, so its second answer says nothing about the place.
+    [Fact]
+    public async Task A_new_doubt_after_one_that_blocked_stops_the_step()
+    {
+        var button = Drawn(1, "Button", "Search", new ScreenRect(110, 105, 200, 20));
+        var locating = Locating();
+        LocatorAnswers(locating, "the main writing area", button, Drawn(2, "Edit", "Search", button.Bounds));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"hello\" into the main writing area"), null, null, null, Ct, appName: "Slack.exe");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe(
+            "VERA isn't sure what \"the main writing area\" is: it isn't where the message box at the bottom is.");
+        await locating.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    // A control drawn on a page makes it look like a web page, which isn't covered: the tab the model took back isn't one.
+    [Fact]
+    public async Task What_was_typed_is_covered_when_the_first_pick_was_refused()
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating();
+        LocatorAnswers(locating, "the notes", Tab, Drawn(2, "Document", "Notes", Window.Bounds));
+
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
+    // The picture of a step that stops is saved too, with every box the model took back or VERA refused.
+    [Theory]
+    [InlineData("nothing")]
+    [InlineData("the same tab")]
+    [InlineData("another button")]
+    [InlineData("gives up")]
+    public async Task What_was_typed_is_covered_when_the_step_stops_after_a_refused_pick(string second)
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating(Drawn(9, "Document", "Page", Window.Bounds));
+        LocatorAnswers(locating, "the notes", Tab, second switch
+        {
+            "the same tab" => Tab,
+            "another button" => Drawn(2, "Button", "Send", new ScreenRect(400, 350, 60, 20)),
+            _ => null,
+        });
+        if (second == "gives up")
+        {
+            LocatorGivesUpAfter(locating, "the notes", Tab);
+        }
+
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
+    // A refused field is still a field, and what is typed in it is private.
+    [Theory]
+    [InlineData("Edit")]
+    [InlineData("ComboBox")]
+    [InlineData("Document")]
+    public async Task What_was_typed_in_a_refused_field_stays_covered(string role)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("birthday present", new ScreenRect(10, 6, 200, 16), 0.9)]);
+        var locating = Locating();
+        LocatorAnswers(
+            locating, "the main writing area", Drawn(1, role, "Search", new ScreenRect(110, 105, 200, 20)), Drawn(2, "Edit", "Message", new ScreenRect(110, 370, 300, 24)));
+
+        var result = await NewCoveringRunner(locating).RunAsync(
+            1234, "Shop", Steps("type \"hello\" into the main writing area"), null, null, null, Ct, appName: "Slack.exe");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("typed into field \"Message\" (element 2)");
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 13).ShouldBe(SKColors.Black);
+    }
+
+    [Fact]
+    public async Task Without_knowledge_a_big_button_is_clicked_at_once()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton);
+
+        (await RunLocatingAsync(locating, "click the start area")).Verdict.ShouldBe(Verdict.Passed);
+
+        await locating.Received(1).LocateAsync("the start area", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    // What VERA refused isn't in run.json either: a replay takes what is there without checking it, and would click it.
+    [Fact]
+    public async Task Two_picks_that_dont_fit_stop_the_step()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, Drawn(2, "CheckBox", "Sound", new ScreenRect(350, 280, 140, 110)));
+        var hints = HintsFor(locating);
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("VERA isn't sure what \"the start area\" is: it is too big for a check box.");
+        hints.Count.ShouldBe(2);
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("It didn't fit.");
+    }
+
+    [Fact]
+    public async Task A_pick_that_doesnt_fit_and_nothing_the_second_time_stops_the_step()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, null);
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("VERA isn't sure what \"the start area\" is: it is too big for a button.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("Not there.");
+    }
+
+    [Fact]
+    public async Task A_model_that_gives_up_on_the_second_look_stops_the_step()
+    {
+        var locating = Locating();
+        LocatorGivesUpAfter(locating, "the start area", BigButton);
+
+        var result = await RunKnowingAsync(locating, "click the start area");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        Saved(result).ShouldBeNull();
+        SavedReason(result).ShouldBe("It didn't fit.");
+    }
+
+    // Also while the step may still wait: there is one second look, not one per reading.
+    [Fact]
+    public async Task Something_that_cant_take_text_twice_stops_the_step_after_two_questions()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the notes", Tab);
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating, TimeSpan.FromMilliseconds(300))
+            .RunAsync(1234, "Shop", Steps("type \"hello\" into the notes"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("tab \"Notes\" can't take text. Describe the field or text area to type into.");
+        hints.Count.ShouldBe(2);
+        await locating.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_disabled_field_found_on_the_second_look_is_waited_for_without_asking_again()
+    {
+        var disabled = Screen("Shop", Window, SearchBox with { IsEnabled = false }, SearchButton);
+        ScreensShow(disabled, disabled, Screen("Shop", Window, SearchBox, SearchButton));
+        ModelAnswersInTurn(SearchButton.Id, SearchBox.Id);
+
+        var result = await NewKnowingRunner(_adapter, TimeSpan.FromSeconds(1))
+            .RunAsync(1234, "Shop", Steps("type \"cats\" into the notes"), null, null, null, Ct);
+
+        result.Steps[0].Message.ShouldBe("typed into field \"Search\" (element 1)");
+        await ModelWasAsked(2);
+    }
+
+    [Fact]
+    public async Task A_field_found_on_the_second_look_that_stays_disabled_is_not_typed_into()
+    {
+        ScreenShows(Window, SearchBox with { IsEnabled = false }, SearchButton);
+        ModelAnswersInTurn(SearchButton.Id, SearchBox.Id);
+
+        var result = await RunKnowingAsync("Shop.exe", "type \"cats\" into the notes");
+
+        result.Steps[0].Message.ShouldBe("field \"Search\" is disabled.");
+        await _adapter.DidNotReceiveWithAnyArgs().TypeAsync(default!, default!, Ct);
+        Saved(result).ShouldBeNull();
+    }
+
+    // Found again by its name, the big one refused first is not the small one the model pointed at.
+    [Fact]
+    public async Task A_disabled_second_pick_that_goes_away_doesnt_bring_back_the_refused_one()
+    {
+        var big = new UiElement(2, "Button", "Start", BigButton.Bounds, true, "start", Source: ElementSource.Vision);
+        var small = new UiElement(3, "Button", "Start", new ScreenRect(400, 350, 60, 20), false, "start", Source: ElementSource.Vision);
+        var both = Screen("Shop", Window, big, small);
+        ScreensShow(both, both, Screen("Shop", Window, big));
+        ModelAnswersInTurn(big.Id, small.Id);
+
+        var result = await NewKnowingRunner(_adapter, TimeSpan.FromSeconds(1))
+            .RunAsync(1234, "Shop", Steps("click the start area"), null, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive, result.Steps[0].Message);
+        await _adapter.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        await ModelWasAsked(2);
+    }
+
+    // Named word for word it needs no model, but it doesn't fit: the second look is a real question.
+    [Fact]
+    public async Task A_big_button_with_the_name_is_asked_about()
+    {
+        ScreenShows(Window, BigButton, Drawn(2, "Button", "Small", new ScreenRect(400, 350, 60, 20)));
+        ModelPoints("the Start", 2);
+
+        var result = await RunKnowingAsync("Shop.exe", "click Start");
+
+        result.Steps[0].Message.ShouldBe("clicked button \"Small\" (element 2)");
+        await ModelWasAsked(1);
+    }
+
+    [Fact]
+    public async Task A_replay_doesnt_look_again()
+    {
+        var window = new DrawnBoxWindow(Window.Bounds);
+        window.Draws("the start area", BigButton);
+        var first = await NewKnowingRunner(window.Adapter).RunAsync(1234, "Shop", Steps("click the start area"), null, null, null, Ct, appName: "Shop");
+        first.Verdict.ShouldBe(Verdict.Passed);
+        var source = ReplaySource.Load(first.Folder);
+        var again = new DrawnBoxWindow(Window.Bounds);
+
+        var replay = await NewKnowingRunner(again.Adapter).RunAsync(1234, "Shop", source.Steps, null, null, null, Ct, appName: "Shop", replay: source);
+
+        replay.Verdict.ShouldBe(Verdict.Passed);
+        await again.Adapter.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await again.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, default(LocateHint), Ct);
+        await again.Adapter.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+        await ModelWasAsked(0);
+    }
+
+    [Fact]
+    public async Task A_remembered_pick_isnt_looked_for_again()
+    {
+        ScreenShows(Window, BigButton);
+        ModelPoints("the start area", 1);
+        var runner = new StepRunner(
+            _ => _adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, memoryDirectory: Path.Combine(_output, "memory"), knowledge: UiKnowledge.Default);
+        Task<StepRunResult> Run() => runner.RunAsync(1234, "Shop", Steps("click the start area"), null, null, null, Ct, appName: "Shop.exe");
+
+        (await Run()).Verdict.ShouldBe(Verdict.Passed);
+        await ModelWasAsked(2);
+
+        var second = await Run();
+
+        second.Verdict.ShouldBe(Verdict.Passed);
+        second.Steps[0].Found.ShouldNotBeNull().Single().FromMemory.ShouldBeTrue();
+        await ModelWasAsked(2);
+    }
+
+    // Three buttons can say "Continue", and only one of them can be pressed: the model doesn't always see which.
+    [Theory]
+    [InlineData("click the Continue button", true)]
+    [InlineData("double click the Continue button", true)]
+    [InlineData("click the Continue button", false)]
+    public async Task A_greyed_out_pick_is_asked_about_when_its_name_is_somewhere_else_too(string line, bool secondFindsIt)
+    {
+        var (locating, grey, on) = TwoContinues("#b3b3b3", "#101010");
+        LocatorAnswers(locating, "the Continue button", grey, secondFindsIt ? on : grey);
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(2);
+        hints[1].ShouldNotBeNull().Advice.ShouldContain("Your last answer didn't fit: it looks greyed out, and another place with the same name doesn't.");
+        result.Steps[0].Detour.ShouldBe(secondFindsIt ? null : "What VERA clicked looks greyed out, so the click may have done nothing.");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(secondFindsIt ? 4 : 3), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // A click on what is greyed out does nothing, and the step would say it is done. When the step gives only the name, the place that isn't greyed out is meant as well.
+    [Theory]
+    [InlineData("the Continue button", 2, "What VERA found first looks greyed out, so it used the place with the same name that doesn't.")]
+    [InlineData("Continue", 2, "What VERA found first looks greyed out, so it used the place with the same name that doesn't.")]
+    [InlineData("the Continue button under New card", 3, "What VERA clicked looks greyed out, so the click may have done nothing.")]
+    public async Task A_busy_model_doesnt_leave_a_greyed_out_pick_unsaid(string target, int clicked, string detour)
+    {
+        var (locating, grey, _) = TwoContinues("#b3b3b3", "#101010");
+        var into = _locatedInto;
+        var asked = 0;
+        locating.LocateAsync(target, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            if (asked++ > 0)
+            {
+                throw new HttpRequestException("The model is busy.");
+            }
+
+            into(grey);
+            return new LocateResult(grey, "Found it", false);
+        });
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps($"click {target}"), _ => Task.FromResult(true), null, null, Ct);
+
+        asked.ShouldBe(2);
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        result.Steps[0].Detour.ShouldBe(detour);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(clicked), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // The example text in an empty field is grey too, and its label often says the same.
+    [Theory]
+    [InlineData("type \"cats\" into the Continue box")]
+    [InlineData("click the Continue box")]
+    public async Task A_fields_grey_example_text_isnt_greyed_out(string line)
+    {
+        var (locating, grey, _) = TwoContinues("#b3b3b3", "#101010");
+        LocatorFinds(locating, "the Continue box", grey with { Role = "Edit" });
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("#101010", "#101010", "click the Continue button")] // neither looks off
+    [InlineData("#b3b3b3", "#b3b3b3", "click the Continue button")] // the other one looks off too
+    [InlineData("#b3b3b3", "#101010", "click the pale one")] // the step names neither
+    public async Task Without_a_better_place_of_that_name_nothing_more_is_asked(string first, string second, string line)
+    {
+        var (locating, picked, _) = TwoContinues(first, second);
+        LocatorFinds(locating, line["click ".Length..], picked);
+        var hints = HintsFor(locating);
+
+        var result = await NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[0].Outcome.ShouldBe(StepOutcome.Done);
+        hints.Count.ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("click the start area", "click button \"Delete account\"")]
+    [InlineData("double click the start area", "double click button \"Delete account\"")]
+    public async Task A_risky_name_found_on_the_second_look_still_asks(string line, string question)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, Drawn(2, "Button", "Delete account", new ScreenRect(400, 350, 60, 20)));
+        var hints = HintsFor(locating);
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), what => { questions.Add(what); return Task.FromResult(true); }, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        questions.ShouldBe([question]);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+
+        // The question made a new reading, so where the button is was asked again: the old doubt was about another answer.
+        hints.Count.ShouldBe(3);
+        hints[1].ShouldNotBe(hints[0]);
+        hints[2].ShouldBe(hints[0]);
+    }
+
+    // Asked again after the question, without the doubt, the model may go back to the box VERA refused. It can have the approved one's name.
+    [Theory]
+    [InlineData("click the start area")]
+    [InlineData("double click the start area")]
+    public async Task A_refused_pick_that_comes_back_after_the_question_is_not_clicked(string line)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, BigDelete);
+        var hints = HintsFor(locating);
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), what => { questions.Add(what); return Task.FromResult(true); }, null, null, Ct);
+
+        questions.Count.ShouldBe(1);
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("What VERA found changed after the question (now button \"Delete account\"), so it did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+        hints.Count.ShouldBe(3);
+        hints[2].ShouldBe(hints[0]);
+
+        // A replay would click what is recorded.
+        Saved(result).ShouldBeNull();
+    }
+
+    // A third box, refused only after the question, is a control drawn on the page like the ones before it.
+    [Fact]
+    public async Task What_was_typed_is_covered_when_another_box_is_refused_after_the_question()
+    {
+        ScreenHasText("Dear diary");
+        var locating = Locating(Drawn(9, "Document", "Page", Window.Bounds));
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, Drawn(3, "Button", "Delete account", new ScreenRect(120, 300, 60, 20)));
+
+        var result = await NewCoveringRunner(locating).RunAsync(1234, "Shop", Steps("click the start area"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        using var saved = SKBitmap.Decode(result.Steps[0].ScreenshotPath);
+        saved.GetPixel(60, 257).ShouldBe(SKColors.Black);
+    }
+
+    // Read again under another name, only a harmless one is still what was approved.
+    [Theory]
+    [InlineData("Button", "Delete account")]
+    [InlineData("Hyperlink", "Red cross")]
+    public async Task What_was_approved_after_a_refused_pick_is_clicked_at_its_place(string role, string name)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, SmallDelete, Drawn(3, role, name, SmallDelete.Bounds with { X = SmallDelete.Bounds.X + 3 }));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the start area"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(3), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The step before opened the menu with its second pick: opening it again must not click the one refused then.
+    [Fact]
+    public async Task A_menu_is_not_opened_again_with_a_refused_pick()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the menu area", BigButton, Drawn(2, "Button", "Start", new ScreenRect(400, 350, 60, 20)), BigButton);
+        LocatorAnswers(locating, "delete all", Drawn(3, "MenuItem", "Delete all", new ScreenRect(400, 300, 60, 20)), null);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the menu area", "click delete all"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("click the start area")]
+    [InlineData("double click the start area")]
+    public async Task A_never_do_name_found_on_the_second_look_is_not_clicked(string line)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigButton, Drawn(2, "Button", "Delete account", new ScreenRect(400, 350, 60, 20)));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct, proposedByVera: true);
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldStartWith("Stopped: VERA doesn't act on button \"Delete account\"");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Nothing was done yet, and the app may offer another way to the same thing. A check, a refusal and a key VERA won't type are the test's result.
+    [Theory]
+    [InlineData("click the missing button", true)]
+    [InlineData("double click the missing button", true)]
+    [InlineData("hover over the missing button", true)]
+    [InlineData("scroll down until the missing button", true)]
+    [InlineData("click the off button", true)]
+    [InlineData("type \"cats\" into the search button", true)]
+    [InlineData("click the search button", false)]
+    [InlineData("click the delete button", false)]
+    [InlineData("expect the missing button", false)]
+    [InlineData("type \"{{secret:none}}\" into the search box", false)]
+    public async Task A_step_without_its_element_could_be_done_another_way(string line, bool could)
+    {
+        ScreenShows(Window, SearchBox, SearchButton, Results, Delete, new UiElement(5, "Button", "Off", new ScreenRect(110, 230, 60, 20), false, "off"));
+        ModelPoints("the off button", 5);
+
+        var result = await NewRunner().RunAsync(1234, "Shop", Steps(line), _ => Task.FromResult(false), null, null, Ct);
+
+        result.Steps.ShouldHaveSingleItem().CouldTryAnotherWay.ShouldBe(could, result.Steps[0].Message);
+    }
+
+    // Two buttons can have the same name: only the model's words say which one it is.
+    [Theory]
+    [InlineData("click", "click", 2)]
+    [InlineData("double click", "double click", 2)]
+    [InlineData("click", "click", 1)]
+    public async Task A_risky_click_says_which_of_two_places_it_means(string line, string doing, int places)
+    {
+        const string Secret = "hunter2";
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns(Secret);
+        PlaceOption[] compared = [new($"Delete of Report A for {Secret}", "delete it"), new("Delete of Report B.", "delete it")];
+        ModelAnswers("the delete button", new AgentAction(AgentActionType.Click, ActionTarget.Element(4), null, "It is there")
+        {
+            Compared = new ComparedPlaces(compared[^places..], places - 1, Sure: true),
+        });
+        var questions = new List<string>();
+
+        await NewRunner().RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the search box", $"{line} the delete button"), what =>
+        {
+            questions.Add(what);
+            return Task.FromResult(false);
+        }, null, null, Ct);
+
+        questions.ShouldBe([$"{doing} button \"Delete account\"{(places == 1 ? "" : ". It means: Delete of Report B. Not: Delete of Report A for ***")}"]);
+    }
+
+    // The click lands on what the model first read as "Delete account", whatever it calls it now.
+    [Theory]
+    [InlineData("click the start area", "click item \"Card\", which the AI first called button \"Delete account\"", true)]
+    [InlineData("double click the start area", "double click item \"Card\", which the AI first called button \"Delete account\"", true)]
+    [InlineData("click the start area", "click item \"Card\", which the AI first called button \"Delete account\"", false)]
+    public async Task A_risky_name_on_the_first_look_still_asks_when_the_place_is_the_same(string line, string question, bool approved)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", BigDelete.Bounds));
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), what => { questions.Add(what); return Task.FromResult(approved); }, null, null, Ct);
+
+        questions.ShouldBe([question]);
+        result.Verdict.ShouldBe(approved ? Verdict.Passed : Verdict.Inconclusive);
+        await locating.Received(approved ? 1 : 0).ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("click the start area")]
+    [InlineData("double click the start area")]
+    public async Task A_never_do_name_on_the_first_look_stops_the_step_when_the_place_is_the_same(string line)
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", BigDelete.Bounds));
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps(line), _ => Task.FromResult(true), null, null, Ct, proposedByVera: true);
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldStartWith("Stopped: VERA doesn't act on button \"Delete account\"");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Somewhere else, the refused pick's name says nothing about what is clicked.
+    [Fact]
+    public async Task A_risky_name_refused_in_another_place_doesnt_ask()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the start area", BigDelete, Drawn(2, "ListItem", "Card", new ScreenRect(400, 350, 60, 20)));
+        var questions = new List<string>();
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the start area"), what => { questions.Add(what); return Task.FromResult(true); }, null, null, Ct);
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        questions.ShouldBeEmpty();
+    }
+
+    // What was risky isn't done a second time to open a menu again.
+    [Fact]
+    public async Task A_menu_first_called_something_risky_is_not_opened_again()
+    {
+        var locating = Locating();
+        LocatorAnswers(locating, "the menu area", BigDelete, Drawn(2, "ListItem", "Menu", BigDelete.Bounds));
+        LocatorAnswers(locating, "delete all", Drawn(3, "MenuItem", "Delete all", new ScreenRect(400, 350, 60, 20)), null);
+
+        var result = await NewKnowingRunner(locating).RunAsync(
+            1234, "Shop", Steps("click the menu area", "click delete all"), _ => Task.FromResult(true), null, null, Ct);
+
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.ReceivedWithAnyArgs(1).ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_secret_typed_after_a_second_look_is_covered_where_it_was_typed()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var field = Drawn(2, "Edit", "Notes", new ScreenRect(110, 200, 200, 24));
+        var locating = Locating();
+        LocatorAnswers(locating, "the notes", Tab, field);
+        var trail = new SecretTrail();
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision, knowledge: UiKnowledge.Default)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the notes"), null, null, null, Ct);
+
+        trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(10, 100, 200, 24)]);
+        await locating.Received(1).TypeAsync(ActionTarget.Element(2), "s3cret", Arg.Any<CancellationToken>());
+    }
+
+    // More than a quarter of the window: too big for a button.
+    private static readonly UiElement BigButton = Drawn(1, "Button", "Start", new ScreenRect(100, 100, 250, 200));
+
+    private static readonly UiElement BigDelete = BigButton with { Name = "Delete account" };
+
+    private static readonly UiElement SmallDelete = Drawn(2, "Button", "Delete account", new ScreenRect(400, 350, 60, 20));
+
+    private static readonly UiElement Tab = Drawn(1, "TabItem", "Notes", new ScreenRect(110, 105, 60, 20));
+
+    private static UiElement Drawn(int id, string role, string name, ScreenRect bounds) =>
+        new(id, role, name, bounds, true, $"vision:{role}:{name}", Source: ElementSource.Vision);
+
+    // What run.json says the only step used; null when it says nothing was found.
+    private static ElementRecord? Saved(StepRunResult result) =>
+        RunRecordFile.Load(result.Folder).Steps.ShouldHaveSingleItem().Found.ShouldHaveSingleItem().Element;
+
+    private static string SavedReason(StepRunResult result) =>
+        RunRecordFile.Load(result.Folder).Steps.ShouldHaveSingleItem().Found.ShouldHaveSingleItem().Reason;
+
+    private Task<StepRunResult> RunKnowingAsync(ILocatingAdapter locating, string line) =>
+        NewKnowingRunner(locating).RunAsync(1234, "Shop", Steps(line), null, null, null, Ct);
+
+    // The model points at these, one per question, whatever it is asked for.
+    private void ModelAnswersInTurn(params int[] ids) =>
+        _llm.DecideNextActionAsync(Arg.Any<TestTask>(), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+            .Returns(Points(ids[0]), [.. ids[1..].Select(Points)]);
+
+    private static AgentAction Points(int id) => new(AgentActionType.Click, ActionTarget.Element(id), null, "Found it");
+
     public void Dispose()
     {
         if (Directory.Exists(_output))
@@ -1481,6 +2639,864 @@ public sealed class StepRunnerTests : IDisposable
         await runner.RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
 
         seen.ShouldNotBeNull().Mode.ShouldBe(InteractionMode.Vision);
+    }
+
+    [Fact]
+    public async Task In_pure_vision_a_click_asks_the_locator_even_when_one_line_has_the_name()
+    {
+        var save = ReadLine(1, "Save");
+        var locating = Locating(save);
+        LocatorFinds(locating, "Save", save);
+
+        var result = await RunLocatingAsync(locating, "click Save");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked text \"Save\" (element 1)");
+        await locating.Received(1).LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await locating.Received(1).LocateAsync("Save", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await ModelWasAsked(0);
+    }
+
+    [Fact]
+    public async Task Two_save_lines_go_to_the_locator_and_its_pick_is_clicked()
+    {
+        var first = ReadLine(1, "Save");
+        var second = ReadLine(2, "Save") with { Bounds = new ScreenRect(300, 250, 60, 16), Locator = "ReadText:Save#2", Occurrence = 2 };
+        var locating = Locating(first, second);
+        LocatorFinds(locating, "the save button", second);
+
+        var result = await RunLocatingAsync(locating, "click the save button");
+
+        result.Verdict.ShouldBe(Verdict.Passed);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+        await ModelWasAsked(0);
+    }
+
+    [Fact]
+    public async Task A_type_step_asks_for_the_field_not_the_label()
+    {
+        var label = ReadLine(1, "Email");
+        var field = new UiElement(2, "Edit", "Email", new ScreenRect(110, 130, 200, 24), true, "Edit:Email", null, ElementSource.Vision);
+        var locating = Locating(label);
+        LocatorFinds(locating, "the email field", field);
+
+        var result = await RunLocatingAsync(locating, "type \"ana\" into the email field");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("typed into field \"Email\" (element 2)");
+        await locating.Received(1).LocateAsync("the email field", LocateCare.Act, true, Arg.Any<CancellationToken>());
+        await locating.Received(1).TypeAsync(ActionTarget.Element(2), "ana", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_window_with_only_icons_is_not_called_minimized()
+    {
+        var locating = Locating();
+        locating.LocateAsync("the bell icon", LocateCare.MustMatch, false, Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "There is no bell.", false));
+
+        var result = await RunLocatingAsync(locating, "expect the bell icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldBe("I can't find \"the bell icon\" on this screen. There is no bell.");
+    }
+
+    [Fact]
+    public async Task A_box_the_locator_drew_on_a_window_without_text_is_clicked()
+    {
+        var gear = new UiElement(1, "Button", "Settings", new ScreenRect(120, 120, 24, 24), true, "Button:Settings", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the settings icon", gear);
+
+        var result = await RunLocatingAsync(locating, "click the settings icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Settings\" (element 1)");
+        File.Exists(result.Steps[0].ScreenshotPath).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task An_element_gone_from_a_window_without_text_is_gone()
+    {
+        var locating = Locating();
+        locating.LocateAsync("spinner", LocateCare.MustBeGone, false, Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "No spinner.", false));
+
+        var result = await RunLocatingAsync(locating, "expect no spinner");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+    }
+
+    [Fact]
+    public async Task A_locator_that_gave_up_makes_the_step_inconclusive()
+    {
+        var locating = Locating(ReadLine(1, "Save"));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "The page is still loading.", true));
+
+        var result = await RunLocatingAsync(locating, "click Save");
+
+        result.Verdict.ShouldBe(Verdict.Inconclusive);
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("The AI gave up: The page is still loading.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task Classic_mode_still_asks_the_model_for_the_element()
+    {
+        // The model lists the elements itself (Vision:Reading=ModelList): the adapter can't locate.
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(Screen("Shop - cats", Window, SearchBox, SearchButton));
+
+        var result = await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("click the search button"), null, null, null, Ct);
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Search\" (element 2)");
+        await ModelWasAsked(1);
+        await locating.DidNotReceiveWithAnyArgs().LocateAsync(default!, default, default, Ct);
+    }
+
+    [Fact]
+    public async Task In_pure_vision_exact_text_is_still_found_in_what_was_read()
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns([new ScreenText("Saved", new ScreenRect(10, 250, 60, 16), 0.9)]);
+        var locating = Locating();
+
+        var result = await RunLocatingAsync(locating, "expect \"Saved\"");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("\"Saved\" is shown");
+    }
+
+    // The screen adapter gives a line of text read with OCR its text as its value.
+    [Fact]
+    public async Task In_pure_vision_contains_is_checked_on_a_line_of_text()
+    {
+        var total = ReadLine(1, "Total: 42 lei") with { Value = "Total: 42 lei" };
+        var locating = Locating(total);
+        LocatorAnswers(locating, "the total", total);
+
+        var result = await RunLocatingAsync(locating, "expect the total contains \"42\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldContain("contains \"42\"");
+    }
+
+    [Fact]
+    public async Task In_pure_vision_a_late_icon_is_found_on_a_later_read()
+    {
+        // The text read stays the same; only the picture gets the bell.
+        var bell = new UiElement(2, "Button", "Bell", new ScreenRect(300, 120, 20, 20), true, "Button:Bell", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Inbox"));
+        LocatorAnswers(locating, "the bell icon", null, bell);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "expect the bell icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("button \"Bell\" is shown");
+        await locating.Received(2).LocateAsync("the bell icon", LocateCare.MustMatch, false, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task In_pure_vision_an_icon_that_goes_away_without_text_changing_is_gone()
+    {
+        var spinner = new UiElement(2, "Image", "Spinner", new ScreenRect(300, 120, 20, 20), true, "Image:Spinner", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Loading"));
+        LocatorAnswers(locating, "spinner", spinner, null);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "expect no spinner");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("VERA sees no spinner on this screen");
+    }
+
+    [Fact]
+    public async Task A_risky_click_on_a_drawn_box_works_after_approval()
+    {
+        // The approval reads the window again, and a box the model drew isn't in the reading of a changed picture: the locator is asked again.
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 20, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the delete icon", bin);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (element 1)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.Received(2).LocateAsync("the delete icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
+    }
+
+    // Asked again after the approval, the model may point at something else: VERA does only what was approved.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_the_model_finds_something_else_after_approval()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 20, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var other = new UiElement(1, "Button", "Delete account", new ScreenRect(300, 200, 80, 20), true, "Button:Delete account", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, other);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("What VERA found changed after the question (now button \"Delete account\"), so it did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Asked again, the model may write the same name another way: "Delete" and "delete " are the same button, a link called "Delete" elsewhere is not.
+    // A box it draws on the same place is the same thing, however it names it this time: a blinking cursor is enough for it to be asked again.
+    [Theory]
+    [InlineData("Button", "delete ", 0, true)]
+    [InlineData("Image", "Trash can", 3, true)]
+    [InlineData("Hyperlink", "Delete", 0, true)]
+    [InlineData("Hyperlink", "Delete", 60, false)]
+    [InlineData("Button", "Delete", 60, true)]
+    public async Task A_risky_click_goes_on_when_the_model_names_the_same_thing_another_way(string role, string name, int moved, bool clicked)
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var again = bin with { Role = role, Name = name, Bounds = bin.Bounds with { X = bin.Bounds.X + moved, Width = bin.Bounds.Width - (moved == 3 ? 4 : 0) } };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, again);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(clicked ? StepOutcome.Done : StepOutcome.NotDone);
+        await locating.Received(clicked ? 1 : 0).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The click goes where it was approved: a line read on the same place, narrowed to words outside the approved box, is not clicked.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_narrowing_moves_it_outside_the_approved_box()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var line = new UiElement(1, VisionRoles.ReadText, "Delete all files here", new ScreenRect(270, 120, 100, 20), true, "vision:ReadText:Delete all files here", "Delete all files here", ElementSource.Vision);
+        var word = line with { Name = "Delete", Value = "Delete", Bounds = new ScreenRect(270, 120, 30, 20) };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, line);
+        locating.Narrow(line, "the delete icon").Returns(word);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Delete\" isn't there any more after the question, so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Narrowing that stays inside the approved box is fine.
+    [Fact]
+    public async Task A_risky_click_narrowed_inside_the_approved_box_is_clicked()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var line = new UiElement(1, VisionRoles.ReadText, "Delete all", new ScreenRect(290, 120, 60, 20), true, "vision:ReadText:Delete all", "Delete all", ElementSource.Vision);
+        var word = line with { Id = 2, Name = "Delete", Value = "Delete", Bounds = new ScreenRect(300, 120, 30, 20) };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, line);
+        locating.Narrow(line, "the delete icon").Returns(word);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // The message says what the tester approved and how the model reads the same place now.
+    [Fact]
+    public async Task A_risky_click_on_the_same_place_reports_the_approved_element()
+    {
+        var bin = new UiElement(1, "Button", "Delete", new ScreenRect(300, 120, 40, 20), true, "Button:Delete", null, ElementSource.Vision);
+        var again = bin with { Role = "Image", Name = "Trash can" };
+        var locating = Locating();
+        LocatorAnswers(locating, "the delete icon", bin, again);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the delete icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked button \"Delete\" (read again as image \"Trash can\") (element 1)");
+    }
+
+    // Alexia's Mac test: "Send" was approved, and asked again the model called the box on the same place "Delete account". That was never approved.
+    [Fact]
+    public async Task A_risky_click_does_nothing_when_the_same_place_is_read_again_as_another_risky_thing()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    // Another name that isn't risky is the same box in other words: it is clicked, and the message names both.
+    [Fact]
+    public async Task A_risky_click_goes_on_when_the_same_place_is_read_again_as_something_harmless()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Role = "Image", Name = "Paper plane" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("clicked button \"Send\" (read again as image \"Paper plane\") (element 1)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_risky_double_click_does_nothing_when_the_same_place_is_read_again_as_another_risky_thing()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "double click the send button");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("button \"Send\" is now read as button \"Delete account\", so VERA did nothing.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_risky_double_click_on_the_same_place_reports_both_names()
+    {
+        var send = new UiElement(1, "Button", "Send", new ScreenRect(300, 120, 40, 20), true, "Button:Send", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the send button", send, send with { Role = "Image", Name = "Paper plane" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "double click the send button");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("double-clicked button \"Send\" (read again as image \"Paper plane\") (element 1)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.DoubleClick, Arg.Any<CancellationToken>());
+    }
+
+    // A risky drop is asked about, then both ends are found again: either one read again as another risky thing stops the drag.
+    [Theory]
+    [InlineData(true, "image \"Report\" is now read as button \"Pay now\", so VERA did nothing.")]
+    [InlineData(false, "button \"Delete\" is now read as button \"Delete account\", so VERA did nothing.")]
+    public async Task A_risky_drag_does_nothing_when_an_end_is_read_again_as_another_risky_thing(bool draggedRenamed, string message)
+    {
+        var file = new UiElement(1, "Image", "Report", new ScreenRect(150, 150, 30, 30), true, "Image:Report", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Delete", new ScreenRect(400, 300, 30, 30), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the report icon", file, draggedRenamed ? file with { Role = "Button", Name = "Pay now" } : file);
+        LocatorAnswers(locating, "the delete area", bin, draggedRenamed ? bin : bin with { Name = "Delete account" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "drag the report icon to the delete area");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe(message);
+        await locating.DidNotReceiveWithAnyArgs().DragAsync(default!, default!, Ct);
+    }
+
+    [Fact]
+    public async Task A_risky_drag_on_the_same_places_reports_both_names()
+    {
+        var file = new UiElement(1, "Image", "Report", new ScreenRect(150, 150, 30, 30), true, "Image:Report", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Delete", new ScreenRect(400, 300, 30, 30), true, "Button:Delete", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorAnswers(locating, "the report icon", file, file with { Name = "Document" });
+        LocatorAnswers(locating, "the delete area", bin, bin with { Role = "Image", Name = "Trash can" });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "drag the report icon to the delete area");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe(
+            "dragged image \"Report\" (read again as image \"Document\") (element 1) to button \"Delete\" (read again as image \"Trash can\") (element 2)");
+        await locating.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_drag_to_a_drawn_box_works()
+    {
+        // The bin shows up on a later reading, which no longer has the file the model drew a box for.
+        var file = new UiElement(1, "Image", "File", new ScreenRect(150, 150, 30, 30), true, "Image:File", null, ElementSource.Vision);
+        var bin = new UiElement(2, "Button", "Bin", new ScreenRect(400, 300, 30, 30), true, "Button:Bin", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the file icon", file);
+        LocatorAnswers(locating, "the bin icon", null, bin);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(1), null, "drag the file icon to the bin icon");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("dragged image \"File\" (element 1) to button \"Bin\" (element 2)");
+        await locating.Received(2).LocateAsync("the file icon", LocateCare.Act, false, Arg.Any<CancellationToken>());
+        await locating.Received(1).DragAsync(ActionTarget.Element(1), ActionTarget.Element(2), Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
+    }
+
+    [Fact]
+    public async Task A_located_element_missing_from_the_reading_is_not_acted_on()
+    {
+        var gear = new UiElement(7, "Button", "Settings", new ScreenRect(120, 120, 24, 24), true, "Button:Settings", null, ElementSource.Vision);
+        var locating = Locating();
+        locating.LocateAsync("the settings icon", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(gear, "Found it", false));
+
+        var result = await RunLocatingAsync(locating, "click the settings icon");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("I can't find \"the settings icon\" on this screen. VERA lost the element it found. Try again.");
+        await locating.DidNotReceiveWithAnyArgs().ClickAsync(default!, default, Ct);
+    }
+
+    [Fact]
+    public async Task A_drawn_menu_item_gone_after_approval_is_not_clicked()
+    {
+        // The question took the app out of front, so its menu closed: asked again, the model says the item isn't there.
+        var menu = new UiElement(1, "Button", "Menu", new ScreenRect(120, 120, 20, 20), true, "Button:Menu", null, ElementSource.Vision);
+        var item = new UiElement(2, "MenuItem", "Delete all", new ScreenRect(120, 150, 80, 20), true, "MenuItem:Delete all", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the menu icon", menu);
+        LocatorAnswers(locating, "delete all", item, null);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the menu icon", "click delete all");
+
+        result.Steps[1].Outcome.ShouldBe(StepOutcome.NotDone);
+        result.Steps[1].Message.ShouldBe("menu \"Delete all\" isn't there any more after the question, so VERA did nothing.");
+        await locating.DidNotReceive().ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+
+        // What opened the menu, asked for again on the changed picture, is clicked once more to open it.
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        locating.DidNotReceiveWithAnyArgs().Remember(default!, default, default);
+    }
+
+    [Fact]
+    public async Task A_drawn_menu_item_is_clicked_after_its_menu_is_opened_again()
+    {
+        var menu = new UiElement(1, "Button", "Menu", new ScreenRect(120, 120, 20, 20), true, "Button:Menu", null, ElementSource.Vision);
+        var item = new UiElement(2, "MenuItem", "Delete all", new ScreenRect(120, 150, 80, 20), true, "MenuItem:Delete all", null, ElementSource.Vision);
+        var locating = Locating();
+        LocatorFinds(locating, "the menu icon", menu);
+        LocatorAnswers(locating, "delete all", item, null, item);
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => Task.FromResult(true), "click the menu icon", "click delete all");
+
+        result.Steps[1].Message.ShouldBe("clicked menu \"Delete all\" (element 2)");
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_located_element_missing_from_the_reading_doesnt_pass_a_check_that_its_gone()
+    {
+        var spinner = new UiElement(7, "Image", "Spinner", new ScreenRect(300, 120, 20, 20), true, "Image:Spinner", null, ElementSource.Vision);
+        var locating = Locating();
+        locating.LocateAsync("spinner", LocateCare.MustBeGone, false, Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(spinner, "Still spinning", false));
+
+        var result = await RunLocatingAsync(locating, "expect no spinner");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe(ElementFinder.LostReason);
+    }
+
+    // The model picked the placeholder as the field: its box is only the placeholder's text, so a longer secret typed there would show past it.
+    [Fact]
+    public async Task A_secret_typed_into_a_field_found_by_its_placeholder_is_covered_across_the_row()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("a-very-long-secret-value");
+        var placeholder = ReadLine(1, "Password");
+        var field = new UiElement(2, "Edit", "Password", placeholder.Bounds, true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(placeholder);
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        var result = await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        var covered = trail.FieldsInWindow(1234).ShouldHaveSingleItem();
+
+        // The line is at (10, 40) in the window, 60 x 16; the window is 400 wide.
+        covered.X.ShouldBeLessThanOrEqualTo(10);
+        (covered.X + covered.Width).ShouldBeGreaterThanOrEqualTo(380);
+        covered.Y.ShouldBeLessThan(40);
+        (covered.Y + covered.Height).ShouldBeGreaterThan(56);
+
+        // The click still goes to the field the model chose.
+        await locating.Received(1).TypeAsync(ActionTarget.Element(2), "a-very-long-secret-value", Arg.Any<CancellationToken>());
+    }
+
+    // The row is covered a little to the left of the placeholder and to the right as far as a long secret goes (three times the placeholder, at least 320 pixels),
+    // but no further than the window: a button further along the row stays in sight for the rest of the run.
+    [Theory]
+    [InlineData(10, 20, 2, 348)] // short: 320 pixels past the placeholder
+    [InlineData(10, 60, 2, 388)] // 320 pixels past it, still in the 400-wide window
+    [InlineData(10, 120, 2, 398)] // long: three times as far as it is long, but no further than the window's edge
+    [InlineData(4, 20, 0, 344)] // near the window's left edge
+    public async Task A_secret_typed_into_a_field_found_by_its_placeholder_covers_the_row_up_to_a_point(int x, int width, int left, int coverWidth)
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("a-very-long-secret-value");
+        var placeholder = ReadLine(1, "Password") with { Bounds = new ScreenRect(100 + x, 140, width, 16) };
+        var field = new UiElement(2, "Edit", "Password", placeholder.Bounds, true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(placeholder);
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        // The line is 16 high at y 40 in the window: a quarter line more above and below.
+        trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(left, 36, coverWidth, 24)]);
+    }
+
+    // A box the model drew around the field is the field: it is covered as it is.
+    [Fact]
+    public async Task A_secret_typed_into_a_drawn_field_covers_that_field()
+    {
+        _secrets.GetAsync("pw", Arg.Any<CancellationToken>()).Returns("s3cret");
+        var field = new UiElement(2, "Edit", "Password", new ScreenRect(110, 200, 200, 24), true, "vision:Edit:Password", null, ElementSource.Vision);
+        var locating = Locating(ReadLine(1, "Password"));
+        LocatorFinds(locating, "the password field", field);
+        var trail = new SecretTrail();
+
+        await new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, trail: trail, mode: InteractionMode.Vision)
+            .RunAsync(1234, "Shop", Steps("type \"{{secret:pw}}\" into the password field"), null, null, null, Ct);
+
+        trail.FieldsInWindow(1234).ShouldBe([new ScreenRect(10, 100, 200, 24)]);
+    }
+
+    // OCR read the menu bar as one line: the step clicks the word it names, not the line's middle ("Selection").
+    [Fact]
+    public async Task A_click_on_a_word_of_a_line_read_with_ocr_clicks_that_word()
+    {
+        var bar = ReadLine(1, "File Edit Selection View");
+        var file = bar with { Id = 9, Name = "File", Bounds = bar.Bounds with { Width = 12 } };
+        var locating = Locating(bar);
+        LocatorFinds(locating, "File", bar);
+        locating.Narrow(bar, "File").Returns(file);
+
+        var result = await RunLocatingAsync(locating, "click File");
+
+        result.Steps.ShouldHaveSingleItem().Message.ShouldBe("clicked text \"File\" (element 9)");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(9), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // Read with OCR, a menu's items are lines of text, not MenuItems: the question closes the menu, so what opened it is done once more.
+    [Fact]
+    public async Task A_risky_menu_line_read_with_ocr_is_clicked_after_its_menu_is_opened_again()
+    {
+        var file = ReadLine(1, "report.txt");
+        var delete = ReadLine(2, "Delete");
+        var open = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Files", open ? [Window, file, delete] : [Window, file]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("the file", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(file, "The file", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => open ? new LocateResult(delete, "In the menu", false) : new LocateResult(null, "No menu", false));
+        locating.ClickAsync(ActionTarget.Element(1), ClickKind.Right, Arg.Any<CancellationToken>()).Returns(_ => { open = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { open = false; return Task.FromResult(true); }, "right click the file", "click Delete");
+
+        result.Steps[1].Message.ShouldBe("clicked text \"Delete\" (element 2)");
+        await locating.Received(2).ClickAsync(ActionTarget.Element(1), ClickKind.Right, Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // Read with OCR, a line gone after the question may have been on the page, not in a menu: a left click is not done twice (e.g. two of a thing in a cart).
+    [Fact]
+    public async Task A_risky_line_read_with_ocr_gone_after_the_question_does_not_repeat_a_left_click()
+    {
+        var item = ReadLine(1, "Blue mug");
+        var delete = ReadLine(2, "Delete");
+        var shown = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Shop", shown ? [Window, item, delete] : [Window, item]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("Blue mug", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(item, "The mug", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => shown ? new LocateResult(delete, "On the page", false) : new LocateResult(null, "Not there", false));
+        locating.ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>()).Returns(_ => { shown = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { shown = false; return Task.FromResult(true); }, "click Blue mug", "click Delete");
+
+        result.Steps[1].Outcome.ShouldNotBe(StepOutcome.Done);
+        result.Steps[1].Message.ShouldContain("isn't there any more after the question");
+        await locating.Received(1).ClickAsync(ActionTarget.Element(1), ClickKind.Left, Arg.Any<CancellationToken>());
+        await locating.DidNotReceive().ClickAsync(ActionTarget.Element(2), Arg.Any<ClickKind>(), Arg.Any<CancellationToken>());
+    }
+
+    // A hover opens a menu too: it is done once more.
+    [Fact]
+    public async Task A_risky_menu_line_read_with_ocr_is_clicked_after_hovering_again()
+    {
+        var file = ReadLine(1, "Edit");
+        var delete = ReadLine(2, "Delete");
+        var open = false;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        ScreenState Read() => Screen("Files", open ? [Window, file, delete] : [Window, file]);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Read());
+        locating.Latest.Returns(_ => Read());
+        locating.LocateAsync("Edit", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(new LocateResult(file, "The menu", false));
+        locating.LocateAsync("Delete", Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(_ => open ? new LocateResult(delete, "In the menu", false) : new LocateResult(null, "No menu", false));
+        locating.HoverAsync(ActionTarget.Element(1), Arg.Any<CancellationToken>()).Returns(_ => { open = true; return Task.CompletedTask; });
+
+        var result = await RunLocatingAsync(locating, TimeSpan.Zero, _ => { open = false; return Task.FromResult(true); }, "hover over Edit", "click Delete");
+
+        result.Steps[1].Message.ShouldBe("clicked text \"Delete\" (element 2)");
+        await locating.Received(2).HoverAsync(ActionTarget.Element(1), Arg.Any<CancellationToken>());
+        await locating.Received(1).ClickAsync(ActionTarget.Element(2), ClickKind.Left, Arg.Any<CancellationToken>());
+    }
+
+    // Read with OCR the pictures are compared to settle, and an animation never stops: the step goes on after a few readings, not after the whole wait.
+    [Fact]
+    public async Task A_picture_that_never_settles_is_not_waited_for_the_whole_wait()
+    {
+        var reads = 0;
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => Spinning(reads++));
+        locating.Latest.Returns(_ => Spinning(reads));
+        locating.LocateAsync("spinner", LocateCare.MustBeGone, false, Arg.Any<CancellationToken>()).Returns(new LocateResult(null, "No spinner.", false));
+
+        var result = await RunLocatingAsync(locating, TimeSpan.FromSeconds(2), null, "expect no spinner");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.Done);
+        reads.ShouldBeLessThanOrEqualTo(5);
+
+        // A big square in another place on every reading.
+        static ScreenState Spinning(int frame)
+        {
+            using var bitmap = new SKBitmap(400, 300);
+            bitmap.Erase(SKColors.White);
+            using (var canvas = new SKCanvas(bitmap))
+            using (var paint = new SKPaint { Color = SKColors.Black })
+            {
+                canvas.DrawRect(SKRect.Create((frame % 4) * 100, 0, 100, 300), paint);
+            }
+
+            using var image = SKImage.FromBitmap(bitmap);
+            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+            return new ScreenState("Shop - cats", [Window], png.ToArray(), []);
+        }
+    }
+
+    [Fact]
+    public async Task Expect_contains_reads_the_text_inside_a_box_from_the_picture()
+    {
+        var locating = DocumentWithText(("File", 10), ("hello", 60));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.Done);
+        step.Message.ShouldBe("text area \"Document\" contains \"hello\"");
+    }
+
+    [Fact]
+    public async Task Expect_contains_fails_when_the_text_is_outside_the_box()
+    {
+        var locating = DocumentWithText(("hello", 10), ("world", 60));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        result.Steps.ShouldHaveSingleItem().Outcome.ShouldBe(StepOutcome.CheckFailed);
+    }
+
+    [Fact]
+    public async Task A_window_with_a_password_never_shows_what_was_read()
+    {
+        var locating = DocumentWithText(("Password", 60), ("hunter2", 90));
+
+        var result = await RunLocatingAsync(locating, "expect the Document contains \"hello\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.CheckFailed);
+        step.Message.ShouldBe("text area \"Document\" doesn't contain \"hello\".");
+        step.Message.ShouldNotContain("hunter2");
+    }
+
+    [Theory]
+    [InlineData("hello", StepOutcome.CheckFailed, "\"the second line\" doesn't contain \"hello\".")]
+    [InlineData("hunt", StepOutcome.Done, "\"the second line\" contains \"hunt\"")]
+    public async Task A_line_read_in_a_window_with_a_password_is_named_by_the_step_s_words(string text, StepOutcome outcome, string message)
+    {
+        var locating = DocumentWithText(("Password", 60), ("hunter2", 90));
+        LocatorFinds(locating, "the second line", ReadLine(2, "hunter2") with { Value = "hunter2" });
+
+        var result = await RunLocatingAsync(locating, $"expect the second line contains \"{text}\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(outcome);
+        step.Message.ShouldBe(message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Blank_text_is_never_found_in_text_read_off_the_picture(string text)
+    {
+        var locating = DocumentWithText(("hello", 60));
+
+        var result = await RunLocatingAsync(locating, $"expect the Document contains \"{text}\"");
+
+        var step = result.Steps.ShouldHaveSingleItem();
+        step.Outcome.ShouldBe(StepOutcome.NotDone);
+        step.Message.ShouldBe("The text to look for is blank, so VERA can't check it on the picture.");
+    }
+
+    // A text area the model drew under the top 40 pixels, with no value of its own, and the lines read at these heights of the picture.
+    private ILocatingAdapter DocumentWithText(params (string Text, int Y)[] lines)
+    {
+        _reader = Substitute.For<ITextReader>();
+        _reader.ReadAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns([.. lines.Select(l => new ScreenText(l.Text, new ScreenRect(10, l.Y, 80, 16), 0.9))]);
+        var locating = Locating();
+        LocatorFinds(locating, "the Document", new UiElement(2, "Document", "Document", new ScreenRect(100, 140, 400, 260), true, "Document:Document", null, ElementSource.Vision));
+        return locating;
+    }
+
+    // A window read with OCR: its lines of text are the elements, and the locator is asked where things are.
+    // Two buttons with the same words, read off a picture that shows them in these colours: the boxes the model draws around them are 3 and 4.
+    private (ILocatingAdapter Locating, UiElement First, UiElement Second) TwoContinues(string first, string second)
+    {
+        ScreenRect[] words = [new(120, 120, 60, 16), new(120, 220, 60, 16)];
+        using var bitmap = new SKBitmap(400, 300);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColor.Parse("#efefef"));
+            foreach (var (at, color) in words.Zip([first, second]))
+            {
+                using var ink = new SKPaint { Color = SKColor.Parse(color) };
+                for (var x = 0; x < at.Width; x += 6)
+                {
+                    canvas.DrawRect(at.X - Window.Bounds.X + x, at.Y - Window.Bounds.Y + 2, 1, 12, ink);
+                }
+            }
+        }
+
+        using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+        var locating = Locating([.. words.Select((at, i) => Drawn(i + 1, VisionRoles.ReadText, "Continue", at))]);
+        var screen = locating.Latest! with { ScreenshotPng = png.ToArray() };
+        var latest = screen;
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => latest = screen);
+        locating.Latest.Returns(_ => latest);
+        _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
+        return (locating, Box(3, words[0]), Box(4, words[1]));
+
+        static UiElement Box(int id, ScreenRect at) => Drawn(id, "Button", "Continue", new ScreenRect(at.X - 12, at.Y - 7, at.Width + 24, at.Height + 14));
+    }
+
+    private ILocatingAdapter Locating(params UiElement[] lines)
+    {
+        var locating = Substitute.For<ILocatingAdapter>();
+        locating.CanLocate.Returns(true);
+        using var bitmap = new SKBitmap(400, 300);
+        bitmap.Erase(SKColors.White);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        var screen = new ScreenState("Shop - cats", [Window, .. lines], png.ToArray(), []);
+        var latest = screen;
+        locating.GetScreenStateAsync(Arg.Any<CancellationToken>()).Returns(_ => latest = screen);
+        locating.Latest.Returns(_ => latest);
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "Not there.", false));
+        locating.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>())
+            .Returns(new LocateResult(null, "Not there.", false));
+        _locatedInto = found => latest = latest.Elements.Contains(found) ? latest : latest with { Elements = [.. latest.Elements, found] };
+        return locating;
+    }
+
+    private Action<UiElement> _locatedInto = _ => { };
+
+    // The hint of every question to the locator, in turn.
+    private static List<LocateHint?> HintsFor(ILocatingAdapter locating)
+    {
+        var hints = new List<LocateHint?>();
+        locating.When(l => l.LocateAsync(Arg.Any<string>(), Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()))
+            .Do(call => hints.Add(call.ArgAt<LocateHint?>(3)));
+        return hints;
+    }
+
+    // The locator finds the element; a box it drew is added to the latest reading, as ScreenAdapter does.
+    private void LocatorFinds(ILocatingAdapter locating, string what, UiElement found)
+    {
+        var into = _locatedInto;
+        LocateResult Find()
+        {
+            into(found);
+            return new LocateResult(found, "Found it", false);
+        }
+
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Find());
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ => Find());
+    }
+
+    private static UiElement ReadLine(int id, string text) =>
+        new(id, VisionRoles.ReadText, text, new ScreenRect(110, 110 + (id * 30), 60, 16), true, $"ReadText:{text}", null, ElementSource.Vision);
+
+    // It fills most of the window, its middle too.
+    private static readonly UiElement EditorPage = new(2, "Document", "Text editor", new ScreenRect(100, 140, 400, 250), true, "page", "");
+
+    // A chat: what was said, and under it the box to write in.
+    private static readonly UiElement Messages = new(1, "List", "Messages", new ScreenRect(100, 140, 400, 200), true, "messages", "");
+    private static readonly UiElement MessageBox = new(2, "Edit", "Type a message", new ScreenRect(110, 360, 380, 30), true, "message", "");
+
+    private StepRunner NewKnowingRunner(IAppAdapter adapter, TimeSpan? wait = null) =>
+        new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, wait ?? TimeSpan.Zero, textReader: _reader, knowledge: UiKnowledge.Default);
+
+    // For a model elsewhere, with "everything typed" ticked: the saved picture is covered as the model's.
+    private StepRunner NewCoveringRunner(IAppAdapter adapter) =>
+        new(_ => adapter, _llm, _secrets, _output, TimeSpan.Zero, TimeSpan.Zero, textReader: _reader, hideWords: [], mode: InteractionMode.Vision,
+            privacy: new PrivacyChoice { Kinds = CoverKinds.Typed }, knowledge: UiKnowledge.Default);
+
+    private Task<StepRunResult> RunKnowingAsync(string? app, params string[] lines) =>
+        NewKnowingRunner(_adapter)
+            .RunAsync(1234, "Shop", Steps(lines), null, null, null, Ct, appName: app);
+
+    private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, params string[] lines) => RunLocatingAsync(locating, TimeSpan.Zero, null, lines);
+
+    private Task<StepRunResult> RunLocatingAsync(ILocatingAdapter locating, TimeSpan wait, Func<string, Task<bool>>? approveRisky, params string[] lines) =>
+        new StepRunner(_ => locating, _llm, _secrets, _output, TimeSpan.Zero, wait, mode: InteractionMode.Vision, textReader: _reader)
+            .RunAsync(1234, "Shop", Steps(lines), approveRisky, null, null, Ct);
+
+    // The locator answers in turn, one answer per question, the last one from then on; a box it finds is added to the latest reading.
+    private void LocatorAnswers(ILocatingAdapter locating, string what, params UiElement?[] answers)
+    {
+        var into = _locatedInto;
+        var asked = 0;
+        LocateResult Next()
+        {
+            var found = answers[Math.Min(asked++, answers.Length - 1)];
+            if (found is null)
+            {
+                return new LocateResult(null, "Not there.", false);
+            }
+
+            into(found);
+            return new LocateResult(found, "Found it", false);
+        }
+
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Next());
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ => Next());
+    }
+
+    // The locator finds the element once, and gives up when asked again.
+    private void LocatorGivesUpAfter(ILocatingAdapter locating, string what, UiElement found)
+    {
+        LocatorAnswers(locating, what, found);
+        var asked = 0;
+        var into = _locatedInto;
+        locating.LocateAsync(what, Arg.Any<LocateCare>(), Arg.Any<bool>(), Arg.Any<LocateHint?>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            into(found);
+            return asked++ == 0 ? new LocateResult(found, "Found it", false) : new LocateResult(null, "Too blurry", true);
+        });
     }
 
     private Task<StepRunResult> RunAsync(params string[] lines) => RunAsync(lines, null);
@@ -1533,8 +3549,9 @@ public sealed class StepRunnerTests : IDisposable
 
     private void ModelPoints(string description, int id) => ModelAnswers(description, new AgentAction(AgentActionType.Click, ActionTarget.Element(id), null, "Found it"));
 
+    // A runner with knowledge puts its advice on the lines after the description.
     private void ModelAnswers(string description, AgentAction action) =>
-        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}"), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
+        _llm.DecideNextActionAsync(Arg.Is<TestTask>(t => t.Description == $"Click {description}" || t.Description.StartsWith($"Click {description}\n", StringComparison.Ordinal)), Arg.Any<ScreenState>(), Arg.Any<IReadOnlyList<AgentStep>>(), Arg.Any<CancellationToken>())
             .Returns(action);
 
     private void ScreenShows(params UiElement[] elements)

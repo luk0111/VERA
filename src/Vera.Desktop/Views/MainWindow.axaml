@@ -1,0 +1,77 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Vera.Desktop.ViewModels"
+        xmlns:views="using:Vera.Desktop.Views"
+        x:Class="Vera.Desktop.Views.MainWindow"
+        x:DataType="vm:AppViewModel"
+        Title="VERA" Icon="/Assets/vera.ico" Width="1040" Height="720" MinWidth="340" MinHeight="260"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource CanvasBrush}"
+        Foreground="{DynamicResource TextBrush}">
+  <Window.DataTemplates>
+    <DataTemplate DataType="vm:HomeViewModel"><views:HomeView /></DataTemplate>
+    <DataTemplate DataType="vm:SetupViewModel"><views:SetupView /></DataTemplate>
+    <DataTemplate DataType="vm:SettingsViewModel"><views:SettingsView /></DataTemplate>
+    <DataTemplate DataType="vm:PickAppViewModel"><views:PickAppView /></DataTemplate>
+    <DataTemplate DataType="vm:SavedTestsViewModel"><views:SavedTestsView /></DataTemplate>
+    <DataTemplate DataType="vm:PastTestsViewModel"><views:PastTestsView /></DataTemplate>
+    <DataTemplate DataType="vm:WriteTestViewModel"><views:WriteTestView /></DataTemplate>
+    <DataTemplate DataType="vm:StepsViewModel"><views:StepsView /></DataTemplate>
+    <DataTemplate DataType="vm:RunViewModel"><views:RunView /></DataTemplate>
+    <DataTemplate DataType="vm:ResultViewModel"><views:ResultView /></DataTemplate>
+    <DataTemplate DataType="vm:SeriesViewModel"><views:SeriesView /></DataTemplate>
+  </Window.DataTemplates>
+
+  <Panel>
+    <!-- While a question is open or an app is opening nothing under it can be pressed, also not with the keyboard. -->
+    <DockPanel IsEnabled="{Binding CanUsePage}">
+      <Border Name="Menu" DockPanel.Dock="Left" IsVisible="{Binding HasMenu}" Background="{DynamicResource HeaderBrush}"
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="10,16">
+        <DockPanel LastChildFill="False">
+          <Button DockPanel.Dock="Top" Classes="name" Margin="6,0,6,20" Command="{Binding HomeCommand}" ToolTip.Tip="Front page" AutomationProperties.Name="Front page">
+            <Border Classes="label accent" Padding="7,3">
+              <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+            </Border>
+          </Button>
+          <Button DockPanel.Dock="Top" Name="TestItem" Classes="menu" Classes.selected="{Binding IsTest}" Command="{Binding TestCommand}" ToolTip.Tip="Test" AutomationProperties.Name="Test">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <PathIcon Data="{StaticResource IconRunning}" Width="15" Height="15" />
+              <TextBlock Classes="menu" Text="Test" />
+            </StackPanel>
+          </Button>
+          <Button DockPanel.Dock="Top" Name="SavedtestsItem" Classes="menu" Classes.selected="{Binding IsSaved}" Command="{Binding SavedCommand}" ToolTip.Tip="Saved tests" AutomationProperties.Name="Saved tests">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <PathIcon Data="{StaticResource IconSaved}" Width="15" Height="15" />
+              <TextBlock Classes="menu" Text="Saved tests" />
+            </StackPanel>
+          </Button>
+          <Button DockPanel.Dock="Top" Name="PasttestsItem" Classes="menu" Classes.selected="{Binding IsPast}" Command="{Binding PastCommand}" ToolTip.Tip="Past tests" AutomationProperties.Name="Past tests">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <PathIcon Data="{StaticResource IconPast}" Width="15" Height="15" />
+              <TextBlock Classes="menu" Text="Past tests" />
+            </StackPanel>
+          </Button>
+          <Button DockPanel.Dock="Bottom" Name="SettingsItem" Classes="menu" Classes.selected="{Binding IsSettings}" Command="{Binding SettingsCommand}" ToolTip.Tip="Settings" AutomationProperties.Name="Settings">
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <PathIcon Data="{StaticResource IconSettings}" Width="15" Height="15" />
+              <TextBlock Classes="menu" Text="Settings" />
+            </StackPanel>
+          </Button>
+        </DockPanel>
+      </Border>
+      <Border DockPanel.Dock="Top" IsVisible="{Binding HasTopBar}" Background="{DynamicResource HeaderBrush}" Padding="16,9"
+              BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+        <Border Classes="label accent" Padding="7,3" HorizontalAlignment="Left">
+          <TextBlock Text="VERA" FontSize="12" LetterSpacing="2" />
+        </Border>
+      </Border>
+      <Button DockPanel.Dock="Top" Name="OfferLink" Classes="link" HorizontalAlignment="Left" Margin="16,10,16,0"
+              IsVisible="{Binding Offer, Converter={x:Static ObjectConverters.IsNotNull}}" Command="{Binding TakeOfferCommand}">
+        <TextBlock Text="{Binding OfferText}" />
+      </Button>
+      <ContentControl Content="{Binding Page}" />
+    </DockPanel>
+
+    <views:QuestionView />
+  </Panel>
+</Window>

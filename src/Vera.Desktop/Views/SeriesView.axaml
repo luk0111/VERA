@@ -1,0 +1,57 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Vera.Application"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.SeriesView"
+             x:DataType="vm:SeriesViewModel">
+  <UserControl.Styles>
+    <!-- A test that didn't run has nothing to open, but why it didn't is what the tester has to read. -->
+    <Style Selector="Button.tile:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*,Auto" Margin="28,22" MaxWidth="860">
+    <views:EndingBox>
+      <StackPanel Spacing="3">
+        <TextBlock Classes="question" FontSize="19" LineHeight="26" Text="{Binding Headline}" />
+        <TextBlock Classes="quiet" Text="{Binding Apps}" />
+      </StackPanel>
+    </views:EndingBox>
+
+    <!-- Up to the window's edge, so its bar isn't over the tests. -->
+    <ScrollViewer Grid.Row="1" Margin="0,16,-28,16">
+      <ItemsControl Name="List" Classes="tests" Margin="0,0,28,0" ItemsSource="{Binding Rows}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:SeriesRow">
+            <Button Classes="tile" Margin="0,0,0,8" Command="{Binding OpenCommand}" ToolTip.Tip="See how it went">
+              <Grid ColumnDefinitions="Auto,*">
+                <PathIcon Classes="state whole"
+                          Classes.waiting="{Binding Ending, Converter={x:Static ObjectConverters.IsNull}}"
+                          Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Passed}}"
+                          Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Problem}}"
+                          Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Unfinished}}"
+                          Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Stopped}}" />
+                <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                  <TextBlock Classes="name" Text="{Binding Name}" FontSize="14" LineHeight="20" />
+                  <!-- Wraps in a wide window too: why a test didn't run has to be readable. -->
+                  <TextBlock Classes="dim" Text="{Binding Details}" TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+            </Button>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+
+    <StackPanel Grid.Row="2" Spacing="10">
+      <views:ReportNote DataContext="{Binding Report}" IsVisible="{Binding HasNews}" />
+      <WrapPanel LineSpacing="8">
+        <Button Classes="main" Margin="0,0,10,0" Content="Run again" Command="{Binding RunAgainCommand}" />
+        <Button Classes="plain" Content="Save a report" Command="{Binding Report.SaveCommand}" />
+      </WrapPanel>
+    </StackPanel>
+  </Grid>
+</UserControl>

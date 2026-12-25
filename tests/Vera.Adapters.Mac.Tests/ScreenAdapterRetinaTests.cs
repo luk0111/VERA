@@ -43,6 +43,47 @@ public sealed class ScreenAdapterRetinaTests
         _screen.Clicks.ShouldBe([(70, 40)]);
     }
 
+    // As in a browser's address bar: what is there already is never selected, so it can't be replaced.
+    [Theory]
+    [InlineData("wikipedia.org", "\"wikipedia.org\"")]
+    [InlineData("", "")]
+    public async Task Typing_at_the_focus_selects_nothing(string text, string keyboard)
+    {
+        await using var adapter = await StartedAsync();
+        await ReadAsync(adapter);
+
+        await adapter.TypeAtFocusAsync(text, Ct);
+
+        string.Join(", ", _screen.Keyboard).ShouldBe(keyboard);
+        _screen.Clicks.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Nothing_is_typed_in_a_window_that_moved()
+    {
+        await using var adapter = await StartedAsync();
+        await ReadAsync(adapter);
+        _geometry.Bounds = WindowPoints with { X = 101 };
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => adapter.TypeAtFocusAsync("wikipedia.org", Ct))).Message.ShouldBe(ScreenAdapter.WindowMoved);
+        _screen.Keyboard.ShouldBeEmpty();
+    }
+
+    // The button is at 220, 420 on the screen, so 20, 20 in the picture of the window, 100 by 40 pixels.
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("20,20,100,40", true)]
+    [InlineData("25,25,2,30", false)] // A text cursor.
+    [InlineData("200,200,100,40", false)] // Somewhere else on the page.
+    public async Task A_new_picture_tells_whether_the_place_changed(string? black, bool changed)
+    {
+        await using var adapter = await StartedAsync();
+        var button = (await ReadAsync(adapter)).Elements[1];
+        _screen.Black = black?.Split(',').Select(int.Parse).ToArray() is [var x, var y, var w, var h] ? new ScreenRect(x, y, w, h) : null;
+
+        (await adapter.HasChangedAsync(button.Bounds, Ct)).ShouldBe(changed);
+    }
+
     [Fact]
     public async Task A_window_that_moved_is_noticed_in_points()
     {
@@ -67,6 +108,23 @@ public sealed class ScreenAdapterRetinaTests
         _geometry.Released.ShouldBe(1);
     }
 
+    // Replay and memory keep a drawn box with its reading's element 0 (the window, in the screenshot's pixels) and give that size back to Remember:
+    // on a Retina Mac that is pixels, not the window's points.
+    [Fact]
+    public async Task A_box_is_remembered_with_its_readings_window_size_in_pixels()
+    {
+        await using var adapter = await StartedAsync();
+        var window = (await ReadAsync(adapter)).Elements[0].Bounds;
+        var known = new UiElement(9, "Button", "Close", new ScreenRect(window.X + 40, window.Y + 20, 20, 20), true, "vision:Button:Close", Source: ElementSource.Vision);
+
+        adapter.Remember(known, WindowPoints.Width, WindowPoints.Height).ShouldBeFalse();
+        adapter.Remember(known, window.Width, window.Height).ShouldBeTrue();
+        await adapter.ClickAsync(ActionTarget.Element(adapter.Latest.ShouldNotBeNull().Elements[^1].Id), ClickKind.Left, Ct);
+
+        // 50, 30 pixels into the window's picture.
+        _screen.Clicks.ShouldBe([(50, 30)]);
+    }
+
     [Theory]
     [InlineData(400, 300, 100, 200)]
     [InlineData(800, 600, 200, 400)]
@@ -86,7 +144,7 @@ public sealed class ScreenAdapterRetinaTests
 
     private async Task<ScreenAdapter> StartedAsync()
     {
-        var adapter = new ScreenAdapter(_screen, new FakeDetector(new DetectedElement("Button", "Save", new ScreenRect(20, 20, 100, 40))), new VisionReadingCache(), 2.0, _geometry, _time);
+        var adapter = new ScreenAdapter(_screen, new FakeDetector(new DetectedElement("Button", "Save", new ScreenRect(20, 20, 100, 40))), null, new VisionReadingCache(), 2.0, _geometry, _time);
         await adapter.StartAsync(new AppTarget("Demo", AppPlatform.Screen, "", ProcessId: 1), Ct);
         return adapter;
     }
@@ -136,12 +194,23 @@ public sealed class ScreenAdapterRetinaTests
 
         public List<(int X, int Y)> Clicks { get; } = [];
 
+        /// <summary>A black box in the picture; null for none.</summary>
+        public ScreenRect? Black { get; set; }
+
+        /// <summary>The keys as they were pressed, and typed text in quotes.</summary>
+        public List<string> Keyboard { get; } = [];
+
         public Task<ScreenFrame> ScreenshotAsync(double? scale = null, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<ScreenFrame> ScreenshotAreaAsync(int left, int top, int width, int height, CancellationToken ct = default)
         {
             using var bitmap = new SKBitmap(width * 2, height * 2);
             bitmap.Erase(SKColors.White);
+            if (Black is { } b)
+            {
+                bitmap.Erase(SKColors.Black, SKRectI.Create(b.X, b.Y, b.Width, b.Height));
+            }
+
             using var data = bitmap.Encode(SKEncodedImageFormat.Png, 100);
             return Task.FromResult(new ScreenFrame(width * 2, height * 2, 2, width * 2, height * 2, data.ToArray(), DateTimeOffset.UnixEpoch, ++_sequence));
         }
@@ -158,8 +227,16 @@ public sealed class ScreenAdapterRetinaTests
 
         public Task DragAsync(int fromX, int fromY, int toX, int toY, MouseButton button = MouseButton.Left, CancellationToken ct = default) => Task.CompletedTask;
 
-        public Task TypeTextAsync(string text, TypeTextOptions? options = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task TypeTextAsync(string text, TypeTextOptions? options = null, CancellationToken ct = default)
+        {
+            Keyboard.Add($"\"{text}\"");
+            return Task.CompletedTask;
+        }
 
-        public Task KeyAsync(string combo, int repeat = 1, CancellationToken ct = default) => Task.CompletedTask;
+        public Task KeyAsync(string combo, int repeat = 1, CancellationToken ct = default)
+        {
+            Keyboard.Add(combo);
+            return Task.CompletedTask;
+        }
     }
 }

@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+  <ScrollViewer>
+    <StackPanel Margin="28,24" Spacing="16" MaxWidth="640">
+      <TextBlock Classes="question" Text="Settings" />
+
+      <views:ModelView DataContext="{Binding Setup.Model}" />
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="How VERA looks at an app" />
+          <RadioButton GroupName="Look" IsChecked="{Binding Look.Classic}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Classic" />
+              <TextBlock Classes="dim" Text="VERA asks the app for its buttons. Faster, best for most apps" TextWrapping="Wrap" />
+            </StackPanel>
+          </RadioButton>
+          <RadioButton GroupName="Look" IsChecked="{Binding Look.ComputerVision}">
+            <StackPanel>
+              <TextBlock Classes="body" Text="Computer vision" />
+              <TextBlock Classes="dim" Text="VERA only looks at the picture, like a person. Slower, for games and apps Classic can't read" TextWrapping="Wrap" />
+            </StackPanel>
+          </RadioButton>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Safety" />
+          <CheckBox Content="Ask me before VERA sends, changes or deletes something" IsChecked="{Binding AskBeforeRisky}" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="When a test is done" />
+          <CheckBox Content="Tell me when a test is done or VERA has a question" IsChecked="{Binding TellWhenDone}" />
+        </StackPanel>
+      </Border>
+
+      <views:PermissionsView DataContext="{Binding Setup}" />
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Icon on the screen" />
+          <CheckBox Content="Show VERA's icon over other apps" IsChecked="{Binding App.FloatingIcon}" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="8">
+          <TextBlock Classes="title" Text="Colors" />
+          <WrapPanel ItemSpacing="18">
+            <RadioButton GroupName="Theme" Content="Like my computer" IsChecked="{Binding Theme.IsSystem}" />
+            <RadioButton GroupName="Theme" Content="Light" IsChecked="{Binding Theme.IsLight}" />
+            <RadioButton GroupName="Theme" Content="Dark" IsChecked="{Binding Theme.IsDark}" />
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

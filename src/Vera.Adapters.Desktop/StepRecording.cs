@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
@@ -56,7 +57,11 @@ internal sealed record WheelInput(int X, int Y, double Down, double Right, long 
 internal sealed record MoveInput(int X, int Y, long Time) : HookInput;
 
 /// <summary>A key going down in the app, by VERA's key name (null for keys VERA has no name for), with the modifiers held.</summary>
-internal sealed record KeyInput(string? Key, bool Ctrl, bool Shift, bool Alt) : HookInput;
+/// <param name="Text">The character it types, only when the app is read as a picture (<see cref="IRecordedElements{TElement}.TypesFromKeys"/>); null for combos. May be part of a password: never log it.</param>
+internal sealed record KeyInput(string? Key, bool Ctrl, bool Shift, bool Alt, string? Text = null, long Time = 0) : HookInput;
+
+/// <summary>Keys are going to a password field of the app and the system hides them: macOS gives them to no other program. Only when the app is read as a picture.</summary>
+internal sealed record HiddenKeysInput(long Time = 0) : HookInput;
 
 /// <summary>Where the keyboard is: in a one-line field, a text area (where Enter and Tab are part of the text), or elsewhere.</summary>
 internal enum Focus
@@ -65,6 +70,22 @@ internal enum Focus
     Field,
     TextArea,
 }
+
+/// <summary>How typed text can be written, when it is taken from the keys.</summary>
+internal enum TypedAs
+{
+    /// <summary>It shows on the screen: written as typed.</summary>
+    Visible,
+
+    /// <summary>It doesn't show, so it may be a password: never written.</summary>
+    Hidden,
+
+    /// <summary>It is a line under the text typed before it.</summary>
+    NextLine,
+}
+
+/// <summary>Where typed text went (an empty name when that isn't known), and how it can be written.</summary>
+internal sealed record TypedInto(string Role, string Name, TypedAs As);
 
 /// <summary>Reads the app's elements for the recorder, one implementation per platform. An element that is gone reads as null or empty.</summary>
 internal interface IRecordedElements<TElement>
@@ -91,11 +112,48 @@ internal interface IRecordedElements<TElement>
 
     /// <summary>Whether it is a menu item that opens a submenu, such as File &gt; Recent.</summary>
     bool HasSubmenu(TElement element);
+
+    // The rest is for an app read as a picture (#160). An app whose elements can be read leaves it as it is.
+
+    /// <summary>The element that was under the point just before <paramref name="time"/>.</summary>
+    TElement? At(int x, int y, long time) => At(x, y);
+
+    /// <summary>Whether the app is what the pointer is on: the wheel turns what is under the pointer, in front or not.</summary>
+    bool IsOver(int x, int y) => true;
+
+    /// <summary>Why a click there can't be a step though it is in the app, to tell the tester; null when it isn't the app's.</summary>
+    string? WhyUnseen(int x, int y) => null;
+
+    /// <summary>The pointer is moving: a chance to look at the screen before the next click.</summary>
+    void Look()
+    {
+    }
+
+    /// <summary>The tester did something at <paramref name="time"/>: the app may look different from then on.</summary>
+    void Changed(long time)
+    {
+    }
+
+    /// <summary>Whether nothing readable is on it, so it is an icon or an empty field: what the tester does next tells which.</summary>
+    bool NeedsNext(TElement element) => false;
+
+    /// <summary>Whether typed text is taken from the keys, because no field's text can be read.</summary>
+    bool TypesFromKeys => false;
+
+    /// <summary>A text is about to be typed.</summary>
+    void TypingStarts()
+    {
+    }
+
+    /// <summary>Where the text just typed went, and whether it shows on the screen.</summary>
+    /// <param name="clicked">What was clicked before it, or null when a key or something outside the app came in between.</param>
+    TypedInto Typed(TElement? clicked, string text) => new("", "", TypedAs.Hidden);
 }
 
 /// <summary>
 /// Turns what the tester did into recorded actions, the same way on every platform. The platform's hook gives raw mouse events and keys;
-/// typing is not caught key by key: when the tester leaves a text field, its text is read.
+/// typing is not caught key by key: when the tester leaves a text field, its text is read. Only an app read as a picture has no text to read:
+/// there the typed text is put together from the keys, and written only if it shows on the screen.
 /// </summary>
 internal static partial class StepRecording
 {
@@ -107,6 +165,9 @@ internal static partial class StepRecording
 
     /// <summary>How soon, after the first press, a second press on the same spot makes a double click, unless the system says otherwise (its default on Windows and macOS).</summary>
     internal const long DoubleClickMilliseconds = 500;
+
+    /// <summary>What the tester is told when the system didn't let VERA bring the app to the front: they can still click its window themselves.</summary>
+    internal static readonly RecordedSkip NotInFront = new("VERA couldn't bring the app to the front. Click its window, then do the steps.");
 
     /// <summary>The most notches one scroll step takes.</summary>
     internal const int MaxNotches = 50;
@@ -197,6 +258,9 @@ internal static partial class StepRecording
     private static bool IsEditingKey(string key) =>
         key is "c" or "v" or "x" or "z" or "y" or "left" or "right" or "up" or "down" or "home" or "end" or "backspace" or "delete";
 
+    // Of those, the ones that only move around or copy: the text stays as it is. The arrows still change where the next character goes.
+    private static bool IsMovingKey(string key) => key is "left" or "right" or "up" or "down" or "home" or "end" or "insert";
+
     private static bool Far(int x1, int y1, int x2, int y2) => Math.Abs(x2 - x1) >= DragDistance || Math.Abs(y2 - y1) >= DragDistance;
 
     /// <summary>
@@ -223,6 +287,19 @@ internal static partial class StepRecording
         private (TElement Element, int X, int Y, long Time)? _held;
 
         private Scroll? _scroll;
+
+        // Only when typing is taken from the keys: the text so far, whether it was started, and whether other keys moved in it or changed it.
+        private readonly StringBuilder _typed = new();
+        private bool _typing;
+        private bool _moved;
+        private bool _edited;
+
+        // What was clicked last, while typing may still go there, and a click on something without text, not written yet: typing next means it was a field.
+        private TElement? _clicked;
+        private TElement? _waiting;
+
+        // The last key step, until the next click: only Enter makes what is typed after it a next line.
+        private string? _lastPress;
 
         // Where the pointer is, and what VERA last saw under it while it was still (null element: nothing the tester could act on).
         // It is used for the next action there, as that read came before the app reacted to the action.
@@ -254,6 +331,9 @@ internal static partial class StepRecording
                 case KeyInput key:
                     OnKey(key);
                     break;
+                case HiddenKeysInput:
+                    OnHiddenKeys();
+                    break;
                 case ClickInput down:
                     OnDown(down);
                     break;
@@ -269,6 +349,15 @@ internal static partial class StepRecording
                 case MoveInput move:
                     OnMove(move);
                     break;
+            }
+
+            if (next is MoveInput)
+            {
+                elements.Look();
+            }
+            else
+            {
+                elements.Changed(TimeOf(next));
             }
 
             return _done;
@@ -300,6 +389,7 @@ internal static partial class StepRecording
             ClickPressed();
             WriteScroll();
             WriteTyping();
+            WriteWaiting();
             return _done;
         }
 
@@ -313,15 +403,35 @@ internal static partial class StepRecording
             // A key can change what is under the pointer.
             _seen = null;
 
+            if (elements.TypesFromKeys && key.Text is { Length: > 0 } character)
+            {
+                // The type step clicks the field itself.
+                _waiting = null;
+                StartTyping();
+                _typed.Append(character);
+                return;
+            }
+
             // Typing can start without a click, e.g. in a field that had the focus already or one reached with Tab.
             if (_field is null && elements.FocusedTextField() is { } focused)
             {
                 (_field, _fieldText) = (focused, null);
             }
 
-            var focus = _field is null ? Focus.Other : elements.IsTextArea(_field) ? Focus.TextArea : Focus.Field;
-            if (key.Key is null || KeyName(key.Key, key.Ctrl, key.Shift, key.Alt, focus) is not { } keys)
+            var inField = elements.TypesFromKeys && (_typed.Length > 0 || (_clicked is { } clicked && elements.NeedsNext(clicked)));
+            var focus = inField ? Focus.Field : _field is null ? Focus.Other : elements.IsTextArea(_field) ? Focus.TextArea : Focus.Field;
+            if (key.Key is null)
             {
+                return;
+            }
+
+            if (KeyName(key.Key, key.Ctrl, key.Shift, key.Alt, focus) is not { } keys)
+            {
+                if (elements.TypesFromKeys)
+                {
+                    EditTyping(key.Key, key.Ctrl, inField);
+                }
+
                 return;
             }
 
@@ -331,21 +441,42 @@ internal static partial class StepRecording
             // Select all leaves the focus where it is: typing over the selection goes on in the same field.
             if (keys != "ctrl+a")
             {
-                _field = null;
+                (_field, _clicked) = (null, null);
             }
 
+            _lastPress = key.Key;
             Write(new RecordedPress(keys));
+        }
+
+        // The field is a password's, and what is typed there won't come: a secret is what the tester needs.
+        private void OnHiddenKeys()
+        {
+            ClickPressed();
+            WriteScroll();
+            WriteTyping();
+            WriteHover();
+            (_lastMove, _seen) = (null, null);
+
+            // The type step clicks the field itself.
+            _waiting = null;
+            StartTyping();
+            var into = elements.Typed(_clicked, "");
+            (_typing, _clicked, _lastPress) = (false, null, null);
+            WriteSecret(into.Role, OneLine(into.Name),
+                "macOS hides what is typed into a password field, also Tab and Enter. Put your secret's name in that step and add the keys you pressed after it, or delete it if you typed nothing there.");
         }
 
         private void OnDown(ClickInput down)
         {
-            var pressed = Under(down.X, down.Y, down.Time);
-            if (_held is { } held && down.Time != 0 && down.Time - held.Time <= doubleClick
-                && !Far(held.X, held.Y, down.X, down.Y) && pressed is not null && Named(pressed) == Named(held.Element))
+            var first = _held is { } held && down.Time != 0 && down.Time - held.Time <= doubleClick && !Far(held.X, held.Y, down.X, down.Y) ? held.Element : null;
+
+            // A picture may already show what the first press did; that doesn't make the second one a click on something else.
+            var pressed = first is not null && elements.TypesFromKeys ? first : Under(down.X, down.Y, down.Time);
+            if (first is not null && pressed is not null && Named(pressed) == Named(first))
             {
                 // The second press of a double click: its release has nothing more to write.
                 _held = null;
-                Clicked(held.Element, twice: true);
+                Clicked(first, twice: true);
                 (_buttonDown, _pressed) = (true, null);
                 _lastMove = null;
                 return;
@@ -360,10 +491,13 @@ internal static partial class StepRecording
             }
 
             WriteTyping();
+            WriteWaiting();
             WriteHover();
-            _field = null;
+            (_field, _clicked) = (null, null);
+            _lastPress = null;
             (_buttonDown, _pressed, _pressX, _pressY, _pressTime) = (true, pressed, down.X, down.Y, down.Time);
             _lastMove = null;
+            WriteUnseen(pressed, down.X, down.Y);
         }
 
         private void OnRightDown(RightClickInput right)
@@ -372,16 +506,19 @@ internal static partial class StepRecording
             WriteScroll();
             var element = Under(right.X, right.Y, right.Time);
             WriteTyping();
+            WriteWaiting();
             WriteHover();
-            _field = null;
-            _lastMove = null;
+            (_field, _clicked) = (null, null);
+            (_lastMove, _lastPress) = (null, null);
             if (element is null)
             {
+                WriteUnseen(element, right.X, right.Y);
                 return;
             }
 
             var (role, name) = Named(element);
-            Write(string.IsNullOrWhiteSpace(name) ? new RecordedSkip($"Skipped a right click on a {role} with no name.") : new RecordedRightClick(role, name));
+            Write(string.IsNullOrWhiteSpace(name) ? Nameless("right click", $"on a {role}") : new RecordedRightClick(role, name));
+            WarnOfName(role, name);
         }
 
         private void OnUp(ReleaseInput up)
@@ -408,7 +545,9 @@ internal static partial class StepRecording
             var (role, name) = Named(pressed);
             if (Under(up.X, up.Y, up.Time) is not { } target)
             {
-                Write(new RecordedSkip($"Skipped a drag of a {role} that didn't end on something in the app VERA can name."));
+                Write(new RecordedSkip(elements.TypesFromKeys
+                    ? "Skipped a drag that didn't end in the app."
+                    : $"Skipped a drag of a {role} that didn't end on something in the app VERA can name."));
                 return;
             }
 
@@ -419,11 +558,11 @@ internal static partial class StepRecording
             }
             else if (string.IsNullOrWhiteSpace(name))
             {
-                Write(new RecordedSkip($"Skipped a drag of a {role} with no name."));
+                Write(Nameless("drag", $"of a {role}"));
             }
             else if (string.IsNullOrWhiteSpace(toName))
             {
-                Write(new RecordedSkip($"Skipped a drag onto a {toRole} with no name."));
+                Write(Nameless("drag", $"onto a {toRole}"));
             }
             else
             {
@@ -433,13 +572,14 @@ internal static partial class StepRecording
 
         private void OnWheel(WheelInput wheel)
         {
-            // Turning the wheel while dragging only brings the drop target into view.
-            if (_buttonDown)
+            // Turning the wheel while dragging only brings the drop target into view. In another app it isn't the tested app's.
+            if (_buttonDown || !elements.IsOver(wheel.X, wheel.Y))
             {
                 return;
             }
 
             WriteHeld();
+            WriteWaiting();
             _lastMove = null;
             var (direction, notches) = Math.Abs(wheel.Down) >= Math.Abs(wheel.Right)
                 ? (wheel.Down > 0 ? "down" : "up", Math.Abs(wheel.Down))
@@ -481,7 +621,9 @@ internal static partial class StepRecording
 
             var rested = _lastMove is { } last && move.Time - last.Time >= RestMilliseconds ? last : null;
             _lastMove = move;
-            if (rested is null || Under(rested.X, rested.Y, move.Time) is not { } element || !elements.HasSubmenu(element))
+
+            // A picture doesn't tell which menu items open a submenu.
+            if (rested is null || elements.TypesFromKeys || Under(rested.X, rested.Y, move.Time) is not { } element || !elements.HasSubmenu(element))
             {
                 return;
             }
@@ -502,10 +644,27 @@ internal static partial class StepRecording
         // The click rules, for one click or two: a nameless element is skipped, a password field is never read, a text field is followed for typing.
         private void Clicked(TElement element, bool twice = false)
         {
+            if (elements.TypesFromKeys)
+            {
+                // A double click opens something: typing after it goes there, not to the spot.
+                _clicked = twice ? null : element;
+                if (!twice && elements.NeedsNext(element))
+                {
+                    WriteWaiting();
+                    _waiting = element;
+                    return;
+                }
+            }
+
+            WriteClick(element, twice);
+        }
+
+        private void WriteClick(TElement element, bool twice)
+        {
             var (role, name) = Named(element);
             if (string.IsNullOrWhiteSpace(name))
             {
-                Write(new RecordedSkip($"Skipped a {(twice ? "double click" : "click")} on a {role} with no name."));
+                Write(Nameless(twice ? "double click" : "click", $"on a {role}"));
                 return;
             }
 
@@ -513,6 +672,7 @@ internal static partial class StepRecording
             Write(!twice ? new RecordedClick(role, name)
                 : TextRoles.Contains(role) ? new RecordedSkip($"Skipped a double click in the {role} \"{name}\": VERA can't record which word it selected yet.")
                 : new RecordedDoubleClick(role, name));
+            WarnOfName(role, name);
 
             // A password field's text is never read (#30).
             if (elements.IsPassword(element))
@@ -522,6 +682,42 @@ internal static partial class StepRecording
             else if (TextRoles.Contains(role))
             {
                 (_field, _fieldText) = (element, elements.Text(element));
+            }
+        }
+
+        // In a picture one letter can be a button ("B" for bold) or an icon read as a letter: only the tester knows.
+        // A click named as a field is one on a text that may be a password.
+        private void WarnOfName(string role, string name)
+        {
+            if (elements.TypesFromKeys && name.Length > 0 && role is "FieldNear" or "TextUnder")
+            {
+                Write(new RecordedSkip("VERA didn't use the text there as a name, because it may be a password. Check that step."));
+            }
+            else if (elements.TypesFromKeys && name.Length == 1 && char.IsLetter(name[0]))
+            {
+                Write(new RecordedSkip($"VERA read only \"{name}\" there. If it's an icon, change that step to say what it is, e.g. click the maximize button."));
+            }
+        }
+
+        private void WriteUnseen(TElement? element, int x, int y)
+        {
+            if (element is null && elements.WhyUnseen(x, y) is { } why)
+            {
+                Write(new RecordedSkip(why));
+            }
+        }
+
+        // A picture has no roles to tell the tester about.
+        private RecordedSkip Nameless(string action, string what) =>
+            new(elements.TypesFromKeys ? $"Skipped a {action} with no text near it." : $"Skipped a {action} {what} with no name.");
+
+        // The click on something without text that waited for what comes next, once that isn't typing.
+        private void WriteWaiting()
+        {
+            if (_waiting is { } waiting)
+            {
+                _waiting = null;
+                WriteClick(waiting, twice: false);
             }
         }
 
@@ -585,6 +781,12 @@ internal static partial class StepRecording
         // The field's text, as a step if it changed since VERA last looked.
         private void WriteTyping()
         {
+            if (elements.TypesFromKeys)
+            {
+                WriteTypedKeys();
+                return;
+            }
+
             if (_field is null || elements.Text(_field) is not { } text || text == _fieldText)
             {
                 return;
@@ -597,8 +799,89 @@ internal static partial class StepRecording
             Write(new RecordedType(role, name, text.ReplaceLineEndings("\n")));
         }
 
+        private void StartTyping()
+        {
+            if (!_typing)
+            {
+                _typing = true;
+                elements.TypingStarts();
+            }
+        }
+
+        // A key that isn't a step and types nothing: it can still change the text being typed, in ways the keys don't tell.
+        private void EditTyping(string key, bool ctrl, bool inField)
+        {
+            if (key == "backspace" && !ctrl)
+            {
+                if (_typed.Length > 0)
+                {
+                    _typed.Length--;
+                }
+            }
+            else if (inField && IsMovingKey(key))
+            {
+                _moved = true;
+            }
+            else if (inField && (key == "delete" || (ctrl && key is "v" or "x" or "z" or "y" or "backspace")))
+            {
+                StartTyping();
+                _edited = true;
+            }
+        }
+
+        // The text put together from the keys. It may be a password: only text that shows on the screen is written, and no message has it.
+        private void WriteTypedKeys()
+        {
+            var text = _typed.ToString();
+
+            // Text that starts with a space goes on after text that was there: replaying it alone would replace that.
+            var edited = _edited || (text.Length > 0 && (_moved || (text[0] == ' ' && !string.IsNullOrWhiteSpace(text))));
+            _typed.Clear();
+            (_typing, _moved, _edited) = (false, false, false);
+            if (text.Length == 0 && !edited)
+            {
+                return;
+            }
+
+            var into = elements.Typed(_clicked, text);
+            var name = OneLine(into.Name);
+            if (edited)
+            {
+                var near = name.Length == 0 ? "" : $" near \"{name}\"";
+                Write(new RecordedSkip($"Skipped text that was pasted or edited{near}. Add a step like: type \"your text\" into the field{near}."));
+            }
+            else if (into.As == TypedAs.NextLine && _lastPress == "enter")
+            {
+                Write(new RecordedSkip("Skipped a line of text: VERA can't record text over several lines yet. Add it to the step before, with \\n between the lines."));
+            }
+            else if (into.As != TypedAs.Hidden)
+            {
+                Write(name.Length == 0
+                    ? new RecordedSkip("Skipped typing with no text near it. Add a step like: type \"your text\" into the field.")
+                    : new RecordedType(into.Role, name, text));
+            }
+            else
+            {
+                WriteSecret(into.Role, name, $"VERA couldn't see the text typed near \"{name}\" on the screen, so it may be a password. Put your secret's name in that step, or the text if it isn't one.");
+            }
+        }
+
+        private void WriteSecret(string role, string name, string message)
+        {
+            if (name.Length == 0)
+            {
+                Write(new RecordedSkip("Skipped typing VERA couldn't see on the screen: it may be a password. Add a step like: type \"{{secret:name}}\" into the password field."));
+                return;
+            }
+
+            Write(new RecordedType(role, name, "{{secret:name}}"));
+            Write(new RecordedSkip(message));
+        }
+
         private void Write(RecordedAction action)
         {
+            WriteWaiting();
+
             // A hover is worth writing once until the tester does something else.
             if (action is not RecordedHover)
             {
@@ -613,15 +896,27 @@ internal static partial class StepRecording
         // the app, so what was seen is used once.
         private TElement? Under(int x, int y, long time)
         {
-            if (_seen is { } seen && seen.X == x && seen.Y == y && seen.Done <= time)
+            // A picture keeps its own readings: one covers the whole window, not only this point.
+            if (!elements.TypesFromKeys && _seen is { } seen && seen.X == x && seen.Y == y && seen.Done <= time)
             {
                 _seen = null;
                 return seen.Element;
             }
 
             _seen = null;
-            return elements.At(x, y);
+            return elements.At(x, y, time);
         }
+
+        private static long TimeOf(HookInput input) => input switch
+        {
+            ClickInput e => e.Time,
+            ReleaseInput e => e.Time,
+            RightClickInput e => e.Time,
+            WheelInput e => e.Time,
+            MoveInput e => e.Time,
+            KeyInput e => e.Time,
+            _ => 0,
+        };
 
         private (string Role, string Name) Named(TElement element) => (elements.Role(element), OneLine(elements.Name(element)));
     }

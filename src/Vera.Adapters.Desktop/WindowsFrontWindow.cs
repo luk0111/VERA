@@ -1,5 +1,6 @@
 using Vera.Core;
 using Windows.Win32;
+using Windows.Win32.Foundation;
 
 namespace Vera.Adapters.Desktop;
 
@@ -12,6 +13,14 @@ public sealed class WindowsFrontWindow : IFrontWindow
     {
         nint window = PInvoke.GetForegroundWindow();
         return window == 0 ? null : new FrontWindow(window);
+    }
+
+    /// <summary>Whether the window belongs to VERA's own process.</summary>
+    public static bool IsOwn(FrontWindow window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        _ = PInvoke.GetWindowThreadProcessId(new HWND((nint)window.Id), out var owner);
+        return owner == (uint)Environment.ProcessId;
     }
 
     /// <summary>A terminal the tester minimized during the run is restored too (#155), so VERA's answer or question isn't missed.</summary>

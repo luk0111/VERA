@@ -1,0 +1,8 @@
+{
+  "id": "text-field",
+  "roles": ["Edit"],
+  "modelWords": ["textbox", "textfield", "input", "inputfield", "searchbox", "searchfield", "editbox"],
+  "testerWords": ["field", "box", "text field", "text box", "search field", "search box", "message box", "input"],
+  "can": ["click", "type"],
+  "looksLike": "a one-line box to type in, sometimes with grey example text"
+}

@@ -17,6 +17,11 @@ internal sealed class FakeChatClient(params string[] chunks) : IChatClient
 
     public int FailAfter { get; init; }
 
+    /// <summary>When set, every call after the first <see cref="FailAfterCalls"/> throws this, like a connection lost partway.</summary>
+    public Exception? LaterFailure { get; init; }
+
+    public int FailAfterCalls { get; init; }
+
     /// <summary>Runs after each chunk is yielded, e.g. to cancel the caller's token midway.</summary>
     public Action<int>? AfterChunk { get; init; }
 
@@ -27,6 +32,11 @@ internal sealed class FakeChatClient(params string[] chunks) : IChatClient
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         Calls.Add(messages.ToList());
+        if (LaterFailure is not null && Calls.Count > FailAfterCalls)
+        {
+            throw LaterFailure;
+        }
+
         var reply = Calls.Count > 1 && Calls.Count - 2 < LaterReplies.Count ? LaterReplies[Calls.Count - 2] : chunks;
         for (var i = 0; i < reply.Length; i++)
         {

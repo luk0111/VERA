@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
+using Vera.Adapters.Desktop;
 using Vera.Application;
 using Vera.Cli;
 using Vera.Cli.Screens;
@@ -33,13 +34,15 @@ catch (Exception e) when (e is VeraConfigurationException or FileNotFoundExcepti
 
 await using var services = provider;
 var models = services.GetRequiredService<IReadOnlyList<ConfiguredModel>>();
-var savedProfile = await UserSettingsStore.LoadSelectedProfileAsync(CancellationToken.None);
+using var userSettings = new UserSettingsStore(UserSettingsStore.DefaultPath);
+var savedProfile = (await userSettings.LoadAsync(CancellationToken.None)).SelectedProfile;
 var settings = new AppSettings
 {
     ConfiguredModels = models,
     Rules = services.GetRequiredService<RiskRules>(),
     Privacy = new PrivacySettings(services.GetRequiredService<PrivacyChoices>(), services.GetRequiredService<PrivacyChoice>()),
     SelectedModel = models.FirstOrDefault(m => m.ProfileName == savedProfile) ?? models[0],
+    Notices = services.GetRequiredService<TesterNotices>(),
 };
 var secrets = services.GetRequiredService<ISecretStore>();
 var keys = services.GetRequiredService<IApiKeyStore>();
@@ -51,6 +54,8 @@ var newPreview = services.GetRequiredService<Func<string, InteractionMode, Visio
 var newSteps = services.GetRequiredService<Func<string, InteractionMode, StepRunner>>();
 var runningApps = services.GetRequiredService<IRunningAppSource>();
 var stepFiles = services.GetRequiredService<StepFileStore>();
+// On Windows and macOS.
+var recordSteps = services.GetService<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>();
 await SettingsScreen.RefreshApiKeyStateAsync(settings, keys);
 await Ui.CheckModelAsync(settings, newChat(settings.SelectedModel.ProfileName));
 
@@ -88,10 +93,10 @@ while (true)
             await StartTestScreen.ShowAsync(
                 settings, runningApps, () => newChat(settings.SelectedModel!.ProfileName), mode => newReader(settings.SelectedModel!.ProfileName, mode),
                 mode => newFind(settings.SelectedModel!.ProfileName, mode), mode => newSteps(settings.SelectedModel!.ProfileName, mode),
-                mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create());
+                mode => newPreview(settings.SelectedModel!.ProfileName, mode), stepFiles, frames, VisionLabLauncher.Create(), recordSteps);
             break;
         case MainMenuOption.Settings:
-            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat);
+            await SettingsScreen.ShowAsync(settings, secrets, keys, newChat, userSettings);
             break;
         case MainMenuOption.Exit:
             AnsiConsole.MarkupLine("[grey]Booted off.[/]");

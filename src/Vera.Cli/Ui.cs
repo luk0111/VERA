@@ -1,4 +1,3 @@
-using System.Net;
 using Spectre.Console;
 using Vera.Application;
 using Vera.Llm;
@@ -111,6 +110,15 @@ internal static class Ui
             ? Markup.Escape($"{selected.DisplayName} · {selected.Model}")
             : Markup.Escape(settings.ModelLabel);
 
+    /// <summary>Shows the one-off messages no screen has shown yet, e.g. that this computer can't read text. Each is shown once.</summary>
+    public static void ShowNotices(AppSettings settings)
+    {
+        foreach (var notice in settings.Notices.Take())
+        {
+            AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(notice)}[/]");
+        }
+    }
+
     public static void Title(string title)
     {
         AnsiConsole.Write(new Rule($"[teal]{Markup.Escape(title)}[/]").LeftJustified().RuleStyle(Color.Grey));
@@ -118,23 +126,7 @@ internal static class Ui
     }
 
     /// <summary>Shows an error from asking the model or the app, in the tester's words (Ollama not running, model not installed, key or quota).</summary>
-    public static void ShowError(AppSettings settings, Exception error)
-    {
-        var text = error switch
-        {
-            LlmUnauthorizedException => error.Message,
-            LlmDailyQuotaException => $"{error.Message} Switch to a local model in Settings to keep working.",
-            // Ollama answers 404 when the model is not installed.
-            HttpRequestException { StatusCode: HttpStatusCode.NotFound } when settings.IsLocalModel =>
-                $"Model '{settings.SelectedModel?.Model}' is not installed. Run: ollama pull {settings.SelectedModel?.Model}",
-            HttpRequestException or IOException or OperationCanceledException => settings.IsLocalModel
-                ? "Could not reach Ollama. Start it and try again."
-                : $"Could not reach {settings.SelectedModel?.DisplayName}. Check your connection and try again.",
-            _ => error.Message,
-        };
-
-        ShowErrorPanel(text);
-    }
+    public static void ShowError(AppSettings settings, Exception error) => ShowErrorPanel(ModelErrors.Describe(error, settings.SelectedModel));
 
     public static void ShowErrorPanel(string text)
     {

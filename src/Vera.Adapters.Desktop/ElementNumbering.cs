@@ -1,4 +1,5 @@
 using Vera.Core;
+using Vera.Vision.Detection;
 
 namespace Vera.Adapters.Desktop;
 
@@ -20,6 +21,9 @@ internal static class ElementNumbering
 
         // A text area, e.g. Windows 11 Notepad's page: there is no Edit to type into.
         "Document",
+
+        // A line of text read with OCR in Pure Computer Vision: it can be clicked, and the locator marks it by its number. The UI tree never has this role.
+        VisionRoles.ReadText,
     };
 
     /// <summary>Whether a tester can act on an element with this role, so it can be numbered (or recorded as a step).</summary>

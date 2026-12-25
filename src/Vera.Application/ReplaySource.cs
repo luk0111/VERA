@@ -49,7 +49,15 @@ public sealed record ReplaySource(string Folder, RunRecord Record)
         return [.. runs.OrderByDescending(r => r.Name, StringComparer.Ordinal)];
     }
 
-    /// <summary>The element the record keeps, ready to be found again with <see cref="ElementFinder.Same"/>.</summary>
+    /// <summary>The element the record keeps, ready to be found again with <see cref="ElementFinder.Same"/>. A record without a source is the system's own element.</summary>
     internal static UiElement Element(ElementRecord e) =>
-        new(0, e.Role, e.Name, new ScreenRect(e.X, e.Y, e.Width, e.Height), true, e.Locator, Occurrence: e.Occurrence);
+        new(0, e.Role, e.Name, new ScreenRect(e.X, e.Y, e.Width, e.Height), true, e.Locator,
+            Source: Enum.TryParse<ElementSource>(e.Source, out var source) ? source : ElementSource.UiTree, Occurrence: e.Occurrence);
+
+    /// <summary>
+    /// Whether the record is a box the model drew, kept with its window's place and size: one that can be put back on a later reading without the model.
+    /// Lines of text VERA read are found again by their text instead.
+    /// </summary>
+    internal static bool IsDrawnBox(ElementRecord e) =>
+        e is { WindowWidth: not null, WindowHeight: not null, WindowX: not null, WindowY: not null } && StepRunner.IsDrawnBox(Element(e));
 }

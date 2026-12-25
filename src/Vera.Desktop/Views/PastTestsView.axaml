@@ -1,0 +1,74 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Vera.Application"
+             xmlns:vm="using:Vera.Desktop.ViewModels"
+             xmlns:views="using:Vera.Desktop.Views"
+             x:Class="Vera.Desktop.Views.PastTestsView"
+             x:DataType="vm:PastTestsViewModel">
+  <DockPanel>
+    <!-- Not in the list: both have to be seen from the end of a long one too. -->
+    <Border DockPanel.Dock="Top" Classes="notice" Margin="28,24,28,8" MaxWidth="860" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}">
+      <TextBlock Classes="body" Text="{Binding Notice}" />
+    </Border>
+    <views:DeletedBar x:Name="Bar" DockPanel.Dock="Bottom" />
+    <ScrollViewer>
+      <StackPanel Margin="28,24" Spacing="16" MaxWidth="860">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Classes="question" Text="Your past tests" />
+          <Button Name="DeleteAll" Grid.Column="1" Classes="plain" Padding="12,6" VerticalAlignment="Center" Content="Delete all" Command="{Binding DeleteAllCommand}" Click="Pressed" IsVisible="{Binding !IsEmpty}" />
+        </Grid>
+        <TextBlock Classes="quiet" Text="No tests yet. Every test you run is kept here." IsVisible="{Binding IsEmpty}" />
+        <TextBox Name="SearchBox" Text="{Binding Search}" PlaceholderText="Search by name, task or app" AutomationProperties.Name="Search" IsVisible="{Binding ShowsSearch}"
+                 ToolTip.Tip="{x:Static views:Shortcuts.SearchTip}" />
+        <WrapPanel ItemSpacing="12" LineSpacing="8" IsVisible="{Binding ShowsSearch}">
+          <ComboBox Name="AppBox" CornerRadius="6" MinWidth="140" MaxWidth="260" ItemsSource="{Binding Apps}" SelectedItem="{Binding App}" AutomationProperties.Name="App" />
+          <ComboBox Name="ResultBox" CornerRadius="6" MinWidth="140" ItemsSource="{Binding Results}" SelectedItem="{Binding Result}" AutomationProperties.Name="Result" />
+          <CheckBox Content="Starred only" IsChecked="{Binding OnlyStarred}" />
+        </WrapPanel>
+        <TextBlock Classes="quiet" Text="{Binding CountText}" IsVisible="{Binding CountText, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <WrapPanel ItemSpacing="14" IsVisible="{Binding NothingFits}">
+          <TextBlock Classes="quiet" VerticalAlignment="Center" Text="No past test fits." />
+          <Button Classes="link" Margin="-6,0" Command="{Binding ShowAllCommand}" Click="AfterShowAll"><TextBlock Text="Show all" /></Button>
+        </WrapPanel>
+        <ItemsControl Name="List" Classes="tests" ItemsSource="{Binding Past}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:PastRow">
+              <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
+                <Button Classes="tile" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Tip}">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <PathIcon Classes="state"
+                              Classes.done="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Passed}}"
+                              Classes.problem="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Problem}}"
+                              Classes.unfinished="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Unfinished}}"
+                              Classes.stopped="{Binding Ending, Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:Ending.Stopped}}" />
+                    <StackPanel Grid.Column="1" Margin="12,0,0,0">
+                      <TextBlock Classes="name" Text="{Binding Name}" FontSize="14" LineHeight="20" />
+                      <TextBlock Classes="dim" Text="{Binding Details}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Grid>
+                </Button>
+                <WrapPanel Classes="buttons" VerticalAlignment="Center" LineSpacing="6">
+                  <Button Name="Star" Classes="plain bare" VerticalAlignment="Center" Padding="8" Command="{Binding StarCommand}" Click="Pressed"
+                          ToolTip.Tip="{Binding StarTip}" AutomationProperties.Name="{Binding StarName}">
+                    <Panel>
+                      <PathIcon Width="16" Height="16" Data="{StaticResource IconStarEmpty}" Foreground="{DynamicResource MutedBrush}" IsVisible="{Binding !IsStarred}" />
+                      <PathIcon Width="16" Height="16" Data="{StaticResource IconStar}" Foreground="{StaticResource OrangeBrush}" IsVisible="{Binding IsStarred}" />
+                    </Panel>
+                  </Button>
+                  <Button Name="Again" Classes="plain" VerticalAlignment="Center" Content="Run again" Command="{Binding AgainCommand}" Click="Pressed"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Run “{0}” again'}" />
+                  <Button Name="Rename" Classes="plain" VerticalAlignment="Center" Content="Rename" Command="{Binding RenameCommand}" Click="Pressed"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Rename “{0}”'}" />
+                  <Button Classes="plain" VerticalAlignment="Center" Content="Delete" Command="{Binding DeleteCommand}" Click="AfterDelete"
+                          AutomationProperties.Name="{Binding Name, StringFormat='Delete “{0}”'}" />
+                </WrapPanel>
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button Name="MoreButton" Classes="plain" HorizontalAlignment="Left" Content="Show more" Command="{Binding MoreCommand}" Click="AfterMore"
+                IsVisible="{Binding HasMore}" />
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

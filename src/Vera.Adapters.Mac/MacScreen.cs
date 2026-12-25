@@ -22,8 +22,8 @@ public sealed partial class MacScreen : IScreen
     /// <summary>The most wheel notches one scroll can turn each way, so a wrong number can't scroll for minutes.</summary>
     internal const int MaxNotches = 50;
 
-    private const string AccessibilityMissing =
-        "VERA can't control the mouse and keyboard yet. In System Settings, open Privacy & Security > Accessibility, turn on the app you started VERA from (Terminal or Rider), then restart it.";
+    private static readonly string AccessibilityMissing =
+        $"VERA can't control the mouse and keyboard yet. In System Settings, open Privacy & Security > Accessibility, turn on {MacHost.ToTurnOn}, then restart it.";
 
     private readonly IScreenshotSource _capture;
     private readonly IMacInputSink _sink;

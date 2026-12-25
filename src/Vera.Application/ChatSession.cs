@@ -52,7 +52,7 @@ public sealed partial class ChatSession
         If the tester says it shows up after a click ("you will see it after you press Text"), they are telling you the way: propose that click for what they asked before, then look again.
 
         When the tester wants something tested or done in the app, propose steps VERA can run. Always ask in one short sentence first whether to run them, then write the steps, one per line, between a line with <steps> and a line with </steps>. Don't describe the steps anywhere else, and write nothing after </steps>.
-        A message that is itself an order, like: type "cats" into the search field and press enter, is such a request: propose the steps. Never answer with JSON, code or an action: you don't act in the app, VERA does.
+        A message that is itself an order, like: type "cats" into the search field and press enter, is such a request: propose the steps. Never answer with JSON, code or an action: you don't act in the app, VERA does. The only exception: a <task> block, when the message asks for one.
         Only these forms are steps:
         click <what>
         right click <what>
@@ -167,12 +167,19 @@ public sealed partial class ChatSession
 
     /// <summary>Sent after a batch of steps ran and VERA read the app again (#105), so the model writes the next steps from the new window.</summary>
     internal const string NextBatchRequest =
-        $"VERA ran those steps and read the window again: the <app> block now shows it. Write the next steps the same way: one short sentence, then the steps. End with {StepProposal.LookAgain} if you need to see the app once more; otherwise these are the last steps and end with an expect step. If the task can't be done from here, say why without steps.";
+        $"VERA ran those steps and read the window again: the <app> block now shows it. Only the steps in the last <run> block ran, nothing else you wrote, so write the rest again for this window. Write the next steps the same way: one short sentence, then the steps. End with {StepProposal.LookAgain} if you need to see the app once more; otherwise these are the last steps and end with an expect step. If the task can't be done from here, say why without steps.";
+
+    /// <summary>Asks for the rest of a test whose next step can't be done, because its element isn't there or can't be used.</summary>
+    /// <param name="app">The program the test is about.</param>
+    internal static string OtherWayRequest(StepCommand failed, string app) =>
+        $"This step couldn't be done: {failed}. The steps before it are done. VERA read the window again: the <app> block now shows it. Look at {app} and write the rest of the test another way, without repeating what is done: one short sentence, then the steps. End with {StepProposal.LookAgain} if you need to see the app once more; otherwise end with an expect step. If there is no other way, write no steps.";
 
     /// <summary>Sent once when the steps in a reply can't be used, so the model doesn't write the same ones again.</summary>
     /// <param name="problem">From <see cref="StepProposal.Problem"/>: VERA's reason and at most one line the model wrote itself.</param>
-    internal static string StepsRefusedNote(string problem) =>
-        $"VERA can't use those steps: {problem} Write the whole reply again with that corrected: one short sentence, then the steps. If it can't be done with the step forms you know, say so without steps.";
+    /// <param name="sheet">The message asked for a <see cref="TaskSheet"/>, so the new reply has to have one too.</param>
+    internal static string StepsRefusedNote(string problem, bool sheet = false) =>
+        $"VERA can't use those steps: {problem} Write the whole reply again with that corrected: one short sentence, then the steps. If it can't be done with the step forms you know, say so without steps."
+        + (sheet ? " Write the <task> block again too, before the sentence, with the numbers of the new steps." : "");
 
     /// <summary>Added to the conversation when the app's window was read again. It holds no text from the app.</summary>
     internal const string WindowChangedNote =
@@ -474,7 +481,7 @@ public sealed partial class ChatSession
     /// <summary>True when the message names something in the app or testing itself, so a refusal of it is most likely the model's mistake.</summary>
     internal static bool LooksInScope(string message) => InScopeWords().IsMatch(message);
 
-    private static bool IsRefusal(string reply) => string.Equals(reply.Trim().Trim('"', '“', '”'), OffTopicReply, StringComparison.Ordinal);
+    internal static bool IsRefusal(string reply) => string.Equals(reply.Trim().Trim('"', '“', '”'), OffTopicReply, StringComparison.Ordinal);
 
     private static bool CouldBeRefusal(string replySoFar) =>
         OffTopicReply.StartsWith(replySoFar.Trim().Trim('"', '“', '”'), StringComparison.Ordinal);

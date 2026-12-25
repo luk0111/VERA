@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="using:Vera.Application"
+             x:Class="Vera.Desktop.Views.TalkView"
+             x:DataType="x:Object">
+  <!-- What the tester and VERA said; the lines are the DataContext. -->
+  <ItemsControl ItemsSource="{Binding}">
+    <ItemsControl.ItemTemplate>
+      <DataTemplate x:DataType="app:TalkLine">
+        <StackPanel Classes="talk" Classes.vera="{Binding ByVera}" Spacing="4" Margin="0,0,0,12">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Classes="dim" Text="VERA" IsVisible="{Binding ByVera}" />
+            <TextBlock Classes="dim" Text="You" IsVisible="{Binding !ByVera}" />
+            <TextBlock Classes="dim" Text="{Binding When.LocalDateTime, StringFormat={}{0:HH:mm}}" />
+          </StackPanel>
+          <Border Classes="talk" Classes.vera="{Binding ByVera}" MaxWidth="560">
+            <TextBlock Classes="body" Text="{Binding Text}" />
+          </Border>
+        </StackPanel>
+      </DataTemplate>
+    </ItemsControl.ItemTemplate>
+  </ItemsControl>
+</UserControl>
