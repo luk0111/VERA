@@ -61,3 +61,9 @@ SetTimer
 WM_QUIT
 WM_TIMER
 MessageBeep
+
+// Remote Desktop: only the remote picture (#156)
+GetClassName
+EnumChildWindows
+GetClientRect
+ClientToScreen
