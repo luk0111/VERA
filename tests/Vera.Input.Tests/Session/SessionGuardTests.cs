@@ -129,6 +129,100 @@ public sealed class SessionGuardTests
         Reason(() => guard.EnsureReady(Monitor)).ShouldBe(ScreenUnavailableReason.WorkstationLocked);
     }
 
+    [Fact]
+    public void A_remote_desktop_app_turns_the_checks_on()
+    {
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+        _probe.GetForegroundWindow().Returns(999);
+
+        Reason(() => guard.EnsureReady(Monitor)).ShouldBe(ScreenUnavailableReason.RdpWindowNotForeground);
+    }
+
+    [Fact]
+    public void Another_app_leaves_the_checks_off()
+    {
+        _probe.FindWindows("TscShellContainerClass").Returns([]);
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(555);
+
+        Should.NotThrow(() => guard.EnsureReady(Monitor));
+    }
+
+    [Fact]
+    public void No_app_window_leaves_the_checks_off()
+    {
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(0);
+        _probe.GetForegroundWindow().Returns(999);
+
+        Should.NotThrow(() => guard.EnsureReady(Monitor));
+    }
+
+    [Fact]
+    public void Switching_to_a_local_app_turns_the_checks_off()
+    {
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+        guard.UseAppWindow(555);
+        _probe.GetForegroundWindow().Returns(999);
+
+        Should.NotThrow(() => guard.EnsureReady(Monitor));
+    }
+
+    [Fact]
+    public void A_minimized_remote_desktop_is_recognized()
+    {
+        _probe.FindWindows("TscShellContainerClass").Returns([FullScreenRdp with { IsMinimized = true }]);
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+
+        Reason(() => guard.EnsureReady(Monitor)).ShouldBe(ScreenUnavailableReason.RdpWindowMinimized);
+    }
+
+    [Fact]
+    public void The_app_window_is_checked_not_another_remote_desktop()
+    {
+        _probe.FindWindows("TscShellContainerClass").Returns([FullScreenRdp, new WindowState(200, Monitor, IsMinimized: false)]);
+        _probe.GetForegroundWindow().Returns(200);
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+
+        Reason(() => guard.EnsureReady(Monitor)).ShouldBe(ScreenUnavailableReason.RdpWindowNotForeground);
+    }
+
+    [Fact]
+    public void A_closed_remote_desktop_app_says_so()
+    {
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+        _probe.FindWindows("TscShellContainerClass").Returns([]);
+
+        var e = Should.Throw<ScreenUnavailableException>(() => guard.EnsureReady(Monitor));
+        e.Reason.ShouldBe(ScreenUnavailableReason.RdpWindowMissing);
+        e.Message.ShouldBe("The Remote Desktop window being tested was closed.");
+    }
+
+    [Fact]
+    public void A_normal_remote_desktop_window_captured_by_its_area_passes()
+    {
+        _probe.FindWindows("TscShellContainerClass").Returns([FullScreenRdp with { Bounds = new ScreenRect(92, 92, 1296, 736) }]);
+        var guard = Guard(new RdpOptions { Enabled = false });
+        guard.UseAppWindow(FullScreenRdp.Handle);
+
+        Should.NotThrow(() => guard.EnsureReady(new ScreenRect(100, 100, 1280, 720)));
+    }
+
+    [Fact]
+    public void With_rdp_enabled_and_a_local_app_any_remote_desktop_is_checked()
+    {
+        var guard = Guard();
+        guard.UseAppWindow(555);
+        _probe.GetForegroundWindow().Returns(999);
+
+        Reason(() => guard.EnsureReady(Monitor)).ShouldBe(ScreenUnavailableReason.RdpWindowNotForeground);
+    }
+
     private SessionGuard Guard(RdpOptions? rdp = null) =>
         new(_probe, MsOptions.Create(new VeraInputOptions { Rdp = rdp ?? new RdpOptions { Enabled = true } }));
 

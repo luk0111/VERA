@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 #if WINDOWS
 using Vera.Adapters.Desktop;
 using Vera.Input;
+using Vera.Input.Session;
 using Vera.Secrets;
 #else
 using Vera.Adapters.Desktop;
@@ -39,6 +40,7 @@ public static partial class ApplicationServiceCollectionExtensions
     /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs and Find use, also registered for the console app.
     /// Pure Computer Vision reads a window as <c>Vision:Reading</c> says (OCR by default, or <c>ModelList</c>), and with OCR asks the model "where is X?", zooming on boxes under <c>Vision:Locate:ZoomBelow</c> pixels;
     /// the chat's list of everything on the screen still comes from the model. When OCR can't run, the tester is told through <see cref="TesterNotices"/>.
+    /// On Windows every adapter pick tells the input layer the app window, so the RDP checks run when the app is Remote Desktop (#158).
     /// </summary>
     /// <exception cref="VeraConfigurationException">The <c>Llm</c> section or a profile is missing or invalid, or the <c>Files</c> or <c>Safety</c> section is invalid.</exception>
     public static IServiceCollection AddVeraApplication(this IServiceCollection services, IConfiguration config)
@@ -113,7 +115,7 @@ public static partial class ApplicationServiceCollectionExtensions
         services.AddSingleton(hideWords);
         services.AddSingleton(new PrivacyChoices(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VERA", "privacy.json"), allowUncovered));
-        services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
+        services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>(), picked: TellInput(sp)));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
             sp.GetService<ITextReader>(), pictures: sp.GetService<IPictureFinder>()));
@@ -181,7 +183,21 @@ public static partial class ApplicationServiceCollectionExtensions
     {
         var screen = sp.GetService<Func<IElementDetector, IElementLocator?, double, IAppAdapter>>();
         var thisSystem = sp.GetRequiredService<Func<IAppAdapter>>();
-        return target => AdapterChooser.Create(thisSystem, screen is null ? null : () => ScreenAdapterFor(sp, screen, profile, target?.ProcessId ?? 0, reuseThreshold, reading))(target);
+        return target => AdapterChooser.Create(
+            thisSystem,
+            screen is null ? null : () => ScreenAdapterFor(sp, screen, profile, target?.ProcessId ?? 0, reuseThreshold, reading),
+            TellInput(sp))(target);
+    }
+
+    // Tells the input layer the app window, so it runs the RDP checks when the app is Remote Desktop (#158). macOS has no RDP checks.
+    private static Action<AppTarget>? TellInput(IServiceProvider sp)
+    {
+#if WINDOWS
+        var guard = sp.GetRequiredService<ISessionGuard>();
+        return target => guard.UseAppWindow(target.Window);
+#else
+        return null;
+#endif
     }
 
     // With OCR the detector reads with text recognition and the locator asks the model; with ModelList the model lists the elements, as before, and there is no locator.
