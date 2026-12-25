@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 #if WINDOWS
 using Vera.Adapters.Desktop;
 using Vera.Input;
+using Vera.Input.Session;
 using Vera.Secrets;
 #else
 using Vera.Adapters.Desktop;
@@ -35,6 +36,7 @@ public static class ApplicationServiceCollectionExtensions
     /// <see cref="Func{T, TResult}"/> that creates one for any profile name), which saves its screenshots under <c>runs/find</c>,
     /// and <see cref="StepRunner"/> (the same way as Find: the model finds each element), which saves its screenshots under <c>runs/steps</c>.
     /// Reads the <c>Safety</c> section into the <see cref="RiskRules"/> runs use, also registered for the console app.
+    /// On Windows every adapter pick tells the input layer the app window, so the RDP checks run when the app is Remote Desktop (#158).
     /// </summary>
     /// <exception cref="VeraConfigurationException">The <c>Llm</c> section or a profile is missing or invalid, or the <c>Files</c> or <c>Safety</c> section is invalid.</exception>
     public static IServiceCollection AddVeraApplication(this IServiceCollection services, IConfiguration config)
@@ -114,7 +116,7 @@ public static class ApplicationServiceCollectionExtensions
         services.AddSingleton(hideWords);
         services.AddSingleton(new PrivacyChoices(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VERA", "privacy.json"), allowUncovered));
-        services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>()));
+        services.AddSingleton(sp => AdapterChooser.Create(sp.GetRequiredService<Func<IAppAdapter>>(), picked: TellInput(sp)));
         services.AddTransient(sp => new ChatAppContextReader(
             sp.GetRequiredService<Func<AppTarget, IAppAdapter>>(), sp.GetRequiredService<IRunningAppSource>(), sp.GetRequiredService<IFrontWindow>(), sp.GetRequiredService<SecretTrail>(),
             sp.GetService<ITextReader>(), pictures: sp.GetService<IPictureFinder>()));
@@ -193,7 +195,19 @@ public static class ApplicationServiceCollectionExtensions
             thisSystem,
             screen is null ? null : () => screen(
                 new SecretCoveringDetector(DetectorFor(sp, profile), sp.GetRequiredService<SecretTrail>(), target?.ProcessId ?? 0),
-                reuseThreshold))(target);
+                reuseThreshold),
+            TellInput(sp))(target);
+    }
+
+    // Tells the input layer the app window, so it runs the RDP checks when the app is Remote Desktop (#158). macOS has no RDP checks.
+    private static Action<AppTarget>? TellInput(IServiceProvider sp)
+    {
+#if WINDOWS
+        var guard = sp.GetRequiredService<ISessionGuard>();
+        return target => guard.UseAppWindow(target.Window);
+#else
+        return null;
+#endif
     }
 
     // The company's lock: { "Privacy": { "AllowUncovered": false } } keeps private text covered, whatever a tester ticks.

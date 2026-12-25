@@ -17,4 +17,9 @@ internal interface IForegroundApi
 
     /// <summary>Asks again while sharing the input state of the window that is in front now.</summary>
     void RequestAttached(nint window);
+
+    bool IsMinimized(nint window);
+
+    /// <summary>Takes the window out of the taskbar to the size it had, e.g. back to full screen for Remote Desktop (#155).</summary>
+    void Restore(nint window);
 }

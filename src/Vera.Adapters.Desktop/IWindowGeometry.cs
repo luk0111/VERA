@@ -22,7 +22,8 @@ internal interface IWindowGeometry
 
     bool IsMinimized(nint window);
 
-    /// <returns>False when the window was already in front, true when it was brought there.</returns>
+    /// <summary>On Windows a minimized window is restored first (#155); on macOS it is left minimized and not brought up.</summary>
+    /// <returns>False when the window was already in front or left minimized, true when it was brought there.</returns>
     /// <exception cref="InvalidOperationException">The system refused to bring it to the front.</exception>
     Task<bool> BringToFrontAsync(nint window, CancellationToken ct);
 

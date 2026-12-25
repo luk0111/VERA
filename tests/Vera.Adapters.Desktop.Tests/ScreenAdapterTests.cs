@@ -167,6 +167,18 @@ public sealed class ScreenAdapterTests
     }
 
     [Fact]
+    public async Task A_minimized_window_the_system_restores_is_read()
+    {
+        await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache());
+        _geometry.Minimized = true;
+        _geometry.Restores = true;
+
+        await ReadAsync(adapter);
+
+        _detector.Calls.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task A_model_that_never_answers_stops_the_reading_after_the_time_limit()
     {
         await using var adapter = await StartedAsync(new FakeScreen([White]), new VisionReadingCache(), new SilentDetector());
@@ -234,13 +246,20 @@ public sealed class ScreenAdapterTests
 
         public bool Minimized { get; set; }
 
+        /// <summary>Whether bringing the window to the front restores it, as on Windows.</summary>
+        public bool Restores { get; set; }
+
         public nint Find(AppTarget target) => Handle;
 
         public ScreenRect? VisibleBounds(nint window) => Bounds;
 
         public bool IsMinimized(nint window) => Minimized;
 
-        public Task<bool> BringToFrontAsync(nint window, CancellationToken ct) => Task.FromResult(false);
+        public Task<bool> BringToFrontAsync(nint window, CancellationToken ct)
+        {
+            Minimized &= !Restores;
+            return Task.FromResult(false);
+        }
 
         public string Title(nint window) => "Demo";
 

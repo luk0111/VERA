@@ -31,6 +31,30 @@ public sealed class AdapterChooserTests
         choose(new AppTarget("Notes", AppPlatform.Desktop, "", Mode: InteractionMode.UiTree)).ShouldBeSameAs(_native);
     }
 
+    [Fact]
+    public void Each_pick_reports_the_target()
+    {
+        var seen = new List<AppTarget>();
+        var choose = AdapterChooser.Create(() => _native, picked: seen.Add);
+        var target = new AppTarget("Remote", AppPlatform.Desktop, "", Window: 4242);
+
+        choose(target);
+
+        seen.ShouldBe([target]);
+    }
+
+    [Fact]
+    public void A_pick_that_fails_still_reports_the_target()
+    {
+        var seen = new List<AppTarget>();
+        var choose = AdapterChooser.Create(() => _native, null, seen.Add);
+        var target = new AppTarget("Remote", AppPlatform.Desktop, "", Mode: InteractionMode.Vision);
+
+        Should.Throw<NotSupportedException>(() => choose(target));
+
+        seen.ShouldBe([target]);
+    }
+
     [Theory]
     [InlineData(AppPlatform.Desktop, InteractionMode.Vision)]
     [InlineData(AppPlatform.Screen, InteractionMode.UiTree)]
