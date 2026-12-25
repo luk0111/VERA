@@ -6,6 +6,9 @@ using SkiaSharp;
 
 using Vera.Core;
 using Vera.Files;
+#if WINDOWS
+using Vera.Input.Session;
+#endif
 using Vera.Llm;
 using Vera.Vision;
 using Vera.Vision.Detection;
@@ -374,6 +377,41 @@ public sealed class ApplicationServiceCollectionExtensionsTests
         using var picture = SKBitmap.Decode(seen);
         picture.GetPixel(100, 41).ShouldBe(covered ? SKColors.Black : SKColors.White);
     }
+
+#if WINDOWS
+    // The input layer runs the RDP checks only when it knows the app under test is Remote Desktop (#158).
+    [Fact]
+    public void Picking_an_adapter_tells_the_input_layer_the_app_window()
+    {
+        var guard = Substitute.For<ISessionGuard>();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(ValidConfig).Build();
+        using var provider = new ServiceCollection().AddVeraApplication(config)
+            .AddSingleton(guard)
+            .AddSingleton<Func<IAppAdapter>>(() => Substitute.For<IAppAdapter>())
+            .BuildServiceProvider();
+
+        provider.GetRequiredService<Func<AppTarget, IAppAdapter>>()(new AppTarget("Remote", AppPlatform.Desktop, "", Window: 4242));
+
+        guard.Received(1).UseAppWindow(4242);
+    }
+
+    [Fact]
+    public async Task A_vision_find_tells_the_input_layer_the_app_window()
+    {
+        var guard = Substitute.For<ISessionGuard>();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(ValidConfig).Build();
+        using var provider = new ServiceCollection().AddVeraApplication(config)
+            .AddSingleton(guard)
+            .AddKeyedSingleton("local", Substitute.For<IElementDetector>())
+            .AddSingleton<Func<IElementDetector, double, IAppAdapter>>((_, _) => throw new InvalidOperationException("Only the pick matters here."))
+            .BuildServiceProvider();
+        var find = provider.GetRequiredService<Func<string, InteractionMode, FindElementService>>()("local", InteractionMode.Vision);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => find.FindAsync(1234, "Shop", "OK", TestContext.Current.CancellationToken));
+
+        guard.Received().UseAppWindow(Arg.Any<nint>());
+    }
+#endif
 
     private static ServiceProvider Build(Dictionary<string, string?> values)
     {

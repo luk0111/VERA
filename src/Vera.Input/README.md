@@ -24,7 +24,7 @@ Tried in December 2026 on a Windows 11 virtual machine reached through Windows' 
 - **Getting back to VERA from full screen:** Alt+Tab and the Windows key go to the remote computer, so use the minimize button on Remote Desktop's bar at the top of the screen. You can leave it minimized: VERA brings it back, full screen and in front, before each step.
 - **Keep the Remote Desktop window in front** while VERA acts: the mouse and keyboard go to the window in front.
 - **Ctrl+Alt+Del and Win+L never reach the remote computer**, and VERA refuses both. Remote Desktop's stand-in for Ctrl+Alt+Del is Ctrl+Alt+End.
-- **RDP checks:** with `Rdp:Enabled` set to `true` in `appsettings.json`, VERA checks before each action that the Remote Desktop window is in front and fills the screen. With them on, use Remote Desktop in full screen.
+- **RDP checks:** when the app you test is Remote Desktop, VERA checks before each screenshot and action that its window is still open, not minimized and in front, and stops with a message if not. Full screen and a normal window both work. `Rdp:Enabled` set to `true` in `appsettings.json` turns the checks on for every app, as the input harness uses them; then the Remote Desktop window has to fill the screen.
 
 ## Try it yourself
 
