@@ -31,7 +31,9 @@ public sealed record StepResult(
 /// <param name="Reason">The AI's reason.</param>
 /// <param name="FromMemory">The element was remembered from an earlier run that passed (#37); the AI wasn't asked.</param>
 /// <param name="WindowTitle">The window's title when it was looked for: in a browser, the site it is remembered for.</param>
-public sealed record ElementLookup(string Description, UiElement? Element, string Reason, bool FromMemory = false, string WindowTitle = "");
+/// <param name="Window">The window's place and size on the reading the element was found on (its element 0), in the elements' units; null when unknown.
+/// A box the model drew is saved with it, so a replay or memory can put the box back where the window is then.</param>
+public sealed record ElementLookup(string Description, UiElement? Element, string Reason, bool FromMemory = false, string WindowTitle = "", ScreenRect? Window = null);
 
 /// <summary>A whole run: the steps up to the first one that wasn't done, and the verdict.</summary>
 /// <param name="Verdict"><see cref="Verdict.Passed"/> when every step was done, <see cref="Verdict.Failed"/> when a check didn't hold,

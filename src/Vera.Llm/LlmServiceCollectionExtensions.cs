@@ -11,8 +11,12 @@ namespace Vera.Llm;
 
 public static class LlmServiceCollectionExtensions
 {
+    /// <summary>The close-up size for <see cref="AddVeraLlm"/> when none is given, in pixels.</summary>
+    public const int DefaultZoomBelow = 40;
+
     /// <summary>
-    /// Registers the profile, its <see cref="IChatClient"/>, the <see cref="ILlmClient"/> on top of it (with the <see cref="ImagePipeline"/> and <see cref="IFrameSink"/> from the container, if any) and its <see cref="IConnectionChecker"/>, keyed by <see cref="LlmProfile.Name"/>.
+    /// Registers the profile, its <see cref="IChatClient"/>, the <see cref="ILlmClient"/> on top of it (with the <see cref="ImagePipeline"/> and <see cref="IFrameSink"/> from the container, if any), its <see cref="IConnectionChecker"/>,
+    /// and the <see cref="IElementDetector"/> and <see cref="IElementLocator"/> computer vision uses, keyed by <see cref="LlmProfile.Name"/>.
     /// With <paramref name="asDefault"/>, also registers them without a key.
     /// Supported providers: <c>Ollama</c> and <c>Gemini</c>. <c>Gemini</c> needs an <see cref="IApiKeyStore"/> in the container.
     /// </summary>
@@ -21,8 +25,11 @@ public static class LlmServiceCollectionExtensions
     /// <param name="hideWords">
     /// Words the tester wants hidden from models that don't run on this computer, e.g. their name. Emails, numbers and codes are hidden anyway (see <see cref="PersonalData"/>).
     /// </param>
+    /// <param name="zoomBelow">
+    /// For the profile's <see cref="IElementLocator"/>: a box the model drew whose larger side is under this many pixels gets a close-up. The app reads it from <c>Vision:Locate:ZoomBelow</c>.
+    /// </param>
     public static IServiceCollection AddVeraLlm(
-        this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null)
+        this IServiceCollection services, LlmProfile profile, bool asDefault = true, IReadOnlyCollection<string>? hideWords = null, int zoomBelow = DefaultZoomBelow)
     {
         ArgumentNullException.ThrowIfNull(profile);
         IReadOnlyCollection<string> words = hideWords ?? [];
@@ -58,6 +65,8 @@ public static class LlmServiceCollectionExtensions
         var boxFormat = IsProvider(profile, "Gemini") ? BoxFormat.YxGemini : BoxFormat.XyQwen;
         services.AddKeyedSingleton<IElementDetector>(key, (sp, _) => new ModelElementDetector(
             sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, profile.MaxElements, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance));
+        services.AddKeyedSingleton<IElementLocator>(key, (sp, _) => new ModelElementLocator(
+            sp.GetRequiredKeyedService<IChatClient>(key), boxFormat, sp.GetService<ImagePipeline>() ?? ImagePipeline.Default, sp.GetService<IFrameSink>() ?? NullFrameSink.Instance, zoomBelow));
 
         if (asDefault)
         {

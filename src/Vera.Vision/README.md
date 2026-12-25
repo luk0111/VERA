@@ -38,6 +38,14 @@ With no `Vision:Steps` the chain is only `Resize 1280`, which is what the model 
 
 The numbered marks are not a step. They are always drawn last, on the chain's image, because the model answers with those numbers.
 
+## Reading and locating (Pure Computer Vision)
+
+| Setting | Values | What it does |
+|---|---|---|
+| `Vision:Reading` | `Ocr` (default), `ModelList` | `Ocr` reads the window's text on this computer and asks the model "where is X?" with the matching lines marked as numbered candidates. `ModelList` has the model list every element of the picture instead (slower, and what it did before OCR). |
+| `Vision:Locate:ZoomBelow` | pixels, 40 by default; 0 turns it off | A box the model drew whose larger side is under this many pixels of the screenshot gets a close-up, so the model can check it. |
+| `Vision:Detection:ReuseThreshold` | 0 to 255 | How different two screens must be before the model reads the screen again. |
+
 ## Adding a step
 
 1. Write a class in `Steps/` that implements `IImageStep`. Return a new bitmap and never change the one you get.

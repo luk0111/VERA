@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 
 using Vera.Core;
 using Vera.Llm;
+using Vera.Vision.Detection;
 
 namespace Vera.Application;
 
@@ -30,6 +31,9 @@ internal static partial class ElementFinder
 
     private const string MustBeGone =
         ". Answer fail only if it isn't anywhere on the screen. Look at the whole screenshot, also at the text inside rows and items: if it is still there, click it or the row or item that shows it";
+
+    /// <summary>The model found an element that isn't in the adapter's latest reading, so VERA can't act on it.</summary>
+    internal const string LostReason = "VERA lost the element it found. Try again.";
 
     internal const string NoElementsReason = "VERA can't see any buttons or fields in this window. Is it minimized?";
 
@@ -78,6 +82,26 @@ internal static partial class ElementFinder
             : null;
         return (found, action.Reason);
     }
+
+    /// <summary>
+    /// Asks an adapter that reads the window with OCR where the element is: one question about it, not a list of every element.
+    /// The element is null when the model says it isn't there. A box the model drew is added to <see cref="ILocatingAdapter.Latest"/>.
+    /// </summary>
+    /// <param name="wantsField">The step types into it: a field, not the label next to it.</param>
+    /// <exception cref="ModelGaveUpException">The model couldn't tell, which is different from "not there".</exception>
+    public static async Task<(UiElement? Element, string Reason)> LocateAsync(ILocatingAdapter adapter, string what, Care care, bool wantsField, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(adapter);
+        var located = await adapter.LocateAsync(what, ToLocate(care), wantsField, ct).ConfigureAwait(false);
+        return located.GaveUp ? throw new ModelGaveUpException(located.Reason) : (located.Element, located.Reason);
+    }
+
+    private static LocateCare ToLocate(Care care) => care switch
+    {
+        Care.MustMatch => LocateCare.MustMatch,
+        Care.MustBeGone => LocateCare.MustBeGone,
+        _ => LocateCare.Act,
+    };
 
     /// <summary>
     /// The only element the description names word for word, e.g. <c>Insert</c> or <c>the insert tab</c>. No model call. Null when none or more than one could be meant.
@@ -132,19 +156,59 @@ internal static partial class ElementFinder
         var exact = elements
             .Where(e => e.Id >= 1 && e.Role == found.Role && e.Name == found.Name && Locators.WithoutCount(e) == Locators.WithoutCount(found))
             .MinBy(e => DistanceSquared(e.Bounds, found.Bounds));
-        if (exact is not null || found.Source != ElementSource.Vision || TextLines.Is(found))
+        if (exact is not null || found.Source != ElementSource.Vision || TextLines.Is(found) || found.Role == VisionRoles.ReadText)
         {
             return exact;
         }
 
         // The model names a detected box differently each time ("OK", "Ok button"), so the box is all that stays the same.
         return elements
-            .Where(e => e.Id >= 1 && e.Source == ElementSource.Vision && !TextLines.Is(e))
+            .Where(e => e.Id >= 1 && e.Source == ElementSource.Vision && !TextLines.Is(e) && e.Role != VisionRoles.ReadText)
             .Select(e => (Element: e, Iou: Overlap(e.Bounds, found.Bounds)))
             .Where(x => x.Iou >= 0.5)
             .OrderByDescending(x => x.Iou)
             .Select(x => x.Element)
             .FirstOrDefault();
+    }
+
+    /// <summary>
+    /// <see cref="Same"/>, and also for a box the model drew on an earlier picture. A new reading doesn't have it: when the picture changed and
+    /// the adapter read it anew, the model is asked again where <paramref name="what"/> is, so something that went away (a closed menu's item) isn't acted on
+    /// at its old spot. Read with OCR, any changed pixel (a blinking cursor) makes a new reading; the very same picture keeps the boxes drawn on it,
+    /// so <see cref="Same"/> finds them without a model call. Asked again, the model may name the box another way: see <see cref="SameThing"/>.
+    /// Lines of text VERA read are not asked about again: gone from a reading, they are gone.
+    /// </summary>
+    /// <param name="screen">The new reading, which came from <paramref name="adapter"/>.</param>
+    /// <param name="what">What the element was looked for as, e.g. the step's description.</param>
+    /// <param name="hide">Takes the secrets out of the adapter's latest reading, as every reading is.</param>
+    /// <returns>The element, null when it's gone; and the reading to go on with: the adapter's latest, with <paramref name="screen"/>'s text, when the model was asked again.</returns>
+    /// <exception cref="ModelGaveUpException">The model, asked again, said it can't tell.</exception>
+    public static async Task<(UiElement? Element, ScreenState Screen)> FollowAsync(
+        IAppAdapter adapter, ScreenState screen, UiElement found, string what, Care care, bool wantsField, Func<ScreenState, ScreenState> hide, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(screen);
+        ArgumentNullException.ThrowIfNull(found);
+        ArgumentNullException.ThrowIfNull(hide);
+        if (Same(screen.Elements, found) is { } same)
+        {
+            return (same, screen);
+        }
+
+        // Without a description the model would be asked for nothing: the box is gone.
+        if (found.Source != ElementSource.Vision || found.Role == VisionRoles.ReadText || TextLines.Is(found) || string.IsNullOrWhiteSpace(what)
+            || adapter is not ILocatingAdapter { CanLocate: true } locating)
+        {
+            return (null, screen);
+        }
+
+        var (element, _) = await LocateAsync(locating, what, care, wantsField, ct).ConfigureAwait(false);
+        if (locating.Latest is not { } latest)
+        {
+            return (null, screen);
+        }
+
+        var now = hide(latest) with { Texts = screen.Texts };
+        return (element is null ? null : now.Elements.FirstOrDefault(e => e.Id == element.Id), now);
     }
 
     // Intersection over union of two boxes: 1 for the same box, 0 for boxes that don't touch.
@@ -183,6 +247,70 @@ internal static partial class ElementFinder
     [GeneratedRegex(@"^(the|a|an)\s", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Article();
 
+    /// <summary>Whether two elements have the same name, apart from case and the spaces around it ("OK" and "Ok "): the model asked again may write it another way.</summary>
+    public static bool SameName(UiElement a, UiElement b) =>
+        string.Equals(a.Name.Trim(), b.Name.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Whether what the model found when asked again (<paramref name="again"/>) is what it found before (<paramref name="before"/>), so acting on it does what was approved:
+    /// the same role and name (see <see cref="SameName"/>); or, for a box the model drew, anything on the same place, however the model names it this time
+    /// ("Settings" button, "Gear icon" image). The same place: each box's centre is inside the other, so the click lands inside the box that was approved,
+    /// and a smaller thing off its centre, or a neighbour, is not it.
+    /// </summary>
+    public static bool SameThing(UiElement before, UiElement again)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(again);
+        return SameRoleAndName(before, again)
+            || (before.Source == ElementSource.Vision && before.Role != VisionRoles.ReadText && !TextLines.Is(before)
+                && Holds(again.Bounds, Centre(before.Bounds)) && ClickInside(before, again));
+
+        // An element covers the half-open box [X, X + Width): the right and bottom edges are outside it.
+        static (double X, double Y) Centre(ScreenRect r) => (r.X + (r.Width / 2.0), r.Y + (r.Height / 2.0));
+        static bool Holds(ScreenRect r, (double X, double Y) p) => p.X >= r.X && p.X < r.X + r.Width && p.Y >= r.Y && p.Y < r.Y + r.Height;
+    }
+
+    /// <summary>Whether <see cref="SameThing"/> held by the place alone: the model, asked again, named or kinded the box another way.</summary>
+    public static bool SameByPlaceOnly(UiElement before, UiElement again) =>
+        !SameRoleAndName(before, again) && SameThing(before, again);
+
+    /// <summary>Whether a click on <paramref name="target"/> (its box's middle, in whole pixels as the adapters click) lands inside the box of <paramref name="approved"/>.</summary>
+    public static bool ClickInside(UiElement approved, UiElement target)
+    {
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(target);
+        int x = target.Bounds.X + (target.Bounds.Width / 2);
+        int y = target.Bounds.Y + (target.Bounds.Height / 2);
+        var r = approved.Bounds;
+        return x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
+    }
+
+    private static bool SameRoleAndName(UiElement before, UiElement again) => again.Role == before.Role && SameName(again, before);
+
+    /// <summary>
+    /// Whether <paramref name="acted"/>, matched to <paramref name="approved"/> by place only (see <see cref="SameByPlaceOnly"/>), now has another name that is risky
+    /// (<see cref="RiskRules.IsRisky"/>, which counts the never-do list too): the tester approved "Send", not "Delete account", so it isn't acted on.
+    /// Another name that isn't risky ("Paper plane") is the same box in other words.
+    /// </summary>
+    public static bool RenamedToRisky(UiElement approved, UiElement acted, RiskRules rules)
+    {
+        ArgumentNullException.ThrowIfNull(approved);
+        ArgumentNullException.ThrowIfNull(acted);
+        ArgumentNullException.ThrowIfNull(rules);
+        return !SameName(approved, acted) && rules.IsRisky(acted.Name);
+    }
+
+    /// <summary>Why VERA did nothing when <see cref="RenamedToRisky"/> holds, naming both, e.g. <c>button "Send" is now read as button "Delete account", so VERA did nothing.</c></summary>
+    public static string Renamed(UiElement approved, UiElement acted) =>
+        $"{Describe(approved)} is now read as {Describe(acted)}, so VERA did nothing.";
+
+    /// <summary>
+    /// What was acted on, in the tester's words: matched by place only, what was approved and how the model reads it now,
+    /// e.g. <c>button "Send" (read again as image "Paper plane")</c>; else <paramref name="acted"/> as <see cref="Describe"/> says it.
+    /// </summary>
+    public static string DescribeActed(UiElement approved, UiElement acted) =>
+        SameByPlaceOnly(approved, acted) ? $"{Describe(approved)} (read again as {Describe(acted)})" : Describe(acted);
+
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
     public static string Describe(UiElement element)
     {
@@ -197,6 +325,7 @@ internal static partial class ElementFinder
             "ComboBox" => "combo",
             "RadioButton" => "radio",
             "SplitButton" => "button",
+            VisionRoles.ReadText => "text",
             _ => element.Role.ToLowerInvariant(),
         };
         return $"{role} {StepCommand.Quote(element.Name)}";

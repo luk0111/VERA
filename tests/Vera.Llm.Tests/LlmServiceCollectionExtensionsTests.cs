@@ -2,6 +2,8 @@ using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 
 using Vera.Core;
+using Vera.Llm.Detection;
+using Vera.Vision.Detection;
 
 namespace Vera.Llm.Tests;
 
@@ -49,6 +51,25 @@ public sealed class LlmServiceCollectionExtensionsTests
         provider.GetRequiredService<IChatClient>().ShouldBeSameAs(provider.GetRequiredKeyedService<IChatClient>("local"));
         provider.GetRequiredService<IConnectionChecker>().ShouldBeSameAs(provider.GetRequiredKeyedService<IConnectionChecker>("local"));
         provider.GetRequiredService<ILlmClient>().ShouldBeSameAs(provider.GetRequiredKeyedService<ILlmClient>("local"));
+    }
+
+    [Fact]
+    public void Each_profile_gets_a_locator()
+    {
+        using var provider = Build();
+
+        var local = provider.GetRequiredKeyedService<IElementLocator>("local").ShouldBeOfType<ModelElementLocator>();
+        var gemini = provider.GetRequiredKeyedService<IElementLocator>("gemini").ShouldBeOfType<ModelElementLocator>();
+        gemini.ShouldNotBeSameAs(local);
+        local.ZoomBelow.ShouldBe(40);
+    }
+
+    [Fact]
+    public void The_locator_zooms_below_the_size_it_is_given()
+    {
+        using var provider = new ServiceCollection().AddVeraLlm(Local, zoomBelow: 64).BuildServiceProvider();
+
+        provider.GetRequiredKeyedService<IElementLocator>("local").ShouldBeOfType<ModelElementLocator>().ZoomBelow.ShouldBe(64);
     }
 
     [Fact]

@@ -40,8 +40,19 @@ public sealed class FrameViewModel : ObservableObject
 
     public string Source { get; }
 
-    /// <summary>True for a model call or a detection, false for a <c>/preview</c>; the list shows them in different colours.</summary>
-    public bool IsModel => Source is FrameSources.Model or FrameSources.Detection;
+    /// <summary>
+    /// True for a model call, a detection by the model or a "where is X?" lookup; false for a <c>/preview</c> and a reading with OCR, which never left this computer.
+    /// The list shows them in different colours.
+    /// </summary>
+    public bool IsModel => Source switch
+    {
+        FrameSources.Model or FrameSources.Locate => true,
+        FrameSources.Detection => BoundariesOrigin != BoundaryOrigins.Ocr,
+        _ => false,
+    };
+
+    /// <summary>Why a frame that is not <see cref="IsModel"/> was not sent, e.g. <c>Preview: not sent to the model</c>; empty for one that was.</summary>
+    public string NotSentText => IsModel ? "" : Source == FrameSources.Detection ? "Read with OCR: not sent to the model" : "Preview: not sent to the model";
 
     /// <summary>e.g. <c>15:01:21</c>.</summary>
     public string Time => CreatedAt.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture);
@@ -49,10 +60,10 @@ public sealed class FrameViewModel : ObservableObject
     /// <summary>The steps in order, e.g. <c>original → Grayscale → Resize → marks</c>.</summary>
     public string ChainText => string.Join(" → ", Stages.Select(s => s.Name));
 
-    /// <summary>e.g. <c>23 boundaries · from the UI tree</c>.</summary>
+    /// <summary>e.g. <c>23 boundaries · from the UI tree</c>, <c>found by the model</c> or <c>read with OCR</c>.</summary>
     public string BoundariesText => string.Create(
         CultureInfo.InvariantCulture,
-        $"{Boundaries.Count} {(Boundaries.Count == 1 ? "boundary" : "boundaries")} · {(BoundariesOrigin == BoundaryOrigins.Model ? "found by the model" : "from the UI tree")}");
+        $"{Boundaries.Count} {(Boundaries.Count == 1 ? "boundary" : "boundaries")} · {OriginText}");
 
     public string WindowTitle { get; }
 
@@ -75,8 +86,15 @@ public sealed class FrameViewModel : ObservableObject
     /// <summary>The image after the last step, before the marks. Compare draws the boundaries on it.</summary>
     public string ProcessedImagePath { get; }
 
-    /// <summary>Who drew the boundaries: <c>uiTree</c> today, <c>model</c> once computer vision finds them.</summary>
+    /// <summary>Who drew the boundaries: <c>uiTree</c>, <c>model</c> (computer vision) or <c>ocr</c> (the lines text recognition read).</summary>
     public string BoundariesOrigin { get; }
+
+    private string OriginText => BoundariesOrigin switch
+    {
+        BoundaryOrigins.Model => "found by the model",
+        BoundaryOrigins.Ocr => "read with OCR",
+        _ => "from the UI tree",
+    };
 
     public IReadOnlyList<BoundaryViewModel> Boundaries { get; private set; }
 
