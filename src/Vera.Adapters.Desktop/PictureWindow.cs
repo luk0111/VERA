@@ -32,7 +32,7 @@ internal sealed class PictureWindow(nint window, IScreen screen, ITextReader rea
         }
     }
 
-    public async Task<IReadOnlyList<ScreenText>?> ReadAsync()
+    public async Task<IReadOnlyList<ScreenText>?> ReadAsync(Action taken)
     {
         ReadOnlyMemory<byte> png;
         ScreenRect bounds;
@@ -46,6 +46,7 @@ internal sealed class PictureWindow(nint window, IScreen screen, ITextReader rea
 
             bounds = visible;
             png = (await screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height).ConfigureAwait(false)).Png;
+            taken();
         }
         catch (Exception e) when (e is InvalidOperationException or ScreenUnavailableException)
         {

@@ -141,6 +141,16 @@ public sealed class PictureRecordingTests
     }
 
     [Fact]
+    public async Task The_picture_is_told_when_keys_were_hidden()
+    {
+        var app = new FakePicture(new TypedInto("FieldNear", "Password", TypedAs.Hidden));
+
+        await RecordAsync(app, new HiddenKeysInput(1200));
+
+        app.Changes.ShouldBe([1200]);
+    }
+
+    [Fact]
     public async Task Typing_after_hidden_keys_is_a_new_text()
     {
         var app = new FakePicture(new TypedInto("FieldNear", "Password", TypedAs.Hidden), Email) { [(10, 10)] = new("IconNear", "Password") };

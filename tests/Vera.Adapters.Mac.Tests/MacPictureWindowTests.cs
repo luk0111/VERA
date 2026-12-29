@@ -17,7 +17,7 @@ public sealed class MacPictureWindowTests
     {
         var app = new FakeMac(new ScreenText("Log in", new ScreenRect(20, 40, 120, 30), 1, [new TextPiece(0, 3, new ScreenRect(20, 40, 60, 30))]));
 
-        var line = (await app.Picture().ReadAsync()).ShouldNotBeNull().Single();
+        var line = (await app.Picture().ReadAsync(() => { })).ShouldNotBeNull().Single();
 
         line.Text.ShouldBe("Log in");
         line.Bounds.ShouldBe(new ScreenRect(110, 220, 60, 15));
@@ -26,20 +26,30 @@ public sealed class MacPictureWindowTests
     }
 
     [Fact]
+    public async Task The_picture_is_told_as_taken_before_its_text_is_read()
+    {
+        var app = new FakeMac();
+
+        await app.Picture().ReadAsync(() => app.Steps.Add("taken"));
+
+        app.Steps.ShouldBe(["picture", "taken", "text"]);
+    }
+
+    [Fact]
     public async Task Nothing_is_read_while_the_app_is_not_in_front()
     {
         // The picture is of the screen: it would show the other app's text.
         var app = new FakeMac { InFront = false };
 
-        (await app.Picture().ReadAsync()).ShouldBeNull();
+        (await app.Picture().ReadAsync(() => { })).ShouldBeNull();
         app.Asked.ShouldBeNull();
     }
 
     [Fact]
     public async Task Nothing_is_read_from_a_minimized_or_closed_window()
     {
-        (await new FakeMac { Minimized = true }.Picture().ReadAsync()).ShouldBeNull();
-        (await new FakeMac { Gone = true }.Picture().ReadAsync()).ShouldBeNull();
+        (await new FakeMac { Minimized = true }.Picture().ReadAsync(() => { })).ShouldBeNull();
+        (await new FakeMac { Gone = true }.Picture().ReadAsync(() => { })).ShouldBeNull();
         new FakeMac { Gone = true }.Picture().IsAt(110, 210).ShouldBeFalse();
     }
 
@@ -79,12 +89,19 @@ public sealed class MacPictureWindowTests
 
         public ScreenRect? Asked { get; private set; }
 
+        public List<string> Steps { get; } = [];
+
         public MacPictureWindow Picture() => new(App, 1, this, this, this, (_, _) => ProcessUnder, () => InFront);
 
-        public Task<IReadOnlyList<ScreenText>> ReadAsync(ReadOnlyMemory<byte> png, CancellationToken ct) => Task.FromResult<IReadOnlyList<ScreenText>>(lines);
+        public Task<IReadOnlyList<ScreenText>> ReadAsync(ReadOnlyMemory<byte> png, CancellationToken ct)
+        {
+            Steps.Add("text");
+            return Task.FromResult<IReadOnlyList<ScreenText>>(lines);
+        }
 
         public Task<ScreenFrame> ScreenshotAreaAsync(int left, int top, int width, int height, CancellationToken ct = default)
         {
+            Steps.Add("picture");
             Asked = new ScreenRect(left, top, width, height);
             return Task.FromResult(new ScreenFrame(width * 2, height * 2, 2, width * 2, height * 2, [], DateTimeOffset.UnixEpoch, 1));
         }

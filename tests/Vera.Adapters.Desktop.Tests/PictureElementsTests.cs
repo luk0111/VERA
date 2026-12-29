@@ -21,14 +21,27 @@ public sealed class PictureElementsTests
     }
 
     [Fact]
-    public void A_reading_not_done_when_the_click_came_is_not_used()
+    public void A_click_while_the_text_is_being_read_uses_the_picture_from_before_it()
+    {
+        // The click on Save closed the dialog: reading again gives the text that was under it.
+        var app = new FakeWindow([Line("Save", 100, 100)], [Line("Delete account", 100, 100)]);
+        var elements = app.Elements();
+
+        elements.At(110, 105);
+
+        elements.At(110, 105, app.Now - 50)!.Name.ShouldBe("Save");
+        app.Reads.ShouldBe(1);
+    }
+
+    [Fact]
+    public void A_picture_taken_after_the_click_is_not_used()
     {
         var app = new FakeWindow([Line("Saved!", 100, 100)], [Line("Save", 100, 100)]);
         var elements = app.Elements();
 
         elements.At(110, 105);
 
-        elements.At(110, 105, app.Now - 50)!.Name.ShouldBe("Save");
+        elements.At(110, 105, app.Now - 180)!.Name.ShouldBe("Save");
         app.Reads.ShouldBe(2);
     }
 
@@ -381,7 +394,7 @@ public sealed class PictureElementsTests
 
     private static ScreenText Line(string text, int x, int y) => new(text, new ScreenRect(x, y, text.Length * 6, 12), 1);
 
-    /// <summary>Gives the readings in order, then the last one again (null: the window can't be read). Each takes 200 ms on its clock.</summary>
+    /// <summary>Gives the readings in order, then the last one again (null: the window can't be read). Each takes 200 ms on its clock, the first 50 for the picture.</summary>
     private sealed class FakeWindow(params ScreenText[]?[] readings) : IPictureWindow
     {
         public long Now { get; set; } = 1000;
@@ -394,9 +407,11 @@ public sealed class PictureElementsTests
 
         public bool IsAt(int x, int y) => IsTheApps;
 
-        public Task<IReadOnlyList<ScreenText>?> ReadAsync()
+        public Task<IReadOnlyList<ScreenText>?> ReadAsync(Action taken)
         {
-            Now += 200;
+            Now += 50;
+            taken();
+            Now += 150;
             return Task.FromResult<IReadOnlyList<ScreenText>?>(readings[Math.Min(Reads++, readings.Length - 1)]);
         }
     }

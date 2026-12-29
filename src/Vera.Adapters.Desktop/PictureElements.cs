@@ -14,7 +14,8 @@ internal interface IPictureWindow
     string? WhyUnseen(int x, int y) => null;
 
     /// <summary>The lines of text in the window now, in screen pixels, or null when the window can't be seen.</summary>
-    Task<IReadOnlyList<ScreenText>?> ReadAsync();
+    /// <param name="taken">Called once the picture is taken, before its text is read: reading takes much longer, and the app can change meanwhile.</param>
+    Task<IReadOnlyList<ScreenText>?> ReadAsync(Action taken);
 }
 
 /// <summary>A spot the tester clicked, named as <see cref="PictureText.At"/> does.</summary>
@@ -66,7 +67,7 @@ internal sealed partial class PictureElements(IPictureWindow window, Func<long> 
 
     public PictureSpot? At(int x, int y) => SpotAt(x, y, Read());
 
-    public PictureSpot? At(int x, int y, long time) => SpotAt(x, y, _last is { } last && IsCurrent(last) && last.Done <= time ? last : Read());
+    public PictureSpot? At(int x, int y, long time) => SpotAt(x, y, _last is { } last && IsCurrent(last) && last.Taken <= time ? last : Read());
 
     public bool IsOver(int x, int y) => window.IsAt(x, y);
 
@@ -144,8 +145,10 @@ internal sealed partial class PictureElements(IPictureWindow window, Func<long> 
     private Reading Read()
     {
         var started = now();
-        var lines = window.ReadAsync().GetAwaiter().GetResult();
-        var reading = new Reading(++_readings, started, now(), lines, PictureText.Pieces(lines ?? []));
+        long? taken = null;
+        var lines = window.ReadAsync(() => taken = now()).GetAwaiter().GetResult();
+        var done = now();
+        var reading = new Reading(++_readings, started, taken ?? done, done, lines, PictureText.Pieces(lines ?? []));
         FindSecrets(reading);
         _last = reading;
         if (_typing)
@@ -376,6 +379,6 @@ internal sealed partial class PictureElements(IPictureWindow window, Func<long> 
     [GeneratedRegex(@"\S+", RegexOptions.CultureInvariant)]
     private static partial Regex Words();
 
-    /// <summary>The window's text, and when reading it began and ended. No lines: the window couldn't be seen.</summary>
-    private sealed record Reading(int Number, long Started, long Done, IReadOnlyList<ScreenText>? Lines, List<PictureText.Piece> Pieces);
+    /// <summary>The window's text, and when reading it began, had the picture and ended. No lines: the window couldn't be seen.</summary>
+    private sealed record Reading(int Number, long Started, long Taken, long Done, IReadOnlyList<ScreenText>? Lines, List<PictureText.Piece> Pieces);
 }

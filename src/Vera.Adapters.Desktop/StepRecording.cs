@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
+using Vera.Core;
+
 namespace Vera.Adapters.Desktop;
 
 /// <summary>One thing the tester did while VERA recorded (#48).</summary>
@@ -61,7 +63,8 @@ internal sealed record MoveInput(int X, int Y, long Time) : HookInput;
 internal sealed record KeyInput(string? Key, bool Ctrl, bool Shift, bool Alt, string? Text = null, long Time = 0) : HookInput;
 
 /// <summary>Keys are going to a password field of the app and the system hides them: macOS gives them to no other program. Only when the app is read as a picture.</summary>
-internal sealed record HiddenKeysInput(long Time = 0) : HookInput;
+/// <param name="Again">They were hidden already before the last click: it may have gone into another password field, or left the keyboard where it was.</param>
+internal sealed record HiddenKeysInput(long Time = 0, bool Again = false) : HookInput;
 
 /// <summary>Where the keyboard is: in a one-line field, a text area (where Enter and Tab are part of the text), or elsewhere.</summary>
 internal enum Focus
@@ -298,6 +301,9 @@ internal static partial class StepRecording
         private TElement? _clicked;
         private TElement? _waiting;
 
+        // The password fields written since the system began to hide the keys.
+        private readonly HashSet<string> _hiddenFields = new(StringComparer.OrdinalIgnoreCase);
+
         // The last key step, until the next click: only Enter makes what is typed after it a next line.
         private string? _lastPress;
 
@@ -331,8 +337,8 @@ internal static partial class StepRecording
                 case KeyInput key:
                     OnKey(key);
                     break;
-                case HiddenKeysInput:
-                    OnHiddenKeys();
+                case HiddenKeysInput hidden:
+                    OnHiddenKeys(hidden.Again);
                     break;
                 case ClickInput down:
                     OnDown(down);
@@ -449,20 +455,38 @@ internal static partial class StepRecording
         }
 
         // The field is a password's, and what is typed there won't come: a secret is what the tester needs.
-        private void OnHiddenKeys()
+        private void OnHiddenKeys(bool again)
         {
             ClickPressed();
+            if (again && (_clicked is null || _typing))
+            {
+                return;
+            }
+
             WriteScroll();
             WriteTyping();
             WriteHover();
             (_lastMove, _seen) = (null, null);
 
-            // The type step clicks the field itself.
-            _waiting = null;
             StartTyping();
             var into = elements.Typed(_clicked, "");
-            (_typing, _clicked, _lastPress) = (false, null, null);
-            WriteSecret(into.Role, OneLine(into.Name),
+            var name = OneLine(into.Name);
+            _typing = false;
+            if (!again)
+            {
+                _hiddenFields.Clear();
+            }
+            else if (!PasswordWords.Mentions(name) || _hiddenFields.Contains(name))
+            {
+                // A button, a check box or the same field: the click is all there was.
+                return;
+            }
+
+            // The type step clicks the field itself.
+            _waiting = null;
+            (_clicked, _lastPress) = (null, null);
+            _hiddenFields.Add(name);
+            WriteSecret(into.Role, name,
                 "macOS hides what is typed into a password field, also Tab and Enter. Put your secret's name in that step and add the keys you pressed after it, or delete it if you typed nothing there.");
         }
 
@@ -915,6 +939,7 @@ internal static partial class StepRecording
             WheelInput e => e.Time,
             MoveInput e => e.Time,
             KeyInput e => e.Time,
+            HiddenKeysInput e => e.Time,
             _ => 0,
         };
 

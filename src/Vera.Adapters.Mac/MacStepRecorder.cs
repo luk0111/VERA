@@ -352,8 +352,7 @@ public static class MacStepRecorder
         private IntPtr _port;
         private volatile bool _stopping;
 
-        // A password field has the keyboard, and the recorder was told.
-        private bool _keysHidden;
+        private readonly HiddenKeys _hiddenKeys = new(DoubleClickTime());
 
         private Tap(ChannelWriter<HookInput> events, int processId, bool withText)
         {
@@ -485,6 +484,10 @@ public static class MacStepRecorder
                     _ => new MoveInput(x, y, now),
                 };
                 _events.TryWrite(input);
+                if (input is ClickInput)
+                {
+                    _hiddenKeys.Clicked(now);
+                }
             }
             else if (type == KeyDown && FrontProcessId() == _processId)
             {
@@ -501,14 +504,9 @@ public static class MacStepRecorder
 
         private void NoteHiddenKeys()
         {
-            if (!MacNative.IsSecureEventInputEnabled())
+            if (_hiddenKeys.Look(MacNative.IsSecureEventInputEnabled(), () => FrontProcessId() == _processId, Environment.TickCount64) is { } hidden)
             {
-                _keysHidden = false;
-            }
-            else if (!_keysHidden && FrontProcessId() == _processId)
-            {
-                _keysHidden = true;
-                _events.TryWrite(new HiddenKeysInput(Environment.TickCount64));
+                _events.TryWrite(hidden);
             }
         }
 

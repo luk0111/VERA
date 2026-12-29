@@ -237,6 +237,34 @@ public sealed class PicturePasswordTests
     }
 
     [Fact]
+    public async Task A_second_password_field_is_a_secret_too_when_the_keys_stay_hidden()
+    {
+        var actions = await RecordSignUpAsync([.. Click(160, 186, 4000), new HiddenKeysInput(4600, Again: true)]);
+
+        actions.OfType<RecordedType>().ShouldBe([
+            new RecordedType("FieldNear", "Password", "{{secret:name}}"), new RecordedType("FieldNear", "Confirm password", "{{secret:name}}")]);
+        actions.OfType<RecordedClick>().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(110, 266, "", "Sign up")]
+    [InlineData(70, 346, "IconNear", "Remember me")]
+    [InlineData(120, 106, "IconNear", "Password")]
+    public async Task A_click_elsewhere_while_the_keys_stay_hidden_is_only_a_click(int x, int y, string role, string name)
+    {
+        // A button or a check box can leave the keyboard in the password field, and so can a click in the same field.
+        var actions = await RecordSignUpAsync([.. Click(x, y, 4000), new HiddenKeysInput(4600, Again: true)]);
+
+        actions.OfType<RecordedType>().ShouldBe([new RecordedType("FieldNear", "Password", "{{secret:name}}")]);
+        actions[^1].ShouldBe(new RecordedClick(role, name));
+    }
+
+    // A form with two password fields: the first is typed into, then what comes next.
+    private static Task<List<RecordedAction>> RecordSignUpAsync(HookInput[] next) => RecordAsync(
+        [(0, [Line("Password", 20, 100), Line("Confirm password", 0, 180), Line("Sign up", 100, 260), Line("Remember me", 100, 340)])],
+        [Move(500), .. Click(120, 106, 1000), new HiddenKeysInput(1200), Move(3000), .. next]);
+
+    [Fact]
     public async Task An_ordinary_login_is_recorded()
     {
         ScreenText[] form = [User, Line("City", 20, 120), Password];
@@ -291,9 +319,10 @@ public sealed class PicturePasswordTests
 
         public bool IsAt(int x, int y) => true;
 
-        public Task<IReadOnlyList<ScreenText>?> ReadAsync()
+        public Task<IReadOnlyList<ScreenText>?> ReadAsync(Action taken)
         {
             var lines = screens.Last(s => s.From <= Now).Lines;
+            taken();
             Now += 200;
             _looked?.TrySetResult();
             return Task.FromResult<IReadOnlyList<ScreenText>?>(lines);

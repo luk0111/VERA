@@ -21,7 +21,7 @@ internal sealed class MacPictureWindow(
 
     public string? WhyUnseen(int x, int y) => processAt(x, y) == processId && !IsInside(x, y) ? OutsideWindow : null;
 
-    public async Task<IReadOnlyList<ScreenText>?> ReadAsync()
+    public async Task<IReadOnlyList<ScreenText>?> ReadAsync(Action taken)
     {
         // The picture is of the screen: with another app in front it would show that app's text.
         if (geometry.IsMinimized(window) || !isInFront() || Bounds() is not { } bounds)
@@ -33,6 +33,7 @@ internal sealed class MacPictureWindow(
         try
         {
             frame = await screen.ScreenshotAreaAsync(bounds.X, bounds.Y, bounds.Width, bounds.Height).ConfigureAwait(false);
+            taken();
         }
         catch (ScreenUnavailableException)
         {
