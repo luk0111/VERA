@@ -184,8 +184,10 @@ internal static partial class ElementFinder
     private static partial Regex Article();
 
     /// <summary>The element in a tester's words, e.g. <c>button "Search"</c> or <c>field "Email"</c>.</summary>
+    /// <remarks>Steps recorded from pictures (#160) know only the text on a spot (no role) or near it.</remarks>
     public static string Describe(UiElement element)
     {
+        var name = StepCommand.Quote(element.Name);
         var role = element.Role switch
         {
             "Edit" => "field",
@@ -197,9 +199,12 @@ internal static partial class ElementFinder
             "ComboBox" => "combo",
             "RadioButton" => "radio",
             "SplitButton" => "button",
+            "IconNear" => "the icon near",
+            "FieldNear" => "the field near",
+            "TextUnder" => "the text area under",
             _ => element.Role.ToLowerInvariant(),
         };
-        return $"{role} {StepCommand.Quote(element.Name)}";
+        return role.Length == 0 ? name : $"{role} {name}";
     }
 }
 

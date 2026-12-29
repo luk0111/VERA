@@ -29,6 +29,21 @@ public static class MacAdapterServiceCollectionExtensions
 
         // Finds the faces, ID cards and codes to cover in them.
         services.AddSingleton<IPictureFinder>(_ => new SamePictureFinder(new MacPictureFinder()));
+
+        // Records the tester's steps, with the names from the text on the screen in Pure CV. Builds that aren't for Windows also run on Linux, which has no recorder.
+        if (OperatingSystem.IsMacOS())
+        {
+            services.AddSingleton<Func<AppTarget, CancellationToken, IAsyncEnumerable<RecordedAction>>>(sp =>
+            {
+                var picked = sp.GetRequiredService<MacPickedWindows>();
+                var screen = sp.GetRequiredService<IScreen>();
+                var reader = sp.GetRequiredService<ITextReader>();
+                return (target, ct) => target.Mode == InteractionMode.Vision
+                    ? MacStepRecorder.RecordPictureAsync(target, picked, screen, reader, ct)
+                    : MacStepRecorder.RecordAsync(target, picked, ct);
+            });
+        }
+
         services.AddSingleton<Func<IAppAdapter>>(sp =>
         {
             var screen = sp.GetRequiredService<IScreen>();

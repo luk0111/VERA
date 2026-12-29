@@ -23,6 +23,18 @@ public sealed class StepRecorderTests
     public void Modifiers_and_unknown_windows_keys_have_no_name(uint vk) => StepRecorder.KeyName(vk).ShouldBeNull();
 
     [Theory]
+    [InlineData("a", false, false, "a")]
+    [InlineData(" ", false, false, " ")]
+    [InlineData("ă", true, true, "ă")]
+    [InlineData("s", true, false, null)]
+    [InlineData("f", false, true, null)]
+    [InlineData("\r", false, false, null)]
+    [InlineData("", false, false, null)]
+    [InlineData(null, false, false, null)]
+    public void Only_typing_gives_text(string? character, bool ctrl, bool alt, string? expected) =>
+        StepRecorder.Typed(character, ctrl, alt).ShouldBe(expected);
+
+    [Theory]
     [InlineData("enter")]
     [InlineData("tab")]
     [InlineData("esc")]
@@ -280,6 +292,17 @@ public sealed class StepRecorderTests
         var actions = await RecordAsync(new FakeApp(), Wheel(10, 10, -1));
 
         actions.ShouldBe([new RecordedScroll("", "", "up", 1)]);
+    }
+
+    [Fact]
+    public async Task Scrolling_in_another_app_is_not_a_step()
+    {
+        var app = new FakeApp { [(10, 10)] = new FakeElement("ListItem", "Cats") };
+        app.Outside.Add((900, 10));
+
+        var actions = await RecordAsync(app, Wheel(900, 10, 5), Wheel(10, 10, 1), Wheel(900, 10, -3), Key("esc"));
+
+        actions.ShouldBe([new RecordedScroll("ListItem", "Cats", "down", 1), new RecordedPress("esc")]);
     }
 
     [Fact]
@@ -577,6 +600,11 @@ public sealed class StepRecorderTests
         private readonly ConcurrentQueue<(int X, int Y)> _reads = new();
 
         public FakeElement? Focused { get; init; }
+
+        /// <summary>Where another app is.</summary>
+        public HashSet<(int X, int Y)> Outside { get; } = [];
+
+        public bool IsOver(int x, int y) => !Outside.Contains((x, y));
 
         public FakeElement? At(int x, int y)
         {
